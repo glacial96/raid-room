@@ -39,6 +39,7 @@ impl PlannerView {
             .filter(|e| !self.lethal.contains(&e.id))
             .map(|e| e.id.clone())
             .collect();
+        self.refresh_review();
         let t_min = self.plan.events.iter().map(|e| e.time).fold(0.0f32, f32::min);
         self.t0 = (t_min - 10.0).min(-10.0);
         let mut lanes = HashMap::new();

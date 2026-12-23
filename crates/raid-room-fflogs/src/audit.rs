@@ -187,6 +187,7 @@ mod tests {
                 json!({"timestamp": 20_000, "type": "applybuff", "sourceID": 2, "targetID": 1, "abilityGameID": 21, "extraAbilityGameID": 20, "duration": 10000}),
             ],
             barrier_absorbs: vec![],
+            deaths: vec![],
         }
     }
 

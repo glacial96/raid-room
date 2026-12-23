@@ -3,10 +3,11 @@
 レイドルーム（raid-room）: FF14 の高難度レイド向けの軽減表を、みんなで作って共有するアプリ。Rust ＋ GPUI のデスクトップアプリ（主な利用は Windows）。
 FF Logs のログから軽減表を作り、Google スプレッドシートでメンバーと共有する。
 
+- **迷ったら最初に読む:** 目指すところと判断の基準 `docs/vision.md`　自律開発の手順と任されている範囲 `docs/cycle.md`　これまでの結果 `docs/cycle-log.md`
 - 設計: `docs/design.md`　画面の方針: `docs/ui-design.md`　課題: `docs/issues.md`　ストーリー: `docs/user-stories.md`
 - Windows で確かめること: `docs/windows-check.md`
 - スプレッドシートの形: `docs/sheet-layout.md`　Web 版の設計: `docs/web.md`　空き枠・野良: `docs/party-slots.md`　HP の判定: `docs/hp-check.md`
-- スプレッドシートの正本と同期: `docs/sheet-sync.md`　スキル定義の直し方（パッチのあと）: `docs/skills-update.md`　部屋と日程・出欠: `docs/schedule.md`
+- スプレッドシートの正本と同期: `docs/sheet-sync.md`　スキル定義の直し方（パッチのあと）: `docs/skills-update.md`　部屋と日程・出欠: `docs/schedule.md`　ログとの照合: `docs/practice-review.md`
 
 ## コマンド
 
@@ -19,6 +20,7 @@ cargo run -p raid-room-core --example check_plan -- plan.json  # プランの競
 cargo run -p raid-room-core --example hp_check -- plan.json    # 攻撃ごとの HP の判定を一覧（判定がログと合うか見る）
 cargo run -p raid-room-fflogs --features desktop --bin fflogs-import -- <URL> out.json --anonymize
 cargo run -p raid-room-fflogs --features desktop --bin skill-audit -- <URL>...  # スキル定義とログを見比べる（効果時間・リキャスト・定義にないスキル）
+cargo run -p raid-room-fflogs --features desktop --bin practice-check -- <URL> [plan.json]  # 1晩の練習をまとめて照合（よくずれる軽減）
 cargo run -p raid-room-sheets --features desktop --bin sheets-sync -- plans <URL>  # check / sync / type / dump も。環境変数 GOOGLE_SA_KEY_B64 か GOOGLE_ACCESS_TOKEN が要る
 ```
 
