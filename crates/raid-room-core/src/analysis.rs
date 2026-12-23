@@ -543,6 +543,8 @@ pub enum DeviationKind {
     Late(f32),
     /// 予定にない使用
     Extra,
+    /// 倒れていて使えなかった
+    Down,
 }
 
 /// ログとの照合の1件（メンバーはプランの ID）
@@ -553,6 +555,7 @@ pub struct Deviation {
     /// 予定の配置（Missing・Early・Late のとき）
     pub placement_id: Option<String>,
     pub planned: Option<f32>,
+    /// 使った時刻。プランの時間軸に合わせたもの（`align_log`）
     pub actual: Option<f32>,
     pub kind: DeviationKind,
 }
@@ -564,8 +567,50 @@ pub struct Review {
     pub deviations: Vec<Deviation>,
     /// ログに同じジョブの人がいなくて照合できなかったメンバー（プランの ID）
     pub unmatched_members: Vec<String>,
-    /// ログの終わり（最後の攻撃か使用の時刻）。これより後の予定は「未使用」にしない（全滅したログ用）
+    /// ログの終わり（最後の攻撃か使用の時刻。プランの時間軸）。これより後の予定は「未使用」にしない（全滅したログ用）
     pub until: Option<f32>,
+}
+
+/// 倒れていた間（ログの時刻、秒）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Down {
+    /// ログのメンバーの ID
+    pub member_id: String,
+    pub from: f32,
+    /// 起きて最初に何かを使った時刻。None なら最後まで倒れていた
+    pub to: Option<f32>,
+}
+
+/// 練習の1回ぶんのログ
+#[derive(Debug, Clone, Default)]
+pub struct Pull {
+    pub plan: Plan,
+    pub downs: Vec<Down>,
+}
+
+/// 何回かの練習を通した、1つの配置のずれ方
+#[derive(Debug, Clone, PartialEq)]
+pub struct Habit {
+    pub placement_id: String,
+    pub member_id: String,
+    pub skill_id: String,
+    /// 予定の時刻
+    pub time: f32,
+    /// この配置の時刻まで進んだ回数（倒れていた回は除く）
+    pub reached: usize,
+    pub missing: usize,
+    /// 早かった・遅かった秒数（1回ごと）
+    pub early: Vec<f32>,
+    pub late: Vec<f32>,
+    /// 倒れていて使えなかった回数
+    pub down: usize,
+}
+
+impl Habit {
+    /// ずれた回数（倒れていた回は数えない）
+    pub fn off(&self) -> usize {
+        self.missing + self.early.len() + self.late.len()
+    }
 }
 
 /// 予定とのずれを許す幅（秒）。これ以内なら予定どおりとみなす
@@ -603,17 +648,141 @@ pub fn match_members(plan: &Plan, actual: &Plan) -> Vec<(String, String)> {
     map
 }
 
-/// 練習のログ（取り込んだプラン）と予定を照合する。
+/// ログの攻撃をプランの同じ攻撃とみなす幅（秒）。直前までのずれを引いたあとで比べる
+const ALIGN_SEC: f32 = 6.0;
+
+/// ログの時刻をプランの時刻に直すためのずれ（ログの時刻, その攻撃でのずれ）。
+/// フェーズの移る早さは練習ごとに違い、絶では後半が数秒ずれる。攻撃どうしを名前で結んで、その差を測る。
+/// 結び違いに引っぱられないよう、前後をあわせた5件の中央値にする
+fn align_log(plan: &Plan, actual: &Plan) -> Vec<(f32, f32)> {
+    let mut log: Vec<&BossEvent> = actual.events.iter().collect();
+    log.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let mut used = vec![false; plan.events.len()];
+    let mut raw: Vec<(f32, f32)> = Vec::new();
+    for e in log {
+        let recent = median(raw.iter().rev().take(5).map(|(_, d)| *d)).unwrap_or(0.0);
+        let near = plan
+            .events
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| !used[*i] && p.name == e.name)
+            .map(|(i, p)| (i, e.time - p.time))
+            .filter(|(_, d)| (d - recent).abs() <= ALIGN_SEC)
+            .min_by(|a, b| (a.1 - recent).abs().total_cmp(&(b.1 - recent).abs()));
+        if let Some((i, d)) = near {
+            used[i] = true;
+            raw.push((e.time, d));
+        }
+    }
+    (0..raw.len())
+        .map(|i| {
+            let around = &raw[i.saturating_sub(2)..(i + 3).min(raw.len())];
+            (raw[i].0, median(around.iter().map(|(_, d)| *d)).unwrap_or(0.0))
+        })
+        .collect()
+}
+
+/// ログの時刻を、いちばん近い攻撃でのずれを引いてプランの時刻に直す
+fn to_plan_time(shifts: &[(f32, f32)], t: f32) -> f32 {
+    let d = shifts.iter().min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs())).map_or(0.0, |(_, d)| *d);
+    t - d
+}
+
+fn median(values: impl Iterator<Item = f32>) -> Option<f32> {
+    let mut v: Vec<f32> = values.collect();
+    v.sort_by(f32::total_cmp);
+    v.get(v.len() / 2).copied()
+}
+
+/// 練習のログ（取り込んだプラン）と予定を照合する（倒れていた間は分からないものとして扱う）
+pub fn compare_with_log(plan: &Plan, actual: &Plan) -> Review {
+    compare(plan, actual, &[])
+}
+
+/// 練習の1回ぶんのログと予定を照合する。倒れていて使えなかったものは「未使用」と分ける
+pub fn compare_pull(plan: &Plan, pull: &Pull) -> Review {
+    compare(plan, &pull.plan, &pull.downs)
+}
+
+/// 何回かの練習をまとめた照合の結果
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PracticeSummary {
+    pub pulls: usize,
+    /// いちばん先まで進んだ回の、最後の時刻（プランの時間軸）
+    pub deepest: Option<f32>,
+    /// どの回にも同じジョブの人がいなくて照合できなかったメンバー（プランの ID）
+    pub unmatched_members: Vec<String>,
+    /// 2回以上ずれた配置（ずれた回数の多い順）
+    pub habits: Vec<Habit>,
+}
+
+/// 何回かの練習を通して、2回以上ずれた配置を、ずれた回数の多い順に並べる。
+/// 予定にない使用は、どの配置のことか決められないので数えない
+pub fn summarize_practice(plan: &Plan, pulls: &[Pull]) -> PracticeSummary {
+    let mut deepest: Option<f32> = None;
+    let mut unmatched: Vec<String> = plan.members.iter().map(|m| m.id.clone()).collect();
+    let mut out: Vec<Habit> = plan
+        .placements
+        .iter()
+        .map(|p| Habit {
+            placement_id: p.id.clone(),
+            member_id: p.member_id.clone(),
+            skill_id: p.skill_id.clone(),
+            time: p.time,
+            reached: 0,
+            missing: 0,
+            early: Vec::new(),
+            late: Vec::new(),
+            down: 0,
+        })
+        .collect();
+    for pull in pulls {
+        let r = compare_pull(plan, pull);
+        deepest = deepest.into_iter().chain(r.until).reduce(f32::max);
+        unmatched.retain(|m| r.unmatched_members.contains(m));
+        for h in &mut out {
+            if r.unmatched_members.contains(&h.member_id) {
+                continue;
+            }
+            let kind = r.deviations.iter().find(|d| d.placement_id.as_ref() == Some(&h.placement_id)).map(|d| &d.kind);
+            // ずれがなくて、ログの終わりより後の予定は、そこまで進んでいない
+            if kind.is_none() && r.until.is_none_or(|u| h.time > u) {
+                continue;
+            }
+            match kind {
+                Some(DeviationKind::Down) => {
+                    h.down += 1;
+                    continue;
+                }
+                Some(DeviationKind::Missing) => h.missing += 1,
+                Some(DeviationKind::Early(s)) => h.early.push(*s),
+                Some(DeviationKind::Late(s)) => h.late.push(*s),
+                Some(DeviationKind::Extra) | None => {}
+            }
+            h.reached += 1;
+        }
+    }
+    out.retain(|h| h.off() >= 2);
+    out.sort_by(|a, b| b.off().cmp(&a.off()).then(a.reached.cmp(&b.reached)).then(a.time.total_cmp(&b.time)));
+    PracticeSummary { pulls: pulls.len(), deepest, unmatched_members: unmatched, habits: out }
+}
+
 /// メンバーはジョブで対応づける（同じジョブが2人なら名前が同じ人、なければ順番に）。
 /// ジョブが決まっていない枠は、残っている同じロールの人と対応づける（docs/party-slots.md）。
+/// ログの時刻は、攻撃を手がかりにプランの時間軸に直してから比べる（`align_log`）。
 /// スキルごとに、時刻の近いものから対応づけ、ずれが ON_TIME_SEC を超えたら早い・遅い、対応がなければ未使用・予定外。時刻順
-pub fn compare_with_log(plan: &Plan, actual: &Plan) -> Review {
-    let until = actual.events.iter().map(|e| e.time).chain(actual.placements.iter().map(|p| p.time)).fold(None, |m: Option<f32>, t| {
-        Some(m.map_or(t, |m| m.max(t)))
-    });
+fn compare(plan: &Plan, actual: &Plan, downs: &[Down]) -> Review {
+    let shifts = align_log(plan, actual);
+    let until = actual.events.iter().map(|e| e.time).chain(actual.placements.iter().map(|p| p.time)).reduce(f32::max);
+    let until = until.map(|t| to_plan_time(&shifts, t));
     let map = match_members(plan, actual);
     let unmatched_members: Vec<String> =
         plan.members.iter().filter(|m| !map.iter().any(|(pid, _)| pid == &m.id)).map(|m| m.id.clone()).collect();
+    let is_down = |aid: &str, t: f32| {
+        downs.iter().any(|d| {
+            d.member_id == aid && to_plan_time(&shifts, d.from) <= t && d.to.is_none_or(|to| t < to_plan_time(&shifts, to))
+        })
+    };
     let mut out = Vec::new();
     for (pid, aid) in &map {
         let mut skills: Vec<&str> = plan.placements.iter().filter(|p| &p.member_id == pid).map(|p| p.skill_id.as_str()).collect();
@@ -622,7 +791,7 @@ pub fn compare_with_log(plan: &Plan, actual: &Plan) -> Review {
         skills.dedup();
         for sid in skills {
             let planned: Vec<_> = plan.placements.iter().filter(|p| &p.member_id == pid && p.skill_id == sid).collect();
-            let mut casts: Vec<f32> = actual.placements.iter().filter(|p| &p.member_id == aid && p.skill_id == sid).map(|p| p.time).collect();
+            let mut casts: Vec<f32> = actual.placements.iter().filter(|p| &p.member_id == aid && p.skill_id == sid).map(|p| to_plan_time(&shifts, p.time)).collect();
             // 予定と実際の組を、ずれの小さい順に決める
             let mut pairs: Vec<(usize, usize, f32)> = Vec::new();
             for (i, p) in planned.iter().enumerate() {
@@ -660,7 +829,7 @@ pub fn compare_with_log(plan: &Plan, actual: &Plan) -> Review {
                     placement_id: Some(p.id.clone()),
                     planned: Some(p.time),
                     actual: None,
-                    kind: DeviationKind::Missing,
+                    kind: if is_down(aid, p.time) { DeviationKind::Down } else { DeviationKind::Missing },
                 });
             }
             casts.retain({
@@ -1137,5 +1306,65 @@ mod tests {
         let r = compare_with_log(&plan, &log);
         // キャスターの枠は赤魔、DPS の枠は竜騎士と結ばれる。空き枠は結ばない
         assert_eq!(r.unmatched_members, vec![plan.members[2].id.clone()]);
+    }
+
+    fn boss(plan: &mut Plan, name: &str, time: f32) {
+        plan.add_event(name, time, DamageType::Magic);
+    }
+
+    /// 後半のフェーズが丸ごと4秒遅れたログでも、攻撃に合わせて使っていれば予定どおり
+    #[test]
+    fn a_later_phase_is_not_a_late_use() {
+        let mut plan = Plan::default();
+        plan.members.push(Member::with_job("m1", "MT", "PLD"));
+        let mut log = plan.clone();
+        for i in 0..6 {
+            boss(&mut plan, &format!("前半{i}"), 10.0 + 10.0 * i as f32);
+            boss(&mut log, &format!("前半{i}"), 10.0 + 10.0 * i as f32);
+            boss(&mut plan, &format!("後半{i}"), 110.0 + 10.0 * i as f32);
+            boss(&mut log, &format!("後半{i}"), 114.0 + 10.0 * i as f32);
+        }
+        plan.add_placement("m1", "reprisal", 19.0);
+        plan.add_placement("m1", "reprisal", 129.0);
+        plan.add_placement("m1", "rampart", 139.0);
+        log.add_placement("m1", "reprisal", 19.0);
+        log.add_placement("m1", "reprisal", 133.0); // 4秒遅れた攻撃に合わせた → 予定どおり
+        log.add_placement("m1", "rampart", 148.0); // 攻撃に対しても5秒遅い
+        let r = compare_with_log(&plan, &log);
+        assert_eq!(r.deviations.len(), 1, "{:?}", r.deviations);
+        assert_eq!(r.deviations[0].skill_id, "rampart");
+        assert_eq!(r.deviations[0].kind, DeviationKind::Late(5.0));
+    }
+
+    #[test]
+    fn habits_count_misses_over_pulls() {
+        let mut plan = Plan::default();
+        plan.members.push(Member::with_job("m1", "MT", "PLD"));
+        boss(&mut plan, "全体", 30.0);
+        boss(&mut plan, "最後", 200.0);
+        let early = plan.add_placement("m1", "reprisal", 29.0);
+        let deep = plan.add_placement("m1", "rampart", 199.0);
+        // 使った時刻（None なら使わない）と、ログの終わりを決めて1回ぶんを作る
+        let pull = |reprisal: Option<f32>, end: f32| {
+            let mut log = Plan { members: plan.members.clone(), ..Default::default() };
+            boss(&mut log, "全体", 30.0);
+            boss(&mut log, "おわり", end);
+            if let Some(t) = reprisal {
+                log.add_placement("m1", "reprisal", t);
+            }
+            Pull { plan: log, downs: vec![] }
+        };
+        let mut dead = pull(None, 60.0);
+        dead.downs.push(Down { member_id: "m1".into(), from: 20.0, to: Some(50.0) });
+        let pulls = [pull(None, 60.0), pull(Some(35.0), 60.0), pull(Some(29.5), 210.0), dead, pull(Some(29.0), 20.0)];
+        let summary = summarize_practice(&plan, &pulls);
+        assert_eq!((summary.pulls, summary.deepest), (5, Some(210.0)));
+        assert!(summary.unmatched_members.is_empty());
+        let h = summary.habits;
+        // 200秒まで進んだのは1回だけ。1回の未使用は「よくずれる」に入れない
+        assert_eq!(h.iter().map(|h| h.placement_id.clone()).collect::<Vec<_>>(), vec![early]);
+        assert!(!h.iter().any(|h| h.placement_id == deep));
+        assert_eq!((h[0].reached, h[0].missing, h[0].late.len(), h[0].down), (4, 1, 1, 1));
+        assert_eq!(h[0].off(), 2);
     }
 }
