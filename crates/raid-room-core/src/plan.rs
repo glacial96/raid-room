@@ -27,7 +27,7 @@ impl DamageType {
 /// メンバーの枠。人数は決め打ちしない（8人・4人などのひな形は [`party_template`]）。
 ///
 /// 枠は「ジョブまで決まっている」「ロールだけ決まっている（`slot_role`）」「空き（どちらもなし）」のどれか。
-/// 軽減の割り当て（`Placement::member_id`）は枠に付くので、ジョブが決まっても割り当ては残る（docs/party-slots.md）。
+/// 軽減の割り当て（`Placement::member_id`）は枠に付くので、ジョブが決まっても割り当ては残る（docs/specs/party-slots.md）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Member {
     pub id: String,
@@ -39,7 +39,7 @@ pub struct Member {
     /// ジョブが決まっていないときの、枠のロール（None でジョブもなければ空き枠）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_role: Option<SlotRole>,
-    /// 最大 HP（FF Logs から取り込んだとき）。HP の判定に使う（docs/hp-check.md）
+    /// 最大 HP（FF Logs から取り込んだとき）。HP の判定に使う（docs/specs/hp-check.md）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_hp: Option<u32>,
 }
@@ -278,7 +278,7 @@ pub struct Plan {
     #[serde(default)]
     pub next_id: u64,
     /// ID の末尾に付ける、この PC（この起動）だけの文字列。保存しない。
-    /// 2人が別々のアプリで同時に足しても ID がぶつからないようにする（docs/sheet-sync.md）。
+    /// 2人が別々のアプリで同時に足しても ID がぶつからないようにする（docs/specs/sheet-sync.md）。
     /// 乱数は core で作らず、アプリが `with_id_salt` で入れる。空なら通し番号だけ（テストなど）
     #[serde(skip)]
     pub id_salt: String,
@@ -625,7 +625,7 @@ mod tests {
         assert!(p.comments.is_empty());
     }
 
-    /// ロールだけの枠・空き枠・人数を変える（docs/party-slots.md）
+    /// ロールだけの枠・空き枠・人数を変える（docs/specs/party-slots.md）
     #[test]
     fn slots() {
         let book = crate::skill::SkillBook::bundled();

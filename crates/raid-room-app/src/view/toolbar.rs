@@ -86,7 +86,7 @@ impl PlannerView {
                         .ghost()
                         .icon(Icon::new(Ic::CircleArrowUp).text_color(accent()))
                         .label(rel.version.clone())
-                        .tooltip(format!("新しい版（{}）があります。押すとダウンロードのページを開きます（今の版: {}）", rel.version, crate::update::CURRENT))
+                        .tooltip(format!("新しい版（{}）があります。押すとダウンロードのページを開きます（今の版: {}）", rel.version, platform::update::CURRENT))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&rel.url))),
                 )
                 .child(sep())
@@ -401,7 +401,7 @@ impl PlannerView {
                                     let v = view.clone();
                                     move |_, _, cx| {
                                         v.update(cx, |this, cx| {
-                                            this.plan = storage::sample_plan();
+                                            this.plan = raid_room_store::sample_plan();
                                             this.selection = Selection::None;
                                             this.changed(cx);
                                         })
@@ -429,14 +429,14 @@ fn about() -> impl IntoElement {
                 .items_baseline()
                 .gap_2()
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(text_main()).child("レイドルーム"))
-                .child(div().text_xs().text_color(text_dim()).child(crate::update::CURRENT)),
+                .child(div().text_xs().text_color(text_dim()).child(platform::update::CURRENT)),
         )
         .child(small("固定パーティ・野良で、レイドの作戦や予定を相談する場所です。今は軽減表と、日程・出欠ができます。"))
         .child(small("FINAL FANTASY XIV の非公式のファンツールです。株式会社スクウェア・エニックスとは関係がなく、商用ではありません。"))
         .child(small("ゲームの名前・スキルの名前やアイコンなど、ゲームの素材の著作権は株式会社スクウェア・エニックスにあります。FINAL FANTASY は株式会社スクウェア・エニックス・ホールディングスの登録商標です。"))
         .child(small("© SQUARE ENIX"))
         .child(small("このアプリのプログラムは MIT ライセンスです。"))
-        .when_some(crate::update::repo(), |d, repo| {
+        .when_some(platform::update::repo(), |d, repo| {
             let url = format!("https://github.com/{repo}");
             d.child(
                 Button::new("about-repo")

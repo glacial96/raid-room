@@ -2,7 +2,7 @@
 //! リフレッシュトークンをファイルに保存して、次回からはログイン不要。
 //!
 //! 受け取り用のポートを開く・ファイルに保存する・乱数を使うので、デスクトップだけ（`desktop` 機能）。
-//! Web 版のログインは別に作る（docs/web.md）。
+//! Web 版のログインは別に作る（docs/specs/web.md）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

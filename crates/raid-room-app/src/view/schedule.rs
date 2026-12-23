@@ -1,6 +1,6 @@
-//! 部屋と、日程・出欠の画面（docs/schedule.md）。
+//! 部屋と、日程・出欠の画面（docs/specs/schedule.md）。
 //!
-//! 左端の列で、軽減表と日程を切り替える。日程は部屋（スプレッドシート）に1つで、プランとは別に保存する（`storage::Room`）。
+//! 左端の列で、軽減表と日程を切り替える。日程は部屋（スプレッドシート）に1つで、プランとは別に保存する（`raid_room_store::Room`）。
 //! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
 
 use raid_room_core::schedule::{add_days, format_date, parse_clock, parse_date};
@@ -14,13 +14,11 @@ const RECENT_PAST: usize = 2;
 impl PlannerView {
     /// 部屋の名前（スプレッドシートの名前。シートとつないでいなければ「この PC」）
     pub(super) fn room_title(&self) -> String {
-        storage::room_display_title(&self.room_id, &self.room.title)
+        raid_room_store::room_display_title(&self.room_id, &self.room.title)
     }
 
     pub(super) fn save_room(&self) {
-        if !self.offline {
-            storage::save_room(&self.room_id, &self.room);
-        }
+        self.storage.save_room(&self.room_id, &self.room);
     }
 
     /// 出欠の列に出すメンバー: 開いているプランのメンバーと、答えにだけ出てくる名前（野良・助っ人）
@@ -68,7 +66,7 @@ impl PlannerView {
             Button::new(id).ghost().icon(Icon::new(icon).size(px(18.0))).tooltip(tip).selected(self.mode == mode).on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
         };
         // 次の練習日に答えていない人がいれば、日程のアイコンに人数を出す
-        let today = storage::today();
+        let today = platform::today();
         let members = self.schedule_members();
         let waiting = self.room.schedule.next(&today).map(|s| s.unanswered(&members).len()).unwrap_or(0);
         div()
@@ -108,7 +106,7 @@ impl PlannerView {
     /// 練習日を足す（前の練習日の1週間後。なければ今日の1週間後）。足した練習日を選ぶ
     pub(super) fn add_session(&mut self, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
-        let today = storage::today();
+        let today = platform::today();
         let last = self.room.schedule.sessions.last().cloned();
         let date = last.as_ref().and_then(|s| add_days(&s.date, 7)).filter(|d| *d >= today).or_else(|| add_days(&today, 7)).unwrap_or(today);
         let (start, end) = last.map(|s| (s.start, s.end)).unwrap_or_else(|| ("21:00".into(), String::new()));
@@ -121,7 +119,7 @@ impl PlannerView {
     /// 最後の1週間の練習日を、次の週に同じ曜日・時刻で足す（S6）
     pub(super) fn repeat_week(&mut self, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
-        let added = self.room.schedule.repeat_week(&storage::today(), &self.id_salt);
+        let added = self.room.schedule.repeat_week(&platform::today(), &self.id_salt);
         if added.is_empty() {
             return;
         }
@@ -197,7 +195,7 @@ impl PlannerView {
 
     /// 日程の画面
     pub(super) fn render_schedule(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let today = storage::today();
+        let today = platform::today();
         let members = self.schedule_members();
         let sessions = &self.room.schedule.sessions;
         let next_id = self.room.schedule.next(&today).map(|s| s.id.clone());

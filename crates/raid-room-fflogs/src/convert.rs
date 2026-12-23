@@ -297,7 +297,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
         matched += 1;
     }
 
-    // ─── 最大 HP とバリアの量（HP の判定に使う。docs/hp-check.md） ───
+    // ─── 最大 HP とバリアの量（HP の判定に使う。docs/specs/hp-check.md） ───
     // 最大 HP は被弾のときの値の中央値（最大 HP が増えるバフの間の値に引っぱられないように）
     let mut max_hp: HashMap<&str, Vec<u32>> = HashMap::new();
     for e in &raw.damage_taken {

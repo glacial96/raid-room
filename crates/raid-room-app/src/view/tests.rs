@@ -599,7 +599,7 @@ fn update_notice_only_when_newer(cx: &mut TestAppContext) {
     frame(cx, window);
     assert!(!has(cx, window, "update-available"), "テスト用の起動では確かめない（出さない）");
     view.update(cx, |v, cx| {
-        v.update_available = Some(crate::update::Release { version: "v9.0.0".into(), url: "https://example.com".into() });
+        v.update_available = Some(platform::update::Release { version: "v9.0.0".into(), url: "https://example.com".into() });
         cx.notify();
     });
     frame(cx, window);
@@ -691,7 +691,7 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     let conflict = |key: &str, label: &str| raid_room_sheets::Conflict { key: key.into(), label: label.into(), local: "北".into(), remote: "南".into() };
     view.update(cx, |v, cx| {
-        v.google = Some(Ok(crate::storage::GoogleAuth::Service(std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())), String::new())));
+        v.google = Some(Ok(platform::google::GoogleAuth::Service(std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())), String::new())));
         v.selection = Selection::Sheets;
         v.sheet_confirm = Some(super::SheetConfirm::Conflicts(vec![conflict("comments:c1:body", "コメント「散開」の内容"), conflict("events:e1:name", "攻撃「全体攻撃」の名前")]));
         cx.notify();

@@ -1,9 +1,10 @@
 //! 保存の約束（キーと中身の読み書き）。
 //!
 //! 保存するもの（プラン・画面の設定・認証の情報）は、ファイルの場所ではなく「領域」と「キー」で指す。
-//! デスクトップはファイル（[`FileStore`]）、Web はブラウザの保存領域（まだない。docs/web.md）に差し替える。
+//! デスクトップはファイル（`FileStore`）、Web はブラウザの保存領域（まだない。docs/specs/web.md）に差し替える。
 
 use std::collections::HashMap;
+#[cfg(feature = "desktop")]
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -44,11 +45,13 @@ pub trait Store: Send + Sync {
 
 // ─── デスクトップ: ファイル ───
 
+#[cfg(feature = "desktop")]
 pub struct FileStore {
     pub config: PathBuf,
     pub data: PathBuf,
 }
 
+#[cfg(feature = "desktop")]
 impl FileStore {
     fn path(&self, area: Area, key: &str) -> PathBuf {
         match area {
@@ -58,6 +61,7 @@ impl FileStore {
     }
 }
 
+#[cfg(feature = "desktop")]
 impl Store for FileStore {
     fn read(&self, area: Area, key: &str) -> Option<Vec<u8>> {
         std::fs::read(self.path(area, key)).ok()
@@ -102,7 +106,6 @@ impl Store for FileStore {
 type Items = HashMap<(Area, String), (Vec<u8>, u64)>;
 
 #[derive(Default)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub struct MemoryStore {
     /// (場所, キー) → (中身, 更新した時刻)
     items: Mutex<Items>,
@@ -164,7 +167,7 @@ mod tests {
 
     #[test]
     fn file_store() {
-        let root = std::env::temp_dir().join(format!("mitigation-store-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("raid-room-store-test-{}", std::process::id()));
         let s = FileStore { config: root.join("config"), data: root.join("data") };
         exercise(&s);
         let _ = std::fs::remove_dir_all(root);

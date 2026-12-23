@@ -31,10 +31,10 @@ impl PlannerView {
                     match auth {
                         FfAuth::User(login) => {
                             let token = login.access_token().await?;
-                            let client = raid_room_fflogs::Client::with_user_token(storage::http(), token);
+                            let client = raid_room_fflogs::Client::with_user_token(platform::http(), token);
                             raid_room_fflogs::import_with(&client, &url, &book, &opts).await
                         }
-                        FfAuth::Creds(id, secret) => raid_room_fflogs::import(storage::http(), &url, &id, &secret, &book, &opts).await,
+                        FfAuth::Creds(id, secret) => raid_room_fflogs::import(platform::http(), &url, &id, &secret, &book, &opts).await,
                     }
                 })
                 .await;
@@ -76,7 +76,7 @@ impl PlannerView {
                 self.changed(cx);
             }
             ImportMode::NewPlan => {
-                self.open_plan(storage::new_plan_id(), imported, window, cx);
+                self.open_plan(self.storage.new_plan_id(platform::now_secs()), imported, window, cx);
                 self.selection = Selection::Import;
             }
             ImportMode::Compare => {
@@ -107,12 +107,12 @@ impl PlannerView {
 
     /// FF Logs の認証情報（テスト用の起動では読まない）
     fn fflogs_credentials(&self) -> Option<(String, String)> {
-        if self.offline { None } else { storage::fflogs_credentials() }
+        if self.offline { None } else { platform::fflogs_env_credentials().or_else(|| self.storage.fflogs_credentials()) }
     }
 
     /// FF Logs へのログイン（アプリにクライアント ID が入っている版だけ。テスト用の起動では使わない）
     fn fflogs_login(&self) -> Option<std::sync::Arc<raid_room_fflogs::login::UserLogin>> {
-        if self.offline { None } else { storage::fflogs_login() }
+        if self.offline { None } else { platform::fflogs_login() }
     }
 
     /// 取り込みに使う認証。ログインしていればそれを、なければ自分のクライアント（ID と Secret）
@@ -245,11 +245,11 @@ impl PlannerView {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let (id2, secret2) = (id.clone(), secret.clone());
-            let result = cx.background_executor().spawn(async move { raid_room_fflogs::Client::connect(storage::http(), &id2, &secret2).await.map(|_| ()) }).await;
+            let result = cx.background_executor().spawn(async move { raid_room_fflogs::Client::connect(platform::http(), &id2, &secret2).await.map(|_| ()) }).await;
             this.update_in(cx, |this, window, cx| {
                 this.ff_checking = false;
                 match result {
-                    Ok(()) => match storage::save_fflogs_credentials(&id, &secret) {
+                    Ok(()) => match self.storage.save_fflogs_credentials(&id, &secret) {
                         Ok(()) => {
                             this.ff_setup_open = false;
                             this.ff_secret_input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -390,7 +390,7 @@ impl PlannerView {
                                         .icon(Ic::Trash)
                                         .label("保存した接続を消す")
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            storage::delete_fflogs_credentials();
+                                            self.storage.delete_fflogs_credentials();
                                             this.ff_msg = Some("消しました".into());
                                             cx.notify();
                                         })),

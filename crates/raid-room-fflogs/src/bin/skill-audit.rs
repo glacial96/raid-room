@@ -1,4 +1,4 @@
-//! スキル定義（skills.toml）を、実際のログと見比べるコマンド（パッチのあとの点検用。docs/skills-update.md）。
+//! スキル定義（skills.toml）を、実際のログと見比べるコマンド（パッチのあとの点検用。docs/runbooks/skills-update.md）。
 //!
 //! 使い方: skill-audit <レポートURL>...（?fight=N 付き。いくつでも）
 //! 認証情報は環境変数 FFLOGS_CLIENT_ID / FFLOGS_CLIENT_SECRET から読む。

@@ -347,7 +347,7 @@ pub const SCRIPTED_DAMAGE: u64 = 9_999_999;
 /// 安全の余裕。残りの HP が最大 HP のこれより少なければ「危ない」
 pub const HP_MARGIN: f32 = 0.05;
 
-/// 1人が1つの攻撃を受けたときの見込み（docs/hp-check.md）
+/// 1人が1つの攻撃を受けたときの見込み（docs/specs/hp-check.md）
 #[derive(Debug, Clone, PartialEq)]
 pub struct Survival {
     pub member_id: String,
@@ -605,7 +605,7 @@ pub fn match_members(plan: &Plan, actual: &Plan) -> Vec<(String, String)> {
 
 /// 練習のログ（取り込んだプラン）と予定を照合する。
 /// メンバーはジョブで対応づける（同じジョブが2人なら名前が同じ人、なければ順番に）。
-/// ジョブが決まっていない枠は、残っている同じロールの人と対応づける（docs/party-slots.md）。
+/// ジョブが決まっていない枠は、残っている同じロールの人と対応づける（docs/specs/party-slots.md）。
 /// スキルごとに、時刻の近いものから対応づけ、ずれが ON_TIME_SEC を超えたら早い・遅い、対応がなければ未使用・予定外。時刻順
 pub fn compare_with_log(plan: &Plan, actual: &Plan) -> Review {
     let until = actual.events.iter().map(|e| e.time).chain(actual.placements.iter().map(|p| p.time)).fold(None, |m: Option<f32>, t| {

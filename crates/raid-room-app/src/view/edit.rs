@@ -132,19 +132,15 @@ impl PlannerView {
             self.selection = Selection::None;
         }
         self.refresh();
-        if self.offline {
-            cx.notify();
-            return;
-        }
         // ほかのウィンドウが同じプランを直していたら、読み直すまで保存しない（黙って上書きしない）
         if !self.disk_changed {
-            match storage::save_plan_checked(&self.plan_id, &self.plan, self.disk_text.as_deref()) {
+            match self.storage.save_plan_checked(&self.plan_id, &self.plan, self.disk_text.as_deref()) {
                 Ok(text) => {
                     self.disk_text = Some(text);
                     self.status = SharedString::default();
                 }
-                Err(storage::SaveError::ChangedElsewhere) => self.disk_changed = true,
-                Err(storage::SaveError::Io(e)) => self.status = format!("保存に失敗: {e}").into(),
+                Err(raid_room_store::SaveError::ChangedElsewhere) => self.disk_changed = true,
+                Err(raid_room_store::SaveError::Io(e)) => self.status = format!("保存に失敗: {e}").into(),
             }
         }
         cx.notify();
@@ -152,7 +148,7 @@ impl PlannerView {
 
     /// ほかのウィンドウで直されたプランを読み直す（このウィンドウでの、保存していない編集は捨てる）
     pub(super) fn reload_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match storage::load_plan(&self.plan_id) {
+        match self.storage.load_plan(&self.plan_id) {
             Ok(plan) => {
                 let id = self.plan_id.clone();
                 self.open_plan(id, plan, window, cx);
@@ -250,9 +246,7 @@ impl PlannerView {
     }
 
     pub(super) fn save_ui(&mut self, cx: &mut Context<Self>) {
-        if !self.offline {
-            storage::save_ui_settings(&self.ui);
-        }
+        self.storage.save_ui_settings(&self.ui);
         self.lanes.clear();
         self.refresh();
         self.set_h_off(self.h_off);
@@ -290,9 +284,7 @@ impl PlannerView {
         } else if self.plan.members.len() > hidden.len() + 1 {
             hidden.push(member_id.to_string());
         }
-        if !self.offline {
-            storage::save_meta(&self.plan_id, &self.meta);
-        }
+        self.storage.save_meta(&self.plan_id, &self.meta);
         self.set_h_off(self.h_off);
         cx.notify();
     }
@@ -523,7 +515,7 @@ impl PlannerView {
         let Some((id, name)) = self.member_name.edit(cx) else { return };
         self.member_name.committed(name.clone());
         if let Some(m) = self.plan.members.iter_mut().find(|m| m.id == id) {
-            // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/schedule.md の R4）
+            // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）
             let old = std::mem::replace(&mut m.name, name.clone());
             self.rename_in_schedule(&old, &name);
             self.changed(cx);

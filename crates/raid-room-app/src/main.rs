@@ -3,10 +3,8 @@
 // Windows のリリース版では、黒いコンソール窓を出さない（開発版はエラーを見るために出す）
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod storage;
-mod store;
+mod platform;
 mod theme;
-mod update;
 mod view;
 
 use gpui_kit::component::theme::{Theme, ThemeMode};
@@ -48,7 +46,8 @@ fn main() {
         .with_assets(AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            let ui = storage::load_ui_settings();
+            let storage = platform::storage();
+            let ui = storage.load_ui_settings();
             theme::set_dark(ui.dark);
             Theme::change(if ui.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
             theme::apply_component_colors(cx);
@@ -63,7 +62,7 @@ fn main() {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| cx.new(|cx| view::PlannerView::new(window, cx)),
+                |window, cx| cx.new(|cx| view::PlannerView::new(storage, window, cx)),
             )
             .detach_and_log_err(cx);
             cx.activate(true);

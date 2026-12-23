@@ -1,4 +1,4 @@
-//! スキル定義（skills.toml）を、実際のログと見比べる（パッチのあとの点検用。docs/skills-update.md）。
+//! スキル定義（skills.toml）を、実際のログと見比べる（パッチのあとの点検用。docs/runbooks/skills-update.md）。
 //!
 //! - 効果時間: ログのバフの付与（`duration`）と、定義の `duration` が合うか
 //! - リキャスト: 同じ人が続けて使った間隔が、定義（`recast_min` か `recast` と `charges`）より短くないか

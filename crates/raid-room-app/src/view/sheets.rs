@@ -5,9 +5,9 @@ use super::*;
 impl PlannerView {
     // ─── Google スプレッドシート ───
 
-    pub(super) fn google_auth(&mut self) -> Result<&storage::GoogleAuth, String> {
+    pub(super) fn google_auth(&mut self) -> Result<&platform::google::GoogleAuth, String> {
         if self.google.as_ref().is_none_or(|g| g.is_err()) {
-            self.google = Some(storage::google_auth());
+            self.google = Some(platform::google::pick(&self.storage));
         }
         self.google.as_ref().expect("set").as_ref().map_err(|e| e.clone())
     }
@@ -33,12 +33,10 @@ impl PlannerView {
         let url = self.sheet_input.read(cx).value().to_string();
         if self.meta.sheet_url != url {
             self.meta.sheet_url = url;
-            if !self.offline {
-                storage::save_meta(&self.plan_id, &self.meta);
-            }
+            self.storage.save_meta(&self.plan_id, &self.meta);
         }
         let auth = self.sheets_auth()?;
-        Some(raid_room_sheets::Sheets::new(id, auth, storage::http()))
+        Some(raid_room_sheets::Sheets::new(id, auth, platform::http()))
     }
 
     /// 通信に使う認証（ログインしていなければ、その旨をメッセージに出して None）
@@ -66,7 +64,7 @@ impl PlannerView {
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { raid_room_sheets::Sheets::create_shared(auth, storage::http(), &title).await.map(|s| s.url()) })
+                .spawn(async move { raid_room_sheets::Sheets::create_shared(auth, platform::http(), &title).await.map(|s| s.url()) })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.sheet_busy = None;
@@ -75,7 +73,7 @@ impl PlannerView {
                         this.sheet_input.update(cx, |s, cx| s.set_value(url.clone(), window, cx));
                         this.meta.sheet_url = url;
                         this.meta.sheet_plan = None;
-                        this.sheet_sync_with(raid_room_sheets::PlanChoice::New(storage::random_token(8)), cx);
+                        this.sheet_sync_with(raid_room_sheets::PlanChoice::New(platform::random_token(8)), cx);
                     }
                     Err(e) => this.sheet_msg = Some(this.explain_sheet_error(&e)),
                 }
@@ -125,12 +123,12 @@ impl PlannerView {
         .detach();
     }
 
-    /// 同期する（docs/sheet-sync.md の 5.1）。このシートのどのプランと同期するかは、前回の同期の記録から
+    /// 同期する（docs/specs/sheet-sync.md の 5.1）。このシートのどのプランと同期するかは、前回の同期の記録から
     pub(super) fn sheet_sync(&mut self, cx: &mut Context<Self>) {
         let same_sheet = self.meta.synced.as_ref().is_some_and(|s| Some(&s.spreadsheet_id) == self.sheet_id(cx).as_ref());
         let choice = match (&self.meta.sheet_plan, same_sheet) {
             (Some(id), true) => raid_room_sheets::PlanChoice::Existing(id.clone()),
-            _ => raid_room_sheets::PlanChoice::Unknown(storage::random_token(8)),
+            _ => raid_room_sheets::PlanChoice::Unknown(platform::random_token(8)),
         };
         self.sheet_sync_with(choice, cx);
     }
@@ -178,7 +176,7 @@ impl PlannerView {
                         plan: choice,
                         choices: &choices,
                         client: &client,
-                        now: storage::now_secs(),
+                        now: platform::now_secs(),
                         schedule: &schedule,
                         schedule_base: schedule_base.as_ref(),
                     };
@@ -245,11 +243,9 @@ impl PlannerView {
     }
 
     pub(super) fn set_synced(&mut self, spreadsheet_id: String, plan_json: String) {
-        let s = storage::SyncedState { spreadsheet_id, plan_json };
+        let s = raid_room_store::SyncedState { spreadsheet_id, plan_json };
         self.meta.synced = Some(s);
-        if !self.offline {
-            storage::save_meta(&self.plan_id, &self.meta);
-        }
+        self.storage.save_meta(&self.plan_id, &self.meta);
     }
 
     pub(super) fn render_sheets(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -528,7 +524,7 @@ impl PlannerView {
                     .tooltip("今のプランを、このスプレッドシートに別のプランとして足します（タブが増えます）")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.sheet_confirm = None;
-                        this.sheet_sync_with(raid_room_sheets::PlanChoice::New(storage::random_token(8)), cx);
+                        this.sheet_sync_with(raid_room_sheets::PlanChoice::New(platform::random_token(8)), cx);
                     })),
             )
     }

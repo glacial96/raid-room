@@ -13,16 +13,19 @@ name = "sheets-sync"
 required-features = ["desktop"]
 
 [dependencies]
-base64 = "0.23.1"
-futures-lite = { version = "2", optional = true }
-raid-room-core = { version = "0.1.0", path = "../raid-room-core" }
-raid-room-net = { version = "0.1.0", path = "../raid-room-net" }
+base64.workspace = true
+futures-lite = { workspace = true, optional = true }
+raid-room-core.workspace = true
+raid-room-net.workspace = true
 rsa = { version = "0.9", default-features = false, features = ["std", "pem", "sha2"] }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
-sha2 = "0.10"
-thiserror = "2.0.21"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
 
 # Web 向け: 署名のライブラリ（rsa）が使う乱数を、ブラウザの乱数にする
 [target.'cfg(target_family = "wasm")'.dependencies]
 getrandom-02 = { package = "getrandom", version = "0.2", features = ["js"] }
+
+[lints]
+workspace = true

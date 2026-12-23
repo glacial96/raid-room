@@ -1,4 +1,4 @@
-//! Google スプレッドシートとの同期（正本タブ＋表示用のタブ。docs/sheet-sync.md）。
+//! Google スプレッドシートとの同期（正本タブ＋表示用のタブ。docs/specs/sheet-sync.md）。
 //!
 //! 通信は `raid_room_net::Http` を通すので、デスクトップでも Web でも同じ処理を使う。
 //! デスクトップだけのもの（ループバックでのログイン）は `desktop` 機能。

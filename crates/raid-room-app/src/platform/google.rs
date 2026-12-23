@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::{Area, config_dir, http, store};
+use raid_room_store::Storage;
+
+use super::{config_dir, http};
 
 /// ログイン後のリフレッシュトークンの保存先（デスクトップのログインがファイルに保存する）
 fn token_path() -> PathBuf {
@@ -64,7 +66,7 @@ impl GoogleAuth {
 /// 1. 環境変数 GOOGLE_ACCESS_TOKEN / GOOGLE_SA_KEY_B64、設定フォルダの service_account.json（開発・上級者向け。ログイン不要）
 /// 2. アプリに入れた OAuth クライアント（ふつうはこれ。「Google でログイン」を押すだけ）
 /// 3. 設定フォルダの google_client.json（自分の OAuth クライアントを使いたいとき）
-pub fn pick() -> Result<GoogleAuth, String> {
+pub fn pick(storage: &Storage) -> Result<GoogleAuth, String> {
     let service = |sa: raid_room_sheets::ServiceAccount| {
         let email = sa.email().to_string();
         GoogleAuth::Service(Arc::new(sa), email)
@@ -75,13 +77,13 @@ pub fn pick() -> Result<GoogleAuth, String> {
     if let Ok(b64) = std::env::var("GOOGLE_SA_KEY_B64") {
         return raid_room_sheets::ServiceAccount::from_base64(&b64, http()).map(service).map_err(|e| e.to_string());
     }
-    if let Some(json) = store().read_text(Area::Config, "service_account.json") {
+    if let Some(json) = storage.config_text("service_account.json") {
         return raid_room_sheets::ServiceAccount::from_json(&json, http()).map(service).map_err(|e| e.to_string());
     }
-    let client = match store().read_text(Area::Config, "google_client.json") {
+    let client = match storage.config_text("google_client.json") {
         Some(json) => raid_room_sheets::ClientSecret::from_json(&json).map_err(|e| e.to_string())?,
         None => built_in_client().ok_or_else(|| {
-            "このアプリには Google のログイン設定が入っていません（ビルドした人が README の手順で入れる必要があります）".to_string()
+            "このアプリには Google のログイン設定が入っていません（ビルドした人が docs/runbooks/release.md の手順で入れる必要があります）".to_string()
         })?,
     };
     Ok(GoogleAuth::User(Arc::new(raid_room_sheets::InstalledApp::new(client, token_path(), http()))))

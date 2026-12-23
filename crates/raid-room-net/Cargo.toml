@@ -4,16 +4,19 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
-# 通信の約束（要求・応答・送り方）。デスクトップと Web で「送る」部分だけを差し替える（docs/web.md）。
+# 通信の約束（要求・応答・送り方）。デスクトップと Web で「送る」部分だけを差し替える（docs/specs/web.md）。
 [features]
 # デスクトップ版の送り方（ureq。OS 標準の TLS と証明書ストア）
 native = ["dep:ureq", "dep:getrandom", "dep:sha2", "dep:base64"]
 
 [dependencies]
-base64 = { version = "0.23.1", optional = true }
-getrandom = { version = "0.3", optional = true }
-sha2 = { version = "0.10", optional = true }
+base64 = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 ureq = { version = "3.6.0", default-features = false, features = ["gzip", "native-tls"], optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys = "0.3"
+
+[lints]
+workspace = true

@@ -20,8 +20,9 @@ use raid_room_core::{
     coverage_at, format_time, member_coverage_at,
 };
 
-use crate::storage::{self, UiSettings};
+use crate::platform;
 use crate::theme::{self, *};
+use raid_room_store::{Storage, UiSettings};
 
 mod body;
 mod bound;
@@ -78,7 +79,7 @@ enum Selection {
     Session(String),
 }
 
-/// 左端の列で選ぶ機能（docs/schedule.md の 3）
+/// 左端の列で選ぶ機能（docs/specs/schedule.md の 3）
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
     /// 軽減表（プラン）
@@ -153,7 +154,7 @@ pub struct PlannerView {
     shortfalls: Vec<String>,
     /// 死ぬ見込みの攻撃（時刻順の ID）
     lethal: Vec<String>,
-    /// 攻撃ごとの HP の判定（判定に使う1人。docs/hp-check.md）
+    /// 攻撃ごとの HP の判定（判定に使う1人。docs/specs/hp-check.md）
     hp: HashMap<String, raid_room_core::Survival>,
     /// メンバーID → レーン（スキルID）の並び
     lanes: HashMap<String, Vec<String>>,
@@ -182,7 +183,7 @@ pub struct PlannerView {
     /// キャッシュ済みのアイコンファイル名
     icons_ready: HashSet<String>,
     /// 新しい版（あればツールバーで知らせる）
-    update_available: Option<crate::update::Release>,
+    update_available: Option<platform::update::Release>,
     comment_input: Entity<InputState>,
     /// コメント欄の入力が、新しいコメント・返信・編集のどれか
     comment_mode: CommentMode,
@@ -192,9 +193,9 @@ pub struct PlannerView {
     session_inputs: [bound::BoundInput; 4],
     /// 左端の列で選んでいる機能
     mode: Mode,
-    /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `storage::LOCAL_ROOM`）と、その控え
+    /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `raid_room_store::LOCAL_ROOM`）と、その控え
     room_id: String,
-    room: storage::Room,
+    room: raid_room_store::Room,
     /// 日程で、過ぎた練習日をすべて出すか
     show_past: bool,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
@@ -206,12 +207,12 @@ pub struct PlannerView {
     /// プランの名前（プランのメニューの中）
     plan_title: bound::BoundInput,
     /// プランのメニューに出す一覧（開いたときに読み直す）
-    plan_list: Vec<storage::PlanEntry>,
+    plan_list: Vec<raid_room_store::PlanEntry>,
     /// 削除の確認を出しているプランの ID
     confirm_delete: Option<String>,
     url_input: Entity<InputState>,
     sheet_input: Entity<InputState>,
-    google: Option<Result<storage::GoogleAuth, String>>,
+    google: Option<Result<platform::google::GoogleAuth, String>>,
     sheet_busy: Option<SheetBusy>,
     sheet_msg: Option<String>,
     sheet_warnings: Vec<String>,
@@ -222,7 +223,7 @@ pub struct PlannerView {
     id_salt: String,
     /// 開いているプランの ID と、その付属情報（スプレッドシートの URL・同期の記録）
     plan_id: String,
-    meta: storage::PlanMeta,
+    meta: raid_room_store::PlanMeta,
     import_anonymize: bool,
     import_casts: bool,
     import_mode: ImportMode,
@@ -245,8 +246,10 @@ pub struct PlannerView {
     ff_custom: bool,
     author: String,
     status: SharedString,
-    /// 保存・ダウンロードをしない（テスト用）
+    /// 通信をせず、この PC の認証情報も読まない（テスト用）
     offline: bool,
+    /// 保存先
+    storage: Storage,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -257,64 +260,69 @@ pub struct Startup {
     /// 開いているプランの ID（保存先のファイル名）
     pub plan_id: String,
     /// プランごとの付属情報（スプレッドシートの URL と同期の記録）
-    pub meta: storage::PlanMeta,
+    pub meta: raid_room_store::PlanMeta,
     pub skills: SkillLibrary,
     pub ui: UiSettings,
     /// ステータスバーに出す知らせ（スキル定義の読み込みエラーなど）
     pub status: String,
-    /// true なら、保存・アイコンのダウンロードをしない（テスト用）
+    /// true なら、通信をせず、この PC の認証情報も読まない（テスト用）
     pub offline: bool,
+    /// 保存先
+    pub storage: Storage,
 }
 
 impl Startup {
     /// 保存先から読み込む（普段の起動）
-    pub fn load() -> Self {
-        let (skills, skill_msg) = storage::load_skills();
-        let mut ui = storage::load_ui_settings();
-        let plans = storage::list_plans();
+    pub fn load(storage: Storage) -> Self {
+        let (skills, skill_msg) = storage.load_skills();
+        let mut ui = storage.load_ui_settings();
+        let plans = storage.list_plans();
         // 前回開いていたプラン → いちばん最近のプラン → なければサンプルから作る
         let id = Some(ui.current_plan.clone())
             .filter(|id| plans.iter().any(|p| &p.id == id))
             .or_else(|| plans.first().map(|p| p.id.clone()));
-        let (plan_id, plan) = match id.and_then(|id| storage::load_plan_file(&id).map(|p| (id, p))) {
+        let (plan_id, plan) = match id.and_then(|id| storage.load_plan_file(&id).map(|p| (id, p))) {
             Some(x) => x,
             None => {
-                let id = storage::new_plan_id();
-                let plan = storage::sample_plan();
-                let _ = storage::save_plan_file(&id, &plan);
+                let id = storage.new_plan_id(platform::now_secs());
+                let plan = raid_room_store::sample_plan();
+                let _ = storage.save_plan_file(&id, &plan);
                 (id, plan)
             }
         };
         if ui.current_plan != plan_id {
             ui.current_plan = plan_id.clone();
-            storage::save_ui_settings(&ui);
+            storage.save_ui_settings(&ui);
         }
-        let meta = storage::load_meta(&plan_id);
-        Self { plan, plan_id, meta, skills, ui, status: skill_msg.unwrap_or_default(), offline: false }
+        let meta = storage.load_meta(&plan_id);
+        Self { plan, plan_id, meta, skills, ui, status: skill_msg.unwrap_or_default(), offline: false, storage }
     }
 
-    /// 保存先に触れない（テスト用）
+    /// この PC の保存先・通信・認証に触れない（テスト用）。保存はメモリの保存先に、本番と同じ流れで行う
     #[cfg(test)]
     pub fn offline(plan: Plan) -> Self {
+        let storage = Storage::memory();
+        storage.save_plan_file("test", &plan).expect("メモリへの保存は失敗しない");
         Self {
             plan,
             plan_id: "test".into(),
-            meta: storage::PlanMeta::default(),
+            meta: raid_room_store::PlanMeta::default(),
             skills: SkillLibrary::bundled(),
             ui: UiSettings::default(),
             status: String::new(),
             offline: true,
+            storage,
         }
     }
 }
 
 impl PlannerView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_startup(Startup::load(), window, cx)
+    pub fn new(storage: Storage, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_startup(Startup::load(storage), window, cx)
     }
 
     pub fn with_startup(start: Startup, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Startup { plan, plan_id, meta, skills, ui, status, offline } = start;
+        let Startup { plan, plan_id, meta, skills, ui, status, offline, storage } = start;
         let book = skills.for_plan(&plan).unwrap_or(skills.latest()).clone();
         let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("コメント"));
         let sub = cx.subscribe_in(&comment_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -334,7 +342,7 @@ impl PlannerView {
                 })
             })
             .collect();
-        let room_id = meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| storage::LOCAL_ROOM.to_string());
+        let room_id = meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
         let event_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("攻撃の名前"));
         let sub_ev = cx.subscribe_in(&event_name_input, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -368,7 +376,7 @@ impl PlannerView {
             skills,
             book,
             patch_target: None,
-            disk_text: if offline { None } else { storage::plan_file_text(&plan_id) },
+            disk_text: storage.plan_file_text(&plan_id),
             disk_changed: false,
             conflicts: HashMap::new(),
             shortfalls: Vec::new(),
@@ -398,7 +406,7 @@ impl PlannerView {
             session_inputs: session_inputs.map(bound::BoundInput::new),
             mode: Mode::Plan,
             room_id: room_id.clone(),
-            room: if offline { storage::Room::default() } else { storage::load_room(&room_id) },
+            room: storage.load_room(&room_id),
             show_past: false,
             window_title: String::new(),
             event_move_group: None,
@@ -414,7 +422,7 @@ impl PlannerView {
             sheet_warnings: Vec::new(),
             sheet_confirm: None,
             sheet_choices: HashMap::new(),
-            id_salt: if offline { String::new() } else { storage::random_token(3) },
+            id_salt: if offline { String::new() } else { platform::random_token(3) },
             plan_id,
             meta,
             import_anonymize: false,
@@ -430,10 +438,11 @@ impl PlannerView {
             ff_msg: None,
             ff_login_busy: false,
             ff_custom: false,
-            author: std::env::var("MITIGATION_AUTHOR").unwrap_or_else(|_| "自分".into()),
+            author: platform::author(),
             // ステータスバーは知らせる必要があるときだけ出す（普段の読み込み・保存は出さない）
             status: status.into(),
             offline,
+            storage,
             focus: cx.focus_handle(),
             _subs: { let mut v = vec![sub, sub_ev, sub_m, sub_t]; v.extend(session_subs); v },
         };
@@ -447,11 +456,11 @@ impl PlannerView {
 
     /// 新しい版があるか、裏で確かめる（確かめる先が入っていない版では何もしない。失敗しても何も出さない）
     fn check_update(&mut self, cx: &mut Context<Self>) {
-        let Some(repo) = crate::update::repo() else { return };
+        let Some(repo) = platform::update::repo() else { return };
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async move { crate::update::check(storage::http().as_ref(), repo, crate::update::CURRENT).await })
+                .spawn(async move { platform::update::check(platform::http().as_ref(), repo, platform::update::CURRENT).await })
                 .await;
             if let Some(release) = found {
                 this.update(cx, |this, cx| {
@@ -468,7 +477,7 @@ impl PlannerView {
     fn load_icons(&mut self, cx: &mut Context<Self>) {
         let mut missing = Vec::new();
         for f in self.book.all().iter().filter_map(|s| s.icon_file()) {
-            if storage::icon_path(&f).exists() {
+            if platform::icon_path(&f).exists() {
                 self.icons_ready.insert(f);
             } else {
                 missing.push(f);
@@ -480,29 +489,7 @@ impl PlannerView {
         cx.spawn(async move |this, cx| {
             let ok = cx
                 .background_executor()
-                .spawn(async move {
-                    // 8並列で取得（送り方はブロッキングなので、スレッドを分けて待つ）
-                    let chunk = missing.len().div_ceil(8).max(1);
-                    let http = storage::http();
-                    std::thread::scope(|sc| {
-                        let handles: Vec<_> = missing
-                            .chunks(chunk)
-                            .map(|part| {
-                                let http = http.clone();
-                                sc.spawn(move || {
-                                    part.iter()
-                                        .filter(|f| {
-                                            futures_lite::future::block_on(raid_room_fflogs::fetch_icon(&http, f))
-                                                .is_ok_and(|bytes| storage::save_icon(f, &bytes).is_ok())
-                                        })
-                                        .cloned()
-                                        .collect::<Vec<_>>()
-                                })
-                            })
-                            .collect();
-                        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect::<Vec<_>>()
-                    })
-                })
+                .spawn(async move { platform::fetch_icons(&missing) })
                 .await;
             this.update(cx, |this, cx| {
                 this.icons_ready.extend(ok);
@@ -515,7 +502,7 @@ impl PlannerView {
 
     fn icon(&self, skill: &Skill, size: f32) -> AnyElement {
         match skill.icon_file().filter(|f| self.icons_ready.contains(f)) {
-            Some(f) => img(storage::icon_path(&f)).flex_none().size(px(size)).rounded_sm().into_any_element(),
+            Some(f) => img(platform::icon_path(&f)).flex_none().size(px(size)).rounded_sm().into_any_element(),
             None => div().flex_none().size(px(size)).rounded_sm().bg(surface_hover()).into_any_element(),
         }
     }
