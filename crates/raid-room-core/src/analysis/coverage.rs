@@ -1,0 +1,200 @@
+//! 軽減率: ある時刻・攻撃に効いている軽減と、足りない攻撃、足せる候補。
+
+use super::*;
+
+/// ある時刻に有効な、パーティ全体に効く軽減。
+#[derive(Debug, Clone, Default)]
+pub struct Coverage {
+    /// 物理の軽減率（0.0〜1.0）
+    pub physical: f32,
+    pub magic: f32,
+    /// 有効なスキルID（重複除去済み、配置順）
+    pub mitigations: Vec<String>,
+    pub barriers: Vec<String>,
+    /// 無敵が有効
+    pub invuln: bool,
+}
+
+impl Coverage {
+    pub fn for_type(&self, t: DamageType) -> f32 {
+        match t {
+            DamageType::Physical => self.physical,
+            DamageType::Magic => self.magic,
+            _ => self.physical.min(self.magic),
+        }
+    }
+}
+
+/// 同じスキルは重複しても効果が重ならない（例: リプライザル2つ）ので1回分として扱う。
+pub fn coverage_at(plan: &Plan, book: &SkillBook, time: f32) -> Coverage {
+    let mut phys = 1.0f32;
+    let mut magic = 1.0f32;
+    let mut seen = HashSet::new();
+    let mut cov = Coverage::default();
+    let mut active: Vec<_> = plan
+        .placements
+        .iter()
+        .filter_map(|p| book.get(&p.skill_id).map(|s| (p, s)))
+        .filter(|(p, s)| s.target.is_party_wide() && p.time <= time + EPS && time < p.time + s.duration + APPLY_DELAY)
+        .collect();
+    active.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
+    for (_, s) in active {
+        if !seen.insert(s.id.clone()) {
+            continue;
+        }
+        match s.kind {
+            Kind::Mit => {
+                phys *= 1.0 - s.physical / 100.0;
+                magic *= 1.0 - s.magic / 100.0;
+                cov.mitigations.push(s.id.clone());
+            }
+            Kind::Barrier => cov.barriers.push(s.id.clone()),
+            _ => {}
+        }
+    }
+    cov.physical = 1.0 - phys;
+    cov.magic = 1.0 - magic;
+    cov
+}
+
+/// 特定メンバー（主にタンク）の被ダメージにかかる軽減。
+/// 全体軽減に加えて、本人の自己軽減と、本人を対象にした単体軽減を含める。
+pub fn member_coverage_at(plan: &Plan, book: &SkillBook, member_id: &str, time: f32) -> Coverage {
+    let mut phys = 1.0f32;
+    let mut magic = 1.0f32;
+    let mut cov = Coverage::default();
+    for s in active_on_member(plan, book, member_id, time) {
+        match s.kind {
+            Kind::Mit => {
+                phys *= 1.0 - s.physical / 100.0;
+                magic *= 1.0 - s.magic / 100.0;
+                cov.mitigations.push(s.id.clone());
+            }
+            Kind::Barrier => cov.barriers.push(s.id.clone()),
+            Kind::Invuln => {
+                cov.invuln = true;
+                cov.mitigations.push(s.id.clone());
+            }
+            _ => {}
+        }
+    }
+    cov.physical = 1.0 - phys;
+    cov.magic = 1.0 - magic;
+    cov
+}
+
+/// その時刻にメンバーに効いているスキル（全体・本人の自己・本人を対象にした単体）。同じスキルは1回だけ、置いた順
+pub(super) fn active_on_member<'a>(plan: &Plan, book: &'a SkillBook, member_id: &str, time: f32) -> Vec<&'a crate::skill::Skill> {
+    let mut active: Vec<_> = plan
+        .placements
+        .iter()
+        .filter_map(|p| book.get(&p.skill_id).map(|s| (p, s)))
+        .filter(|(p, s)| p.time <= time + EPS && time < p.time + s.duration + APPLY_DELAY)
+        .filter(|(p, s)| match s.target {
+            Target::Party | Target::Enemy => true,
+            Target::SelfOnly => p.member_id == member_id,
+            Target::Single => p.target.as_deref().unwrap_or(&p.member_id) == member_id,
+        })
+        .collect();
+    active.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
+    let mut seen = HashSet::new();
+    active.into_iter().filter(|(_, s)| seen.insert(s.id.as_str())).map(|(_, s)| s).collect()
+}
+
+/// 配置したスキルで受ける攻撃: スキルの効果中（短いものは3秒まで、置いた1秒前から）に来る最初の攻撃。
+/// 全体攻撃・T強を優先する
+pub fn attack_for<'a>(plan: &'a Plan, book: &SkillBook, p: &crate::plan::Placement) -> Option<&'a BossEvent> {
+    let skill = book.get(&p.skill_id)?;
+    let until = p.time + skill.duration.max(3.0);
+    let in_window: Vec<&BossEvent> = plan.events.iter().filter(|e| e.time >= p.time - 1.0 && e.time <= until).collect();
+    in_window.iter().find(|e| e.raidwide || e.tankbuster).or(in_window.first()).copied()
+}
+
+/// これより低い軽減率は「足りない」とみなす（画面の赤色と同じ基準）
+pub const LOW_COVERAGE: f32 = 0.15;
+
+/// 攻撃に対する軽減の効き具合。全体攻撃はパーティ全体、T強（全体でない）はタンクごとに見て一番よいもの。
+/// 無敵は 1.0。戻り値は（軽減率, バリアがあるか）
+pub fn event_coverage(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> (f32, bool) {
+    if ev.tankbuster && !ev.raidwide {
+        let mut best = 0.0f32;
+        let mut barrier = false;
+        for m in plan.members.iter().filter(|m| m.is_tank()) {
+            let c = member_coverage_at(plan, book, &m.id, ev.time);
+            barrier |= !c.barriers.is_empty();
+            best = best.max(if c.invuln { 1.0 } else { c.for_type(ev.damage_type) });
+        }
+        (best, barrier)
+    } else {
+        let c = coverage_at(plan, book, ev.time);
+        (c.for_type(ev.damage_type), !c.barriers.is_empty())
+    }
+}
+
+/// 軽減が足りない攻撃（全体攻撃・T強のうち、軽減率が LOW_COVERAGE 未満でバリアもないもの）。時刻順
+pub fn shortfalls<'a>(plan: &'a Plan, book: &SkillBook) -> Vec<&'a BossEvent> {
+    // タンクがいない編成では、T強（全体でないもの）は数えない
+    let has_tank = plan.members.iter().any(|m| m.is_tank());
+    plan.events
+        .iter()
+        .filter(|e| e.raidwide || (e.tankbuster && has_tank))
+        .filter(|e| {
+            let (v, barrier) = event_coverage(plan, book, e);
+            v < LOW_COVERAGE && !barrier
+        })
+        .collect()
+}
+
+/// 攻撃に足せる軽減の候補（その場で置けるもの）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub member_id: String,
+    pub skill_id: String,
+    /// 置く時刻（攻撃の1秒前）
+    pub time: f32,
+}
+
+/// 攻撃に足せる軽減の候補。全体攻撃はパーティ全体に効く軽減とバリア、T強（全体でない）はタンク本人の軽減・無敵・バリア。
+/// その時刻に使えて（リキャストが間に合い、後ろの使用も崩さない）、まだ効いていないスキルだけ。効き目の大きい順
+pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidate> {
+    let time = ((ev.time - 1.0) * 10.0).round() / 10.0;
+    let tank_only = ev.tankbuster && !ev.raidwide;
+    let mut out: Vec<(Candidate, f32)> = Vec::new();
+    for m in &plan.members {
+        let is_tank = m.is_tank();
+        if tank_only && !is_tank {
+            continue;
+        }
+        let active = if tank_only { member_coverage_at(plan, book, &m.id, ev.time) } else { coverage_at(plan, book, ev.time) };
+        for s in book.for_member(m) {
+            let fits = if tank_only {
+                matches!(s.target, Target::SelfOnly | Target::Single | Target::Party | Target::Enemy)
+                    && matches!(s.kind, Kind::Mit | Kind::Barrier | Kind::Invuln)
+            } else {
+                s.target.is_party_wide() && matches!(s.kind, Kind::Mit | Kind::Barrier)
+            };
+            // 効果時間が攻撃まで届かないもの、すでに効いているもの（同じスキルは重ならない）、リミットブレイクは除く
+            if !fits || s.limit_break || s.duration <= ev.time - time || active.mitigations.contains(&s.id) || active.barriers.contains(&s.id) {
+                continue;
+            }
+            if !matches!(availability(plan, book, &m.id, &s.id, time, None), Availability::Ready { .. }) {
+                continue;
+            }
+            let value = match s.kind {
+                Kind::Invuln => 2.0,
+                Kind::Barrier => 0.5,
+                _ => {
+                    let v = match ev.damage_type {
+                        DamageType::Physical => s.physical,
+                        DamageType::Magic => s.magic,
+                        _ => s.physical.min(s.magic),
+                    };
+                    v / 100.0
+                }
+            };
+            out.push((Candidate { member_id: m.id.clone(), skill_id: s.id.clone(), time }, value));
+        }
+    }
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out.into_iter().map(|(c, _)| c).collect()
+}

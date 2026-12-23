@@ -40,7 +40,7 @@
    - 前のパッチのファイルは消さない（古いプランを、作ったときのまま読むため）
 4. 新しいスキルを足したら、アイコンの番号を入れる: `python3 tools/fill_icons.py crates/raid-room-core/data/skills/<パッチ>.toml`（XIVAPI から名前で探す）
 5. バリアの量が「最大 HP の %」で決まるものは `barrier_pct`。威力で決まるものは書かない（FF Logs から取り込んだプランでは、ログで量を測る。`hp-check.md`）
-6. 新しい種類の効果（今の `kind` / `target` で表せないもの）は、コードを直す（`skill.rs` の種類と、`analysis.rs` の数え方、シートの式）
+6. 新しい種類の効果（今の `kind` / `target` で表せないもの）は、コードを直す（`skill.rs` の種類と、`analysis/` の数え方、シートの式）
 
 ## 2. 確かめる（パッチのあとのログで）
 

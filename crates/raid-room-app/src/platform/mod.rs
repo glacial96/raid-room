@@ -110,7 +110,7 @@ pub fn random_token(len: usize) -> String {
 
 /// 今の時刻（UNIX 秒）。プランの ID と、同期中の印の期限に使う
 pub fn now_secs() -> f64 {
-    raid_room_net::now_secs()
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// 今日の日付（この PC の地域の日付。"2027-01-08"）。日程の「次の練習日」に使う（core は時計を読まないので、ここで決めて渡す）

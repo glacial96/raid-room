@@ -72,6 +72,76 @@ pub struct RawFight {
     /// バリアが攻撃を吸収した記録（`abilityGameID` がバリアの効果、`amount` が吸収した量）。
     /// 付与のときに量が出ないバリア（パンハイマなど）の量を測るのに使う
     pub barrier_absorbs: Vec<Value>,
+    /// 倒れた記録
+    pub deaths: Vec<Value>,
+}
+
+/// レポートの見出し（戦闘の一覧・名前の表）
+struct Meta(Value);
+
+impl Meta {
+    fn fights(&self) -> &[Value] {
+        self.0["fights"].as_array().map_or(&[], Vec::as_slice)
+    }
+
+    /// URL が指す戦闘。指定がなければ最後の撃破、それもなければ最後の戦闘
+    fn chosen(&self, r: &ReportRef) -> Result<&Value, Error> {
+        let fights = self.fights();
+        match r.fight {
+            Some(id) => fights.iter().find(|f| f["id"].as_u64() == Some(id as u64)),
+            None => fights.iter().rfind(|f| f["kill"].as_bool() == Some(true)).or_else(|| fights.last()),
+        }
+        .ok_or_else(|| Error::Api("指定の戦闘が見つかりません".into()))
+    }
+
+    /// イベントをまだ入れていない1戦闘
+    fn raw(&self, fight: &Value) -> RawFight {
+        let encounter = fight["encounterID"].as_i64();
+        let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        RawFight {
+            title: self.0["title"].as_str().unwrap_or_default().to_string(),
+            report_start_ms: self.0["startTime"].as_f64().unwrap_or(0.0),
+            fight_name: fight["name"].as_str().unwrap_or_default().to_string(),
+            start: fight["startTime"].as_f64().unwrap_or(0.0),
+            end: fight["endTime"].as_f64().unwrap_or(0.0),
+            phase_transitions: list(&fight["phaseTransitions"])
+                .iter()
+                .filter_map(|p| Some((p["id"].as_u64()? as u32, p["startTime"].as_f64()?)))
+                .collect(),
+            phase_names: list(&self.0["phases"])
+                .iter()
+                .filter(|p| p["encounterID"].as_i64() == encounter)
+                .flat_map(|p| list(&p["phases"]))
+                .filter_map(|p| Some((p["id"].as_u64()? as u32, p["name"].as_str()?.to_string())))
+                .collect(),
+            friendly_players: list(&fight["friendlyPlayers"]).iter().filter_map(|v| v.as_i64()).collect(),
+            actors: list(&self.0["masterData"]["actors"]),
+            abilities: list(&self.0["masterData"]["abilities"]),
+            player_casts: Vec::new(),
+            enemy_casts: Vec::new(),
+            damage_taken: Vec::new(),
+            barrier_buffs: Vec::new(),
+            barrier_absorbs: Vec::new(),
+            deaths: Vec::new(),
+        }
+    }
+}
+
+/// まとめて照合するときに、短すぎる戦闘（すぐやり直したもの）を外す長さ（ミリ秒）
+const MIN_PULL_MS: f64 = 30_000.0;
+
+/// `chosen` と同じボス・同じ難度の戦闘（短すぎるものは除く）
+fn same_boss<'a>(fights: &'a [Value], chosen: &Value) -> Vec<&'a Value> {
+    fights
+        .iter()
+        .filter(|f| f["encounterID"] == chosen["encounterID"] && f["difficulty"] == chosen["difficulty"])
+        .filter(|f| f["endTime"].as_f64().unwrap_or(0.0) - f["startTime"].as_f64().unwrap_or(0.0) >= MIN_PULL_MS)
+        .collect()
+}
+
+/// いちばん多く挑んだボスの戦闘（同じ回数なら、あとに出てくる方）
+fn most_tried(fights: &[Value]) -> Vec<&Value> {
+    fights.iter().filter(|f| f["encounterID"].as_i64().unwrap_or(0) != 0).map(|f| same_boss(fights, f)).max_by_key(Vec::len).unwrap_or_default()
 }
 
 pub struct Client {
@@ -148,8 +218,8 @@ impl Client {
     }
 
     /// 1種類のイベントを、ページをたどって全部取る
-    async fn events(&self, r: &ReportRef, fight_id: u64, start: f64, end: f64, data_type: &str, hostility: &str) -> Result<Vec<Value>, Error> {
-        self.events_with(r, fight_id, start, end, data_type, hostility, false, None).await
+    async fn events(&self, r: &ReportRef, fights: &[u64], start: f64, end: f64, data_type: &str, hostility: &str) -> Result<Vec<Value>, Error> {
+        self.events_with(r, fights, start, end, data_type, hostility, false, None).await
     }
 
     /// `resources`: 受けた人の HP なども付ける。`filter`: FF Logs の絞り込みの式
@@ -157,7 +227,7 @@ impl Client {
     async fn events_with(
         &self,
         r: &ReportRef,
-        fight_id: u64,
+        fights: &[u64],
         start: f64,
         end: f64,
         data_type: &str,
@@ -175,7 +245,7 @@ impl Client {
                         reportData { report(code:$code) {
                           events(fightIDs:$f, startTime:$s, endTime:$e, dataType:$dt, hostilityType:$h, includeResources:$res, filterExpression:$x, limit:10000) { data nextPageTimestamp }
                     }}}"#,
-                    json!({ "code": r.code, "f": [fight_id], "s": s, "e": end, "dt": data_type, "h": hostility, "res": resources, "x": filter }),
+                    json!({ "code": r.code, "f": fights, "s": s, "e": end, "dt": data_type, "h": hostility, "res": resources, "x": filter }),
                 )
                 .await?;
             out.extend(rep["events"]["data"].as_array().cloned().unwrap_or_default());
@@ -185,12 +255,56 @@ impl Client {
     }
 
     pub async fn fetch_fight(&self, r: &ReportRef) -> Result<RawFight, Error> {
+        let meta = self.fetch_meta(r).await?;
+        let fight = meta.chosen(r)?;
+        let ids = [fight["id"].as_u64().unwrap_or(0)];
+        let mut raw = meta.raw(fight);
+        let (start, end) = (raw.start, raw.end);
+        raw.player_casts = self.events(r, &ids, start, end, "Casts", "Friendlies").await?;
+        raw.enemy_casts = self.events(r, &ids, start, end, "Casts", "Enemies").await?;
+        raw.damage_taken = self.events_with(r, &ids, start, end, "DamageTaken", "Friendlies", true, None).await?;
+        raw.barrier_buffs = self
+            .events_with(r, &ids, start, end, "Buffs", "Friendlies", false, Some(r#"type in ("applybuff", "refreshbuff")"#))
+            .await?;
+        raw.barrier_absorbs = self.events_with(r, &ids, start, end, "Healing", "Friendlies", false, Some(r#"type = "absorbed""#)).await?;
+        raw.deaths = self.events(r, &ids, start, end, "Deaths", "Friendlies").await?;
+        Ok(raw)
+    }
+
+    /// URL が指す戦闘と同じボスの、レポートの中の全部の戦闘。照合に要るもの（使用・被弾・倒れた記録）だけを、まとめて取る
+    pub async fn fetch_pulls(&self, r: &ReportRef) -> Result<Vec<RawFight>, Error> {
+        let meta = self.fetch_meta(r).await?;
+        // 戦闘の指定がなければ、いちばん多く挑んだボス（最後に倒したボスだと、練習したいボスと違うことがある）
+        let fights = match r.fight {
+            Some(_) => same_boss(meta.fights(), meta.chosen(r)?),
+            None => most_tried(meta.fights()),
+        };
+        if fights.is_empty() {
+            return Err(Error::Api("30秒以上の戦闘がありません".into()));
+        }
+        let ids: Vec<u64> = fights.iter().filter_map(|f| f["id"].as_u64()).collect();
+        let mut raws: Vec<RawFight> = fights.iter().map(|f| meta.raw(f)).collect();
+        let start = raws.iter().map(|r| r.start).fold(f64::INFINITY, f64::min);
+        let end = raws.iter().map(|r| r.end).fold(0.0, f64::max);
+        let casts = self.events(r, &ids, start, end, "Casts", "Friendlies").await?;
+        let damage = self.events(r, &ids, start, end, "DamageTaken", "Friendlies").await?;
+        let deaths = self.events(r, &ids, start, end, "Deaths", "Friendlies").await?;
+        for (raw, id) in raws.iter_mut().zip(&ids) {
+            let of = |all: &[Value]| all.iter().filter(|e| e["fight"].as_u64() == Some(*id)).cloned().collect();
+            raw.player_casts = of(&casts);
+            raw.damage_taken = of(&damage);
+            raw.deaths = of(&deaths);
+        }
+        Ok(raws)
+    }
+
+    async fn fetch_meta(&self, r: &ReportRef) -> Result<Meta, Error> {
         let meta = self.gql(
             &r.host,
             r#"query($code:String) { reportData { report(code:$code) {
                 title
                 startTime
-                fights { id name startTime endTime kill encounterID friendlyPlayers phaseTransitions { id startTime } }
+                fights { id name startTime endTime kill encounterID difficulty friendlyPlayers phaseTransitions { id startTime } }
                 phases { encounterID phases { id name } }
                 masterData { actors { id name type subType petOwner } abilities { gameID name type } }
             }}}"#,
@@ -199,59 +313,7 @@ impl Client {
         if meta.is_null() {
             return Err(Error::Api("レポートが見つかりません（非公開の可能性があります）".into()));
         }
-        let fights = meta["fights"].as_array().cloned().unwrap_or_default();
-        let fight = match r.fight {
-            Some(id) => fights.iter().find(|f| f["id"].as_u64() == Some(id as u64)),
-            None => fights
-                .iter()
-                .rfind(|f| f["kill"].as_bool() == Some(true))
-                .or_else(|| fights.last()),
-        }
-        .cloned()
-        .ok_or_else(|| Error::Api("指定の戦闘が見つかりません".into()))?;
-        let fight_id = fight["id"].as_u64().unwrap_or(0);
-        let start = fight["startTime"].as_f64().unwrap_or(0.0);
-        let end = fight["endTime"].as_f64().unwrap_or(0.0);
-        let encounter = fight["encounterID"].as_i64();
-        let phase_names = meta["phases"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|p| p["encounterID"].as_i64() == encounter)
-            .flat_map(|p| p["phases"].as_array().cloned().unwrap_or_default())
-            .filter_map(|p| Some((p["id"].as_u64()? as u32, p["name"].as_str()?.to_string())))
-            .collect();
-        let phase_transitions = fight["phaseTransitions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| Some((p["id"].as_u64()? as u32, p["startTime"].as_f64()?)))
-            .collect();
-
-        Ok(RawFight {
-            title: meta["title"].as_str().unwrap_or_default().to_string(),
-            report_start_ms: meta["startTime"].as_f64().unwrap_or(0.0),
-            fight_name: fight["name"].as_str().unwrap_or_default().to_string(),
-            start,
-            end,
-            phase_transitions,
-            phase_names,
-            friendly_players: fight["friendlyPlayers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_i64())
-                .collect(),
-            actors: meta["masterData"]["actors"].as_array().cloned().unwrap_or_default(),
-            abilities: meta["masterData"]["abilities"].as_array().cloned().unwrap_or_default(),
-            player_casts: self.events(r, fight_id, start, end, "Casts", "Friendlies").await?,
-            enemy_casts: self.events(r, fight_id, start, end, "Casts", "Enemies").await?,
-            damage_taken: self.events_with(r, fight_id, start, end, "DamageTaken", "Friendlies", true, None).await?,
-            barrier_buffs: self
-                .events_with(r, fight_id, start, end, "Buffs", "Friendlies", false, Some(r#"type in ("applybuff", "refreshbuff")"#))
-                .await?,
-            barrier_absorbs: self.events_with(r, fight_id, start, end, "Healing", "Friendlies", false, Some(r#"type = "absorbed""#)).await?,
-        })
+        Ok(Meta(meta))
     }
 }
 
@@ -264,6 +326,17 @@ mod tests {
         let archived = json!([{ "message": "This report has been archived. Subscribing users can access the report content via the /user API endpoint." }]);
         assert!(explain_errors(&archived).contains("保管庫"));
         assert_eq!(explain_errors(&json!([{ "message": "Something else" }])), "Something else");
+    }
+
+    #[test]
+    fn pulls_are_the_same_boss_and_not_too_short() {
+        let f = |id: u64, boss: i64, diff: i64, secs: i64| json!({ "id": id, "encounterID": boss, "difficulty": diff, "startTime": 0, "endTime": secs * 1000 });
+        let fights = [f(1, 5, 101, 90), f(2, 5, 101, 12), f(3, 5, 100, 90), f(4, 0, 101, 90), f(5, 5, 101, 300)];
+        let ids: Vec<_> = same_boss(&fights, &fights[4]).iter().map(|f| f["id"].as_u64().unwrap()).collect();
+        assert_eq!(ids, vec![1, 5]);
+        // 指定がなければ、いちばん多く挑んだボス（ボスでない敵は数えない）
+        assert_eq!(most_tried(&fights).len(), 2);
+        assert!(most_tried(&fights[3..4]).is_empty());
     }
 
     #[test]

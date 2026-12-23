@@ -46,6 +46,26 @@ pub async fn import_with(client: &Client, url: &str, skills: &raid_room_core::Sk
     Ok(report)
 }
 
+/// URL が指す戦闘と同じボスの、レポートの中の全部の戦闘を読む（1晩の練習をまとめて照合するため）。
+/// 最大 HP・バリアの量・被弾のない詠唱は、照合に使わないので取らない
+pub async fn pulls_with(
+    client: &Client,
+    url: &str,
+    skills: &raid_room_core::SkillLibrary,
+    opts: &Options,
+) -> Result<Vec<raid_room_core::Pull>, Error> {
+    let raws = client.fetch_pulls(&ReportRef::parse(url)?).await?;
+    Ok(raws
+        .iter()
+        .map(|raw| {
+            let book = skills.for_date(&utc_date(raw.report_start_ms));
+            let mut report = to_plan(raw, book, opts);
+            report.plan.game_version = book.game_version.clone();
+            raid_room_core::Pull { plan: report.plan, downs: report.downs }
+        })
+        .collect())
+}
+
 /// UNIX ミリ秒を UTC の日付（"2027-06-15"）に。パッチの始まった日と比べるだけなので、時差は気にしない
 pub fn utc_date(ms: f64) -> String {
     // 1970-01-01 からの日数を、年月日に（Howard Hinnant の civil_from_days）

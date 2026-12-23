@@ -6,6 +6,7 @@
 
 | 文書 | いつ読むか |
 |---|---|
+| [product/vision.md](product/vision.md) | 何を作るか・作らないかに迷った。判断の基準と目標 |
 | [product/user-stories.md](product/user-stories.md) | だれの何のために作るか、できること・まだのことを知りたい |
 | [product/ui-design.md](product/ui-design.md) | 画面を足す・変える |
 
@@ -25,12 +26,15 @@
 | [specs/schedule.md](specs/schedule.md) | 部屋・日程・出欠を変える、部屋に1つのデータを足す |
 | [specs/party-slots.md](specs/party-slots.md) | 枠（ジョブ未定・空き・人数）を変える |
 | [specs/hp-check.md](specs/hp-check.md) | HP・バリアの判定を変える |
+| [specs/practice-review.md](specs/practice-review.md) | ログとの照合・まとめて照合を変える |
 | [specs/web.md](specs/web.md) | Web 版を始める |
 
 ## 進め方（`process/`）
 
 | 文書 | いつ読むか |
 |---|---|
+| [process/cycle.md](process/cycle.md) | 自分で次の開発を選んで進める（定期実行もこれ）。任されている範囲を確かめる |
+| [process/cycle-log.md](process/cycle-log.md) | これまでのサイクルの結果と、次の候補を見る |
 | [process/issues.md](process/issues.md) | 不具合・技術課題・未検証のものを見る、足す |
 
 ## 手順（`runbooks/`）
@@ -38,6 +42,7 @@
 | 文書 | いつ読むか |
 |---|---|
 | [runbooks/verify-ui.md](runbooks/verify-ui.md) | 画面を変えたので、動かして確かめる |
+| [runbooks/dev-tools.md](runbooks/dev-tools.md) | 実際のログやシートで、計算・取り込み・同期を確かめる（CLI） |
 | [runbooks/skills-update.md](runbooks/skills-update.md) | ゲームのパッチでスキルの数値・名前が変わった |
 | [runbooks/release.md](runbooks/release.md) | ログイン用のクライアントを用意する、新しい版を出す |
 | [runbooks/windows-check.md](runbooks/windows-check.md) | Windows の実機と本物のアカウントで確かめる |

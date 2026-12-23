@@ -523,7 +523,10 @@ fn comparing_with_a_log_lists_deviations_without_changing_the_plan(cx: &mut Test
     .unwrap();
     let after = view.read_with(cx, |v, _| v.plan.to_json());
     assert_eq!(after, before, "照合ではプランを変えない");
-    let review = view.read_with(cx, |v, _| raid_room_core::compare_with_log(&v.plan, &v.review_log.as_ref().unwrap().1));
+    let review = view.read_with(cx, |v, _| match &v.review_log.as_ref().unwrap().result {
+        super::ReviewResult::One(r) => r.clone(),
+        super::ReviewResult::Night(_) => panic!("1つの戦闘との照合のはず"),
+    });
     assert_eq!(review.deviations.len(), 1);
     assert_eq!(review.deviations[0].kind, raid_room_core::DeviationKind::Late(5.0));
     frame(cx, window);
@@ -538,6 +541,33 @@ fn comparing_with_a_log_lists_deviations_without_changing_the_plan(cx: &mut Test
     // 別のプランを開くと、照合の結果は消える
     cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(8, window, cx))).unwrap();
     assert!(view.read_with(cx, |v, _| v.review_log.is_none()));
+}
+
+/// 1晩ぶんの照合は、2回以上ずれた軽減だけを並べ、プランを直すと更新される
+#[gpui_kit::test]
+fn reviewing_a_night_lists_repeated_deviations(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let pull = |late: f32| {
+        let mut plan = small_plan();
+        plan.placements[0].time += late;
+        raid_room_core::Pull { plan, downs: vec![] }
+    };
+    let before = view.read_with(cx, |v, _| v.plan.to_json());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Import;
+        v.set_review(vec![pull(5.0), pull(5.0), pull(0.0)], true, cx);
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "habit-0"));
+    assert!(!has(cx, window, "habit-1"));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.to_json()), before, "照合ではプランを変えない");
+    // 予定のほうを5秒遅らせると、ずれるのは1回だけになるので消える
+    view.update(cx, |v, cx| {
+        v.plan.placements[0].time += 5.0;
+        v.changed(cx);
+    });
+    frame(cx, window);
+    assert!(!has(cx, window, "habit-0"));
 }
 
 /// コメントに返信・書き直し・削除ができ、表の中のコメントは表示を切り替えられる
@@ -599,7 +629,7 @@ fn update_notice_only_when_newer(cx: &mut TestAppContext) {
     frame(cx, window);
     assert!(!has(cx, window, "update-available"), "テスト用の起動では確かめない（出さない）");
     view.update(cx, |v, cx| {
-        v.update_available = Some(platform::update::Release { version: "v9.0.0".into(), url: "https://example.com".into() });
+        v.update_available = Some(crate::platform::update::Release { version: "v9.0.0".into(), url: "https://example.com".into() });
         cx.notify();
     });
     frame(cx, window);
@@ -691,7 +721,7 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     let conflict = |key: &str, label: &str| raid_room_sheets::Conflict { key: key.into(), label: label.into(), local: "北".into(), remote: "南".into() };
     view.update(cx, |v, cx| {
-        v.google = Some(Ok(platform::google::GoogleAuth::Service(std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())), String::new())));
+        v.google = Some(Ok(crate::platform::google::GoogleAuth::Service(std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())), String::new())));
         v.selection = Selection::Sheets;
         v.sheet_confirm = Some(super::SheetConfirm::Conflicts(vec![conflict("comments:c1:body", "コメント「散開」の内容"), conflict("events:e1:name", "攻撃「全体攻撃」の名前")]));
         cx.notify();

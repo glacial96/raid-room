@@ -2,14 +2,6 @@
 
 use super::*;
 
-/// 取り込みに使う FF Logs の認証
-enum FfAuth {
-    /// ログインした人の権限
-    User(std::sync::Arc<raid_room_fflogs::login::UserLogin>),
-    /// 自分で作ったクライアントの ID と Secret
-    Creds(String, String),
-}
-
 impl PlannerView {
     /// 取り込む（`mode` は押したときの反映のしかた。照合ならプランは変えない）
     pub(super) fn start_import(&mut self, mode: ImportMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -28,14 +20,8 @@ impl PlannerView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    match auth {
-                        FfAuth::User(login) => {
-                            let token = login.access_token().await?;
-                            let client = raid_room_fflogs::Client::with_user_token(platform::http(), token);
-                            raid_room_fflogs::import_with(&client, &url, &book, &opts).await
-                        }
-                        FfAuth::Creds(id, secret) => raid_room_fflogs::import(platform::http(), &url, &id, &secret, &book, &opts).await,
-                    }
+                    let client = auth.client().await?;
+                    raid_room_fflogs::import_with(&client, &url, &book, &opts).await
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {
@@ -49,7 +35,11 @@ impl PlannerView {
                             r.plan.events.len(),
                             r.matched_casts
                         );
-                        this.apply_import(r.plan, mode, window, cx);
+                        if mode == ImportMode::Compare {
+                            this.set_review(vec![raid_room_core::Pull { plan: r.plan, downs: r.downs }], false, cx);
+                        } else {
+                            this.apply_import(r.plan, mode, window, cx);
+                        }
                         this.import_msg = Some(summary);
                         cx.notify();
                     }
@@ -79,15 +69,7 @@ impl PlannerView {
                 self.open_plan(self.storage.new_plan_id(platform::now_secs()), imported, window, cx);
                 self.selection = Selection::Import;
             }
-            ImportMode::Compare => {
-                // ログとプランでパッチが違うと、スキルの ID が違って照合できないものがある
-                let (log_patch, plan_patch) = (self.skills.for_plan(&imported).map(|b| b.game_version.clone()), self.plan_patch());
-                if let Some(lp) = log_patch.filter(|lp| *lp != plan_patch) {
-                    self.status = format!("ログはパッチ {lp}、プランはパッチ {plan_patch} です。パッチで変わったスキルは照合できません").into();
-                }
-                self.review_log = Some((self.plan_id.clone(), imported));
-                cx.notify();
-            }
+            ImportMode::Compare => self.set_review(vec![raid_room_core::Pull { plan: imported, downs: Vec::new() }], false, cx),
             ImportMode::EventsOnly => {
                 self.review_log = None;
                 let (moved, orphaned) = raid_room_core::replace_events(&mut self.plan, &self.book, imported);
@@ -103,303 +85,6 @@ impl PlannerView {
                 }
             }
         }
-    }
-
-    /// FF Logs の認証情報（テスト用の起動では読まない）
-    fn fflogs_credentials(&self) -> Option<(String, String)> {
-        if self.offline { None } else { platform::fflogs_env_credentials().or_else(|| self.storage.fflogs_credentials()) }
-    }
-
-    /// FF Logs へのログイン（アプリにクライアント ID が入っている版だけ。テスト用の起動では使わない）
-    fn fflogs_login(&self) -> Option<std::sync::Arc<raid_room_fflogs::login::UserLogin>> {
-        if self.offline { None } else { platform::fflogs_login() }
-    }
-
-    /// 取り込みに使う認証。ログインしていればそれを、なければ自分のクライアント（ID と Secret）
-    fn fflogs_auth(&self) -> Option<FfAuth> {
-        if let Some(l) = self.fflogs_login().filter(|l| l.is_logged_in()) {
-            return Some(FfAuth::User(l));
-        }
-        self.fflogs_credentials().map(|(id, secret)| FfAuth::Creds(id, secret))
-    }
-
-    /// 「FF Logs でログイン」: ブラウザを開いて、戻ってくるのを待つ
-    fn fflogs_login_start(&mut self, cx: &mut Context<Self>) {
-        let Some(login) = self.fflogs_login() else { return };
-        let pending = match login.start_login() {
-            Ok(p) => p,
-            Err(e) => {
-                self.ff_msg = Some(e.to_string());
-                cx.notify();
-                return;
-            }
-        };
-        cx.open_url(&pending.url);
-        self.ff_login_busy = true;
-        self.ff_msg = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { login.finish_login(pending, std::time::Duration::from_secs(300)).await })
-                .await;
-            this.update(cx, |this, cx| {
-                this.ff_login_busy = false;
-                match result {
-                    Ok(()) => {
-                        this.ff_setup_open = false;
-                        this.import_msg = Some("FF Logs にログインしました。レポートの URL を貼って取り込めます".into());
-                    }
-                    Err(e) => this.ff_msg = Some(e.to_string()),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// FF Logs にログインする案内（アプリにクライアント ID が入っている版）
-    fn render_fflogs_login(&self, login: &raid_room_fflogs::login::UserLogin, cx: &mut Context<Self>) -> impl IntoElement {
-        let logged_in = login.is_logged_in();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .rounded_lg()
-            .bg(surface())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Icon::new(Ic::LogIn).size(px(15.0)).text_color(accent()))
-                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(if logged_in { "FF Logs にログイン中" } else { "FF Logs にログイン" }))
-                    .when(logged_in, |d| {
-                        d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(|this, _, _, cx| {
-                            this.ff_setup_open = false;
-                            cx.notify();
-                        })))
-                    }),
-            )
-            .when(!logged_in, |d| {
-                d.child(div().text_xs().text_color(text_dim()).child(
-                    "ログを読むために、最初に一度だけ FF Logs にログインします。ブラウザが開くので、ふだんの FF Logs のアカウントでログインして許可してください。自分が見られる非公開のレポートも読めるようになります。",
-                ))
-                .child(
-                    Button::new("ff-login")
-                        .primary()
-                        .icon(Ic::LogIn)
-                        .label("FF Logs でログイン")
-                        .loading(self.ff_login_busy)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.ff_login_busy {
-                                this.fflogs_login_start(cx);
-                            }
-                        })),
-                )
-                .when(self.ff_login_busy, |d| d.child(div().text_xs().text_color(text_dim()).child("開いたブラウザで FF Logs にログインしてください")))
-            })
-            .when(logged_in, |d| {
-                d.child(
-                    Button::new("ff-logout")
-                        .small()
-                        .ghost()
-                        .icon(Ic::LogOut)
-                        .label("ログアウト")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(l) = this.fflogs_login() {
-                                l.logout();
-                            }
-                            this.ff_msg = Some("ログアウトしました".into());
-                            cx.notify();
-                        })),
-                )
-            })
-            .when_some(self.ff_msg.clone(), |d, m| d.child(div().text_xs().text_color(text_dim()).child(m)))
-            .child(
-                Button::new("ff-custom")
-                    .xsmall()
-                    .ghost()
-                    .label("自分の API クライアントを使う（詳しい人向け）")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.ff_custom = true;
-                        this.ff_msg = None;
-                        cx.notify();
-                    })),
-            )
-    }
-
-    /// 入力された Client ID / Secret で FF Logs につながるか確かめて、つながれば保存する
-    fn save_fflogs_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.ff_id_input.read(cx).value().trim().to_string();
-        let secret = self.ff_secret_input.read(cx).value().trim().to_string();
-        if id.is_empty() || secret.is_empty() {
-            self.ff_msg = Some("Client ID と Client Secret の両方を貼ってください".into());
-            cx.notify();
-            return;
-        }
-        self.ff_checking = true;
-        self.ff_msg = None;
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let (id2, secret2) = (id.clone(), secret.clone());
-            let result = cx.background_executor().spawn(async move { raid_room_fflogs::Client::connect(platform::http(), &id2, &secret2).await.map(|_| ()) }).await;
-            this.update_in(cx, |this, window, cx| {
-                this.ff_checking = false;
-                match result {
-                    Ok(()) => match self.storage.save_fflogs_credentials(&id, &secret) {
-                        Ok(()) => {
-                            this.ff_setup_open = false;
-                            this.ff_secret_input.update(cx, |s, cx| s.set_value("", window, cx));
-                            this.import_msg = Some("FF Logs とつながりました。レポートの URL を貼って取り込めます".into());
-                        }
-                        Err(e) => this.ff_msg = Some(e),
-                    },
-                    Err(raid_room_fflogs::Error::Auth(_)) => {
-                        this.ff_msg = Some("つながりませんでした。Client ID と Client Secret が正しいか（前後に余分な文字がないか）確かめてください".into())
-                    }
-                    Err(e) => this.ff_msg = Some(e.to_string()),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// FF Logs とつなぐための案内（最初の1回だけ）
-    fn render_fflogs_setup(&self, has_creds: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        const CLIENTS_URL: &str = "https://www.fflogs.com/api/clients/";
-        const REDIRECT: &str = "http://localhost";
-        let step = |n: &'static str, title: &'static str| {
-            div()
-                .flex()
-                .items_start()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(18.0))
-                        .rounded_full()
-                        .bg(accent().opacity(0.2))
-                        .text_color(accent())
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(n),
-                )
-                .child(div().flex_1().min_w_0().text_sm().child(title))
-        };
-        let field = |label: &'static str, value: &'static str| {
-            div()
-                .flex()
-                .gap_2()
-                .text_xs()
-                .child(div().flex_none().w(px(96.0)).text_color(text_faint()).child(label))
-                .child(div().flex_1().min_w_0().child(value))
-        };
-        let indent = || div().pl(px(26.0)).flex().flex_col().gap_1();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .rounded_lg()
-            .bg(surface())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Icon::new(Ic::KeyRound).size(px(15.0)).text_color(accent()))
-                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(if has_creds { "FF Logs との接続" } else { "FF Logs とつなぐ（最初に1回だけ）" }))
-                    .when(has_creds, |d| {
-                        d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(|this, _, _, cx| {
-                            this.ff_setup_open = false;
-                            cx.notify();
-                        })))
-                    }),
-            )
-            .child(div().text_xs().text_color(text_dim()).child(
-                "ログを読むには、FF Logs で自分用の「API クライアント」を作り、その ID と Secret をここに貼ります。無料で、2〜3分で終わります。",
-            ))
-            .child(step("1", "FF Logs にログインして、クライアントのページを開く"))
-            .child(
-                indent()
-                    .child(
-                        Button::new("ff-open-clients")
-                            .small()
-                            .icon(Ic::ExternalLink)
-                            .label("ページを開く")
-                            .on_click(cx.listener(|_, _, _, cx| cx.open_url(CLIENTS_URL))),
-                    )
-                    .child(div().text_xs().text_color(text_faint()).child("ログインを求められたら、ふだんの FF Logs のアカウントで。アカウントがなければ、そこで無料で作れます")),
-            )
-            .child(step("2", "「Create Client」を押して、次のとおり入れて「Create」"))
-            .child(
-                indent()
-                    .child(field("Client Name", "なんでもよい（例: 軽減表）"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_xs()
-                            .child(div().flex_none().w(px(96.0)).text_color(text_faint()).child("Redirect URLs"))
-                            .child(div().font_family("monospace").child(REDIRECT))
-                            .child(Button::new("ff-copy-redirect").xsmall().ghost().icon(Ic::Copy).tooltip("コピー").on_click(cx.listener(|this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(REDIRECT.to_string()));
-                                this.ff_msg = Some(format!("{REDIRECT} をコピーしました"));
-                                cx.notify();
-                            }))),
-                    )
-                    .child(field("Public Client", "チェックしない")),
-            )
-            .child(step("3", "できたクライアントの「Client ID」と「Client Secret」をコピーして、ここに貼る"))
-            .child(
-                indent()
-                    .child(Input::new(&self.ff_id_input).small())
-                    .child(Input::new(&self.ff_secret_input).small().mask_toggle())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                Button::new("ff-save")
-                                    .small()
-                                    .primary()
-                                    .icon(Ic::Check)
-                                    .label("つないで保存")
-                                    .loading(self.ff_checking)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if !this.ff_checking {
-                                            this.save_fflogs_setup(window, cx);
-                                        }
-                                    })),
-                            )
-                            .when(has_creds, |d| {
-                                d.child(
-                                    Button::new("ff-forget")
-                                        .small()
-                                        .ghost()
-                                        .icon(Ic::Trash)
-                                        .label("保存した接続を消す")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            self.storage.delete_fflogs_credentials();
-                                            this.ff_msg = Some("消しました".into());
-                                            cx.notify();
-                                        })),
-                                )
-                            }),
-                    )
-                    .when_some(self.ff_msg.clone(), |d, m| d.child(div().text_xs().text_color(text_dim()).child(m))),
-            )
-            .child(div().text_xs().text_color(text_faint()).child("ID と Secret はこのパソコンにだけ保存し、FF Logs からログを読むときにしか使いません。"))
     }
 
     pub(super) fn render_import(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -549,6 +234,19 @@ impl PlannerView {
                                 }
                             })),
                     )
+                    .child(
+                        Button::new("do-night")
+                            .small()
+                            .ghost()
+                            .icon(Ic::Layers)
+                            .label("まとめて照合")
+                            .tooltip("プランは変えずに、レポートの中の同じボスの戦闘すべてと照合して、何度もずれた軽減を多い順に並べます")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if !this.importing {
+                                    this.start_night_review(window, cx);
+                                }
+                            })),
+                    )
                     // データが置き換わるときだけ、文字で警告する（ボタンの下に折り返す）
                     .when_some(
                         match self.import_mode {
@@ -572,118 +270,10 @@ impl PlannerView {
                     ),
             )
             .when_some(self.import_msg.clone(), |d, m| d.child(div().text_xs().child(m)))
-            .when_some(
-                self.review_log
-                    .as_ref()
-                    .filter(|(id, _)| *id == self.plan_id)
-                    .map(|(_, log)| raid_room_core::compare_with_log(&self.plan, log)),
-                |d, review| d.child(self.render_review(review, cx)),
-            )
+            .when_some(self.review_log.as_ref(), |d, log| match &log.result {
+                ReviewResult::One(r) => d.child(self.render_review(r, cx)),
+                ReviewResult::Night(s) => d.child(self.render_night(s, cx)),
+            })
             .into_any_element()
-    }
-
-    /// ログとの照合の結果。押すとその時刻へスクロールする
-    fn render_review(&self, review: raid_room_core::Review, cx: &mut Context<Self>) -> impl IntoElement {
-        use raid_room_core::DeviationKind;
-        let mut head = div().flex().flex_col().gap_1();
-        // 照合できなかったメンバー（ログに同じジョブの人がいない）は、黙って飛ばさずに先に出す
-        if review.unmatched_members.len() == self.plan.members.len() {
-            return head
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .text_sm()
-                        .text_color(warn())
-                        .child(Icon::new(Ic::TriangleAlert).size(px(15.0)))
-                        .child("照合できませんでした（同じジョブのメンバーがログにいません）"),
-                )
-                .into_any_element();
-        }
-        if !review.unmatched_members.is_empty() {
-            let names: Vec<String> = review
-                .unmatched_members
-                .iter()
-                .filter_map(|id| self.plan.member(id))
-                .map(|m| format!("{}（{}）", m.name, m.job_label()))
-                .collect();
-            head = head.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_xs()
-                    .text_color(warn())
-                    .child(Icon::new(Ic::TriangleAlert).size(px(12.0)))
-                    .child(div().flex_1().min_w_0().child(format!("ログにいない: {}", names.join("、")))),
-            );
-        }
-        if let Some(u) = review.until {
-            head = head.child(div().text_xs().text_color(text_faint()).child(format!("ログの終わり {} まで照合", format_time(u))));
-        }
-        let review = review.deviations;
-        if review.is_empty() {
-            return head
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .text_sm()
-                        .text_color(good())
-                        .child(Icon::new(Ic::CircleCheck).size(px(16.0)))
-                        .child(format!("すべて予定どおり（{}秒以内）", raid_room_core::ON_TIME_SEC)),
-                )
-                .into_any_element();
-        }
-        let mut list = div().flex().flex_col().gap_0p5();
-        for (i, d) in review.into_iter().enumerate() {
-            let (Some(skill), Some(member)) = (self.book.get(&d.skill_id), self.plan.member(&d.member_id)) else { continue };
-            let (icon, color, label, tip) = match d.kind {
-                DeviationKind::Missing => (Ic::CircleX, danger(), "未使用".to_string(), "予定していたが、使われなかった"),
-                DeviationKind::Early(s) => (Ic::Clock, warn(), format!("{s:.1}秒早い"), "予定より早く使った"),
-                DeviationKind::Late(s) => (Ic::Clock, warn(), format!("{s:.1}秒遅い"), "予定より遅く使った"),
-                DeviationKind::Extra => (Ic::Plus, text_dim(), "予定外".to_string(), "予定にない使用"),
-            };
-            let t = d.planned.or(d.actual).unwrap_or(0.0);
-            list = list.child(
-                div()
-                    .id(ElementId::Name(format!("rev-{i}").into()))
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(surface_hover()))
-                    .child(Icon::new(icon).size(px(14.0)).text_color(color))
-                    .child(div().w(px(50.0)).flex_none().text_right().text_xs().child(format_time(t)))
-                    .child(
-                        div()
-                            .w(px(56.0))
-                            .flex_none()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(member_color(member))
-                            .child(member.name.clone()),
-                    )
-                    .child(self.icon(skill, 20.0))
-                    .child(div().flex_1().min_w_0().text_xs().child(skill.name.clone()))
-                    .child(div().flex_none().text_xs().text_color(color).child(label))
-                    .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                    // 一覧を残したまま見られるよう、選択は変えずにその時刻へスクロールするだけ
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.scroll_to_time(t);
-                        cx.notify();
-                    })),
-            );
-        }
-        head.child(list).into_any_element()
     }
 }

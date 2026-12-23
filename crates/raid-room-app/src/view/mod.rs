@@ -27,10 +27,12 @@ use raid_room_store::{Storage, UiSettings};
 mod body;
 mod bound;
 mod edit;
+mod fflogs_login;
 mod header;
 mod import;
 mod patch;
 mod plans;
+mod review;
 mod schedule;
 mod sheets;
 mod side;
@@ -99,6 +101,19 @@ enum ImportMode {
     EventsOnly,
     /// プランは変えずに、練習のログと照合する（使わなかった・早い・遅い・予定外）
     Compare,
+}
+
+/// 照合に使った練習のログと、その結果。プランを直すたびに結果を計算し直すので、一覧もその場で変わる
+struct ReviewLog {
+    pulls: Vec<raid_room_core::Pull>,
+    result: ReviewResult,
+}
+
+enum ReviewResult {
+    /// 1つの戦闘との照合
+    One(raid_room_core::Review),
+    /// 1晩の練習をまとめた照合
+    Night(raid_room_core::PracticeSummary),
 }
 
 /// コメント欄の入力の使い道
@@ -227,9 +242,8 @@ pub struct PlannerView {
     import_anonymize: bool,
     import_casts: bool,
     import_mode: ImportMode,
-    /// 照合に使った練習のログ（照合したプランの ID と一緒に持つ）。結果は描くたびに計算し直すので、
-    /// スキルを直すと一覧もその場で変わる
-    review_log: Option<(String, Plan)>,
+    /// 今のプランを照合したログ（別のプランを開くと消す）
+    review_log: Option<ReviewLog>,
     importing: bool,
     import_msg: Option<String>,
     /// FF Logs の接続設定（Client ID / Secret の入力）

@@ -21,6 +21,8 @@ pub struct Report {
     pub plan: Plan,
     /// 取り込めたスキル使用数
     pub matched_casts: usize,
+    /// 倒れていた間（照合で「未使用」と分ける）
+    pub downs: Vec<raid_room_core::Down>,
 }
 
 struct Actor {
@@ -297,6 +299,22 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
         matched += 1;
     }
 
+    // ─── 倒れていた間（倒れてから、起きて最初に何かを使うまで） ───
+    let mut downs = Vec::new();
+    for e in raw.deaths.iter().filter(|e| e["type"] == "death") {
+        let (Some(actor), Some(ts)) = (e["targetID"].as_i64(), e["timestamp"].as_f64()) else { continue };
+        let Some(member_id) = member_of.get(&actor) else { continue };
+        // 倒れる直前に押したものが少し遅れて記録されることがあるので、1秒あける
+        let back = raw
+            .player_casts
+            .iter()
+            .filter(|c| c["type"] == "cast" && c["sourceID"].as_i64() == Some(actor))
+            .filter_map(|c| c["timestamp"].as_f64())
+            .filter(|t| *t > ts + 1000.0)
+            .reduce(f64::min);
+        downs.push(raid_room_core::Down { member_id: member_id.clone(), from: rel(ts), to: back.map(rel) });
+    }
+
     // ─── 最大 HP とバリアの量（HP の判定に使う。docs/specs/hp-check.md） ───
     // 最大 HP は被弾のときの値の中央値（最大 HP が増えるバフの間の値に引っぱられないように）
     let mut max_hp: HashMap<&str, Vec<u32>> = HashMap::new();
@@ -362,7 +380,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
     }
 
     plan.sort();
-    Report { plan, matched_casts: matched }
+    Report { plan, matched_casts: matched, downs }
 }
 
 /// 中央値（数が偶数なら小さい側）。0（無敵などで受けていない）は除く。なければ None
@@ -447,6 +465,7 @@ mod tests {
                 // 賢者のパンハイマ: 付与のときは目印の値だけ
                 json!({"timestamp": 9_300, "type": "applybuff", "sourceID": 4, "targetID": 1, "abilityGameID": 15, "extraAbilityGameID": 16, "absorb": 1000}),
             ],
+            deaths: vec![],
             barrier_absorbs: vec![
                 json!({"timestamp": 10_010, "type": "absorbed", "sourceID": 4, "targetID": 1, "abilityGameID": 15, "amount": 12000}),
                 json!({"timestamp": 10_020, "type": "absorbed", "sourceID": 4, "targetID": 2, "abilityGameID": 15, "amount": 12000}),

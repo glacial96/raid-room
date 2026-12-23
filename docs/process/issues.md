@@ -46,7 +46,8 @@
 
 | # | 課題 | 優先度 | メモ |
 |---|---|---|---|
-| C6 | `raid-room-app` を画面（ui）とデスクトップの起動・差し替え部分（desktop）に分ける | C | Web 版を作るとき（`web.md`）。通信・保存はもう差し替えられる形になっている |
+| C6 | Web 版を始めるときに、`raid-room-app` を画面と、デスクトップの起動・`platform` に分ける | C | OS に触れるところは `platform/` に、保存は `raid-room-store` にまとめた（2026-12-24。`decisions.md`） |
+| C7 | `PlannerView` が全部の画面の状態を持っている（80 項目ほど） | C | 機能（FF Logs・スプレッドシート・日程）ごとの構造体にまとめると、1つの機能を直すときに読む量が減る。その機能を次に大きく直すときに、ついでではなく先に分ける |
 | C1 | ~~`view/body.rs`（870 行）が長い~~ | 済 | 右パネルは中身ごとに分けた（2026-12-20。`side_event.rs` など）。表の背景・攻撃の行・目印・ホバーの線は `timeline.rs` に分けた（2026-12-23。body.rs は 550 行） |
 | C2 | ~~描画の関数が長い（`render_member_column` など）~~ | 済 | チップ1つの描画を `paint_placement` に分けた（2026-12-23） |
 | C4 | ~~Google の認証の選び方（ユーザー / サービスアカウント / 環境変数）が `storage.rs` と `view/sheets.rs` に分かれている~~ | 済 | `storage/google.rs` にまとめた（2026-12-23）。画面は `GoogleAuth` のメソッド（`token_source`・`user`・`service_email`）だけを使う |

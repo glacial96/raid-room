@@ -88,7 +88,7 @@ FF Logs を PKCE にすると、デスクトップでも「クライアントを
    - 新しいクレート `raid-room-net`: `Request` / `Response` / `Http` トレイト（async）/ 今の時刻（`now_secs`。Web ではブラウザの時計）。デスクトップの送り方 `NativeHttp`（ureq）は `native` 機能
    - sheets・fflogs の通信は async になり、`Http` を受け取る。ループバックでのログインと CLI は `desktop` 機能
    - core・net・sheets・fflogs は、どれも `wasm32-unknown-unknown` 向けにコンパイルできる
-3. ✅ **`storage.rs` を `Store` トレイトの上に載せる**（2026-12-20。`store.rs`。デスクトップは `FileStore` で、キーは以前のファイルの場所と同じ。テスト用の `MemoryStore` は Web 版の見本）
+3. ✅ **保存を `Store` トレイトの上に載せる**（2026-12-20。今は `raid-room-store`。デスクトップは `FileStore` で、キーは以前のファイルの場所と同じ。テスト用の `MemoryStore` は Web 版の見本）
 4. ✅ **FF Logs を PKCE にする**（2026-12-20。デスクトップで実装。未検証。FF Logs の API はどのオリジンからの呼び出しも許している（CORS）ことを確認したので、Web 版から直接呼べる見込み）
    - ブラウザでのログインと 127.0.0.1 で受け取る部分は `raid_room_net::loopback` にまとめ、Google と共通にした
 5. **試作（スパイク）**: GPUI の Web 用の土台で、日本語の表示・IME での入力・スクロールとドラッグを、実際のブラウザで確かめる。ここで「画面を共有する」方針でよいかを決める
