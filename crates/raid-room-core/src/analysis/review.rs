@@ -249,9 +249,9 @@ fn compare(plan: &Plan, actual: &Plan, downs: &[Down]) -> Review {
     let unmatched_members: Vec<String> =
         plan.members.iter().filter(|m| !map.iter().any(|(pid, _)| pid == &m.id)).map(|m| m.id.clone()).collect();
     let is_down = |aid: &str, t: f32| {
-        downs.iter().any(|d| {
-            d.member_id == aid && to_plan_time(&shifts, d.from) <= t && d.to.is_none_or(|to| t < to_plan_time(&shifts, to))
-        })
+        downs
+            .iter()
+            .any(|d| d.member_id == aid && to_plan_time(&shifts, d.from) <= t && d.to.is_none_or(|to| t < to_plan_time(&shifts, to)))
     };
     let mut out = Vec::new();
     for (pid, aid) in &map {
@@ -261,7 +261,12 @@ fn compare(plan: &Plan, actual: &Plan, downs: &[Down]) -> Review {
         skills.dedup();
         for sid in skills {
             let planned: Vec<_> = plan.placements.iter().filter(|p| &p.member_id == pid && p.skill_id == sid).collect();
-            let mut casts: Vec<f32> = actual.placements.iter().filter(|p| &p.member_id == aid && p.skill_id == sid).map(|p| to_plan_time(&shifts, p.time)).collect();
+            let mut casts: Vec<f32> = actual
+                .placements
+                .iter()
+                .filter(|p| &p.member_id == aid && p.skill_id == sid)
+                .map(|p| to_plan_time(&shifts, p.time))
+                .collect();
             // 予定と実際の組を、ずれの小さい順に決める
             let mut pairs: Vec<(usize, usize, f32)> = Vec::new();
             for (i, p) in planned.iter().enumerate() {

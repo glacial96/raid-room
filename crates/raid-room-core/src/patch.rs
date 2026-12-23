@@ -49,7 +49,12 @@ fn step_map(from: &SkillBook, to: &SkillBook, forward: bool, id: &str) -> Option
 /// プランのパッチを `to` に変える。知らない版なら Err（理由）
 pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<PatchChange, String> {
     let versions = lib.versions();
-    let from_book = lib.for_plan(plan).ok_or_else(|| format!("このプランはパッチ {} の定義で作られていますが、このアプリにはその定義がありません。新しい版のアプリにしてください", plan.game_version))?;
+    let from_book = lib.for_plan(plan).ok_or_else(|| {
+        format!(
+            "このプランはパッチ {} の定義で作られていますが、このアプリにはその定義がありません。新しい版のアプリにしてください",
+            plan.game_version
+        )
+    })?;
     let from = from_book.game_version.clone();
     let (Some(i), Some(j)) = (versions.iter().position(|v| *v == from), versions.iter().position(|v| *v == to)) else {
         return Err(format!("パッチ {to} の定義がありません"));
@@ -63,7 +68,8 @@ pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<P
     let path: Vec<usize> = if i < j { (i..=j).collect() } else { (j..=i).rev().collect() };
     let books = lib.books();
     // 元の ID → 今の ID（捨てたら None）
-    let mut current: BTreeMap<String, Option<String>> = plan.placements.iter().map(|p| (p.skill_id.clone(), Some(p.skill_id.clone()))).collect();
+    let mut current: BTreeMap<String, Option<String>> =
+        plan.placements.iter().map(|p| (p.skill_id.clone(), Some(p.skill_id.clone()))).collect();
     current.extend(plan.barriers.keys().map(|k| (k.clone(), Some(k.clone()))));
     for w in path.windows(2) {
         let (a, b) = (&books[w[0]], &books[w[1]]);
@@ -107,7 +113,8 @@ pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<P
     }
     plan.fix_replies();
     // バリアの量（スキル ID ごと）も移す
-    plan.barriers = std::mem::take(&mut plan.barriers).into_iter().filter_map(|(k, v)| Some((current.get(&k).cloned().flatten()?, v))).collect();
+    plan.barriers =
+        std::mem::take(&mut plan.barriers).into_iter().filter_map(|(k, v)| Some((current.get(&k).cloned().flatten()?, v))).collect();
     plan.game_version = to.to_string();
     out.moved = moved.into_iter().map(|((a, b), n)| (a, b, n)).collect();
     out.dropped = dropped.into_iter().collect();
@@ -148,7 +155,12 @@ mod tests {
     }
 
     fn plan() -> Plan {
-        let mut p = Plan { title: "t".into(), game_version: "7.5".into(), members: vec![Member::with_job("m1", "MT", "PLD"), Member::with_job("m2", "ST", "PLD")], ..Default::default() };
+        let mut p = Plan {
+            title: "t".into(),
+            game_version: "7.5".into(),
+            members: vec![Member::with_job("m1", "MT", "PLD"), Member::with_job("m2", "ST", "PLD")],
+            ..Default::default()
+        };
         let k = p.add_placement("m1", "keep", 10.0);
         p.placement_mut(&k).unwrap().target = Some("m2".into());
         p.add_placement("m1", "old", 20.0);

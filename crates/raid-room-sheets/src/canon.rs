@@ -34,7 +34,20 @@ pub const TABS: [(&str, &[&str]); 10] = [
     (PHASES, &["plan", "id", "name", "start"]),
     (
         EVENTS,
-        &["plan", "id", "time", "name", "damage_type", "raidwide", "tankbuster", "memo", "hits", "max_damage", "party_damage", "tank_damage"],
+        &[
+            "plan",
+            "id",
+            "time",
+            "name",
+            "damage_type",
+            "raidwide",
+            "tankbuster",
+            "memo",
+            "hits",
+            "max_damage",
+            "party_damage",
+            "tank_damage",
+        ],
     ),
     (PLACEMENTS, &["plan", "id", "member", "skill", "time", "target"]),
     (COMMENTS, &["plan", "id", "target_type", "target", "member", "time", "author", "body", "reply_to"]),
@@ -63,7 +76,14 @@ impl RawTab {
     pub fn records(&self) -> Vec<Record> {
         self.rows
             .iter()
-            .map(|r| self.headers.iter().enumerate().filter(|(_, h)| !h.is_empty()).map(|(i, h)| (h.clone(), r.get(i).cloned().unwrap_or_default())).collect())
+            .map(|r| {
+                self.headers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, h)| !h.is_empty())
+                    .map(|(i, h)| (h.clone(), r.get(i).cloned().unwrap_or_default()))
+                    .collect()
+            })
             .collect()
     }
 
@@ -157,7 +177,12 @@ impl Canon {
         let b = |r: &Record, k: &str| g(r, k) == "true";
         let mut bad = |tab: &str, r: &Record| warnings.push(format!("{tab} の {} が読めませんでした", g(r, "id")));
 
-        let mut plan = Plan { title: g(&head, "title"), next_id: u(&head, "next_id").unwrap_or(0), game_version: g(&head, "game_version"), ..Default::default() };
+        let mut plan = Plan {
+            title: g(&head, "title"),
+            next_id: u(&head, "next_id").unwrap_or(0),
+            game_version: g(&head, "game_version"),
+            ..Default::default()
+        };
         let mut members: Vec<(f32, Member)> = Vec::new();
         for r in mine(MEMBERS) {
             let slot_role = from_key::<SlotRole>(&g(&r, "slot_role"));
@@ -280,7 +305,8 @@ impl Canon {
             })
             .collect();
         self.put(MEMBERS, Some("plan"), plan_id, &["id"], members);
-        let phases = plan.phases.iter().map(|ph| rec(&[p(), ("id", ph.id.clone()), ("name", ph.name.clone()), ("start", num(ph.start))])).collect();
+        let phases =
+            plan.phases.iter().map(|ph| rec(&[p(), ("id", ph.id.clone()), ("name", ph.name.clone()), ("start", num(ph.start))])).collect();
         self.put(PHASES, Some("plan"), plan_id, &["id"], phases);
         let events = plan
             .events
@@ -373,7 +399,14 @@ impl Canon {
                 warnings.push(format!("{SCHEDULE} の {id} が読めませんでした"));
                 continue;
             }
-            s.sessions.push(Session { id, date: g(&r, "date"), start: g(&r, "start"), end: g(&r, "end"), memo: g(&r, "memo"), replies: Default::default() });
+            s.sessions.push(Session {
+                id,
+                date: g(&r, "date"),
+                start: g(&r, "start"),
+                end: g(&r, "end"),
+                memo: g(&r, "memo"),
+                replies: Default::default(),
+            });
         }
         for r in self.tab(ATTENDANCE).records() {
             let Some(status) = from_key::<Attend>(&g(&r, "status")) else { continue };
@@ -390,13 +423,25 @@ impl Canon {
         let sessions = s
             .sessions
             .iter()
-            .map(|x| rec(&[("id", x.id.clone()), ("date", x.date.clone()), ("start", x.start.clone()), ("end", x.end.clone()), ("memo", x.memo.clone())]))
+            .map(|x| {
+                rec(&[
+                    ("id", x.id.clone()),
+                    ("date", x.date.clone()),
+                    ("start", x.start.clone()),
+                    ("end", x.end.clone()),
+                    ("memo", x.memo.clone()),
+                ])
+            })
             .collect();
         self.put_where(SCHEDULE, |_| true, &["id"], sessions);
         let replies = s
             .sessions
             .iter()
-            .flat_map(|x| x.replies.iter().map(move |(m, r)| rec(&[("session", x.id.clone()), ("member", m.clone()), ("status", key_of(&r.status)), ("note", r.note.clone())])))
+            .flat_map(|x| {
+                x.replies.iter().map(move |(m, r)| {
+                    rec(&[("session", x.id.clone()), ("member", m.clone()), ("status", key_of(&r.status)), ("note", r.note.clone())])
+                })
+            })
             .collect();
         self.put_where(ATTENDANCE, |_| true, &["session", "member"], replies);
     }

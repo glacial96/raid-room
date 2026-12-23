@@ -53,7 +53,9 @@ impl PlannerView {
         let Some(log) = &mut self.review_log else { return };
         log.result = match &log.result {
             ReviewResult::Night(_) => ReviewResult::Night(raid_room_core::summarize_practice(&self.plan, &log.pulls)),
-            ReviewResult::One(_) => ReviewResult::One(log.pulls.first().map(|p| raid_room_core::compare_pull(&self.plan, p)).unwrap_or_default()),
+            ReviewResult::One(_) => {
+                ReviewResult::One(log.pulls.first().map(|p| raid_room_core::compare_pull(&self.plan, p)).unwrap_or_default())
+            }
         };
     }
 
@@ -93,7 +95,18 @@ impl PlannerView {
 
     /// 照合の結果の1行（印・時刻・だれが・何を・どうずれたか）。押すとその時刻へスクロールする
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn review_row(&self, id: String, icon: Ic, color: Hsla, t: f32, member: &raid_room_core::Member, skill: &Skill, label: String, tip: String, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn review_row(
+        &self,
+        id: String,
+        icon: Ic,
+        color: Hsla,
+        t: f32,
+        member: &raid_room_core::Member,
+        skill: &Skill,
+        label: String,
+        tip: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .id(ElementId::Name(id.into()))
             .test_support()
@@ -132,14 +145,7 @@ impl PlannerView {
 
     /// ずれがなかったとき
     pub(super) fn review_all_good(text: String) -> impl IntoElement {
-        div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .text_sm()
-            .text_color(good())
-            .child(Icon::new(Ic::CircleCheck).size(px(16.0)))
-            .child(text)
+        div().flex().items_center().gap_1p5().text_sm().text_color(good()).child(Icon::new(Ic::CircleCheck).size(px(16.0))).child(text)
     }
 
     /// 1つの戦闘との照合の結果
@@ -153,7 +159,9 @@ impl PlannerView {
             head = head.child(div().text_xs().text_color(text_faint()).child(format!("ログの終わり {} まで照合", format_time(u))));
         }
         if review.deviations.is_empty() {
-            return head.child(Self::review_all_good(format!("すべて予定どおり（{}秒以内）", raid_room_core::ON_TIME_SEC))).into_any_element();
+            return head
+                .child(Self::review_all_good(format!("すべて予定どおり（{}秒以内）", raid_room_core::ON_TIME_SEC)))
+                .into_any_element();
         }
         let mut list = div().flex().flex_col().gap_0p5();
         for (i, d) in review.deviations.iter().enumerate() {
@@ -178,7 +186,12 @@ impl PlannerView {
             Err(e) => return e,
         };
         let deepest = summary.deepest.map(|t| format!("（最長 {}）", format_time(t))).unwrap_or_default();
-        let head = head.child(div().text_xs().text_color(text_faint()).child(format!("{}回の戦闘と照合{deepest}。ずれた回数 / そこまで進んだ回数", summary.pulls)));
+        let head = head.child(
+            div()
+                .text_xs()
+                .text_color(text_faint())
+                .child(format!("{}回の戦闘と照合{deepest}。ずれた回数 / そこまで進んだ回数", summary.pulls)),
+        );
         if summary.habits.is_empty() {
             return head.child(Self::review_all_good("2回以上ずれた軽減はありません".into())).into_any_element();
         }

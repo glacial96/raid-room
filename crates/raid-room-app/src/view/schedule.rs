@@ -23,7 +23,14 @@ impl PlannerView {
 
     /// 出欠の列に出すメンバー: 開いているプランのメンバーと、答えにだけ出てくる名前（野良・助っ人）
     pub(super) fn schedule_members(&self) -> Vec<String> {
-        let mut out: Vec<String> = self.plan.members.iter().filter(|m| m.slot_role.is_some() || m.has_job()).map(|m| m.name.clone()).filter(|n| !n.is_empty()).collect();
+        let mut out: Vec<String> = self
+            .plan
+            .members
+            .iter()
+            .filter(|m| m.slot_role.is_some() || m.has_job())
+            .map(|m| m.name.clone())
+            .filter(|n| !n.is_empty())
+            .collect();
         for s in &self.room.schedule.sessions {
             for n in s.replies.keys() {
                 if !out.contains(n) {
@@ -63,7 +70,12 @@ impl PlannerView {
     /// 左端の機能の列
     pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let item = |id: &'static str, icon: Ic, tip: &'static str, mode: Mode| {
-            Button::new(id).ghost().icon(Icon::new(icon).size(px(18.0))).tooltip(tip).selected(self.mode == mode).on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
+            Button::new(id)
+                .ghost()
+                .icon(Icon::new(icon).size(px(18.0)))
+                .tooltip(tip)
+                .selected(self.mode == mode)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
         };
         // 次の練習日に答えていない人がいれば、日程のアイコンに人数を出す
         let today = platform::today();
@@ -82,25 +94,20 @@ impl PlannerView {
             .border_r_1()
             .border_color(line())
             .child(item("mode-plan", Ic::Table2, "軽減表", Mode::Plan))
-            .child(
-                div()
-                    .relative()
-                    .child(item("mode-schedule", Ic::CalendarDays, "日程と出欠", Mode::Schedule))
-                    .when(waiting > 0, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(0.0))
-                                .right(px(-2.0))
-                                .px(px(3.0))
-                                .rounded_full()
-                                .bg(warn())
-                                .text_size(px(9.0))
-                                .text_color(on_bubble())
-                                .child(waiting.to_string()),
-                        )
-                    }),
-            )
+            .child(div().relative().child(item("mode-schedule", Ic::CalendarDays, "日程と出欠", Mode::Schedule)).when(waiting > 0, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(0.0))
+                        .right(px(-2.0))
+                        .px(px(3.0))
+                        .rounded_full()
+                        .bg(warn())
+                        .text_size(px(9.0))
+                        .text_color(on_bubble())
+                        .child(waiting.to_string()),
+                )
+            }))
     }
 
     /// 練習日を足す（前の練習日の1週間後。なければ今日の1週間後）。足した練習日を選ぶ
@@ -108,7 +115,8 @@ impl PlannerView {
         self.commit_session_inputs(cx);
         let today = platform::today();
         let last = self.room.schedule.sessions.last().cloned();
-        let date = last.as_ref().and_then(|s| add_days(&s.date, 7)).filter(|d| *d >= today).or_else(|| add_days(&today, 7)).unwrap_or(today);
+        let date =
+            last.as_ref().and_then(|s| add_days(&s.date, 7)).filter(|d| *d >= today).or_else(|| add_days(&today, 7)).unwrap_or(today);
         let (start, end) = last.map(|s| (s.start, s.end)).unwrap_or_else(|| ("21:00".into(), String::new()));
         let id = self.room.schedule.add(&date, &start, &end, &self.id_salt);
         self.save_room();
@@ -159,7 +167,8 @@ impl PlannerView {
 
     /// 練習日の入力欄で打ち直した内容を確定する。読めない日付・時刻は確定せずに知らせる
     pub(super) fn commit_session_inputs(&mut self, cx: &mut Context<Self>) {
-        let edits: Vec<(usize, String, String)> = self.session_inputs.iter().enumerate().filter_map(|(i, b)| b.edit_allow_empty(cx).map(|(id, v)| (i, id, v))).collect();
+        let edits: Vec<(usize, String, String)> =
+            self.session_inputs.iter().enumerate().filter_map(|(i, b)| b.edit_allow_empty(cx).map(|(id, v)| (i, id, v))).collect();
         if edits.is_empty() {
             return;
         }
@@ -217,7 +226,9 @@ impl PlannerView {
             .border_color(line())
             .child(div().w(px(date_w)).flex_none())
             .child(div().flex_1().min_w_0())
-            .children(members.iter().map(|m| div().w(px(col_w)).flex_none().text_center().overflow_hidden().whitespace_nowrap().child(m.clone())))
+            .children(
+                members.iter().map(|m| div().w(px(col_w)).flex_none().text_center().overflow_hidden().whitespace_nowrap().child(m.clone())),
+            )
             .child(div().w(px(count_w)).flex_none().flex().justify_center().child(Icon::new(Ic::Users).size(px(13.0))));
         let mut list = div().flex().flex_col();
         if hidden_past > 0 {
@@ -243,7 +254,14 @@ impl PlannerView {
             );
         }
         for s in sessions.iter().skip(hidden_past) {
-            list = list.child(self.render_session_row(s, &members, next_id.as_deref() == Some(s.id.as_str()), s.date < today, (date_w, col_w, count_w), cx));
+            list = list.child(self.render_session_row(
+                s,
+                &members,
+                next_id.as_deref() == Some(s.id.as_str()),
+                s.date < today,
+                (date_w, col_w, count_w),
+                cx,
+            ));
         }
         let empty = sessions.is_empty();
         div()
@@ -294,14 +312,24 @@ impl PlannerView {
                         .text_sm()
                         .text_color(text_dim())
                         .child(Icon::new(Ic::CalendarPlus).size(px(16.0)).text_color(accent()))
-                        .child("練習日はまだありません。右上のボタンで足すと、スプレッドシートの「日程」タブで、メンバーが出欠を答えられます"),
+                        .child(
+                            "練習日はまだありません。右上のボタンで足すと、スプレッドシートの「日程」タブで、メンバーが出欠を答えられます",
+                        ),
                 )
             })
             .when(!empty, |d| d.child(header).child(div().id("schedule-list").flex_1().overflow_y_scroll().child(list)))
     }
 
     /// 練習日の1行
-    fn render_session_row(&self, s: &Session, members: &[String], is_next: bool, is_past: bool, w: (f32, f32, f32), cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_session_row(
+        &self,
+        s: &Session,
+        members: &[String],
+        is_next: bool,
+        is_past: bool,
+        w: (f32, f32, f32),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let (date_w, col_w, count_w) = w;
         let selected = self.selection == Selection::Session(s.id.clone());
         let sid = s.id.clone();
@@ -325,7 +353,17 @@ impl PlannerView {
                 cx.notify();
             }))
             .child(div().w(px(date_w)).flex_none().text_sm().when(is_next, |d| d.font_weight(FontWeight::BOLD)).child(s.label()))
-            .child(div().flex_1().min_w_0().text_xs().text_color(text_dim()).overflow_hidden().whitespace_nowrap().text_ellipsis().child(s.memo.clone()));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(text_dim())
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(s.memo.clone()),
+            );
         for (i, m) in members.iter().enumerate() {
             let reply = s.replies.get(m);
             let (mark, color) = match reply.map(|r| r.status) {
@@ -356,7 +394,9 @@ impl PlannerView {
                     .text_color(color)
                     .font_weight(FontWeight::BOLD)
                     .child(mark)
-                    .when(reply.is_some_and(|r| !r.note.is_empty()), |d| d.child(Icon::new(Ic::MessageCircle).size(px(10.0)).text_color(text_dim())))
+                    .when(reply.is_some_and(|r| !r.note.is_empty()), |d| {
+                        d.child(Icon::new(Ic::MessageCircle).size(px(10.0)).text_color(text_dim()))
+                    })
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -376,7 +416,11 @@ impl PlannerView {
                 .justify_center()
                 .gap_1()
                 .text_xs()
-                .child(div().text_color(if yes >= members.len() && !members.is_empty() { good() } else { text_dim() }).child(format!("{yes}/{}", members.len())))
+                .child(
+                    div()
+                        .text_color(if yes >= members.len() && !members.is_empty() { good() } else { text_dim() })
+                        .child(format!("{yes}/{}", members.len())),
+                )
                 .when(is_next && !unanswered.is_empty(), |d| {
                     d.child(
                         div()
@@ -400,10 +444,20 @@ impl PlannerView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().id(SharedString::from(format!("session-field-{i}"))).child(Icon::new(icon).size(px(14.0)).text_color(text_dim())).tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("session-field-{i}")))
+                        .child(Icon::new(icon).size(px(14.0)).text_color(text_dim()))
+                        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)),
+                )
                 .child(div().flex_1().child(Input::new(&self.session_inputs[i].input).small()))
         };
-        let notes: Vec<(String, String)> = s.replies.iter().filter(|(_, r)| !r.note.is_empty()).map(|(m, r)| (m.clone(), format!("{} {}", r.status.mark(), r.note))).collect();
+        let notes: Vec<(String, String)> = s
+            .replies
+            .iter()
+            .filter(|(_, r)| !r.note.is_empty())
+            .map(|(m, r)| (m.clone(), format!("{} {}", r.status.mark(), r.note)))
+            .collect();
         let del = id.to_string();
         Some(
             div()
@@ -419,17 +473,39 @@ impl PlannerView {
                         .gap_2()
                         .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
                         .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child(s.label()))
-                        .child(Button::new("session-delete").xsmall().ghost().icon(Ic::Trash).tooltip("この練習日を消す").on_click(cx.listener(move |this, _, _, cx| this.delete_session(&del, cx)))),
+                        .child(
+                            Button::new("session-delete")
+                                .xsmall()
+                                .ghost()
+                                .icon(Ic::Trash)
+                                .tooltip("この練習日を消す")
+                                .on_click(cx.listener(move |this, _, _, cx| this.delete_session(&del, cx))),
+                        ),
                 )
                 .child(field(Ic::CalendarDays, "日付", 0))
-                .child(div().flex().gap_2().child(div().flex_1().child(field(Ic::Clock, "開始", 1))).child(div().flex_1().child(field(Ic::Timer, "終了", 2))))
+                .child(div().flex().gap_2().child(div().flex_1().child(field(Ic::Clock, "開始", 1))).child(div().flex_1().child(field(
+                    Ic::Timer,
+                    "終了",
+                    2,
+                ))))
                 .child(field(Ic::StickyNote, "メモ", 3))
                 .when(!notes.is_empty(), |d| {
                     d.child(div().h(px(1.0)).bg(line())).children(notes.into_iter().map(|(m, n)| {
-                        div().flex().items_start().gap_2().text_xs().child(div().w(px(40.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(m)).child(div().flex_1().min_w_0().child(n))
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_2()
+                            .text_xs()
+                            .child(div().w(px(40.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(m))
+                            .child(div().flex_1().min_w_0().child(n))
                     }))
                 })
-                .child(div().text_xs().text_color(text_faint()).child("一言（「△ 30分遅れ」など）は、スプレッドシートの「日程」タブで、印のあとに書けます")),
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(text_faint())
+                        .child("一言（「△ 30分遅れ」など）は、スプレッドシートの「日程」タブで、印のあとに書けます"),
+                ),
         )
     }
 }

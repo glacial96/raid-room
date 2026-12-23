@@ -199,9 +199,7 @@ pub fn column_key(member_id: &str, skill_id: &str) -> String {
 }
 
 pub fn member_label(plan: &Plan, member_id: &str) -> String {
-    plan.member(member_id)
-        .map(|m| format!("{} {}", m.name, m.job_label()))
-        .unwrap_or_default()
+    plan.member(member_id).map(|m| format!("{} {}", m.name, m.job_label())).unwrap_or_default()
 }
 
 fn free_row_id(t: f32) -> String {
@@ -256,7 +254,12 @@ pub fn parse_damage_type(s: &str) -> Option<DamageType> {
 }
 
 fn event_snap(e: &BossEvent) -> EventSnap {
-    EventSnap { time: e.time, name: e.name.clone(), tag: tag_text(e.raidwide, e.tankbuster).into(), damage_type: damage_type_key(e.damage_type).into() }
+    EventSnap {
+        time: e.time,
+        name: e.name.clone(),
+        tag: tag_text(e.raidwide, e.tankbuster).into(),
+        damage_type: damage_type_key(e.damage_type).into(),
+    }
 }
 
 /// 配置を書く行（使い始める行）を決める。
@@ -267,7 +270,11 @@ fn event_snap(e: &BossEvent) -> EventSnap {
 /// どれも組が変わってしまうときは None（その時刻だけの行を作る）。
 fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], t: f32, duration: f32) -> Option<&'a BossEvent> {
     let covered = |t0: f32| -> Vec<i64> {
-        strong.iter().filter(|e| **e >= t0 - 0.05 && **e < t0 + duration + raid_room_core::analysis::APPLY_DELAY).map(|e| (e * 10.0).round() as i64).collect()
+        strong
+            .iter()
+            .filter(|e| **e >= t0 - 0.05 && **e < t0 + duration + raid_room_core::analysis::APPLY_DELAY)
+            .map(|e| (e * 10.0).round() as i64)
+            .collect()
     };
     let actual = covered(t);
     let next = events.iter().find(|e| e.time >= t - 0.05);
@@ -334,7 +341,8 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
             continue;
         }
         let duration = book.get(&p.skill_id).map(|s| s.duration).unwrap_or(0.0);
-        let on_event = cast_row(&events, &strong, p.time, duration).map(|e| e.id.clone()).filter(|id| !taken.contains_key(&(id.clone(), key.clone())));
+        let on_event =
+            cast_row(&events, &strong, p.time, duration).map(|e| e.id.clone()).filter(|id| !taken.contains_key(&(id.clone(), key.clone())));
         let row_id = match on_event {
             Some(id) => id,
             None => {
@@ -495,10 +503,7 @@ mod tests {
     fn plan() -> Plan {
         let mut p = Plan {
             title: "t".into(),
-            members: vec![
-                Member::with_job("m1", "MT", "PLD"),
-                Member::with_job("m2", "H1", "WHM"),
-            ],
+            members: vec![Member::with_job("m1", "MT", "PLD"), Member::with_job("m2", "H1", "WHM")],
             ..Default::default()
         };
         p.events.push(BossEvent {
@@ -653,7 +658,9 @@ mod tests {
         row[rampart] = json!(true);
         grid.push(row);
         // チェックしていない空行は無視する
-        grid.push(vec![json!(false); grid[0].len()].into_iter().enumerate().map(|(i, v)| if i < FIXED_COLS { json!("") } else { v }).collect());
+        grid.push(
+            vec![json!(false); grid[0].len()].into_iter().enumerate().map(|(i, v)| if i < FIXED_COLS { json!("") } else { v }).collect(),
+        );
         let mut q = p.clone();
         let e = apply_grid_edits(&mut q, &grid).unwrap();
         assert!(e.warnings.is_empty(), "{:?}", e.warnings);
@@ -744,9 +751,15 @@ mod tests {
         let e = apply_grid_edits(&mut q, &grid).unwrap();
         assert_eq!(e.added, 1, "200秒のランパートだけ");
         assert_eq!(e.kept.len(), 4, "{:?}", e.kept);
-        assert!(matches!(&e.kept[0], Kept::Cell { row_id, key, value, .. } if row_id == "e2" && key == "m2|whm_temperance" && value == "-2"));
-        assert!(matches!(&e.kept[1], Kept::Row { time_text, cells, .. } if time_text == "あとで" && cells == &vec![("m1|rampart".to_string(), "TRUE".to_string())]));
-        assert!(matches!(&e.kept[2], Kept::Row { time_text, cells, .. } if time_text.is_empty() && cells == &vec![("m2|whm_temperance".to_string(), "早め".to_string())]));
+        assert!(
+            matches!(&e.kept[0], Kept::Cell { row_id, key, value, .. } if row_id == "e2" && key == "m2|whm_temperance" && value == "-2")
+        );
+        assert!(
+            matches!(&e.kept[1], Kept::Row { time_text, cells, .. } if time_text == "あとで" && cells == &vec![("m1|rampart".to_string(), "TRUE".to_string())])
+        );
+        assert!(
+            matches!(&e.kept[2], Kept::Row { time_text, cells, .. } if time_text.is_empty() && cells == &vec![("m2|whm_temperance".to_string(), "早め".to_string())])
+        );
         // コピーの写しは時間を空にする（次の同期で足されないように）
         assert!(matches!(&e.kept[3], Kept::Row { time_text, cells, .. } if time_text.is_empty() && cells.len() == 2));
     }
@@ -779,7 +792,8 @@ mod tests {
         let e = apply_grid_edits(&mut q, &grid).unwrap();
         assert!(e.warnings.is_empty(), "{:?}", e.warnings);
         assert_eq!((e.added, e.removed, e.changed), (1, 1, 1));
-        let aqs: Vec<(f32, Option<&str>)> = q.placements.iter().filter(|x| x.skill_id == "whm_aquaveil").map(|x| (x.time, x.target.as_deref())).collect();
+        let aqs: Vec<(f32, Option<&str>)> =
+            q.placements.iter().filter(|x| x.skill_id == "whm_aquaveil").map(|x| (x.time, x.target.as_deref())).collect();
         assert_eq!(aqs, vec![(19.0, Some(st.as_str())), (90.0, Some("m1"))]);
         // もう一度当てても同じ
         let before = q.to_json();

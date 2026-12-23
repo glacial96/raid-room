@@ -85,9 +85,7 @@ async fn post_token_to(http: &dyn Http, uri: &str, body: &str) -> Result<TokenRe
     let status = resp.status;
     let text = resp.text();
     if status != 200 {
-        let detail = serde_json::from_str::<ErrorResponse>(&text)
-            .map(|e| format!("{} {}", e.error, e.error_description))
-            .unwrap_or(text);
+        let detail = serde_json::from_str::<ErrorResponse>(&text).map(|e| format!("{} {}", e.error, e.error_description)).unwrap_or(text);
         return Err(Error::Auth(format!("トークンの取得に失敗しました（{status}）: {detail}")));
     }
     serde_json::from_str(&text).map_err(|e| Error::Auth(e.to_string()))
@@ -133,8 +131,7 @@ impl ServiceAccount {
     pub fn from_json(json: &str, http: SharedHttp) -> Result<Self, Error> {
         let k: ServiceAccountKey =
             serde_json::from_str(json).map_err(|e| Error::Auth(format!("サービスアカウントの鍵が読めません: {e}")))?;
-        let pk = rsa::RsaPrivateKey::from_pkcs8_pem(&k.private_key)
-            .map_err(|e| Error::Auth(format!("秘密鍵が読めません: {e}")))?;
+        let pk = rsa::RsaPrivateKey::from_pkcs8_pem(&k.private_key).map_err(|e| Error::Auth(format!("秘密鍵が読めません: {e}")))?;
         Ok(Self {
             email: k.client_email,
             key: SigningKey::<Sha256>::new(pk),
@@ -146,9 +143,7 @@ impl ServiceAccount {
 
     /// base64 にした鍵 JSON（環境変数に入れやすい形）から。
     pub fn from_base64(b64: &str, http: SharedHttp) -> Result<Self, Error> {
-        let bytes = STANDARD
-            .decode(b64.trim())
-            .map_err(|e| Error::Auth(format!("鍵の base64 が読めません: {e}")))?;
+        let bytes = STANDARD.decode(b64.trim()).map_err(|e| Error::Auth(format!("鍵の base64 が読めません: {e}")))?;
         Self::from_json(&String::from_utf8_lossy(&bytes), http)
     }
 
@@ -180,10 +175,7 @@ impl TokenSource for ServiceAccount {
             if let Some(t) = self.cache.lock().expect("token cache").valid() {
                 return Ok(t);
             }
-            let body = form_encode(&[
-                ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
-                ("assertion", &self.assertion()),
-            ]);
+            let body = form_encode(&[("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", &self.assertion())]);
             let r = post_token_to(self.http.as_ref(), &self.token_uri, &body).await?;
             self.cache.lock().expect("token cache").set(r.access_token.clone(), r.expires_in);
             Ok(r.access_token)

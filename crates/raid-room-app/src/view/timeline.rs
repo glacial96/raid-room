@@ -11,15 +11,11 @@ impl PlannerView {
         t = t.max((vis_lo / 10.0).floor() * 10.0);
         while t <= (end + 40.0).min(vis_hi) {
             let major = (t as i32) % 60 == 0;
-            content = content.child(
-                div()
-                    .absolute()
-                    .left(px(TIME_W - 8.0))
-                    .top(px(self.y_of(t)))
-                    .right_0()
-                    .h(px(1.0))
-                    .bg(if major { grid_major() } else { grid() }),
-            );
+            content = content.child(div().absolute().left(px(TIME_W - 8.0)).top(px(self.y_of(t))).right_0().h(px(1.0)).bg(if major {
+                grid_major()
+            } else {
+                grid()
+            }));
             // フェーズの印は時刻の右に出すので、時刻は常に出す（上端で切れるものと、マウス位置の吹き出しに重なるものは除く）
             let y = self.y_of(t);
             let under_bubble = self.hover_t.is_some_and(|h| (y - (self.y_of(h) - 11.0)).abs() < 16.0);
@@ -36,10 +32,7 @@ impl PlannerView {
                         .child(div().text_color(if major { text_main() } else { text_dim() }).child(format_time(t)))
                         .when_some(self.time_label(t).1, |d, rel| {
                             d.child(
-                                div()
-                                    .text_color(text_faint())
-                                    .text_size(px(10.0))
-                                    .child(rel.split(' ').nth(1).unwrap_or("").to_string()),
+                                div().text_color(text_faint()).text_size(px(10.0)).child(rel.split(' ').nth(1).unwrap_or("").to_string()),
                             )
                         }),
                 );
@@ -53,24 +46,22 @@ impl PlannerView {
                 continue;
             }
             let y = self.y_of(ph.start);
-            content = content
-                .child(div().absolute().left_0().right_0().top(px(y)).h(px(1.0)).bg(accent().opacity(0.45)))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(46.0))
-                        .top(px(y - 9.0))
-                        .px_1p5()
-                        .h(px(18.0))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .bg(accent())
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(on_bubble())
-                        .child(ph.name.clone()),
-                );
+            content = content.child(div().absolute().left_0().right_0().top(px(y)).h(px(1.0)).bg(accent().opacity(0.45))).child(
+                div()
+                    .absolute()
+                    .left(px(46.0))
+                    .top(px(y - 9.0))
+                    .px_1p5()
+                    .h(px(18.0))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(accent())
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(on_bubble())
+                    .child(ph.name.clone()),
+            );
         }
         content
     }
@@ -106,9 +97,7 @@ impl PlannerView {
                 Some(g) if ev.time - g[0].time < gap_sec => g.push(ev),
                 Some(g) if !strong && ev.time - g[0].time < weak_gap && g.iter().all(|e| !(e.raidwide || e.tankbuster)) => g.push(ev),
                 Some(g)
-                    if !strong
-                        && ev.time - g[0].time < FOLD_SEC
-                        && g.iter().any(|e| (e.raidwide || e.tankbuster) && e.name == ev.name) =>
+                    if !strong && ev.time - g[0].time < FOLD_SEC && g.iter().any(|e| (e.raidwide || e.tankbuster) && e.name == ev.name) =>
                 {
                     g.push(ev)
                 }
@@ -135,19 +124,9 @@ impl PlannerView {
             let label = lead.name.clone();
             let others = names.iter().filter(|n| **n != lead.name).count();
             let selected = group.iter().any(|e| selected_event.as_deref() == Some(e.id.as_str()));
-            let n_comments: usize = group
-                .iter()
-                .map(|e| self.plan.comments_for(&CommentTarget::Event(e.id.clone())).count())
-                .sum();
+            let n_comments: usize = group.iter().map(|e| self.plan.comments_for(&CommentTarget::Event(e.id.clone())).count()).sum();
             let tag = |text: &'static str, c: Hsla| {
-                div()
-                    .flex_none()
-                    .px_1()
-                    .rounded_sm()
-                    .bg(c.opacity(0.16))
-                    .text_color(c)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text)
+                div().flex_none().px_1().rounded_sm().bg(c.opacity(0.16)).text_color(c).font_weight(FontWeight::SEMIBOLD).child(text)
             };
             // クリックで選択（まとまっている場合は順に切り替え）
             let ids: Vec<String> = group.iter().map(|e| e.id.clone()).collect();
@@ -239,7 +218,13 @@ impl PlannerView {
             if n_comments > 0 && room >= 30.0 && self.ui.show_notes {
                 let all: Vec<_> = group
                     .iter()
-                    .flat_map(|e| self.plan.comments_for(&CommentTarget::Event(e.id.clone())).filter(|c| c.reply_to.is_none()).cloned().collect::<Vec<_>>())
+                    .flat_map(|e| {
+                        self.plan
+                            .comments_for(&CommentTarget::Event(e.id.clone()))
+                            .filter(|c| c.reply_to.is_none())
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
                     .collect();
                 // 次の攻撃までの余白に入るだけの行数（1行 14px）
                 let lines = (((room - 12.0) / 14.0).floor() as usize).clamp(1, 3);
@@ -318,16 +303,12 @@ impl PlannerView {
                     .p_4()
                     .rounded_lg()
                     .bg(surface())
-                    .child(
-                        Button::new("empty-import")
-                            .primary()
-                            .icon(Ic::CloudDownload)
-                            .label("FF Logs から取り込む")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.selection = Selection::Import;
-                                cx.notify();
-                            })),
-                    )
+                    .child(Button::new("empty-import").primary().icon(Ic::CloudDownload).label("FF Logs から取り込む").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.selection = Selection::Import;
+                            cx.notify();
+                        }),
+                    ))
                     .child(
                         div()
                             .flex()
@@ -373,11 +354,7 @@ impl PlannerView {
                     None => abs,
                 }));
             // その時点の全体軽減は軽減率の列に（攻撃名やチップに重ならないように。近くに攻撃の軽減率があるときは出さない）
-            let near_pill = self
-                .plan
-                .events
-                .iter()
-                .any(|e| (e.raidwide || e.tankbuster) && (self.y_of(e.time) - (y - 11.0)).abs() < 22.0);
+            let near_pill = self.plan.events.iter().any(|e| (e.raidwide || e.tankbuster) && (self.y_of(e.time) - (y - 11.0)).abs() < 22.0);
             if !near_pill {
                 content = content.child(
                     bubble_box()

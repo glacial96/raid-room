@@ -16,8 +16,8 @@ use crate::Error;
 use crate::api::{Sheets, quote_sheet};
 use crate::canon::{self, Canon, PlanSummary, RawTab};
 use crate::layout::{
-    COL_NAME, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, FIXED_COLS, Grid, HEADER_ROWS, Kept, SheetEdits,
-    VISIBLE_HEADER_ROWS, apply_comment_edits, apply_grid_edits, build_table,
+    COL_NAME, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, FIXED_COLS, Grid, HEADER_ROWS, Kept, SheetEdits, VISIBLE_HEADER_ROWS,
+    apply_comment_edits, apply_grid_edits, build_table,
 };
 use crate::member_view::{MEMBER_HEADERS, apply_member_edits};
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
@@ -188,7 +188,13 @@ pub async fn list_plans(sheets: &Sheets) -> Result<Vec<PlanSummary>, Error> {
 }
 
 /// プランの表示用のタブの人の編集を、正本から読んだプランに当てる。読めなかったタブ（sheetId・種類・理由）を返す
-fn apply_views(f: &Fetched, plan_id: &str, skills: &SkillLibrary, plan: &mut Plan, edits: &mut SheetEdits) -> Result<Vec<(i64, ViewKind, String)>, Error> {
+fn apply_views(
+    f: &Fetched,
+    plan_id: &str,
+    skills: &SkillLibrary,
+    plan: &mut Plan,
+    edits: &mut SheetEdits,
+) -> Result<Vec<(i64, ViewKind, String)>, Error> {
     let book = book_for(skills, plan)?;
     let mut broken = Vec::new();
     // メンバーは最後（軽減表の対象とコメントは、書き出したときの名前でメンバーを指しているため）
@@ -212,7 +218,8 @@ fn apply_views(f: &Fetched, plan_id: &str, skills: &SkillLibrary, plan: &mut Pla
 pub async fn preview(sheets: &Sheets, skills: &SkillLibrary, plan_id: &str) -> Result<(Plan, SheetEdits), Error> {
     let f = fetch(sheets).await?;
     let mut warnings = Vec::new();
-    let mut plan = f.canon.read_plan(plan_id, &mut warnings).ok_or_else(|| Error::Format(format!("シートにプラン {plan_id} がありません")))?;
+    let mut plan =
+        f.canon.read_plan(plan_id, &mut warnings).ok_or_else(|| Error::Format(format!("シートにプラン {plan_id} がありません")))?;
     let mut edits = SheetEdits { warnings, ..Default::default() };
     let broken = apply_views(&f, plan_id, skills, &mut plan, &mut edits)?;
     edits.warnings.extend(broken.iter().map(|(_, kind, r)| format!("{}: {r}", kind.label())));
@@ -243,7 +250,10 @@ pub async fn sync(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>)
             lock.set_meta("lock", &format!("{}|{}", req.client, req.now + LOCK_SECS));
             sheets.update_values(&format!("{}!A1", quote_sheet(canon::META)), lock.tab(canon::META).to_grid()).await?;
             // 印を書くあいだに、ほかの人が書き込んでいたら、読み直す
-            let now_rev = Canon { tabs: HashMap::from([(canon::META.to_string(), RawTab::from_grid(&sheets.values(&quote_sheet(canon::META)).await?))]) }.revision();
+            let now_rev = Canon {
+                tabs: HashMap::from([(canon::META.to_string(), RawTab::from_grid(&sheets.values(&quote_sheet(canon::META)).await?))]),
+            }
+            .revision();
             if now_rev != f.canon.revision() {
                 continue;
             }
@@ -268,14 +278,23 @@ enum Planned {
 /// 知らないパッチ（このアプリより新しい）のプランは書かない
 fn book_for<'a>(skills: &'a SkillLibrary, plan: &Plan) -> Result<&'a SkillBook, Error> {
     skills.for_plan(plan).ok_or_else(|| {
-        Error::Format(format!("このプランは新しいパッチ（{}）のスキル定義で作られています。アプリを新しい版にしてから同期してください", plan.game_version))
+        Error::Format(format!(
+            "このプランは新しいパッチ（{}）のスキル定義で作られています。アプリを新しい版にしてから同期してください",
+            plan.game_version
+        ))
     })
 }
 
 /// 3者のパッチをそろえる（docs/runbooks/skills-update.md）。片方がパッチを変えていたら、ほかの2つも同じように移してから合わせる。
 /// 移し方は決まっているので、控えとシートの同じ配置は同じように移り、本当の編集だけが違いとして残る。
 /// 両方が別のパッチに変えていたら、アプリの側にそろえて知らせる
-fn align_versions(skills: &SkillLibrary, base: &mut Plan, local: &mut Plan, remote: &mut Plan, notes: &mut Vec<String>) -> Result<(), Error> {
+fn align_versions(
+    skills: &SkillLibrary,
+    base: &mut Plan,
+    local: &mut Plan,
+    remote: &mut Plan,
+    notes: &mut Vec<String>,
+) -> Result<(), Error> {
     for p in [&*base, &*local, &*remote] {
         book_for(skills, p)?;
     }
@@ -362,7 +381,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
 
     // 正本
     let mut canon = f.canon.clone();
-    let short = plans.iter().find(|p| p.id == plan_id).map(|p| p.short.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| merged.title.clone());
+    let short =
+        plans.iter().find(|p| p.id == plan_id).map(|p| p.short.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| merged.title.clone());
     canon.write_plan(&plan_id, &merged, &short);
     canon.write_schedule(&schedule);
     canon.set_meta("schema", &canon::SCHEMA.to_string());
@@ -382,7 +402,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         let title = if single { kind.label().to_string() } else { format!("{short} {}", kind.label()) };
         let existing = find_view(&f.info, &plan_id, *kind).filter(|s| !broken.iter().any(|(id, _)| *id == sheet_id_of(s)));
         // 同じ名前のタブがほかにあれば（人が作ったもの）、そちらの名前を変えて残す
-        if let Some(other) = sheets_of(&f.info).find(|s| sheet_title(s) == title && existing.is_none_or(|e| sheet_id_of(e) != sheet_id_of(s)))
+        if let Some(other) =
+            sheets_of(&f.info).find(|s| sheet_title(s) == title && existing.is_none_or(|e| sheet_id_of(e) != sheet_id_of(s)))
         {
             let new_title = unique_title(&format!("{title}（前のもの）"), &taken);
             taken.push(new_title.clone());
@@ -407,7 +428,15 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                 id
             }
             ViewKind::Comments => {
-                let spec = TabSpec { title: &title, index, rows: merged.comments.len() + 1 + SPARE_ROWS, cols: COMMENT_HEADERS.len() + COMMENT_SNAP_HEADERS.len(), frozen_rows: 1, frozen_cols: 0, hidden: false };
+                let spec = TabSpec {
+                    title: &title,
+                    index,
+                    rows: merged.comments.len() + 1 + SPARE_ROWS,
+                    cols: COMMENT_HEADERS.len() + COMMENT_SNAP_HEADERS.len(),
+                    frozen_rows: 1,
+                    frozen_cols: 0,
+                    hidden: false,
+                };
                 let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
                 comment_tab_requests(&merged, book, id, &mut reqs);
                 id
@@ -415,13 +444,29 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
             ViewKind::Duties => {
                 let n = merged.members.iter().map(|m| merged.placements.iter().filter(|p| p.member_id == m.id).count()).max().unwrap_or(0);
                 // 見出しの2行を固定するので、最低でも1行は余分に持つ（全部の行を固定すると API が拒否する）
-                let spec = TabSpec { title: &title, index, rows: n + 3, cols: (merged.members.len() * 3).max(1), frozen_rows: 2, frozen_cols: 0, hidden: false };
+                let spec = TabSpec {
+                    title: &title,
+                    index,
+                    rows: n + 3,
+                    cols: (merged.members.len() * 3).max(1),
+                    frozen_rows: 2,
+                    frozen_cols: 0,
+                    hidden: false,
+                };
                 let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
                 duty_tab_requests(&merged, book, id, &mut reqs);
                 id
             }
             ViewKind::Members => {
-                let spec = TabSpec { title: &title, index, rows: merged.members.len() + 1 + MEMBER_SPARE_ROWS, cols: MEMBER_HEADERS.len(), frozen_rows: 1, frozen_cols: 0, hidden: false };
+                let spec = TabSpec {
+                    title: &title,
+                    index,
+                    rows: merged.members.len() + 1 + MEMBER_SPARE_ROWS,
+                    cols: MEMBER_HEADERS.len(),
+                    frozen_rows: 1,
+                    frozen_cols: 0,
+                    hidden: false,
+                };
                 let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
                 member_tab_requests(&merged, id, &edits.kept, &mut reqs);
                 id
@@ -435,7 +480,9 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         let kind = ViewKind::Schedule;
         let title = kind.label();
         let existing = find_view(&f.info, ROOM, kind).filter(|s| !broken.iter().any(|(id, _)| *id == sheet_id_of(s)));
-        if let Some(other) = sheets_of(&f.info).find(|s| sheet_title(s) == title && existing.is_none_or(|e| sheet_id_of(e) != sheet_id_of(s))) {
+        if let Some(other) =
+            sheets_of(&f.info).find(|s| sheet_title(s) == title && existing.is_none_or(|e| sheet_id_of(e) != sheet_id_of(s)))
+        {
             let new_title = unique_title(&format!("{title}（前のもの）"), &taken);
             taken.push(new_title.clone());
             reqs.push(rename(sheet_id_of(other), &new_title));
@@ -456,7 +503,17 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     }
     let mut plan = merged;
     plan.id_salt = req.local.id_salt.clone();
-    Ok(Planned::Write(Write { requests: reqs, report: Box::new(SyncReport { plan_id, plan, sheet_edits: edits, notes, schedule, sheet_title: f.info["properties"]["title"].as_str().unwrap_or_default().to_string() }) }))
+    Ok(Planned::Write(Write {
+        requests: reqs,
+        report: Box::new(SyncReport {
+            plan_id,
+            plan,
+            sheet_edits: edits,
+            notes,
+            schedule,
+            sheet_title: f.info["properties"]["title"].as_str().unwrap_or_default().to_string(),
+        }),
+    }))
 }
 
 /// 表示用のタブの印（なければ作り、版が違えば直す）
@@ -477,7 +534,14 @@ fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: Vi
 
 /// 部屋の日程を合わせる（docs/specs/schedule.md）。シートの正本に「日程」タブの人の編集を当て、アプリの変更と3者で合わせる。
 /// 控えがなければ（この部屋をこの PC で初めて同期する）、シートに日程があればシートの、なければアプリの日程を取る
-fn sync_schedule(f: &Fetched, req: &SyncRequest<'_>, edits: &mut SheetEdits, broken: &mut Vec<(i64, String)>, conflicts: &mut Vec<Conflict>, notes: &mut Vec<String>) -> Schedule {
+fn sync_schedule(
+    f: &Fetched,
+    req: &SyncRequest<'_>,
+    edits: &mut SheetEdits,
+    broken: &mut Vec<(i64, String)>,
+    conflicts: &mut Vec<Conflict>,
+    notes: &mut Vec<String>,
+) -> Schedule {
     let mut remote = f.canon.read_schedule(notes);
     if let Some(sheet) = find_view(&f.info, ROOM, ViewKind::Schedule) {
         let id = sheet_id_of(sheet);
@@ -540,9 +604,26 @@ mod tests {
         let p = local();
         let c = HashMap::new();
         let f = fetched(json!({ "sheets": [{ "properties": { "sheetId": 0, "title": "シート1" } }] }), Canon::default());
-        let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &req(&p, None, PlanChoice::Unknown("pa".into()), &c)).unwrap() else { panic!() };
+        let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &req(&p, None, PlanChoice::Unknown("pa".into()), &c)).unwrap()
+        else {
+            panic!()
+        };
         let titles: Vec<&str> = w.requests.iter().filter_map(|r| r["addSheet"]["properties"]["title"].as_str()).collect();
-        for t in ["_meta", "_plans", "_members", "_events", "_placements", "_comments", "_schedule", "_attendance", "軽減表", "コメント", "担当", "メンバー", "日程"] {
+        for t in [
+            "_meta",
+            "_plans",
+            "_members",
+            "_events",
+            "_placements",
+            "_comments",
+            "_schedule",
+            "_attendance",
+            "軽減表",
+            "コメント",
+            "担当",
+            "メンバー",
+            "日程",
+        ] {
             assert!(titles.contains(&t), "{t} がない: {titles:?}");
         }
         let marks = w.requests.iter().filter(|r| r["createDeveloperMetadata"].is_object()).count();
@@ -560,7 +641,9 @@ mod tests {
         let f = fetched(json!({ "sheets": [] }), canon);
         let c = HashMap::new();
         let book = SkillLibrary::bundled();
-        assert!(matches!(plan_sync(&f, &book, &req(&p, None, PlanChoice::Unknown("x".into()), &c)).unwrap(), Planned::Outcome(SyncOutcome::ChoosePlan(v)) if v.len() == 1));
+        assert!(
+            matches!(plan_sync(&f, &book, &req(&p, None, PlanChoice::Unknown("x".into()), &c)).unwrap(), Planned::Outcome(SyncOutcome::ChoosePlan(v)) if v.len() == 1)
+        );
         // シートとアプリで同じ攻撃の名前を違うものに
         let mut sheet = p.clone();
         sheet.events[0].name = "シート".into();
@@ -576,7 +659,9 @@ mod tests {
         // 選べば書く
         let key = format!("events:{}:name", p.events[0].id);
         let c = HashMap::from([(key, Choice::Local)]);
-        let Planned::Write(w) = plan_sync(&f, &book, &req(&mine, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() else { panic!() };
+        let Planned::Write(w) = plan_sync(&f, &book, &req(&mine, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() else {
+            panic!()
+        };
         assert_eq!(w.report.plan.events[0].name, "アプリ");
     }
 
@@ -588,7 +673,12 @@ mod tests {
             { "properties": { "sheetId": 1, "title": "軽減表" } },
             { "properties": { "sheetId": 2, "title": "メモ" } },
         ] });
-        let Planned::Write(w) = plan_sync(&fetched(info, Canon::default()), &SkillLibrary::bundled(), &req(&p, None, PlanChoice::Unknown("pa".into()), &c)).unwrap() else { panic!() };
+        let Planned::Write(w) =
+            plan_sync(&fetched(info, Canon::default()), &SkillLibrary::bundled(), &req(&p, None, PlanChoice::Unknown("pa".into()), &c))
+                .unwrap()
+        else {
+            panic!()
+        };
         let renamed: Vec<&str> = w.requests.iter().filter_map(|r| r["updateSheetProperties"]["properties"]["title"].as_str()).collect();
         assert_eq!(renamed, ["軽減表（前のもの）"], "人が作った同じ名前のタブは、消さずに名前を変えて残す");
         assert!(w.requests.iter().all(|r| r["deleteSheet"].is_null()));
@@ -627,14 +717,20 @@ mod tests {
         let mut other = mine.clone();
         other.set_reply(&a, "ST", Some(Attend::Yes));
         let r = SyncRequest { schedule: &other, schedule_base: Some(&mine), ..req(&p, Some(&p), PlanChoice::Existing("pa".into()), &c) };
-        assert!(matches!(plan_sync(&f, &SkillLibrary::bundled(), &r).unwrap(), Planned::Outcome(SyncOutcome::Conflicts(v)) if v.len() == 1));
+        assert!(
+            matches!(plan_sync(&f, &SkillLibrary::bundled(), &r).unwrap(), Planned::Outcome(SyncOutcome::Conflicts(v)) if v.len() == 1)
+        );
     }
 
     /// 同梱の定義に、ランパートの名前が変わった次のパッチ（テスト用の 99.0）を足したもの
     fn two_patches() -> SkillLibrary {
         let mut src = raid_room_core::skill::BUNDLED_SKILLS[0].replacen("game_version = \"7.5\"", "game_version = \"99.0\"", 1);
         src = src.replacen("id = \"rampart\"", "id = \"rampart2\"\nreplaces = [\"rampart\"]", 1);
-        SkillLibrary::from_books(vec![SkillBook::from_toml(raid_room_core::skill::BUNDLED_SKILLS[0]).unwrap(), SkillBook::from_toml(&src).unwrap()]).unwrap()
+        SkillLibrary::from_books(vec![
+            SkillBook::from_toml(raid_room_core::skill::BUNDLED_SKILLS[0]).unwrap(),
+            SkillBook::from_toml(&src).unwrap(),
+        ])
+        .unwrap()
     }
 
     /// シートでほかの人がパッチを変えていたら、アプリの側も同じように移してから合わせる（アプリの編集は残る）
@@ -654,7 +750,9 @@ mod tests {
         let mut mine = p.clone();
         mine.placement_mut(&rampart).unwrap().time = 12.0;
         let c = HashMap::new();
-        let Planned::Write(w) = plan_sync(&f, &skills, &req(&mine, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() else { panic!("ぶつからない") };
+        let Planned::Write(w) = plan_sync(&f, &skills, &req(&mine, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() else {
+            panic!("ぶつからない")
+        };
         let merged = &w.report.plan;
         assert_eq!(merged.game_version, "99.0");
         let r = merged.placement(&rampart).unwrap();
@@ -677,7 +775,13 @@ mod tests {
         let key = table.columns[0].key.clone();
         let kept = vec![
             Kept::Cell { row_id: p.events[0].id.clone(), key: key.clone(), value: "-2".into(), reason: "理由".into() },
-            Kept::Row { time_text: "あとで".into(), name: String::new(), phase: String::new(), cells: vec![(key.clone(), "TRUE".into())], reason: "時間".into() },
+            Kept::Row {
+                time_text: "あとで".into(),
+                name: String::new(),
+                phase: String::new(),
+                cells: vec![(key.clone(), "TRUE".into())],
+                reason: "時間".into(),
+            },
         ];
         let mut reqs = Vec::new();
         main_tab_requests(&p, 1, &table, &kept, &mut reqs);
@@ -699,8 +803,10 @@ mod tests {
         let mut canon = Canon::default();
         canon.write_plan("pa", &p, "1層");
         canon.set_meta("schema", "1");
-        let mark = |sheet: i64, title: &str, kind: &str| json!({ "properties": { "sheetId": sheet, "title": title },
-            "developerMetadata": [{ "metadataId": sheet, "metadataKey": VIEW_META_KEY, "metadataValue": format!("pa|{kind}|1") }] });
+        let mark = |sheet: i64, title: &str, kind: &str| {
+            json!({ "properties": { "sheetId": sheet, "title": title },
+            "developerMetadata": [{ "metadataId": sheet, "metadataKey": VIEW_META_KEY, "metadataValue": format!("pa|{kind}|1") }] })
+        };
         let info = json!({ "sheets": [mark(7, "軽減表", "mitigation"), mark(8, "メンバー", "members")] });
         let mut f = fetched(info, canon);
         // アプリが書く中身を、そのまま読んだ形（数・真偽・文字）にする
@@ -727,7 +833,10 @@ mod tests {
         grid[2][M_JOB] = json!("戦士");
         f.views.insert(8, grid);
         let c = HashMap::new();
-        let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &req(&p, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() else { panic!() };
+        let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &req(&p, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap()
+        else {
+            panic!()
+        };
         let e = &w.report.sheet_edits;
         assert_eq!((e.added, e.changed, e.removed, e.warnings.len()), (1, 2, 0, 0), "{e:?}");
         let m = w.report.plan.member("m2").unwrap();
@@ -746,7 +855,10 @@ mod tests {
         let mut f = fetched(info, canon);
         f.views.insert(7, vec![vec![json!("こわれた")]]);
         let c = HashMap::new();
-        let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &req(&p, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() else { panic!() };
+        let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &req(&p, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap()
+        else {
+            panic!()
+        };
         assert!(w.requests.iter().any(|r| r["updateSheetProperties"]["properties"]["title"] == "軽減表（読めなかった分）"));
         assert!(w.requests.iter().any(|r| r["deleteDeveloperMetadata"].is_object()));
         assert!(w.requests.iter().any(|r| r["addSheet"]["properties"]["title"] == "軽減表"), "新しく作り直す");

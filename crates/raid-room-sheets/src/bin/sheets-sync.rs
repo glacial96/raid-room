@@ -18,7 +18,8 @@ use std::sync::Arc;
 use raid_room_core::{Plan, Schedule, SkillLibrary};
 use raid_room_net::NativeHttp;
 use raid_room_sheets::{
-    Choice, PlanChoice, ServiceAccount, Sheets, StaticToken, SyncOutcome, SyncRequest, TokenSource, list_plans, preview, spreadsheet_id, sync,
+    Choice, PlanChoice, ServiceAccount, Sheets, StaticToken, SyncOutcome, SyncRequest, TokenSource, list_plans, preview, spreadsheet_id,
+    sync,
 };
 
 fn main() {
@@ -68,7 +69,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "check" => {
             let plan_id = args.get(2).ok_or("プランIDを指定してください")?;
             let (plan, e) = preview(&sheets, &skills, plan_id).await?;
-            println!("シートの人の編集: 追加{} / 変更{} / 削除{}（スキル{}件、コメント{}件）", e.added, e.changed, e.removed, plan.placements.len(), plan.comments.len());
+            println!(
+                "シートの人の編集: 追加{} / 変更{} / 削除{}（スキル{}件、コメント{}件）",
+                e.added,
+                e.changed,
+                e.removed,
+                plan.placements.len(),
+                plan.comments.len()
+            );
             for w in e.warnings.iter().chain(&e.notes) {
                 println!("注意: {w}");
             }
@@ -92,7 +100,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut choices = HashMap::new();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs_f64();
             loop {
-                let req = SyncRequest { local: &local, base: base.as_ref(), plan: plan.clone(), choices: &choices, client: "cli", now, schedule: &schedule, schedule_base: schedule_base.as_ref() };
+                let req = SyncRequest {
+                    local: &local,
+                    base: base.as_ref(),
+                    plan: plan.clone(),
+                    choices: &choices,
+                    client: "cli",
+                    now,
+                    schedule: &schedule,
+                    schedule_base: schedule_base.as_ref(),
+                };
                 match sync(&sheets, &skills, &req).await? {
                     SyncOutcome::Done(r) => {
                         std::fs::write(path, r.plan.to_json())?;
@@ -102,7 +119,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                         std::fs::write(format!("{path}.schedule"), &sched)?;
                         std::fs::write(format!("{path}.schedule.base"), &sched)?;
                         let e = &r.sheet_edits;
-                        println!("同期しました（プラン {}）。シートの人の編集: 追加{} / 変更{} / 削除{}", r.plan_id, e.added, e.changed, e.removed);
+                        println!(
+                            "同期しました（プラン {}）。シートの人の編集: 追加{} / 変更{} / 削除{}",
+                            r.plan_id, e.added, e.changed, e.removed
+                        );
                         for n in e.warnings.iter().chain(&r.notes) {
                             println!("注意: {n}");
                         }

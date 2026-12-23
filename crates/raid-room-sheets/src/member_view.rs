@@ -161,7 +161,9 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                         out.notes.push(format!("「{old_name}」を{}にしたので、使えないスキル {dropped}件が外れました", slot_label(slot)));
                     }
                 }
-                None if job.is_empty() => out.warnings.push(format!("メンバーの {line}行目: ジョブが空なので、変えませんでした（決まっていない枠は「{EMPTY_SLOT}」を選んでください）")),
+                None if job.is_empty() => out.warnings.push(format!(
+                    "メンバーの {line}行目: ジョブが空なので、変えませんでした（決まっていない枠は「{EMPTY_SLOT}」を選んでください）"
+                )),
                 None => unreadable_job(&mut out, line, &id, job),
             }
         }
@@ -175,7 +177,8 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
     let mut names = HashSet::new();
     if out != SheetEdits::default() {
         for m in plan.members.iter().filter(|m| !names.insert(m.name.as_str())) {
-            out.warnings.push(format!("「{}」という名前の枠が2つあります。スキルの対象や出欠を取り違えないよう、名前を分けてください", m.name));
+            out.warnings
+                .push(format!("「{}」という名前の枠が2つあります。スキルの対象や出欠を取り違えないよう、名前を分けてください", m.name));
         }
     }
     Ok(out)
@@ -184,7 +187,12 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
 /// 読めないジョブは、変えずに、セルに残して知らせる
 fn unreadable_job(out: &mut SheetEdits, line: usize, id: &str, job: String) {
     out.warnings.push(format!("メンバーの {line}行目: ジョブ「{job}」が読めないので、変えませんでした"));
-    out.kept.push(Kept::Cell { row_id: id.to_string(), key: MEMBER_HEADERS[M_JOB].into(), value: job, reason: "ジョブが読めないので、変えませんでした。一覧から選んでください".into() });
+    out.kept.push(Kept::Cell {
+        row_id: id.to_string(),
+        key: MEMBER_HEADERS[M_JOB].into(),
+        value: job,
+        reason: "ジョブが読めないので、変えませんでした。一覧から選んでください".into(),
+    });
 }
 
 /// 人が行を並べ替えたか、もとの行より前に足したか（下に足しただけなら、そのまま後ろに付くので並べ替えではない）

@@ -12,10 +12,7 @@ impl PlannerView {
         if self.plan.id_salt != self.id_salt {
             self.plan.id_salt = self.id_salt.clone();
         }
-        self.conflicts = conflicts(&self.plan, &self.book)
-            .into_iter()
-            .map(|c| (c.placement_id, c.available_at))
-            .collect();
+        self.conflicts = conflicts(&self.plan, &self.book).into_iter().map(|c| (c.placement_id, c.available_at)).collect();
         // いないメンバーの非表示の印は捨てる（中身を置き換えたとき、同じ ID の新しいメンバーが隠れないように）
         let ids: Vec<String> = self.plan.members.iter().map(|m| m.id.clone()).collect();
         self.meta.hidden_members.retain(|h| ids.contains(h));
@@ -183,12 +180,7 @@ impl PlannerView {
     }
 
     pub(super) fn snap(&self, t: f32) -> f32 {
-        let near = self
-            .plan
-            .events
-            .iter()
-            .map(|e| e.time)
-            .min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()));
+        let near = self.plan.events.iter().map(|e| e.time).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()));
         match near {
             Some(e) if (e - t).abs() <= 1.0 => e,
             _ => t.round(),
@@ -324,21 +316,12 @@ impl PlannerView {
 
     /// 時刻の表示（通し時間 + フェーズ内時間）
     pub(super) fn time_label(&self, t: f32) -> (String, Option<String>) {
-        let rel = self
-            .plan
-            .phase_at(t)
-            .filter(|ph| ph.start > 0.0)
-            .map(|ph| format!("{} {}", ph.name, format_time(t - ph.start)));
+        let rel = self.plan.phase_at(t).filter(|ph| ph.start > 0.0).map(|ph| format!("{} {}", ph.name, format_time(t - ph.start)));
         (format_time(t), rel)
     }
 
     pub(super) fn tanks(&self) -> Vec<(String, String)> {
-        self.plan
-            .members
-            .iter()
-            .filter(|m| m.is_tank())
-            .map(|m| (m.id.clone(), m.name.clone()))
-            .collect()
+        self.plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.clone(), m.name.clone())).collect()
     }
 
     /// 今選んでいるものについたコメントの対象
@@ -347,7 +330,13 @@ impl PlannerView {
             Selection::Placement(id) => CommentTarget::Placement(id.clone()),
             Selection::Event(id) => CommentTarget::Event(id.clone()),
             Selection::Slot { member_id, time } => CommentTarget::Member { member: member_id.clone(), time: *time },
-            Selection::None | Selection::Notes | Selection::Member(_) | Selection::Import | Selection::Sheets | Selection::Patch | Selection::Session(_) => CommentTarget::Plan,
+            Selection::None
+            | Selection::Notes
+            | Selection::Member(_)
+            | Selection::Import
+            | Selection::Sheets
+            | Selection::Patch
+            | Selection::Session(_) => CommentTarget::Plan,
         }
     }
 
@@ -463,7 +452,8 @@ impl PlannerView {
                             .iter()
                             .filter(|p| (p.time - old).abs() <= 1.05)
                             .filter(|p| {
-                                let nearest = self.plan.events.iter().min_by(|a, b| (a.time - p.time).abs().total_cmp(&(b.time - p.time).abs()));
+                                let nearest =
+                                    self.plan.events.iter().min_by(|a, b| (a.time - p.time).abs().total_cmp(&(b.time - p.time).abs()));
                                 nearest.is_some_and(|e| e.id == id)
                             })
                             .map(|p| p.id.clone())

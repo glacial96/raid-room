@@ -4,20 +4,20 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName as Ic;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::assets::IconName as Ic;
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, Selectable};
+use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable, Sizable, checkbox};
+use gpui_kit::component::{Icon, Selectable};
 use gpui_kit::prelude::*;
-use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::*;
 use raid_room_core::job::{Role, job_name, role_of};
 use raid_room_core::{
-    Availability, BossEvent, CommentTarget, DamageType, Kind, Plan, Skill, SkillBook, SkillLibrary, availability, conflicts,
-    coverage_at, format_time, member_coverage_at,
+    Availability, BossEvent, CommentTarget, DamageType, Kind, Plan, Skill, SkillBook, SkillLibrary, availability, conflicts, coverage_at,
+    format_time, member_coverage_at,
 };
 
 use crate::platform;
@@ -66,7 +66,10 @@ enum Selection {
     Placement(String),
     Event(String),
     /// メンバー列の空きをクリックした（スキル選択中）
-    Slot { member_id: String, time: f32 },
+    Slot {
+        member_id: String,
+        time: f32,
+    },
     /// プラン全体へのコメント
     Notes,
     /// メンバーの編集（名前・ジョブ・並び順）
@@ -292,9 +295,8 @@ impl Startup {
         let mut ui = storage.load_ui_settings();
         let plans = storage.list_plans();
         // 前回開いていたプラン → いちばん最近のプラン → なければサンプルから作る
-        let id = Some(ui.current_plan.clone())
-            .filter(|id| plans.iter().any(|p| &p.id == id))
-            .or_else(|| plans.first().map(|p| p.id.clone()));
+        let id =
+            Some(ui.current_plan.clone()).filter(|id| plans.iter().any(|p| &p.id == id)).or_else(|| plans.first().map(|p| p.id.clone()));
         let (plan_id, plan) = match id.and_then(|id| storage.load_plan_file(&id).map(|p| (id, p))) {
             Some(x) => x,
             None => {
@@ -458,7 +460,11 @@ impl PlannerView {
             offline,
             storage,
             focus: cx.focus_handle(),
-            _subs: { let mut v = vec![sub, sub_ev, sub_m, sub_t]; v.extend(session_subs); v },
+            _subs: {
+                let mut v = vec![sub, sub_ev, sub_m, sub_t];
+                v.extend(session_subs);
+                v
+            },
         };
         this.refresh();
         if !this.offline {
@@ -501,10 +507,7 @@ impl PlannerView {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let ok = cx
-                .background_executor()
-                .spawn(async move { platform::fetch_icons(&missing) })
-                .await;
+            let ok = cx.background_executor().spawn(async move { platform::fetch_icons(&missing) }).await;
             this.update(cx, |this, cx| {
                 this.icons_ready.extend(ok);
                 cx.notify();
@@ -569,7 +572,10 @@ impl Render for PlannerView {
         self.sync_name_inputs(window, cx);
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
         let input_focused = [&self.comment_input, &self.url_input, &self.sheet_input].iter().any(|i| i.focus_handle(cx).is_focused(window))
-            || [&self.event_name, &self.member_name, &self.plan_title].into_iter().chain(self.session_inputs.iter()).any(|b| b.is_focused(window, cx));
+            || [&self.event_name, &self.member_name, &self.plan_title]
+                .into_iter()
+                .chain(self.session_inputs.iter())
+                .any(|b| b.is_focused(window, cx));
         // ウィンドウのタイトルに部屋の名前
         let title = format!("{} — レイドルーム", self.room_title());
         if title != self.window_title {

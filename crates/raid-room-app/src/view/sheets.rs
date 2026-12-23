@@ -106,10 +106,8 @@ impl PlannerView {
         self.sheet_busy = Some(SheetBusy::Login);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { app.finish_login(pending, std::time::Duration::from_secs(300)).await })
-                .await;
+            let result =
+                cx.background_executor().spawn(async move { app.finish_login(pending, std::time::Duration::from_secs(300)).await }).await;
             this.update(cx, |this, cx| {
                 this.sheet_busy = None;
                 this.sheet_msg = Some(match result {
@@ -148,12 +146,9 @@ impl PlannerView {
         let book = self.skills.clone();
         // 前回の同期の控え（このシートの、このプランと同期したときだけ）
         let base = match &choice {
-            raid_room_sheets::PlanChoice::Existing(id) if self.meta.sheet_plan.as_ref() == Some(id) => self
-                .meta
-                .synced
-                .as_ref()
-                .filter(|s| s.spreadsheet_id == sheets.id())
-                .and_then(|s| Plan::from_json(&s.plan_json).ok()),
+            raid_room_sheets::PlanChoice::Existing(id) if self.meta.sheet_plan.as_ref() == Some(id) => {
+                self.meta.synced.as_ref().filter(|s| s.spreadsheet_id == sheets.id()).and_then(|s| Plan::from_json(&s.plan_json).ok())
+            }
             _ => None,
         };
         let had_base = base.is_some();
@@ -202,7 +197,9 @@ impl PlannerView {
                             msg.push(format!("シートで{}を取り込みました。", parts.join("・")));
                         }
                         if replaced {
-                            msg.push("このパソコンで初めての同期なので、シートの内容にしました（前の内容は「元に戻す」で戻せます）。".into());
+                            msg.push(
+                                "このパソコンで初めての同期なので、シートの内容にしました（前の内容は「元に戻す」で戻せます）。".into(),
+                            );
                         }
                         if this.meta.synced.as_ref().is_none_or(|s| s.spreadsheet_id != id) {
                             msg.push("メンバーにはスプレッドシートのリンクを送ってください（右のボタンでコピー）。".into());
@@ -272,43 +269,39 @@ impl PlannerView {
         };
         let has_url = self.sheet_id(cx).is_some();
         let logged_in = matches!(auth_ui, AuthUi::LoggedIn(true) | AuthUi::NoLogin);
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Icon::new(Ic::Sheet).size(px(16.0)).text_color(good()))
-                    .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child("Google スプレッドシート"))
-                    .when(has_url, |d| {
-                        d.child(
-                            div()
-                                .id("sync-state")
-                                .p_1()
-                                .child(Icon::new(state_icon).size(px(15.0)).text_color(state_color))
-                                .tooltip(move |window, cx| Tooltip::new(state_tip).build(window, cx)),
-                        )
-                    })
-                    .when(matches!(auth_ui, AuthUi::LoggedIn(true)), |d| {
-                        d.child(
-                            Button::new("g-logout")
-                                .xsmall()
-                                .ghost()
-                                .icon(Ic::LogOut)
-                                .tooltip("Google からログアウト（別のアカウントでログインし直すとき）")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Ok(Some(app)) = this.google_auth().map(|g| g.user()) {
-                                        app.logout();
-                                    }
-                                    this.sheet_msg = Some("ログアウトしました".into());
-                                    cx.notify();
-                                })),
-                        )
-                    }),
-            );
+        let mut panel = div().flex().flex_col().gap_3().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(Icon::new(Ic::Sheet).size(px(16.0)).text_color(good()))
+                .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child("Google スプレッドシート"))
+                .when(has_url, |d| {
+                    d.child(
+                        div()
+                            .id("sync-state")
+                            .p_1()
+                            .child(Icon::new(state_icon).size(px(15.0)).text_color(state_color))
+                            .tooltip(move |window, cx| Tooltip::new(state_tip).build(window, cx)),
+                    )
+                })
+                .when(matches!(auth_ui, AuthUi::LoggedIn(true)), |d| {
+                    d.child(
+                        Button::new("g-logout")
+                            .xsmall()
+                            .ghost()
+                            .icon(Ic::LogOut)
+                            .tooltip("Google からログアウト（別のアカウントでログインし直すとき）")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Ok(Some(app)) = this.google_auth().map(|g| g.user()) {
+                                    app.logout();
+                                }
+                                this.sheet_msg = Some("ログアウトしました".into());
+                                cx.notify();
+                            })),
+                    )
+                }),
+        );
         // 1. ログイン（必要なときだけ）
         match auth_ui {
             AuthUi::Missing(label) => {
@@ -339,23 +332,26 @@ impl PlannerView {
         }
         let _ = logged_in;
         let creating = busy == Some(SheetBusy::Create);
-        let url_input = Input::new(&self.sheet_input)
-            .small()
-            .prefix(Icon::new(Ic::Link).size(px(13.0)).text_color(text_faint()))
-            .when(has_url, |i| {
+        let url_input =
+            Input::new(&self.sheet_input).small().prefix(Icon::new(Ic::Link).size(px(13.0)).text_color(text_faint())).when(has_url, |i| {
                 i.suffix(
                     div()
                         .flex()
-                        .child(Button::new("sheet-copy").xsmall().ghost().icon(Ic::Copy).tooltip("リンクをコピー（メンバーに送る用）").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(id) = this.sheet_id(cx) {
-                                    let url = format!("https://docs.google.com/spreadsheets/d/{id}/edit");
-                                    cx.write_to_clipboard(ClipboardItem::new_string(url));
-                                    this.sheet_msg = Some("リンクをコピーしました".into());
-                                    cx.notify();
-                                }
-                            }),
-                        ))
+                        .child(
+                            Button::new("sheet-copy")
+                                .xsmall()
+                                .ghost()
+                                .icon(Ic::Copy)
+                                .tooltip("リンクをコピー（メンバーに送る用）")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(id) = this.sheet_id(cx) {
+                                        let url = format!("https://docs.google.com/spreadsheets/d/{id}/edit");
+                                        cx.write_to_clipboard(ClipboardItem::new_string(url));
+                                        this.sheet_msg = Some("リンクをコピーしました".into());
+                                        cx.notify();
+                                    }
+                                })),
+                        )
                         .child(Button::new("sheet-open").xsmall().ghost().icon(Ic::ExternalLink).tooltip("ブラウザで開く").on_click(
                             cx.listener(|this, _, _, cx| {
                                 if let Some(id) = this.sheet_id(cx) {
@@ -437,19 +433,14 @@ impl PlannerView {
                     }))
             };
             list = list.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_xs().text_color(text_main()).child(c.label.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .child(pick("pick-local", format!("アプリ: {}", c.local), raid_room_sheets::Choice::Local, cx))
-                            .child(pick("pick-remote", format!("シート: {}", c.remote), raid_room_sheets::Choice::Remote, cx)),
-                    ),
+                div().flex().flex_col().gap_1().child(div().text_xs().text_color(text_main()).child(c.label.clone())).child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(pick("pick-local", format!("アプリ: {}", c.local), raid_room_sheets::Choice::Local, cx))
+                        .child(pick("pick-remote", format!("シート: {}", c.remote), raid_room_sheets::Choice::Remote, cx)),
+                ),
             );
         }
         div()

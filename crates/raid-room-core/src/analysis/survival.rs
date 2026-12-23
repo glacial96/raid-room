@@ -102,7 +102,9 @@ pub fn survival(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Survival> 
                 _ => {}
             }
             // 軽減とバリアの両方があるスキル（ログでバリアが測れたもの）
-            if s.kind != Kind::Barrier && let Some(&b) = plan.barriers.get(&s.id) {
+            if s.kind != Kind::Barrier
+                && let Some(&b) = plan.barriers.get(&s.id)
+            {
                 barrier += b as u64;
             }
         }

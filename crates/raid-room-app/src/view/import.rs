@@ -127,15 +127,16 @@ impl PlannerView {
                 .into_any_element();
         }
         // チェックボックスは短いラベルにして、詳しい説明はツールチップに
-        let option = |id: &'static str, label: &'static str, tip: &'static str, checked: bool, cx: &mut Context<Self>, set: fn(&mut Self, bool)| {
-            div()
-                .id(SharedString::from(format!("{id}-wrap")))
-                .child(checkbox::Checkbox::new(id).label(label).checked(checked).on_click(cx.listener(move |this, v: &bool, _, cx| {
-                    set(this, *v);
-                    cx.notify();
-                })))
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-        };
+        let option =
+            |id: &'static str, label: &'static str, tip: &'static str, checked: bool, cx: &mut Context<Self>, set: fn(&mut Self, bool)| {
+                div()
+                    .id(SharedString::from(format!("{id}-wrap")))
+                    .child(checkbox::Checkbox::new(id).label(label).checked(checked).on_click(cx.listener(move |this, v: &bool, _, cx| {
+                        set(this, *v);
+                        cx.notify();
+                    })))
+                    .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+            };
         div()
             .flex()
             .flex_col()

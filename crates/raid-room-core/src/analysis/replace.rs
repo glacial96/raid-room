@@ -28,7 +28,9 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> (usi
     for e in imported.events {
         let best = unmatched
             .iter()
-            .filter_map(|id| plan.event(id).filter(|o| o.name == e.name && (o.time - e.time).abs() <= 5.0).map(|o| (id.clone(), (o.time - e.time).abs())))
+            .filter_map(|id| {
+                plan.event(id).filter(|o| o.name == e.name && (o.time - e.time).abs() <= 5.0).map(|o| (id.clone(), (o.time - e.time).abs()))
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(id, _)| id);
         match best {

@@ -8,11 +8,15 @@ pub mod schedule;
 pub mod skill;
 
 pub use analysis::{
-    Availability, Candidate, Conflict, Coverage, Deviation, DeviationKind, Down, Habit, Pull, LOW_COVERAGE, ON_TIME_SEC, Review, attack_for, availability,
-    candidates, compare_pull, compare_with_log, summarize_practice, PracticeSummary, HP_MARGIN, Survival, lethal_events, match_members, member_max_hp, survival, worst_survival, conflicts, coverage_at, event_coverage, member_coverage_at,
-    replace_events, shortfalls,
+    Availability, Candidate, Conflict, Coverage, Deviation, DeviationKind, Down, HP_MARGIN, Habit, LOW_COVERAGE, ON_TIME_SEC,
+    PracticeSummary, Pull, Review, Survival, attack_for, availability, candidates, compare_pull, compare_with_log, conflicts, coverage_at,
+    event_coverage, lethal_events, match_members, member_coverage_at, member_max_hp, replace_events, shortfalls, summarize_practice,
+    survival, worst_survival,
 };
-pub use plan::{BossEvent, Comment, CommentTarget, DamageType, Member, Phase, Placement, Plan, SlotRole, FORMAT_VERSION, format_time, format_version_of, group_digits, party_template};
-pub use schedule::{Attend, Reply, Schedule, Session};
 pub use patch::{PatchChange, change_version, preview_change};
+pub use plan::{
+    BossEvent, Comment, CommentTarget, DamageType, FORMAT_VERSION, Member, Phase, Placement, Plan, SlotRole, format_time,
+    format_version_of, group_digits, party_template,
+};
+pub use schedule::{Attend, Reply, Schedule, Session};
 pub use skill::{Kind, Skill, SkillBook, SkillLibrary, Target, compare_versions};

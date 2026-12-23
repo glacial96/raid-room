@@ -8,13 +8,11 @@ use crate::canon::RawTab;
 use crate::layout::{
     COL_DAMAGE, COL_ID, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TYPE, COL_TYPE_ICON, COMMENT_HEADERS,
     COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS, FIXED_KEYS, HEADER_ROWS, KEPT_ROW_LABEL, KEY_ROW, Kept, REACH_PARTY, REACH_SELF,
-    REACH_TARGET, RowKind, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row, damage_type_key,
-    duty_rows, free_label, member_label, tag_text,
+    REACH_TARGET, RowKind, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row,
+    damage_type_key, duty_rows, free_label, member_label, tag_text,
 };
 use crate::member_view::{M_ID, M_JOB, M_NAME, M_SNAP, MEMBER_HEADERS, job_choices, snapshot as member_snapshot};
-use crate::schedule_view::{
-    S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot,
-};
+use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
 
 /// 手で行を足せるよう、空行を残しておく
 pub(super) const SPARE_ROWS: usize = 40;
@@ -91,14 +89,23 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
         (0..FIXED_COLS).map(|_| cell("", &head)).collect(),
         (0..FIXED_COLS).map(|_| cell("", &head)).collect(),
     ];
-    hdr[0][COL_PHASE]["note"] = json!("フェーズの名前は直せます。途中の行に名前を書くと、その行から新しいフェーズになり、消すと前のフェーズに含まれます。\n始まりを動かすときは、名前を消して、始めたい行に同じ名前を書いてください。");
-    hdr[0][COL_TIME]["note"] = json!("攻撃の時間を直すと、その行にチェックしたスキルも一緒に動きます。\n攻撃と関係ない時刻に入れたいときは、空いている行のこの列に時刻（例: 1:23）を書き、スキルの列にチェックを入れてください。");
-    hdr[0][COL_NAME]["note"] = json!("攻撃の名前は直せます。名前を消すと、次の同期で攻撃が消えます。\n空いている行に時間と名前を書くと、攻撃が増えます（種類・区分も選べます）。");
+    hdr[0][COL_PHASE]["note"] = json!(
+        "フェーズの名前は直せます。途中の行に名前を書くと、その行から新しいフェーズになり、消すと前のフェーズに含まれます。\n始まりを動かすときは、名前を消して、始めたい行に同じ名前を書いてください。"
+    );
+    hdr[0][COL_TIME]["note"] = json!(
+        "攻撃の時間を直すと、その行にチェックしたスキルも一緒に動きます。\n攻撃と関係ない時刻に入れたいときは、空いている行のこの列に時刻（例: 1:23）を書き、スキルの列にチェックを入れてください。"
+    );
+    hdr[0][COL_NAME]["note"] = json!(
+        "攻撃の名前は直せます。名前を消すと、次の同期で攻撃が消えます。\n空いている行に時間と名前を書くと、攻撃が増えます（種類・区分も選べます）。"
+    );
     hdr[0][COL_TYPE_ICON]["note"] = json!("物理 / 魔法。右のプルダウンで選び直せます。");
     hdr[0][COL_TAG]["note"] = json!("全体攻撃か、タンクへの強攻撃（T強）か。選び直せます。");
-    hdr[0][COL_MITIGATION]["note"] = json!("その行の攻撃に効いている軽減（全体に効くもの）。T強の行は、タンク自身のスキルと、タンクを対象にしたスキル（インターベンションなど）も含めて、よく軽減できているほうのタンクの値。\nチェックを入れ替えると計算し直します。バリアは含みません。");
+    hdr[0][COL_MITIGATION]["note"] = json!(
+        "その行の攻撃に効いている軽減（全体に効くもの）。T強の行は、タンク自身のスキルと、タンクを対象にしたスキル（インターベンションなど）も含めて、よく軽減できているほうのタンクの値。\nチェックを入れ替えると計算し直します。バリアは含みません。"
+    );
     hdr[0][COL_DAMAGE]["note"] = json!("ログで一番大きかったダメージ（軽減前ではありません）");
-    let mut hidden: Vec<Vec<Value>> = (0..HEADER_ROWS - VISIBLE_HEADER_ROWS).map(|_| (0..FIXED_COLS).map(|_| cell("", &plain)).collect()).collect();
+    let mut hidden: Vec<Vec<Value>> =
+        (0..HEADER_ROWS - VISIBLE_HEADER_ROWS).map(|_| (0..FIXED_COLS).map(|_| cell("", &plain)).collect()).collect();
     // 固定列の印（人が列を消したり動かしたりしたら、読むときに分かる）
     for (i, k) in FIXED_KEYS.iter().enumerate() {
         hidden[0][i] = cell(k, &plain);
@@ -107,16 +114,32 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
     for c in &t.columns {
         let first = c.member_id != prev_member;
         prev_member = &c.member_id;
-        let mut head_cell = cell(if first { c.member_label.as_str() } else { "" }, &Fmt { bg: Some(role_color(c.role)), fg: Some(0xffffff), bold: true, center: true, ..Default::default() });
+        let mut head_cell = cell(
+            if first { c.member_label.as_str() } else { "" },
+            &Fmt { bg: Some(role_color(c.role)), fg: Some(0xffffff), bold: true, center: true, ..Default::default() },
+        );
         if first {
             head_cell["note"] = json!(HOW_TO_FILL);
         }
         hdr[0].push(head_cell);
         hdr[1].push(match &c.icon {
-            Some(f) => formula(&format!("=IMAGE(\"{ICON_BASE}{f}\")"), json!({ "horizontalAlignment": "CENTER", "backgroundColor": rgb(role_pastel(c.role)) })),
+            Some(f) => formula(
+                &format!("=IMAGE(\"{ICON_BASE}{f}\")"),
+                json!({ "horizontalAlignment": "CENTER", "backgroundColor": rgb(role_pastel(c.role)) }),
+            ),
             None => cell("", &Fmt { bg: Some(role_pastel(c.role)), ..Default::default() }),
         });
-        hdr[2].push(cell(&c.skill_name, &Fmt { bg: Some(role_pastel(c.role)), size: Some(9), vertical_text: true, center: true, valign_bottom: true, ..Default::default() }));
+        hdr[2].push(cell(
+            &c.skill_name,
+            &Fmt {
+                bg: Some(role_pastel(c.role)),
+                size: Some(9),
+                vertical_text: true,
+                center: true,
+                valign_bottom: true,
+                ..Default::default()
+            },
+        ));
         hidden[0].push(cell(&c.key, &plain));
         hidden[1].push(number(c.duration as f64, json!({})));
         hidden[2].push(number(c.physical as f64, json!({})));
@@ -179,7 +202,9 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
                     // 種類を選び直すと、アイコンも軽減率もその場で変わる
                     let tycol = col_name(COL_TYPE);
                     out[COL_TYPE_ICON] = formula(
-                        &format!("=SWITCH(${tycol}{r},\"{TYPE_PHYSICAL}\",IMAGE(\"{PHYSICAL_ICON}\"),\"{TYPE_MAGIC}\",IMAGE(\"{MAGIC_ICON}\"),\"\")"),
+                        &format!(
+                            "=SWITCH(${tycol}{r},\"{TYPE_PHYSICAL}\",IMAGE(\"{PHYSICAL_ICON}\"),\"{TYPE_MAGIC}\",IMAGE(\"{MAGIC_ICON}\"),\"\")"
+                        ),
                         icon_fmt.clone(),
                     );
                     // 区分を選び直しても計算し直せるよう、T強だけの行かどうかは区分の欄で分ける
@@ -216,7 +241,10 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
         for k in kept {
             if let Kept::Cell { row_id, key, value, reason } = k
                 && *row_id == row.id
-                && let Some(ci) = FIXED_KEYS.iter().position(|f| f == key).or_else(|| t.columns.iter().position(|c| &c.key == key).map(|i| FIXED_COLS + i))
+                && let Some(ci) = FIXED_KEYS
+                    .iter()
+                    .position(|f| f == key)
+                    .or_else(|| t.columns.iter().position(|c| &c.key == key).map(|i| FIXED_COLS + i))
             {
                 out[ci] = kept_cell(value, reason);
             }
@@ -342,7 +370,10 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
     reqs.push(protect(grid_range(sheet, 0, end, COL_ID, COL_SNAP + 1), "行のID と書き出したときの値（アプリが管理します）"));
     reqs.push(protect(grid_range(sheet, 0, HEADER_ROWS, 0, n_cols), "見出し（アプリが管理します）"));
     // フェーズ、攻撃の名前・時間・種類・区分は直せる。ダメージ・軽減率はアプリが管理する
-    reqs.push(protect(grid_range(sheet, HEADER_ROWS, n_rows, COL_TYPE_ICON, COL_TYPE_ICON + 1), "物理 / 魔法のアイコン（右の欄で選び直せます）"));
+    reqs.push(protect(
+        grid_range(sheet, HEADER_ROWS, n_rows, COL_TYPE_ICON, COL_TYPE_ICON + 1),
+        "物理 / 魔法のアイコン（右の欄で選び直せます）",
+    ));
     reqs.push(protect(grid_range(sheet, HEADER_ROWS, n_rows, COL_DAMAGE, FIXED_COLS), "ダメージと軽減率（アプリが管理します）"));
 }
 
@@ -350,7 +381,9 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, re
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, ..Default::default() };
     let mut rows = vec![COMMENT_HEADERS.iter().chain(COMMENT_SNAP_HEADERS.iter()).map(|h| cell(h, &head)).collect::<Vec<_>>()];
     rows[0][2]["note"] = json!("メンバー名か「全体」。新しい行を足すときは、時刻・メンバー・内容を書いてください。");
-    rows[0][4]["note"] = json!("新しいコメントは、空いている行に時刻・メンバー・内容を書きます（ID は空のまま）。\nメンバーを書くとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。\n行を消すとコメントも削除されます。");
+    rows[0][4]["note"] = json!(
+        "新しいコメントは、空いている行に時刻・メンバー・内容を書きます（ID は空のまま）。\nメンバーを書くとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。\n行を消すとコメントも削除されます。"
+    );
     // 時刻の順に並べ、返信は返信先のすぐ後ろに置く
     let mut roots: Vec<_> = plan.comments.iter().filter(|c| c.reply_to.is_none()).collect();
     let sort_time = |c: &&raid_room_core::Comment| crate::layout::parse_time(&comment_row(plan, book, c)[1]).unwrap_or(-1.0);
@@ -400,15 +433,20 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, re
 pub(super) fn member_tab_requests(plan: &Plan, sheet: i64, kept: &[Kept], reqs: &mut Vec<Value>) {
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = MEMBER_HEADERS.iter().map(|h| cell(h, &head)).collect();
-    header[M_NAME]["note"] = json!("名前は直せます。空いている行に名前を書くと枠が増え、名前を消すと枠が消えます（その枠のスキルとメモも消えます）。\n行の順が、軽減表の並び順になります。");
-    header[M_JOB]["note"] = json!("ジョブを選び直すと、新しいジョブで使えないスキルは、次の同期で軽減表から外れます。\n決まっていない枠は「タンク（未定）」や「空き」を選んでください。");
+    header[M_NAME]["note"] = json!(
+        "名前は直せます。空いている行に名前を書くと枠が増え、名前を消すと枠が消えます（その枠のスキルとメモも消えます）。\n行の順が、軽減表の並び順になります。"
+    );
+    header[M_JOB]["note"] = json!(
+        "ジョブを選び直すと、新しいジョブで使えないスキルは、次の同期で軽減表から外れます。\n決まっていない枠は「タンク（未定）」や「空き」を選んでください。"
+    );
     let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };
     let mut rows = vec![header];
     for (i, m) in plan.members.iter().enumerate() {
         let mut out = vec![json!({}); MEMBER_HEADERS.len()];
         out[M_ID] = cell(&m.id, &dim);
         out[M_SNAP] = cell(&member_snapshot(i, m), &dim);
-        out[M_NAME] = cell(&m.name, &Fmt { bg: Some(role_color(m.role())), fg: Some(0xffffff), bold: true, center: true, ..Default::default() });
+        out[M_NAME] =
+            cell(&m.name, &Fmt { bg: Some(role_color(m.role())), fg: Some(0xffffff), bold: true, center: true, ..Default::default() });
         out[M_JOB] = cell(&m.job_label(), &Fmt { bg: Some(role_pastel(m.role())), center: true, ..Default::default() });
         for k in kept {
             if let Kept::Cell { row_id, key, value, reason } = k
@@ -480,7 +518,12 @@ pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, reqs:
 pub(super) fn canon_tab_requests(existing: Option<&Value>, title: &str, tab: &RawTab, next_id: &mut i64, reqs: &mut Vec<Value>) {
     let grid = tab.to_grid();
     let cols = grid.iter().map(Vec::len).max().unwrap_or(1);
-    let id = prepare_tab(existing, &TabSpec { title, index: None, rows: grid.len() + 1, cols, frozen_rows: 1, frozen_cols: 0, hidden: true }, next_id, reqs);
+    let id = prepare_tab(
+        existing,
+        &TabSpec { title, index: None, rows: grid.len() + 1, cols, frozen_rows: 1, frozen_cols: 0, hidden: true },
+        next_id,
+        reqs,
+    );
     reqs.push(text_format(grid_range(id, 0, grid.len() + 1, 0, cols)));
     let plain = Fmt::default();
     let rows: Vec<Vec<Value>> = grid.iter().map(|r| r.iter().map(|v| cell(v, &plain)).collect()).collect();
@@ -492,11 +535,15 @@ pub(super) fn canon_tab_requests(existing: Option<&Value>, title: &str, tab: &Ra
 pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], sheet: i64, reqs: &mut Vec<Value>) {
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = SCHEDULE_HEADERS.iter().map(|h| cell(h, &head)).chain(members.iter().map(|m| cell(m, &head))).collect();
-    header[S_DATE]["note"] = json!("空いている行に日付（例: 2027/1/8）を書くと、練習日が増えます。日付を消すと、その練習日は消えます。\n同期すると、日付の順に並べ直されます。");
+    header[S_DATE]["note"] = json!(
+        "空いている行に日付（例: 2027/1/8）を書くと、練習日が増えます。日付を消すと、その練習日は消えます。\n同期すると、日付の順に並べ直されます。"
+    );
     header[S_START]["note"] = json!("21:00 のように書きます");
     header[S_COUNT]["note"] = json!("○ の人数");
     if let Some(first) = header.get_mut(SCHEDULE_HEADERS.len()) {
-        first["note"] = json!("○ 参加 / △ 未定・遅れる / × 不参加。\n印のあとに一言を書けます（例: △ 30分遅れ）。\n名前のない人（野良・助っ人）は、右の空いた列の1行目に名前を書いて答えてもらえます。");
+        first["note"] = json!(
+            "○ 参加 / △ 未定・遅れる / × 不参加。\n印のあとに一言を書けます（例: △ 30分遅れ）。\n名前のない人（野良・助っ人）は、右の空いた列の1行目に名前を書いて答えてもらえます。"
+        );
     }
     let last = col_name(SCHEDULE_HEADERS.len() + members.len().max(1) - 1);
     let first_member = col_name(SCHEDULE_HEADERS.len());
@@ -506,19 +553,27 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], she
     for i in 0..total {
         let r = i + 2;
         let mut out: Vec<Value> = (0..SCHEDULE_HEADERS.len() + members.len()).map(|_| json!({})).collect();
-        out[S_WEEKDAY] = formula(&format!("=IF(${date_col}{r}=\"\",\"\",CHOOSE(WEEKDAY(${date_col}{r}),\"日\",\"月\",\"火\",\"水\",\"木\",\"金\",\"土\"))"), json!({ "horizontalAlignment": "CENTER" }));
-        out[S_COUNT] = formula(&format!("=IF(${date_col}{r}=\"\",\"\",COUNTIF({first_member}{r}:{last}{r},\"○*\"))"), json!({ "horizontalAlignment": "CENTER" }));
+        out[S_WEEKDAY] = formula(
+            &format!("=IF(${date_col}{r}=\"\",\"\",CHOOSE(WEEKDAY(${date_col}{r}),\"日\",\"月\",\"火\",\"水\",\"木\",\"金\",\"土\"))"),
+            json!({ "horizontalAlignment": "CENTER" }),
+        );
+        out[S_COUNT] = formula(
+            &format!("=IF(${date_col}{r}=\"\",\"\",COUNTIF({first_member}{r}:{last}{r},\"○*\"))"),
+            json!({ "horizontalAlignment": "CENTER" }),
+        );
         if let Some(s) = schedule.sessions.get(i) {
             out[S_ID] = cell(&s.id, &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
             out[S_SNAP] = cell(&snapshot(s), &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
             if let Some(serial) = raid_room_core::schedule::serial_from_date(&s.date) {
-                out[S_DATE] = number(serial, json!({ "numberFormat": { "type": "DATE", "pattern": "yyyy/m/d" }, "horizontalAlignment": "CENTER" }));
+                out[S_DATE] =
+                    number(serial, json!({ "numberFormat": { "type": "DATE", "pattern": "yyyy/m/d" }, "horizontalAlignment": "CENTER" }));
             }
             out[S_START] = cell(&s.start, &Fmt { center: true, ..Default::default() });
             out[S_END] = cell(&s.end, &Fmt { center: true, ..Default::default() });
             out[S_MEMO] = cell(&s.memo, &Fmt { wrap: true, ..Default::default() });
             for (j, m) in members.iter().enumerate() {
-                out[SCHEDULE_HEADERS.len() + j] = cell(&s.replies.get(m).map(reply_text).unwrap_or_default(), &Fmt { center: true, ..Default::default() });
+                out[SCHEDULE_HEADERS.len() + j] =
+                    cell(&s.replies.get(m).map(reply_text).unwrap_or_default(), &Fmt { center: true, ..Default::default() });
             }
         }
         rows.push(out);

@@ -86,7 +86,11 @@ impl PlannerView {
                         .ghost()
                         .icon(Icon::new(Ic::CircleArrowUp).text_color(accent()))
                         .label(rel.version.clone())
-                        .tooltip(format!("新しい版（{}）があります。押すとダウンロードのページを開きます（今の版: {}）", rel.version, platform::update::CURRENT))
+                        .tooltip(format!(
+                            "新しい版（{}）があります。押すとダウンロードのページを開きます（今の版: {}）",
+                            rel.version,
+                            platform::update::CURRENT
+                        ))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&rel.url))),
                 )
                 .child(sep())
@@ -103,12 +107,20 @@ impl PlannerView {
             )
             .child(sep())
             .child(
-                icon_btn("fit-all", Ic::Users, if self.ui.fit_all { "全員を1画面に（オン）: 押すと元の表示に戻す" } else { "全員を1画面に（圧縮表示・アイコンのみ）" })
-                    .selected(self.ui.fit_all)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.ui.fit_all = !this.ui.fit_all;
-                        this.save_ui(cx);
-                    })),
+                icon_btn(
+                    "fit-all",
+                    Ic::Users,
+                    if self.ui.fit_all {
+                        "全員を1画面に（オン）: 押すと元の表示に戻す"
+                    } else {
+                        "全員を1画面に（圧縮表示・アイコンのみ）"
+                    },
+                )
+                .selected(self.ui.fit_all)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.ui.fit_all = !this.ui.fit_all;
+                    this.save_ui(cx);
+                })),
             )
             // HP の判定の表示の切り替え。ログのダメージと最大 HP が分かる攻撃があるときだけ出す
             .when(!self.hp.is_empty(), |d| {
@@ -130,12 +142,20 @@ impl PlannerView {
                 )
             })
             .child(
-                icon_btn("show-notes", Ic::StickyNote, if self.ui.show_notes { "コメントをアイコンだけにする（ホバーで本文）" } else { "コメントの本文を表に表示する" })
-                    .selected(self.ui.show_notes)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.ui.show_notes = !this.ui.show_notes;
-                        this.save_ui(cx);
-                    })),
+                icon_btn(
+                    "show-notes",
+                    Ic::StickyNote,
+                    if self.ui.show_notes {
+                        "コメントをアイコンだけにする（ホバーで本文）"
+                    } else {
+                        "コメントの本文を表に表示する"
+                    },
+                )
+                .selected(self.ui.show_notes)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.ui.show_notes = !this.ui.show_notes;
+                    this.save_ui(cx);
+                })),
             )
             .child({
                 let open = self.plan.comments.iter().filter(|c| c.target == CommentTarget::Plan && c.reply_to.is_none()).count();
@@ -252,7 +272,10 @@ impl PlannerView {
                     .child(row(Ic::MousePointerClick, "メンバーの列の空きをクリック → スキルを置く"))
                     .child(row(Ic::GripVertical, "ドラッグで時刻を移動（攻撃の前後1秒に吸着）"))
                     .child(row(Ic::Keyboard, "↑↓ 1秒、Shift+↑↓ 5秒、Delete 削除"))
-                    .child(row(Ic::Swords, "ボスの攻撃をクリック → その時点の軽減、名前や種類の編集（動かすと前後1秒のスキルも一緒に動く）"))
+                    .child(row(
+                        Ic::Swords,
+                        "ボスの攻撃をクリック → その時点の軽減、名前や種類の編集（動かすと前後1秒のスキルも一緒に動く）",
+                    ))
                     .child(row(Ic::Plus, "攻撃の列の空きをダブルクリック → 攻撃を追加"))
                     .child(row(Ic::ZoomIn, "Ctrl+ホイール 拡大・縮小"))
                     .child(row(Ic::MoveHorizontal, "Shift+ホイール 横スクロール"))
@@ -268,12 +291,8 @@ impl PlannerView {
         let view = cx.entity();
         let ui = self.ui.clone();
         // メンバーの表示・非表示（名前のボタン。押すと切り替え）
-        let member_buttons: Vec<(String, String, bool)> = self
-            .plan
-            .members
-            .iter()
-            .map(|m| (m.id.clone(), m.name.clone(), !self.meta.hidden_members.contains(&m.id)))
-            .collect();
+        let member_buttons: Vec<(String, String, bool)> =
+            self.plan.members.iter().map(|m| (m.id.clone(), m.name.clone(), !self.meta.hidden_members.contains(&m.id))).collect();
         Popover::new("view-menu")
             .anchor(Anchor::TopRight)
             .trigger(Button::new("view-menu-btn").small().ghost().icon(Ic::SlidersHorizontal).tooltip("表示"))
@@ -357,7 +376,6 @@ impl PlannerView {
                             })
                         },
                     ))
-
                     .child(Button::new("zoom-in").small().ghost().icon(Ic::ZoomIn).tooltip("拡大（Ctrl+ホイール）").on_click(
                         move |_, _, cx| {
                             v2.update(cx, |this, cx| {

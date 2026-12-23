@@ -1,7 +1,7 @@
 //! 右パネル: ボスの攻撃（軽減の効き具合、HP の判定、足せる軽減）
 
-use super::*;
 use super::side::stat;
+use super::*;
 
 impl PlannerView {
     pub(super) fn render_event_detail(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -46,36 +46,28 @@ impl PlannerView {
             this.changed(cx);
         }));
         // 「全体」「T強」は文字の切り替え（アイコンでは伝わりにくい）
-        let flag = |key: &'static str, label: &'static str, tip: &'static str, on: bool, set: fn(&mut BossEvent, bool), cx: &mut Context<Self>| {
-            let eid = id.to_string();
-            Button::new(key)
-                .small()
-                .label(label)
-                .tooltip(tip)
-                .when(on, |b| b.primary())
-                .when(!on, |b| b.ghost())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(e) = this.plan.event_mut(&eid) {
-                        set(e, !on);
-                    }
-                    this.changed(cx);
-                }))
-        };
+        let flag =
+            |key: &'static str, label: &'static str, tip: &'static str, on: bool, set: fn(&mut BossEvent, bool), cx: &mut Context<Self>| {
+                let eid = id.to_string();
+                Button::new(key).small().label(label).tooltip(tip).when(on, |b| b.primary()).when(!on, |b| b.ghost()).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if let Some(e) = this.plan.event_mut(&eid) {
+                            set(e, !on);
+                        }
+                        this.changed(cx);
+                    },
+                ))
+            };
         let mut d = div()
             .flex()
             .flex_col()
             .gap_3()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().flex_1().child(Input::new(&self.event_name.input).small()))
-                    .child(
-                        icon_btn("delete", Ic::Trash, "この攻撃を削除（Delete）")
-                            .danger()
-                            .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
-                    ),
+                div().flex().items_center().gap_1().child(div().flex_1().child(Input::new(&self.event_name.input).small())).child(
+                    icon_btn("delete", Ic::Trash, "この攻撃を削除（Delete）")
+                        .danger()
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
+                ),
             )
             .child(
                 div()
@@ -201,7 +193,11 @@ impl PlannerView {
                             .text_xs()
                             .text_color(text_dim())
                             .child(Icon::new(Ic::Heart).size(px(13.0)).text_color(text_dim()))
-                            .child(if ev.tankbuster && !ev.raidwide { "受けたあとの HP（受けるタンクごと）" } else { "受けたあとの HP" }),
+                            .child(if ev.tankbuster && !ev.raidwide {
+                                "受けたあとの HP（受けるタンクごと）"
+                            } else {
+                                "受けたあとの HP"
+                            }),
                     )
                     .child(list),
             );
@@ -261,7 +257,6 @@ impl PlannerView {
         }
         Some(d)
     }
-
 }
 
 /// HP の数字（マイナスも）を3桁区切りで

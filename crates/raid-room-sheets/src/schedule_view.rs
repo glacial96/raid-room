@@ -67,7 +67,13 @@ pub fn columns(schedule: &Schedule, members: &[String]) -> Vec<String> {
 
 /// 練習日の「書き出したときの値」
 pub fn snapshot(s: &raid_room_core::Session) -> String {
-    let snap = SessionSnap { date: s.date.clone(), start: s.start.clone(), end: s.end.clone(), memo: s.memo.clone(), replies: s.replies.iter().map(|(k, r)| (k.clone(), reply_text(r))).collect() };
+    let snap = SessionSnap {
+        date: s.date.clone(),
+        start: s.start.clone(),
+        end: s.end.clone(),
+        memo: s.memo.clone(),
+        replies: s.replies.iter().map(|(k, r)| (k.clone(), reply_text(r))).collect(),
+    };
     serde_json::to_string(&snap).unwrap_or_default()
 }
 
@@ -108,7 +114,12 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
     };
     let (c_id, c_snap, c_date, c_start, c_end, c_memo) = (c[0], c[1], c[2], c[3], c[4], c[5]);
     // メンバーの列: 固定の列より右で、見出しのある列
-    let member_cols: Vec<(usize, String)> = head.iter().enumerate().filter(|(i, h)| !h.is_empty() && !SCHEDULE_HEADERS.contains(&h.as_str()) && *i > c_memo).map(|(i, h)| (i, h.clone())).collect();
+    let member_cols: Vec<(usize, String)> = head
+        .iter()
+        .enumerate()
+        .filter(|(i, h)| !h.is_empty() && !SCHEDULE_HEADERS.contains(&h.as_str()) && *i > c_memo)
+        .map(|(i, h)| (i, h.clone()))
+        .collect();
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
     let mut seen = std::collections::HashSet::new();
     let mut adds = Vec::new();
@@ -187,7 +198,9 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
                         changed = true;
                     }
                 }
-                None => out.warnings.push(format!("{at}: {name} の出欠「{now}」が読めないので変えませんでした（○・△・× のどれかで始めてください）")),
+                None => out
+                    .warnings
+                    .push(format!("{at}: {name} の出欠「{now}」が読めないので変えませんでした（○・△・× のどれかで始めてください）")),
             }
         }
         if changed {
@@ -231,7 +244,16 @@ mod tests {
         let cols = columns(s, members);
         let mut g: Grid = vec![SCHEDULE_HEADERS.iter().map(|h| json!(h)).chain(cols.iter().map(|m| json!(m))).collect()];
         for x in &s.sessions {
-            let mut row = vec![json!(x.id), json!(snapshot(x)), json!(raid_room_core::schedule::serial_from_date(&x.date)), json!(""), json!(x.start), json!(x.end), json!(x.memo), json!(0)];
+            let mut row = vec![
+                json!(x.id),
+                json!(snapshot(x)),
+                json!(raid_room_core::schedule::serial_from_date(&x.date)),
+                json!(""),
+                json!(x.start),
+                json!(x.end),
+                json!(x.memo),
+                json!(0),
+            ];
             row.extend(cols.iter().map(|m| json!(x.replies.get(m).map(reply_text).unwrap_or_default())));
             g.push(row);
         }

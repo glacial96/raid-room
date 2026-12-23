@@ -53,7 +53,9 @@ fn layers(root: &Path, out: &mut Vec<String>) {
     names.sort();
     for name in names {
         let Some((_, allowed)) = LAYERS.iter().find(|(n, _)| *n == name) else {
-            out.push(format!("crates/{name}: 層が決まっていません。xtask/src/lint.rs の LAYERS と docs/architecture.md の「層」に足してください"));
+            out.push(format!(
+                "crates/{name}: 層が決まっていません。xtask/src/lint.rs の LAYERS と docs/architecture.md の「層」に足してください"
+            ));
             continue;
         };
         let manifest = fs::read_to_string(root.join("crates").join(&name).join("Cargo.toml")).unwrap_or_default();
@@ -201,7 +203,10 @@ mod tests {
         assert_eq!(check("crates/raid-room-app/src/view/mod.rs", code).len(), 1);
         assert!(check("crates/raid-room-app/src/platform/mod.rs", code).is_empty());
         assert!(check("crates/raid-room-core/src/plan.rs", "// std::fs は使わない\n").is_empty(), "コメントは対象にしない");
-        assert!(check("crates/raid-room-core/src/plan.rs", "#[cfg(test)]\nmod tests {\n    use std::fs;\n}\n").is_empty(), "テストは対象にしない");
+        assert!(
+            check("crates/raid-room-core/src/plan.rs", "#[cfg(test)]\nmod tests {\n    use std::fs;\n}\n").is_empty(),
+            "テストは対象にしない"
+        );
     }
 
     #[test]

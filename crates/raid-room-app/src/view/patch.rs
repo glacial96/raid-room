@@ -51,13 +51,13 @@ impl PlannerView {
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
             )
             .when(known && self.skills.versions().len() > 1, |d| {
-                d.child(
-                    Button::new("patch-open").xsmall().ghost().icon(Ic::ArrowRightLeft).tooltip("パッチを変える").on_click(cx.listener(|this, _, _, cx| {
+                d.child(Button::new("patch-open").xsmall().ghost().icon(Ic::ArrowRightLeft).tooltip("パッチを変える").on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.patch_target = None;
                         this.selection = Selection::Patch;
                         cx.notify();
-                    })),
-                )
+                    }),
+                ))
             })
     }
 
@@ -82,9 +82,15 @@ impl PlannerView {
                     .when(!is_cur, |d| d.cursor_pointer().hover(|d| d.bg(surface_hover())))
                     .when(is_cur || chosen, |d| d.bg(surface()))
                     .child(
-                        Icon::new(if is_cur { Ic::CircleCheck } else if chosen { Ic::CircleDot } else { Ic::Circle })
-                            .size(px(13.0))
-                            .text_color(if is_cur || chosen { accent() } else { text_faint() }),
+                        Icon::new(if is_cur {
+                            Ic::CircleCheck
+                        } else if chosen {
+                            Ic::CircleDot
+                        } else {
+                            Ic::Circle
+                        })
+                        .size(px(13.0))
+                        .text_color(if is_cur || chosen { accent() } else { text_faint() }),
                     )
                     .child(div().flex_1().child(v.to_string()))
                     .when(!is_cur, |d| {
@@ -121,7 +127,13 @@ impl PlannerView {
             Err(e) => return div().text_xs().text_color(danger()).child(e),
         };
         let line = |icon: Ic, color: Hsla, text: String| {
-            div().flex().items_start().gap_2().text_xs().child(Icon::new(icon).size(px(13.0)).mt(px(2.0)).text_color(color)).child(div().flex_1().min_w_0().child(text))
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .text_xs()
+                .child(Icon::new(icon).size(px(13.0)).mt(px(2.0)).text_color(color))
+                .child(div().flex_1().min_w_0().child(text))
         };
         let mut body = div().flex().flex_col().gap_1p5().p_2().rounded_md().bg(surface());
         body = body.child(line(Ic::CircleCheck, good(), format!("そのまま引き継ぐ: {}件（効果量やリキャストが変わったものも）", c.kept)));
@@ -132,33 +144,45 @@ impl PlannerView {
             body = body.child(line(Ic::Trash, danger(), format!("{name}: {n}件（このパッチにないので外します）")));
         }
         if c.comments_moved > 0 {
-            body = body.child(line(Ic::MessageCircle, text_dim(), format!("外すスキルへのコメント {}件は、メンバーと時刻へのコメントとして残します", c.comments_moved)));
+            body = body.child(line(
+                Ic::MessageCircle,
+                text_dim(),
+                format!("外すスキルへのコメント {}件は、メンバーと時刻へのコメントとして残します", c.comments_moved),
+            ));
         }
         if c.targets_cleared > 0 {
-            body = body.child(line(Ic::Target, text_dim(), format!("対象を選ばないスキルになったので、対象を外すもの: {}件", c.targets_cleared)));
+            body = body.child(line(
+                Ic::Target,
+                text_dim(),
+                format!("対象を選ばないスキルになったので、対象を外すもの: {}件", c.targets_cleared),
+            ));
         }
         if c.new_conflicts > 0 {
-            body = body.child(line(Ic::TriangleAlert, warn(), format!("リキャストが間に合わなくなる使用: {}件（変えたあと、概要に出ます）", c.new_conflicts)));
+            body = body.child(line(
+                Ic::TriangleAlert,
+                warn(),
+                format!("リキャストが間に合わなくなる使用: {}件（変えたあと、概要に出ます）", c.new_conflicts),
+            ));
         }
         let to_s = to.to_string();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(body)
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(Button::new("patch-apply").small().primary().icon(Ic::ArrowRightLeft).label(format!("パッチ {to} にする")).on_click(cx.listener(
-                        move |this, _, _, cx| this.apply_patch(&to_s, cx),
-                    )))
-                    .child(Button::new("patch-cancel").small().ghost().label("やめる").on_click(cx.listener(|this, _, _, cx| {
-                        this.patch_target = None;
-                        this.selection = Selection::None;
-                        cx.notify();
-                    }))),
-            )
+        div().flex().flex_col().gap_2().child(body).child(
+            div()
+                .flex()
+                .gap_1()
+                .child(
+                    Button::new("patch-apply")
+                        .small()
+                        .primary()
+                        .icon(Ic::ArrowRightLeft)
+                        .label(format!("パッチ {to} にする"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.apply_patch(&to_s, cx))),
+                )
+                .child(Button::new("patch-cancel").small().ghost().label("やめる").on_click(cx.listener(|this, _, _, cx| {
+                    this.patch_target = None;
+                    this.selection = Selection::None;
+                    cx.notify();
+                }))),
+        )
     }
 
     /// パッチを変える（元に戻せる）

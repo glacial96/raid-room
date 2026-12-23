@@ -54,10 +54,8 @@ impl PlannerView {
         self.ff_msg = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { login.finish_login(pending, std::time::Duration::from_secs(300)).await })
-                .await;
+            let result =
+                cx.background_executor().spawn(async move { login.finish_login(pending, std::time::Duration::from_secs(300)).await }).await;
             this.update(cx, |this, cx| {
                 this.ff_login_busy = false;
                 match result {
@@ -160,7 +158,10 @@ impl PlannerView {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let (id2, secret2) = (id.clone(), secret.clone());
-            let result = cx.background_executor().spawn(async move { raid_room_fflogs::Client::connect(platform::http(), &id2, &secret2).await.map(|_| ()) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(async move { raid_room_fflogs::Client::connect(platform::http(), &id2, &secret2).await.map(|_| ()) })
+                .await;
             this.update_in(cx, |this, window, cx| {
                 this.ff_checking = false;
                 match result {
@@ -173,7 +174,10 @@ impl PlannerView {
                         Err(e) => this.ff_msg = Some(e),
                     },
                     Err(raid_room_fflogs::Error::Auth(_)) => {
-                        this.ff_msg = Some("つながりませんでした。Client ID と Client Secret が正しいか（前後に余分な文字がないか）確かめてください".into())
+                        this.ff_msg = Some(
+                            "つながりませんでした。Client ID と Client Secret が正しいか（前後に余分な文字がないか）確かめてください"
+                                .into(),
+                        )
                     }
                     Err(e) => this.ff_msg = Some(e.to_string()),
                 }

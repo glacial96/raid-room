@@ -110,7 +110,10 @@ impl Audit {
                 dur.push(format!("  {}（{}）: 定義 {}秒 / ログ {}秒", s.name, s.job, s.duration, list.join("・")));
             }
         }
-        out.push(format!("\n■ 効果時間が定義と合わないもの（{}件。ログの効果は、スキルが付ける効果のどれか。別の効果の時間のこともある）", dur.len()));
+        out.push(format!(
+            "\n■ 効果時間が定義と合わないもの（{}件。ログの効果は、スキルが付ける効果のどれか。別の効果の時間のこともある）",
+            dur.len()
+        ));
         out.extend(dur);
         let mut rec = Vec::new();
         for (id, span) in &self.spans {
@@ -133,7 +136,10 @@ impl Audit {
         out.extend(rec);
         let mut unknown: Vec<_> = self.unknown.iter().collect();
         unknown.sort_by(|a, b| b.1.cmp(a.1));
-        out.push(format!("\n■ ほかの人に効果を付けたのに、定義にないスキル（{}件。新しいスキル・名前が変わったスキルの候補。攻撃のバフなども混ざる）", unknown.len()));
+        out.push(format!(
+            "\n■ ほかの人に効果を付けたのに、定義にないスキル（{}件。新しいスキル・名前が変わったスキルの候補。攻撃のバフなども混ざる）",
+            unknown.len()
+        ));
         for ((job, action, buff), n) in unknown.iter().take(40) {
             out.push(format!("  {job}: {action} → {buff}（{n}回）"));
         }

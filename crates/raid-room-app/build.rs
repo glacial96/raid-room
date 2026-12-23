@@ -32,7 +32,10 @@ fn main() {
     };
     // デスクトップ型は "installed"、ほかの型だとログインできないので知らせる
     let Some(c) = json.get("installed") else {
-        println!("cargo:warning={} はデスクトップアプリ用の OAuth クライアントではありません（種類「デスクトップ アプリ」で作ってください）", file.display());
+        println!(
+            "cargo:warning={} はデスクトップアプリ用の OAuth クライアントではありません（種類「デスクトップ アプリ」で作ってください）",
+            file.display()
+        );
         return;
     };
     let get = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();

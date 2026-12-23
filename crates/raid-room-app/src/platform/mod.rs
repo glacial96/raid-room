@@ -63,9 +63,8 @@ pub fn fetch_icons(files: &[String]) -> Vec<String> {
     // 8並列で取得（送り方はブロッキングなので、スレッドを分けて待つ）
     let chunk = files.len().div_ceil(8).max(1);
     let http = http();
-    let fetch = |f: &String| {
-        futures_lite::future::block_on(raid_room_fflogs::fetch_icon(&http, f)).is_ok_and(|bytes| save_icon(f, &bytes).is_ok())
-    };
+    let fetch =
+        |f: &String| futures_lite::future::block_on(raid_room_fflogs::fetch_icon(&http, f)).is_ok_and(|bytes| save_icon(f, &bytes).is_ok());
     std::thread::scope(|sc| {
         let handles: Vec<_> =
             files.chunks(chunk).map(|part| sc.spawn(move || part.iter().filter(|f| fetch(f)).cloned().collect::<Vec<_>>())).collect();

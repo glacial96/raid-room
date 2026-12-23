@@ -16,11 +16,7 @@ pub fn comment_row(plan: &Plan, book: &SkillBook, c: &Comment) -> [String; 7] {
             None => (String::new(), EVERYONE.to_string(), "（削除された攻撃）".into()),
         },
         CommentTarget::Placement(id) => match plan.placement(id) {
-            Some(p) => (
-                format_time(p.time),
-                member_name(&p.member_id),
-                book.get(&p.skill_id).map(|s| s.name.clone()).unwrap_or_default(),
-            ),
+            Some(p) => (format_time(p.time), member_name(&p.member_id), book.get(&p.skill_id).map(|s| s.name.clone()).unwrap_or_default()),
             None => (String::new(), String::new(), "（削除されたスキル）".into()),
         },
         CommentTarget::Member { member, time } => (format_time(*time), member_name(member), "メモ".into()),
@@ -59,11 +55,12 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let mut out = SheetEdits::default();
     let head: Vec<String> = grid.first().map(|r| r.iter().map(cell_str).collect()).unwrap_or_default();
     let find = |h: &str| head.iter().position(|x| x == h);
-    let cols: Option<Vec<usize>> = [COMMENT_HEADERS[0], COMMENT_HEADERS[1], COMMENT_HEADERS[2], COMMENT_HEADERS[4], COMMENT_HEADERS[5], COMMENT_HEADERS[6]]
-        .iter()
-        .chain(COMMENT_SNAP_HEADERS.iter())
-        .map(|h| find(h))
-        .collect();
+    let cols: Option<Vec<usize>> =
+        [COMMENT_HEADERS[0], COMMENT_HEADERS[1], COMMENT_HEADERS[2], COMMENT_HEADERS[4], COMMENT_HEADERS[5], COMMENT_HEADERS[6]]
+            .iter()
+            .chain(COMMENT_SNAP_HEADERS.iter())
+            .map(|h| find(h))
+            .collect();
     let Some(c) = cols else {
         return Err("コメントのタブの見出しが見つかりません".into());
     };

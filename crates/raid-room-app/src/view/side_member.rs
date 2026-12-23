@@ -1,8 +1,8 @@
 //! 右パネル: スキルを置く一覧、メンバーの編集、メンバーの使用順
 
-use super::*;
 use super::side::{skill_stats, stat};
 use super::side_event::hp_num;
+use super::*;
 
 impl PlannerView {
     pub(super) fn render_picker(&self, member_id: &str, time: f32, cx: &mut Context<Self>) -> impl IntoElement {
@@ -32,7 +32,9 @@ impl PlannerView {
                     .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(format_time(time))),
             )
             .when(ready.is_empty() && waiting.is_empty(), |d| {
-                d.child(div().text_xs().text_color(text_dim()).child("この枠にはまだスキルを置けません。見出しを押して、ジョブかロール（タンク・近接・キャスターなど）を決めてください"))
+                d.child(div().text_xs().text_color(text_dim()).child(
+                    "この枠にはまだスキルを置けません。見出しを押して、ジョブかロール（タンク・近接・キャスターなど）を決めてください",
+                ))
             })
             .children(ready)
             .when(!waiting.is_empty(), |d| d.child(div().h(px(1.0)).my_1().bg(line())))
@@ -162,7 +164,9 @@ impl PlannerView {
                         })),
                 );
             }
-            grid = grid.child(div().flex().items_start().gap_2().child(div().mt(px(7.0)).w(px(3.0)).h(px(12.0)).rounded_sm().bg(color)).child(row));
+            grid = grid.child(
+                div().flex().items_start().gap_2().child(div().mt(px(7.0)).w(px(3.0)).h(px(12.0)).rounded_sm().bg(color)).child(row),
+            );
         }
         // ジョブが決まっていない枠（野良が来るまでロールだけ決めておく、など）
         let mut undecided = div().flex().flex_wrap().gap_1();
@@ -235,13 +239,22 @@ impl PlannerView {
                         .child(div().flex_1())
                         .child({
                             let mid = id.to_string();
-                            icon_btn("mem-add", Ic::Plus, "この右に枠を足す").on_click(cx.listener(move |this, _, _, cx| this.add_member_after(&mid, cx)))
+                            icon_btn("mem-add", Ic::Plus, "この右に枠を足す")
+                                .on_click(cx.listener(move |this, _, _, cx| this.add_member_after(&mid, cx)))
                         })
                         .child({
                             let mid = id.to_string();
-                            icon_btn("mem-remove", Ic::Trash, if only_one { "最後の枠は消せません" } else { "この枠を消す（割り当ても消えます。元に戻すで戻せます）" })
-                                .disabled(only_one)
-                                .on_click(cx.listener(move |this, _, _, cx| this.remove_member(&mid, cx)))
+                            icon_btn(
+                                "mem-remove",
+                                Ic::Trash,
+                                if only_one {
+                                    "最後の枠は消せません"
+                                } else {
+                                    "この枠を消す（割り当ても消えます。元に戻すで戻せます）"
+                                },
+                            )
+                            .disabled(only_one)
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_member(&mid, cx)))
                         }),
                 )
                 .child(div().h(px(1.0)).bg(line()))
@@ -271,7 +284,15 @@ impl PlannerView {
                     .rounded_md()
                     .cursor_pointer()
                     .hover(|d| d.bg(surface_hover()))
-                    .child(div().w(px(58.0)).flex_none().whitespace_nowrap().text_right().font_weight(FontWeight::SEMIBOLD).child(format_time(t)))
+                    .child(
+                        div()
+                            .w(px(58.0))
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_right()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format_time(t)),
+                    )
                     .child(self.icon(skill, 22.0))
                     .child(
                         div()
@@ -292,5 +313,4 @@ impl PlannerView {
         }
         list
     }
-
 }

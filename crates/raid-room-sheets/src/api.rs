@@ -74,7 +74,8 @@ impl Sheets {
     pub async fn create_shared(auth: Arc<dyn TokenSource>, http: SharedHttp, title: &str) -> Result<Self, Error> {
         let tmp = Self::new(String::new(), auth, http);
         let v = tmp.call(Request::post(BASE), Some(&json!({ "properties": { "title": title, "locale": "ja_JP" } }))).await?;
-        let id = v["spreadsheetId"].as_str().ok_or_else(|| Error::Api("作ったスプレッドシートの ID が返ってきませんでした".into()))?.to_string();
+        let id =
+            v["spreadsheetId"].as_str().ok_or_else(|| Error::Api("作ったスプレッドシートの ID が返ってきませんでした".into()))?.to_string();
         let sheets = Self { id, ..tmp };
         sheets
             .call(
@@ -124,7 +125,12 @@ impl Sheets {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|vr| vr["values"].as_array().map(|rows| rows.iter().map(|r| r.as_array().cloned().unwrap_or_default()).collect()).unwrap_or_default())
+            .map(|vr| {
+                vr["values"]
+                    .as_array()
+                    .map(|rows| rows.iter().map(|r| r.as_array().cloned().unwrap_or_default()).collect())
+                    .unwrap_or_default()
+            })
             .collect())
     }
 
@@ -147,10 +153,7 @@ impl Sheets {
     pub async fn values(&self, range: &str) -> Result<Vec<Vec<Value>>, Error> {
         let url = format!("{BASE}/{}/values/{}?valueRenderOption=UNFORMATTED_VALUE", self.id, enc_range(range));
         let v = self.call(Request::get(url), None).await?;
-        Ok(v["values"]
-            .as_array()
-            .map(|rows| rows.iter().map(|r| r.as_array().cloned().unwrap_or_default()).collect())
-            .unwrap_or_default())
+        Ok(v["values"].as_array().map(|rows| rows.iter().map(|r| r.as_array().cloned().unwrap_or_default()).collect()).unwrap_or_default())
     }
 }
 

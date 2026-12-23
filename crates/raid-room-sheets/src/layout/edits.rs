@@ -104,7 +104,8 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     let empty = Vec::new();
     let key_row = grid.get(KEY_ROW).unwrap_or(&empty);
     let find = |k: &str| key_row.iter().position(|v| cell_str(v) == k);
-    let (Some(c_id), Some(c_snap), Some(c_time)) = (find(FIXED_KEYS[COL_ID]), find(FIXED_KEYS[COL_SNAP]), find(FIXED_KEYS[COL_TIME])) else {
+    let (Some(c_id), Some(c_snap), Some(c_time)) = (find(FIXED_KEYS[COL_ID]), find(FIXED_KEYS[COL_SNAP]), find(FIXED_KEYS[COL_TIME]))
+    else {
         return Err("見出しの隠し行（列の印）が見つかりません".into());
     };
     // 攻撃の名前・区分・種類の列（人が列を消していたら、その項目は読まない）
@@ -146,7 +147,11 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             match read_cell(plan, col, row.get(col.index)) {
                 Ok(v) => checks.push((col, v)),
                 Err(()) => {
-                    out.warnings.push(format!("{}: {}ので読みませんでした", at(col.index), if col.targeted { "メンバーの名前ではない" } else { "チェックボックスではない値な" }));
+                    out.warnings.push(format!(
+                        "{}: {}ので読みませんでした",
+                        at(col.index),
+                        if col.targeted { "メンバーの名前ではない" } else { "チェックボックスではない値な" }
+                    ));
                     odd.push((col.key.clone(), row.get(col.index).map(cell_str).unwrap_or_default()));
                 }
             }
@@ -189,10 +194,18 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         new_events.push((name.clone(), t, tag, ty));
                     }
                     let use_at = if name.is_empty() { t } else { t - CHECK_LEAD };
-                    adds.extend(checks.iter().filter_map(|(c, v)| v.clone().map(|target| (c.member.clone(), c.skill.clone(), use_at, target))));
+                    adds.extend(
+                        checks.iter().filter_map(|(c, v)| v.clone().map(|target| (c.member.clone(), c.skill.clone(), use_at, target))),
+                    );
                     // 読めた分は取り込み、読めない値だけを写しに残す
                     if !odd.is_empty() {
-                        out.kept.push(Kept::Row { time_text: String::new(), name: String::new(), phase: String::new(), cells: odd.clone(), reason: format!("{time_text} の行に書かれていた値です。{ODD}") });
+                        out.kept.push(Kept::Row {
+                            time_text: String::new(),
+                            name: String::new(),
+                            phase: String::new(),
+                            cells: odd.clone(),
+                            reason: format!("{time_text} の行に書かれていた値です。{ODD}"),
+                        });
                     }
                 }
                 None if on(&checks) || !odd.is_empty() || !name.is_empty() || !(phase.is_empty() || phase == KEPT_ROW_LABEL) => {
@@ -227,7 +240,8 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                 name: String::new(),
                 phase: String::new(),
                 cells: copy(&checks, &odd),
-                reason: "隠し列が壊れていて読めなかった行の写しです。入れたいチェックがあれば、元の行に移して、この行は消してください".into(),
+                reason: "隠し列が壊れていて読めなかった行の写しです。入れたいチェックがあれば、元の行に移して、この行は消してください"
+                    .into(),
             });
             continue;
         };
@@ -244,10 +258,18 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             match time_cell {
                 Some(t) if (tenth(t) - tenth(es.time)).abs() > 0.05 => edit.time = Some(tenth(t)),
                 Some(_) => {}
-                None if time_text.is_empty() => out.warnings.push(format!("{}: 攻撃の時間が空なので、時間は変えませんでした（攻撃を消すときは、名前を消してください）", at(c_time))),
+                None if time_text.is_empty() => out.warnings.push(format!(
+                    "{}: 攻撃の時間が空なので、時間は変えませんでした（攻撃を消すときは、名前を消してください）",
+                    at(c_time)
+                )),
                 None => {
                     out.warnings.push(format!("{}: 時間が読めないので、時間は変えませんでした", at(c_time)));
-                    out.kept.push(Kept::Cell { row_id: id.clone(), key: FIXED_KEYS[COL_TIME].into(), value: time_text.clone(), reason: "時間が読めないので、変えませんでした。1:23 のように書いてください".into() });
+                    out.kept.push(Kept::Cell {
+                        row_id: id.clone(),
+                        key: FIXED_KEYS[COL_TIME].into(),
+                        value: time_text.clone(),
+                        reason: "時間が読めないので、変えませんでした。1:23 のように書いてください".into(),
+                    });
                 }
             }
             if let Some(c) = c_tag {
@@ -257,7 +279,12 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         Some(v) => edit.tag = Some(v),
                         None => {
                             out.warnings.push(format!("{}: 区分が読めないので、区分は変えませんでした", at(c)));
-                            out.kept.push(Kept::Cell { row_id: id.clone(), key: FIXED_KEYS[COL_TAG].into(), value: tag, reason: format!("区分が読めないので、変えませんでした。{} から選んでください", TAGS.join("・")) });
+                            out.kept.push(Kept::Cell {
+                                row_id: id.clone(),
+                                key: FIXED_KEYS[COL_TAG].into(),
+                                value: tag,
+                                reason: format!("区分が読めないので、変えませんでした。{} から選んでください", TAGS.join("・")),
+                            });
                         }
                     }
                 }
@@ -269,7 +296,12 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         Some(t) => edit.damage_type = Some(t),
                         None => {
                             out.warnings.push(format!("{}: 種類が読めないので、種類は変えませんでした", at(c)));
-                            out.kept.push(Kept::Cell { row_id: id.clone(), key: FIXED_KEYS[COL_TYPE].into(), value: ty, reason: format!("種類が読めないので、変えませんでした。{} から選んでください", TYPES.join("・")) });
+                            out.kept.push(Kept::Cell {
+                                row_id: id.clone(),
+                                key: FIXED_KEYS[COL_TYPE].into(),
+                                value: ty,
+                                reason: format!("種類が読めないので、変えませんでした。{} から選んでください", TYPES.join("・")),
+                            });
                         }
                     }
                 }
@@ -302,10 +334,19 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             None => id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok()).or(time_cell.map(|t| t - CHECK_LEAD)),
         };
         // 時刻だけの行に名前を書いた: その時刻の攻撃を足す
-        if snap.event.is_none() && id.starts_with(FREE_PREFIX) && !name.is_empty() && name != FREE_LABEL && name != PREPULL_LABEL
+        if snap.event.is_none()
+            && id.starts_with(FREE_PREFIX)
+            && !name.is_empty()
+            && name != FREE_LABEL
+            && name != PREPULL_LABEL
             && let Some(t) = id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok())
         {
-            new_events.push((name.clone(), t, parse_tag(&text(row, c_tag)).unwrap_or_default(), parse_damage_type(&text(row, c_type)).unwrap_or(DamageType::Unknown)));
+            new_events.push((
+                name.clone(),
+                t,
+                parse_tag(&text(row, c_tag)).unwrap_or_default(),
+                parse_damage_type(&text(row, c_type)).unwrap_or(DamageType::Unknown),
+            ));
         }
         for (col, v) in &checks {
             match (v, snap.cells.get(&col.key)) {
@@ -429,7 +470,8 @@ fn apply_phase_edits(plan: &mut Plan, edits: PhaseEdits, out: &mut SheetEdits) {
         }
     }
     // 消した名前が別の行に書いてあれば、同じフェーズを動かしたとみなす
-    let (mut cleared, rest): (Vec<Phase>, Vec<Phase>) = std::mem::take(&mut plan.phases).into_iter().partition(|p| edits.cleared.contains(&p.id));
+    let (mut cleared, rest): (Vec<Phase>, Vec<Phase>) =
+        std::mem::take(&mut plan.phases).into_iter().partition(|p| edits.cleared.contains(&p.id));
     plan.phases = rest;
     let mut typed: Vec<(f32, String)> =
         edits.typed.into_iter().map(|(id, t, name)| (id.and_then(|id| plan.event(&id)).map_or(t, |e| e.time), name)).collect();

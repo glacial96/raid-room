@@ -89,7 +89,6 @@ pub fn pick(storage: &Storage) -> Result<GoogleAuth, String> {
     Ok(GoogleAuth::User(Arc::new(raid_room_sheets::InstalledApp::new(client, token_path(), http()))))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::GoogleAuth;

@@ -16,9 +16,9 @@ pub mod sync;
 
 pub use api::{Sheets, spreadsheet_id};
 pub use auth::{ClientSecret, ServiceAccount, StaticToken, TokenSource};
+pub use canon::PlanSummary;
 #[cfg(feature = "desktop")]
 pub use desktop_login::{InstalledApp, PendingLogin};
-pub use canon::PlanSummary;
 pub use layout::SheetEdits;
 pub use merge::{Choice, Conflict};
 pub use sync::{PlanChoice, SyncOutcome, SyncReport, SyncRequest, list_plans, preview, sync};

@@ -51,7 +51,8 @@ impl Storage {
             },
             None => (lib, None),
         };
-        let skipped: Vec<String> = lib.books().iter().flat_map(|b| b.skipped.iter().map(move |s| format!("{} {s}", b.game_version))).collect();
+        let skipped: Vec<String> =
+            lib.books().iter().flat_map(|b| b.skipped.iter().map(move |s| format!("{} {s}", b.game_version))).collect();
         if !skipped.is_empty() {
             let m = format!("読めなかったスキル定義 {}件（{}）", skipped.len(), skipped.join("、"));
             msg = Some(match msg {
@@ -85,7 +86,8 @@ impl Storage {
                     }
                 };
                 let room = self.plan_room(&id);
-                let room_title = room_titles.entry(room.clone()).or_insert_with(|| room_display_title(&room, &self.load_room(&room).title)).clone();
+                let room_title =
+                    room_titles.entry(room.clone()).or_insert_with(|| room_display_title(&room, &self.load_room(&room).title)).clone();
                 Some(PlanEntry { id, title, modified_ms: e.modified_ms, room, room_title })
             })
             .collect();
@@ -317,7 +319,16 @@ pub struct UiSettings {
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { dark: true, icon_only: true, mit_only: false, compact: false, current_plan: String::new(), fit_all: false, show_notes: true, show_hp: false }
+        Self {
+            dark: true,
+            icon_only: true,
+            mit_only: false,
+            compact: false,
+            current_plan: String::new(),
+            fit_all: false,
+            show_notes: true,
+            show_hp: false,
+        }
     }
 }
 
@@ -390,7 +401,13 @@ mod tests {
 
     #[test]
     fn plans_are_grouped_by_room_with_the_current_room_first() {
-        let e = |id: &str, room: &str| PlanEntry { id: id.into(), title: id.into(), modified_ms: 0, room: room.into(), room_title: format!("R{room}") };
+        let e = |id: &str, room: &str| PlanEntry {
+            id: id.into(),
+            title: id.into(),
+            modified_ms: 0,
+            room: room.into(),
+            room_title: format!("R{room}"),
+        };
         let list = [e("a", "x"), e("b", "local"), e("c", "x"), e("d", "y")];
         let g = group_by_room(&list, "local");
         let ids: Vec<(&str, Vec<&str>)> = g.iter().map(|(t, ps)| (*t, ps.iter().map(|p| p.id.as_str()).collect())).collect();

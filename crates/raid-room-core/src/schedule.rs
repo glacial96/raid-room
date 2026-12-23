@@ -129,7 +129,14 @@ impl Schedule {
             }
             n += 1;
         };
-        self.sessions.push(Session { id: id.clone(), date: date.into(), start: start.into(), end: end.into(), memo: String::new(), replies: BTreeMap::new() });
+        self.sessions.push(Session {
+            id: id.clone(),
+            date: date.into(),
+            start: start.into(),
+            end: end.into(),
+            memo: String::new(),
+            replies: BTreeMap::new(),
+        });
         self.sort();
         id
     }
@@ -140,8 +147,12 @@ impl Schedule {
     pub fn repeat_week(&mut self, today: &str, id_salt: &str) -> Vec<String> {
         let Some(last) = self.sessions.iter().map(|s| s.date.clone()).max() else { return Vec::new() };
         let Some(from) = add_days(&last, -6) else { return Vec::new() };
-        let week: Vec<(String, String, String)> =
-            self.sessions.iter().filter(|s| s.date >= from && s.date <= last).map(|s| (s.date.clone(), s.start.clone(), s.end.clone())).collect();
+        let week: Vec<(String, String, String)> = self
+            .sessions
+            .iter()
+            .filter(|s| s.date >= from && s.date <= last)
+            .map(|s| (s.date.clone(), s.start.clone(), s.end.clone()))
+            .collect();
         let first = week.iter().map(|w| w.0.clone()).min().unwrap_or(from);
         let mut shift = 7;
         while add_days(&first, shift).is_some_and(|d| d.as_str() < today) {
@@ -172,7 +183,10 @@ impl Schedule {
 
     /// 次の練習日（今日を含む）
     pub fn next(&self, today: &str) -> Option<&Session> {
-        self.sessions.iter().filter(|s| s.date.as_str() >= today).min_by(|a, b| (a.date.as_str(), a.start.as_str()).cmp(&(b.date.as_str(), b.start.as_str())))
+        self.sessions
+            .iter()
+            .filter(|s| s.date.as_str() >= today)
+            .min_by(|a, b| (a.date.as_str(), a.start.as_str()).cmp(&(b.date.as_str(), b.start.as_str())))
     }
 
     /// 答えを変える（None で取り消す）。一言は答えを変えても残す
@@ -259,7 +273,19 @@ pub fn serial_from_date(date: &str) -> Option<f64> {
 
 /// 「21:00」「21時」「2100」を "21:00" に。読めなければ None。24時以降（「25:00」）も書ける
 pub fn parse_clock(s: &str) -> Option<String> {
-    let s: String = s.trim().chars().map(|c| if c.is_ascii_digit() { c } else if ('０'..='９').contains(&c) { char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c) } else { c }).collect();
+    let s: String = s
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_digit() {
+                c
+            } else if ('０'..='９').contains(&c) {
+                char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect();
     let s = s.trim_end_matches('分').replace(['時', '：'], ":");
     let (h, m) = match s.split_once(':') {
         Some((h, m)) => (h.parse::<u32>().ok()?, if m.is_empty() { 0 } else { m.parse::<u32>().ok()? }),

@@ -6,7 +6,8 @@ use raid_room_core::{DeviationKind, Plan, SkillBook, compare_with_log, format_ti
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [plan, log] = [&args[0], &args[1]].map(|p| Plan::from_json(&std::fs::read_to_string(p).expect("読めません")).expect("プランではありません"));
+    let [plan, log] =
+        [&args[0], &args[1]].map(|p| Plan::from_json(&std::fs::read_to_string(p).expect("読めません")).expect("プランではありません"));
     let book = SkillBook::bundled();
     let r = compare_with_log(&plan, &log);
     let name = |id: &str| plan.member(id).map(|m| format!("{}({})", m.name, m.job)).unwrap_or_default();

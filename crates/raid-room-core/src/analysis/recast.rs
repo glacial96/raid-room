@@ -43,10 +43,7 @@ struct GroupKey<'a> {
     group: &'a str,
 }
 
-fn group_uses<'a>(
-    plan: &'a Plan,
-    book: &'a SkillBook,
-) -> HashMap<(&'a str, &'a str), Vec<(f32, &'a str)>> {
+fn group_uses<'a>(plan: &'a Plan, book: &'a SkillBook) -> HashMap<(&'a str, &'a str), Vec<(f32, &'a str)>> {
     let mut map: HashMap<(&str, &str), Vec<(f32, &str)>> = HashMap::new();
     for p in &plan.placements {
         let Some(skill) = book.get(&p.skill_id) else { continue };
@@ -90,22 +87,21 @@ pub fn conflicts(plan: &Plan, book: &SkillBook) -> Vec<Conflict> {
 /// 指定時刻にスキルを置けるかどうか。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Availability {
-    Ready { charges_left: u32 },
+    Ready {
+        charges_left: u32,
+    },
     /// まだリキャスト中（使用可能時刻）
-    Recasting { ready_at: f32 },
+    Recasting {
+        ready_at: f32,
+    },
     /// 置くと後ろの使用が間に合わなくなる（その使用の時刻）
-    BreaksLater { later_use: f32 },
+    BreaksLater {
+        later_use: f32,
+    },
 }
 
 /// `exclude` の配置を除いた状態で、`member_id` が `time` に `skill_id` を使えるか。
-pub fn availability(
-    plan: &Plan,
-    book: &SkillBook,
-    member_id: &str,
-    skill_id: &str,
-    time: f32,
-    exclude: Option<&str>,
-) -> Availability {
+pub fn availability(plan: &Plan, book: &SkillBook, member_id: &str, skill_id: &str, time: f32, exclude: Option<&str>) -> Availability {
     let Some(skill) = book.get(skill_id) else {
         return Availability::Ready { charges_left: 0 };
     };

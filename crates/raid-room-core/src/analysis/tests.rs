@@ -19,11 +19,7 @@ fn comparing_with_a_log_finds_missing_late_and_extra_uses() {
     let kinds: Vec<_> = d.iter().map(|x| (x.skill_id.as_str(), x.kind.clone())).collect();
     assert_eq!(
         kinds,
-        vec![
-            ("reprisal", DeviationKind::Missing),
-            ("pld_sheltron", DeviationKind::Extra),
-            ("rampart", DeviationKind::Late(6.0)),
-        ]
+        vec![("reprisal", DeviationKind::Missing), ("pld_sheltron", DeviationKind::Extra), ("rampart", DeviationKind::Late(6.0)),]
     );
     assert_eq!(d[0].placement_id.as_deref(), Some(missed.as_str()));
     assert!(d.iter().all(|x| x.member_id == "m1"), "メンバーはプランの ID で返す");
@@ -346,22 +342,10 @@ fn availability_checks() {
     let book = SkillBook::bundled();
     let mut p = plan_with("GNB");
     p.add_placement("m1", "reprisal", 100.0);
-    assert_eq!(
-        availability(&p, &book, "m1", "reprisal", 120.0, None),
-        Availability::Recasting { ready_at: 160.0 }
-    );
-    assert_eq!(
-        availability(&p, &book, "m1", "reprisal", 60.0, None),
-        Availability::BreaksLater { later_use: 100.0 }
-    );
-    assert!(matches!(
-        availability(&p, &book, "m1", "reprisal", 30.0, None),
-        Availability::Ready { .. }
-    ));
-    assert!(matches!(
-        availability(&p, &book, "m2", "reprisal", 120.0, None),
-        Availability::Ready { .. }
-    ));
+    assert_eq!(availability(&p, &book, "m1", "reprisal", 120.0, None), Availability::Recasting { ready_at: 160.0 });
+    assert_eq!(availability(&p, &book, "m1", "reprisal", 60.0, None), Availability::BreaksLater { later_use: 100.0 });
+    assert!(matches!(availability(&p, &book, "m1", "reprisal", 30.0, None), Availability::Ready { .. }));
+    assert!(matches!(availability(&p, &book, "m2", "reprisal", 120.0, None), Availability::Ready { .. }));
 }
 
 #[test]

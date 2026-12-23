@@ -174,7 +174,12 @@ pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidat
                 s.target.is_party_wide() && matches!(s.kind, Kind::Mit | Kind::Barrier)
             };
             // 効果時間が攻撃まで届かないもの、すでに効いているもの（同じスキルは重ならない）、リミットブレイクは除く
-            if !fits || s.limit_break || s.duration <= ev.time - time || active.mitigations.contains(&s.id) || active.barriers.contains(&s.id) {
+            if !fits
+                || s.limit_break
+                || s.duration <= ev.time - time
+                || active.mitigations.contains(&s.id)
+                || active.barriers.contains(&s.id)
+            {
                 continue;
             }
             if !matches!(availability(plan, book, &m.id, &s.id, time, None), Availability::Ready { .. }) {
