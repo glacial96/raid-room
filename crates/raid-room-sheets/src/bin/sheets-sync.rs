@@ -67,9 +67,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         "check" => {
             let plan_id = args.get(2).ok_or("プランIDを指定してください")?;
-            let (plan, e) = preview(&sheets, plan_id).await?;
+            let (plan, e) = preview(&sheets, &skills, plan_id).await?;
             println!("シートの人の編集: 追加{} / 変更{} / 削除{}（スキル{}件、コメント{}件）", e.added, e.changed, e.removed, plan.placements.len(), plan.comments.len());
-            for w in &e.warnings {
+            for w in e.warnings.iter().chain(&e.notes) {
                 println!("注意: {w}");
             }
         }

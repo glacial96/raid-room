@@ -9,6 +9,7 @@ pub mod canon;
 #[cfg(feature = "desktop")]
 pub mod desktop_login;
 pub mod layout;
+pub mod member_view;
 pub mod merge;
 pub mod schedule_view;
 pub mod sync;
