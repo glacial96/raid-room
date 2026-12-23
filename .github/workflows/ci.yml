@@ -18,7 +18,7 @@ env:
 
 jobs:
   test:
-    name: テスト（Linux）・Web 向けの確認
+    name: 確認（Linux）
     runs-on: ubuntu-latest
     steps:
       # actions/checkout は SHA-256 形式のリポジトリに対応していないので、git で取り出す（SHA-1 でも同じように動く）
@@ -31,15 +31,11 @@ jobs:
           git -c "http.extraheader=$auth" clone --no-checkout --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" .
           git -c "http.extraheader=$auth" fetch --depth=1 origin "$GITHUB_REF"
           git checkout --detach FETCH_HEAD
-      - name: 画面のライブラリ
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
-            libx11-dev libxcb1-dev libxcb-xkb-dev libfontconfig-dev libfreetype-dev libssl-dev
-      - run: rustup target add wasm32-unknown-unknown
+      - name: 環境の用意
+        run: tools/setup.sh
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
-      - run: cargo check -p raid-room-core -p raid-room-net -p raid-room-sheets -p raid-room-fflogs --lib --target wasm32-unknown-unknown
+      # 手元の確認と同じもの（構成の決まり・書式・clippy・すべてのテスト・Web 向けのコンパイル）
+      - run: cargo xtask check
 
   windows:
     name: Windows の exe
