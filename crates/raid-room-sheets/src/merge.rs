@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use raid_room_core::{Plan, SkillBook, format_time};
+use raid_room_core::{CommentTarget, Plan, SkillBook, format_time};
 use serde_json::{Map, Value};
 
 /// ぶつかりをどちらにするか
@@ -234,9 +234,32 @@ pub fn merge3(base: &Plan, local: &Plan, remote: &Plan, book: &SkillBook, choice
     out["next_id"] = Value::from(base.next_id.max(local.next_id).max(remote.next_id));
     let mut plan: Plan = serde_json::from_value(out).unwrap_or_else(|_| remote.clone());
     plan.id_salt = local.id_salt.clone();
+    drop_orphans(&mut plan, &[base, local, remote], &mut cx.notes);
     plan.fix_replies();
     plan.sort();
     (plan, cx.conflicts, cx.notes)
+}
+
+/// 片方がメンバーの枠を消し、もう片方がその枠にスキルやメモを足していたら、行き先がないので外して知らせる
+fn drop_orphans(plan: &mut Plan, sources: &[&Plan], notes: &mut MergeNotes) {
+    let ids: BTreeSet<String> = plan.members.iter().map(|m| m.id.clone()).collect();
+    let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
+    let lost: Vec<(String, String)> = plan.placements.iter().filter(|p| !ids.contains(&p.member_id)).map(|p| (p.id.clone(), p.member_id.clone())).collect();
+    for (id, member) in lost {
+        plan.remove_placement(&id);
+        *dropped.entry(member).or_default() += 1;
+    }
+    plan.comments.retain(|c| match &c.target {
+        CommentTarget::Member { member, .. } if !ids.contains(member) => {
+            *dropped.entry(member.clone()).or_default() += 1;
+            false
+        }
+        _ => true,
+    });
+    for (member, n) in dropped {
+        let name = sources.iter().find_map(|p| p.member(&member)).map(|m| m.name.clone()).unwrap_or(member);
+        notes.kept_edited.push(format!("「{name}」の枠が消されていたので、その枠に足されていたスキルとメモ {n}件を外しました"));
+    }
 }
 
 /// 日程の項目を、合わせやすい形（ID → 項目）にする。練習日と答え（「練習日ID|名前」）を別の種類として持つ
@@ -357,6 +380,21 @@ mod tests {
 
     fn m(b: &Plan, l: &Plan, r: &Plan) -> (Plan, Vec<Conflict>, MergeNotes) {
         merge3(b, l, r, &SkillBook::bundled(), &HashMap::new())
+    }
+
+    /// シートで枠を消し、アプリでその枠にスキルとメモを足していた: 行き先がないので外して知らせる
+    #[test]
+    fn additions_to_a_removed_member_are_dropped_with_a_note() {
+        let b = base();
+        let mut l = b.clone();
+        l.add_placement("m2", "whm_temperance", 30.0);
+        l.add_comment(CommentTarget::Member { member: "m2".into(), time: 30.0 }, "A", "メモ");
+        let mut r = b.clone();
+        r.remove_member("m2");
+        let (p, conflicts, notes) = m(&b, &l, &r);
+        assert!(conflicts.is_empty() && p.member("m2").is_none());
+        assert_eq!((p.placements.len(), p.comments.len()), (2, 1));
+        assert_eq!(notes.kept_edited, ["「H1」の枠が消されていたので、その枠に足されていたスキルとメモ 2件を外しました"]);
     }
 
     #[test]
