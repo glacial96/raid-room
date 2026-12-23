@@ -9,7 +9,13 @@ fn main() {
     for e in plan.events.iter().filter(|e| e.raidwide || e.tankbuster) {
         let Some(worst) = worst_survival(&plan, &book, e) else { continue };
         let m = plan.member(&worst.member_id).unwrap();
-        let mark = if worst.lethal() { "死" } else if worst.risky() { "危" } else { "" };
+        let mark = if worst.lethal() {
+            "死"
+        } else if worst.risky() {
+            "危"
+        } else {
+            ""
+        };
         println!(
             "{:>7} {:<2} {:<24} 軽減前{:>8} 受ける{:>8} バリア{:>7} {} 残り{:>8} {}",
             format_time(e.time),

@@ -13,10 +13,7 @@ use super::{PlannerView, Selection, Startup};
 fn small_plan() -> Plan {
     let mut p = Plan {
         title: "テスト".into(),
-        members: vec![
-            Member::with_job("m1", "MT", "DRK"),
-            Member::with_job("m2", "H1", "WHM"),
-        ],
+        members: vec![Member::with_job("m1", "MT", "DRK"), Member::with_job("m2", "H1", "WHM")],
         ..Default::default()
     };
     p.events.push(BossEvent {
@@ -259,9 +256,8 @@ fn member_header_opens_the_member_editor(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, cx| v.member_name.input.read(cx).value().to_string()), "MT");
     // ジョブを戦士に変えると、暗黒騎士のスキルは消えて知らせが出る（タンク共通のランパートは残る）
     click(cx, window, "job-WAR");
-    let (job, n, status) = view.read_with(cx, |v, _| {
-        (v.plan.member("m1").unwrap().job.clone(), v.plan.placements.len(), v.status.to_string())
-    });
+    let (job, n, status) =
+        view.read_with(cx, |v, _| (v.plan.member("m1").unwrap().job.clone(), v.plan.placements.len(), v.status.to_string()));
     assert_eq!(job, "WAR");
     assert_eq!(n, 1);
     assert!(status.contains("1 件"));
@@ -337,9 +333,8 @@ fn moving_an_attack_moves_the_skills_placed_for_it(cx: &mut TestAppContext) {
         cx.notify();
     });
     click(cx, window, "mv+5");
-    let (ev, near_t, far_t) = view.read_with(cx, |v, _| {
-        (v.plan.event("e2").unwrap().time, v.plan.placement(&near).unwrap().time, v.plan.placements[0].time)
-    });
+    let (ev, near_t, far_t) =
+        view.read_with(cx, |v, _| (v.plan.event("e2").unwrap().time, v.plan.placement(&near).unwrap().time, v.plan.placements[0].time));
     assert_eq!((ev, near_t, far_t), (65.0, 64.5, 58.0));
     // 元に戻すと消えた攻撃の選択は外れる（新しく足した攻撃の場合）
     cx.update_window(window.into(), |_, window, cx| {
@@ -384,8 +379,9 @@ fn importing_only_attacks_keeps_members_and_assignments(cx: &mut TestAppContext)
         })
     })
     .unwrap();
-    let (members, placements, events) =
-        view.read_with(cx, |v, _| (v.plan.members.len(), v.plan.placements.len(), v.plan.events.iter().map(|e| (e.name.clone(), e.time)).collect::<Vec<_>>()));
+    let (members, placements, events) = view.read_with(cx, |v, _| {
+        (v.plan.members.len(), v.plan.placements.len(), v.plan.events.iter().map(|e| (e.name.clone(), e.time)).collect::<Vec<_>>())
+    });
     assert_eq!(members, 2);
     assert_eq!(placements, 1);
     assert_eq!(events, vec![("強攻撃".to_string(), 61.0)]);
@@ -581,10 +577,13 @@ fn comments_reply_edit_delete(cx: &mut TestAppContext) {
     frame(cx, window);
     // 返信
     click(cx, window, ElementId::Name(format!("reply-{c}").into()));
-    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| {
-        v.comment_input.update(cx, |s, cx| s.set_value("了解", w, cx));
-        v.submit_comment(w, cx);
-    })).unwrap();
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.comment_input.update(cx, |s, cx| s.set_value("了解", w, cx));
+            v.submit_comment(w, cx);
+        })
+    })
+    .unwrap();
     view.read_with(cx, |v, _| {
         let r = v.plan.comments.iter().find(|x| x.body == "了解").expect("返信");
         assert_eq!(r.reply_to.as_deref(), Some(c.as_str()));
@@ -593,10 +592,13 @@ fn comments_reply_edit_delete(cx: &mut TestAppContext) {
     frame(cx, window);
     click(cx, window, ElementId::Name(format!("edit-{c}").into()));
     view.read_with(cx, |v, cx| assert_eq!(v.comment_input.read(cx).value(), "散開は南"));
-    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| {
-        v.comment_input.update(cx, |s, cx| s.set_value("散開は北", w, cx));
-        v.submit_comment(w, cx);
-    })).unwrap();
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.comment_input.update(cx, |s, cx| s.set_value("散開は北", w, cx));
+            v.submit_comment(w, cx);
+        })
+    })
+    .unwrap();
     view.read_with(cx, |v, _| {
         assert_eq!(v.plan.comments.len(), 2);
         assert!(v.plan.comments.iter().any(|x| x.body == "散開は北"));
@@ -629,7 +631,7 @@ fn update_notice_only_when_newer(cx: &mut TestAppContext) {
     frame(cx, window);
     assert!(!has(cx, window, "update-available"), "テスト用の起動では確かめない（出さない）");
     view.update(cx, |v, cx| {
-        v.update_available = Some(crate::update::Release { version: "v9.0.0".into(), url: "https://example.com".into() });
+        v.update_available = Some(crate::platform::update::Release { version: "v9.0.0".into(), url: "https://example.com".into() });
         cx.notify();
     });
     frame(cx, window);
@@ -719,11 +721,22 @@ fn help_shows_about_and_copyright(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    let conflict = |key: &str, label: &str| raid_room_sheets::Conflict { key: key.into(), label: label.into(), local: "北".into(), remote: "南".into() };
+    let conflict = |key: &str, label: &str| raid_room_sheets::Conflict {
+        key: key.into(),
+        label: label.into(),
+        local: "北".into(),
+        remote: "南".into(),
+    };
     view.update(cx, |v, cx| {
-        v.google = Some(Ok(crate::storage::GoogleAuth::Service(std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())), String::new())));
+        v.google = Some(Ok(crate::platform::google::GoogleAuth::Service(
+            std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())),
+            String::new(),
+        )));
         v.selection = Selection::Sheets;
-        v.sheet_confirm = Some(super::SheetConfirm::Conflicts(vec![conflict("comments:c1:body", "コメント「散開」の内容"), conflict("events:e1:name", "攻撃「全体攻撃」の名前")]));
+        v.sheet_confirm = Some(super::SheetConfirm::Conflicts(vec![
+            conflict("comments:c1:body", "コメント「散開」の内容"),
+            conflict("events:e1:name", "攻撃「全体攻撃」の名前"),
+        ]));
         cx.notify();
     });
     frame(cx, window);
@@ -738,7 +751,11 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.sheet_confirm.is_none() && v.sheet_choices.is_empty()));
     // シートにプランがあるときは、どれと同期するか選んでもらう
     view.update(cx, |v, cx| {
-        v.sheet_confirm = Some(super::SheetConfirm::ChoosePlan(vec![raid_room_sheets::PlanSummary { id: "pa".into(), title: "1層".into(), short: "1層".into() }]));
+        v.sheet_confirm = Some(super::SheetConfirm::ChoosePlan(vec![raid_room_sheets::PlanSummary {
+            id: "pa".into(),
+            title: "1層".into(),
+            short: "1層".into(),
+        }]));
         cx.notify();
     });
     frame(cx, window);
@@ -862,7 +879,9 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     // 消す
     click(cx, window, format!("session-{sid}"));
     click(cx, window, "session-delete");
-    view.read_with(cx, |v, _| assert!(v.room.schedule.sessions.len() == 1 && v.room.schedule.get(&sid).is_none() && v.selection == Selection::None));
+    view.read_with(cx, |v, _| {
+        assert!(v.room.schedule.sessions.len() == 1 && v.room.schedule.get(&sid).is_none() && v.selection == Selection::None)
+    });
     // 軽減表に戻る
     click(cx, window, "mode-plan");
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));

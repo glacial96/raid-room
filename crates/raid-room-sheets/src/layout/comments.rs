@@ -1,0 +1,134 @@
+//! コメントのタブの形と、人の編集の当て方。
+
+use super::*;
+
+pub const COMMENT_HEADERS: [&str; 7] = ["ID", "時刻", "メンバー", "対象", "内容", "書いた人", "返信先"];
+pub const EVERYONE: &str = "全体";
+/// 「書いた人」が空のコメントの書き手
+pub(super) const SHEET_AUTHOR: &str = "スプレッドシート";
+
+/// コメントの表の1行（ID列を含む7列。最後の列は返信先のコメントの ID）
+pub fn comment_row(plan: &Plan, book: &SkillBook, c: &Comment) -> [String; 7] {
+    let member_name = |id: &str| plan.member(id).map(|m| m.name.clone()).unwrap_or_default();
+    let (time, member, target) = match &c.target {
+        CommentTarget::Event(id) => match plan.event(id) {
+            Some(e) => (format_time(e.time), EVERYONE.to_string(), e.name.clone()),
+            None => (String::new(), EVERYONE.to_string(), "（削除された攻撃）".into()),
+        },
+        CommentTarget::Placement(id) => match plan.placement(id) {
+            Some(p) => (format_time(p.time), member_name(&p.member_id), book.get(&p.skill_id).map(|s| s.name.clone()).unwrap_or_default()),
+            None => (String::new(), String::new(), "（削除されたスキル）".into()),
+        },
+        CommentTarget::Member { member, time } => (format_time(*time), member_name(member), "メモ".into()),
+        CommentTarget::Time(t) => (format_time(*t), EVERYONE.to_string(), "時刻".into()),
+        CommentTarget::Plan => (String::new(), EVERYONE.to_string(), "プラン全体".into()),
+    };
+    let target = if c.reply_to.is_some() { format!("↳ 返信（{target}）") } else { target };
+    [c.id.clone(), time, member, target, c.body.clone(), c.author.clone(), c.reply_to.clone().unwrap_or_default()]
+}
+
+/// コメントの行の「時刻」「メンバー」から、コメントの対象を決める。
+fn comment_target(plan: &Plan, time: Option<f32>, member: &str) -> CommentTarget {
+    let member_id = plan.members.iter().find(|m| m.name == member).map(|m| m.id.clone());
+    match (member_id, time) {
+        (Some(m), Some(t)) => CommentTarget::Member { member: m, time: t },
+        (Some(m), None) => CommentTarget::Member { member: m, time: 0.0 },
+        (None, Some(t)) => match plan.events.iter().find(|e| (e.time - t).abs() < 0.6) {
+            Some(e) => CommentTarget::Event(e.id.clone()),
+            None => CommentTarget::Time(t),
+        },
+        (None, None) => CommentTarget::Plan,
+    }
+}
+
+/// コメントのタブの列（見えている列と、書き出したときの値の隠し列）
+pub const COMMENT_SNAP_HEADERS: [&str; 4] = ["書き出し:時刻", "書き出し:メンバー", "書き出し:内容", "書き出し:書いた人"];
+
+/// コメントのタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2）。
+///
+/// - ID のある行: 隠し列（書き出したときの値）と比べて、直したところだけ当てる。内容を空にしたら削除。時刻・メンバーを直したら対象を付け直す
+/// - ID のない行: 内容があれば新しいコメント
+/// - 正本にあるのに、タブから行ごと消えたコメント: 削除
+///
+/// 列は1行目の名前で探す。見つからなければ Err（理由）
+pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, String> {
+    let mut out = SheetEdits::default();
+    let head: Vec<String> = grid.first().map(|r| r.iter().map(cell_str).collect()).unwrap_or_default();
+    let find = |h: &str| head.iter().position(|x| x == h);
+    let cols: Option<Vec<usize>> =
+        [COMMENT_HEADERS[0], COMMENT_HEADERS[1], COMMENT_HEADERS[2], COMMENT_HEADERS[4], COMMENT_HEADERS[5], COMMENT_HEADERS[6]]
+            .iter()
+            .chain(COMMENT_SNAP_HEADERS.iter())
+            .map(|h| find(h))
+            .collect();
+    let Some(c) = cols else {
+        return Err("コメントのタブの見出しが見つかりません".into());
+    };
+    let (c_id, c_time, c_member, c_body, c_author, c_reply) = (c[0], c[1], c[2], c[3], c[4], c[5]);
+    let (s_time, s_member, s_body, s_author) = (c[6], c[7], c[8], c[9]);
+    let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
+    let tenth = |v: Option<f32>| v.map(|t| (t * 10.0).round() as i64);
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut adds = Vec::new();
+    for (ri, row) in grid.iter().enumerate().skip(1) {
+        let id = get(row, c_id);
+        let body = get(row, c_body);
+        if id.is_empty() {
+            if !body.is_empty() {
+                let reply = Some(get(row, c_reply)).filter(|r| !r.is_empty());
+                adds.push((row.get(c_time).and_then(time_value), get(row, c_member), body, get(row, c_author), reply));
+            }
+            continue;
+        }
+        if !seen.insert(id.clone()) {
+            out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。この行は読みませんでした", ri + 1));
+            continue;
+        }
+        if plan.comments.iter().all(|x| x.id != id) {
+            continue; // ほかで消されたコメント
+        }
+        if body.is_empty() {
+            plan.comments.retain(|x| x.id != id);
+            out.removed += 1;
+            continue;
+        }
+        let time = row.get(c_time).and_then(time_value);
+        let member = get(row, c_member);
+        let retarget = tenth(time) != tenth(row.get(s_time).and_then(time_value)) || member != get(row, s_member);
+        let target = retarget.then(|| comment_target(plan, time, &member));
+        let (body_changed, author) = (body != get(row, s_body), get(row, c_author));
+        let author_changed = author != get(row, s_author);
+        let Some(cm) = plan.comments.iter_mut().find(|x| x.id == id) else { continue };
+        if let Some(t) = target {
+            cm.target = t;
+        }
+        if body_changed {
+            cm.body = body;
+        }
+        if author_changed {
+            cm.author = author;
+        }
+        if retarget || body_changed || author_changed {
+            out.changed += 1;
+        }
+    }
+    // 行ごと消したコメント（返信を消すと返信だけ、返信先を消すと返信はふつうのコメントに）
+    let gone: Vec<String> = plan.comments.iter().filter(|x| !seen.contains(&x.id)).map(|x| x.id.clone()).collect();
+    for id in gone {
+        plan.comments.retain(|x| x.id != id);
+        out.removed += 1;
+    }
+    for (time, member, body, author, reply) in adds {
+        let target = comment_target(plan, time, &member);
+        let author = if author.is_empty() { SHEET_AUTHOR.to_string() } else { author };
+        let id = plan.add_comment(target, &author, &body);
+        if let Some(r) = reply.filter(|r| plan.comments.iter().any(|x| &x.id == r))
+            && let Some(cm) = plan.comments.iter_mut().find(|x| x.id == id)
+        {
+            cm.reply_to = Some(r);
+        }
+        out.added += 1;
+    }
+    plan.fix_replies();
+    Ok(out)
+}

@@ -33,3 +33,9 @@ service_account.json
 google_token.json
 fflogs_token.json
 fflogs.toml
+# ビルドに入れるクライアントの置き場所
+/secrets/*
+!/secrets/README.md
+# Claude Code の、その人だけの設定
+.claude/settings.local.json
+CLAUDE.local.md

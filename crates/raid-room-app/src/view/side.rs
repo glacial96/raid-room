@@ -1,6 +1,6 @@
 //! 右パネル（概要、スキル一覧、配置済みスキル、ボスの攻撃、コメント）
 //!
-//! 方針は docs/ui-design.md。見出しは付けず、数値はアイコンと数字で出し、詳しい説明はツールチップに回す。
+//! 方針は docs/product/ui-design.md。見出しは付けず、数値はアイコンと数字で出し、詳しい説明はツールチップに回す。
 
 use super::*;
 
@@ -231,11 +231,7 @@ impl PlannerView {
     }
 
     pub(super) fn render_overview(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut confs: Vec<_> = self
-            .conflicts
-            .iter()
-            .filter_map(|(id, at)| self.plan.placement(id).map(|p| (p.clone(), *at)))
-            .collect();
+        let mut confs: Vec<_> = self.conflicts.iter().filter_map(|(id, at)| self.plan.placement(id).map(|p| (p.clone(), *at))).collect();
         confs.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
         let mut list = div().flex().flex_col().gap_1();
         for (p, at) in confs {
@@ -329,14 +325,7 @@ impl PlannerView {
 
 /// アイコン＋短い文字（数字）
 pub(super) fn stat(icon: Ic, text: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_0p5()
-        .text_xs()
-        .text_color(color)
-        .child(Icon::new(icon).size(px(12.0)))
-        .child(text.into())
+    div().flex().items_center().gap_0p5().text_xs().text_color(color).child(Icon::new(icon).size(px(12.0))).child(text.into())
 }
 
 /// スキルの性能をアイコンと数字で（対象・効果・効果時間・リキャスト）。ツールチップに文章で全部出す。
@@ -382,6 +371,5 @@ pub(super) fn skill_stats(s: &Skill, full: bool) -> impl IntoElement {
         ));
     }
     let tip: SharedString = skill_summary(s).into();
-    row.id(ElementId::Name(format!("stats-{}", s.id).into()))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+    row.id(ElementId::Name(format!("stats-{}", s.id).into())).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }

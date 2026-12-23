@@ -1,0 +1,424 @@
+//! 何を、どのキーに、どの形で保存するか。
+//!
+//! キーはデスクトップのファイルの置き場所（設定・データのフォルダからの相対パス）と同じ（docs/architecture.md）。
+
+use std::sync::Arc;
+
+use raid_room_core::{Plan, SkillBook, SkillLibrary};
+
+use crate::store::{Area, MemoryStore, Store};
+
+const SAMPLE_PLAN: &str = include_str!("../data/sample_plan.json");
+
+pub fn sample_plan() -> Plan {
+    let mut plan = Plan::from_json(SAMPLE_PLAN).expect("同梱サンプルが壊れています");
+    plan.sort();
+    plan
+}
+
+/// 保存の入口。保存先（[`Store`]）を差し替えられる。複製しても同じ保存先を指す
+#[derive(Clone)]
+pub struct Storage {
+    store: Arc<dyn Store>,
+}
+
+impl Storage {
+    pub fn new(store: Arc<dyn Store>) -> Self {
+        Self { store }
+    }
+
+    /// 終わると消える保存先（テスト用）
+    pub fn memory() -> Self {
+        Self::new(Arc::new(MemoryStore::default()))
+    }
+
+    /// 設定フォルダのファイルの中身
+    pub fn config_text(&self, key: &str) -> Option<String> {
+        self.store.read_text(Area::Config, key)
+    }
+
+    /// 同梱のスキル定義（パッチごと）に、設定フォルダの skills.toml があればスキル1つずつ重ねる。
+    /// 戻り値の文字列は知らせること（上書きした・読めなかったスキルがある）
+    pub fn load_skills(&self) -> (SkillLibrary, Option<String>) {
+        let lib = SkillLibrary::bundled();
+        let (lib, mut msg) = match self.store.read_text(Area::Config, "skills.toml") {
+            Some(src) => match SkillBook::from_toml(&src) {
+                Ok(over) => {
+                    let (lib, m) = lib.with_override(over);
+                    (lib, Some(m))
+                }
+                Err(e) => (lib, Some(format!("{e}（設定フォルダの skills.toml は使いません）"))),
+            },
+            None => (lib, None),
+        };
+        let skipped: Vec<String> =
+            lib.books().iter().flat_map(|b| b.skipped.iter().map(move |s| format!("{} {s}", b.game_version))).collect();
+        if !skipped.is_empty() {
+            let m = format!("読めなかったスキル定義 {}件（{}）", skipped.len(), skipped.join("、"));
+            msg = Some(match msg {
+                Some(x) => format!("{x}。{m}"),
+                None => m,
+            });
+        }
+        (lib, msg)
+    }
+
+    /// 保存してあるプランの一覧（新しく更新した順）
+    pub fn list_plans(&self) -> Vec<PlanEntry> {
+        let mut room_titles: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut out: Vec<PlanEntry> = self
+            .store
+            .list(Area::Data, "plans")
+            .into_iter()
+            .filter_map(|e| {
+                let name = e.key.strip_prefix("plans/")?;
+                let id = name.strip_suffix(".json").filter(|s| !s.ends_with(".meta"))?.to_string();
+                let text = self.store.read_text(Area::Data, &e.key)?;
+                let title = match Plan::from_json(&text) {
+                    Ok(p) => p.title,
+                    // 新しい版のアプリで保存されたプランは、一覧には出す（開くと理由を知らせる）
+                    Err(_) => {
+                        let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+                        if raid_room_core::format_version_of(&v) <= raid_room_core::FORMAT_VERSION {
+                            return None;
+                        }
+                        format!("{}（新しい版のアプリが必要）", v["title"].as_str().unwrap_or("プラン"))
+                    }
+                };
+                let room = self.plan_room(&id);
+                let room_title =
+                    room_titles.entry(room.clone()).or_insert_with(|| room_display_title(&room, &self.load_room(&room).title)).clone();
+                Some(PlanEntry { id, title, modified_ms: e.modified_ms, room, room_title })
+            })
+            .collect();
+        out.sort_by_key(|p| std::cmp::Reverse(p.modified_ms));
+        out
+    }
+
+    pub fn load_plan_file(&self, id: &str) -> Option<Plan> {
+        self.load_plan(id).ok()
+    }
+
+    /// プランを読む（読めなければ理由）
+    pub fn load_plan(&self, id: &str) -> Result<Plan, String> {
+        let text = self.store.read_text(Area::Data, &plan_key(id)).ok_or("プランが見つかりません")?;
+        let mut plan = Plan::from_json(&text).map_err(|e| e.to_string())?;
+        plan.sort();
+        Ok(plan)
+    }
+
+    pub fn save_plan_file(&self, id: &str, plan: &Plan) -> Result<(), String> {
+        self.store.write(Area::Data, &plan_key(id), plan.to_json().as_bytes())
+    }
+
+    /// 保存してあるプランのファイルの中身（ほかのウィンドウが書いたかを見分ける）
+    pub fn plan_file_text(&self, id: &str) -> Option<String> {
+        self.store.read_text(Area::Data, &plan_key(id))
+    }
+
+    /// プランを保存する。ほかのウィンドウが先に書いていたら、上書きせずに `ChangedElsewhere`。
+    /// 戻り値は書いた中身（次の保存の `expected` にする）
+    pub fn save_plan_checked(&self, id: &str, plan: &Plan, expected: Option<&str>) -> Result<String, SaveError> {
+        if changed_elsewhere(expected, self.plan_file_text(id).as_deref()) {
+            return Err(SaveError::ChangedElsewhere);
+        }
+        let text = plan.to_json();
+        self.store.write(Area::Data, &plan_key(id), text.as_bytes()).map_err(SaveError::Io)?;
+        Ok(text)
+    }
+
+    pub fn delete_plan_file(&self, id: &str) {
+        self.store.delete(Area::Data, &plan_key(id));
+        self.store.delete(Area::Data, &meta_key(id));
+    }
+
+    /// 新しいプランの ID（作った時刻 `now_secs`（UNIX 秒）から）
+    pub fn new_plan_id(&self, now_secs: f64) -> String {
+        let ms = (now_secs * 1000.0) as u64;
+        // 同じミリ秒に作っても既存のプランを上書きしないよう、空いている番号を探す
+        (0..)
+            .map(|n| if n == 0 { format!("plan-{ms}") } else { format!("plan-{ms}-{n}") })
+            .find(|id| !self.store.exists(Area::Data, &plan_key(id)))
+            .unwrap_or_else(|| format!("plan-{ms}"))
+    }
+
+    /// プランの部屋の ID（付属情報の同期の記録から。プランは読み直さない）
+    fn plan_room(&self, id: &str) -> String {
+        self.store
+            .read_text(Area::Data, &meta_key(id))
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v["synced"]["spreadsheet_id"].as_str().map(str::to_string))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| LOCAL_ROOM.to_string())
+    }
+
+    /// 付属情報を読む。同期の記録のプランは、今の保存形式に読み直しておく
+    /// （保存形式の版を上げたあと、古い版のまま比べると、何も変えていなくても「変更あり」と出てしまう）
+    pub fn load_meta(&self, id: &str) -> PlanMeta {
+        let mut meta: PlanMeta =
+            self.store.read_text(Area::Data, &meta_key(id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        if let Some(s) = meta.synced.as_mut()
+            && let Ok(p) = Plan::from_json(&s.plan_json)
+        {
+            s.plan_json = p.to_json();
+        }
+        meta
+    }
+
+    pub fn save_meta(&self, id: &str, meta: &PlanMeta) {
+        if let Ok(json) = serde_json::to_string(meta) {
+            let _ = self.store.write(Area::Data, &meta_key(id), json.as_bytes());
+        }
+    }
+
+    /// 保存した FF Logs の認証情報（自分の API クライアントを使うとき）
+    pub fn fflogs_credentials(&self) -> Option<(String, String)> {
+        let src = self.store.read_text(Area::Config, FFLOGS_KEY)?;
+        let cfg: FflogsConfig = toml::from_str(&src).ok()?;
+        Some((cfg.client_id, cfg.client_secret))
+    }
+
+    /// FF Logs の認証情報を設定フォルダの fflogs.toml に保存する（アプリの画面から入力したもの）。
+    pub fn save_fflogs_credentials(&self, client_id: &str, client_secret: &str) -> Result<(), String> {
+        let cfg = FflogsConfig { client_id: client_id.to_string(), client_secret: client_secret.to_string() };
+        let text = toml::to_string(&cfg).map_err(|e| e.to_string())?;
+        self.store.write(Area::Config, FFLOGS_KEY, text.as_bytes())
+    }
+
+    /// 保存した FF Logs の認証情報を消す。
+    pub fn delete_fflogs_credentials(&self) {
+        self.store.delete(Area::Config, FFLOGS_KEY);
+    }
+
+    pub fn load_ui_settings(&self) -> UiSettings {
+        self.store.read_text(Area::Config, UI_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save_ui_settings(&self, s: &UiSettings) {
+        if let Ok(json) = serde_json::to_string_pretty(s) {
+            let _ = self.store.write(Area::Config, UI_KEY, json.as_bytes());
+        }
+    }
+
+    pub fn load_room(&self, id: &str) -> Room {
+        self.store.read_text(Area::Data, &room_key(id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save_room(&self, id: &str, room: &Room) {
+        if let Ok(json) = serde_json::to_string_pretty(room) {
+            let _ = self.store.write(Area::Data, &room_key(id), json.as_bytes());
+        }
+    }
+}
+
+// ─── プランの保存（複数） ───
+//
+// プランは plans/<ID>.json に1つずつ保存する。スプレッドシートの URL や同期の記録など、
+// そのパソコンだけの付属情報は plans/<ID>.meta.json に分ける（プランの JSON はスプレッドシートと共有するため）。
+
+fn plan_key(id: &str) -> String {
+    format!("plans/{id}.json")
+}
+
+fn meta_key(id: &str) -> String {
+    format!("plans/{id}.meta.json")
+}
+
+/// プラン一覧の1件
+#[derive(Clone, Debug)]
+pub struct PlanEntry {
+    pub id: String,
+    pub title: String,
+    /// 最後に保存した時刻（UNIX 時間のミリ秒。わからなければ 0）
+    pub modified_ms: u64,
+    /// 部屋の ID（つないだスプレッドシートの ID。つないでいなければ `LOCAL_ROOM`）
+    pub room: String,
+    /// 部屋の名前（画面に出すもの）
+    pub room_title: String,
+}
+
+/// プランの一覧を部屋ごとに分ける。今の部屋を先に、ほかは新しく更新した順（一覧の並びのまま）
+pub fn group_by_room<'a>(list: &'a [PlanEntry], current_room: &str) -> Vec<(&'a str, Vec<&'a PlanEntry>)> {
+    let mut groups: Vec<(&str, &str, Vec<&PlanEntry>)> = Vec::new();
+    for p in list {
+        match groups.iter_mut().find(|g| g.0 == p.room) {
+            Some(g) => g.2.push(p),
+            None => groups.push((&p.room, &p.room_title, vec![p])),
+        }
+    }
+    groups.sort_by_key(|g| g.0 != current_room);
+    groups.into_iter().map(|(_, title, plans)| (title, plans)).collect()
+}
+
+/// 部屋の名前。つないでいなければ「この PC」、まだ名前を知らなければ「スプレッドシート」
+pub fn room_display_title(id: &str, title: &str) -> String {
+    if id == LOCAL_ROOM {
+        "この PC".into()
+    } else if title.is_empty() {
+        "スプレッドシート".into()
+    } else {
+        title.into()
+    }
+}
+
+/// 保存の失敗
+#[derive(Debug, PartialEq)]
+pub enum SaveError {
+    /// このウィンドウが最後に読んだ・書いたあとに、ほかのウィンドウ（アプリ）がファイルを書いた
+    ChangedElsewhere,
+    Io(String),
+}
+
+/// ほかが書いたか: このウィンドウが最後に読んだ・書いた中身（`expected`）と、今のファイル（`now`）が違う。
+/// どちらかがない（新しいプラン、消されたファイル）ときは、書いたとはみなさない
+pub fn changed_elsewhere(expected: Option<&str>, now: Option<&str>) -> bool {
+    matches!((expected, now), (Some(e), Some(n)) if e != n)
+}
+
+/// プランごとの、このパソコンだけの付属情報
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PlanMeta {
+    /// 同期するスプレッドシートの URL
+    pub sheet_url: String,
+    /// 最後に同期した状態
+    pub synced: Option<SyncedState>,
+    /// スプレッドシートの中の、このプランの ID（1つのシートに複数のプランを入れられる）
+    pub sheet_plan: Option<String>,
+    /// 時間軸に出さないメンバーの ID（自分の担当だけ見たいときなど）
+    pub hidden_members: Vec<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FflogsConfig {
+    client_id: String,
+    client_secret: String,
+}
+
+const FFLOGS_KEY: &str = "fflogs.toml";
+
+/// 画面の設定（テーマ・表示モード）。
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct UiSettings {
+    pub dark: bool,
+    /// スキルをアイコンのみで表示
+    pub icon_only: bool,
+    pub mit_only: bool,
+    /// 圧縮表示（列をスキル専用にせず、その時々で使うスキルだけ詰めて並べる）
+    pub compact: bool,
+    /// 最後に開いていたプランの ID
+    pub current_plan: String,
+    /// 全員を1画面に（圧縮表示＋アイコンのみ）
+    pub fit_all: bool,
+    /// 表の中にコメントの本文を出す
+    pub show_notes: bool,
+    /// HP の判定（倒れる見込み）を出す。見たい場面・人が限られるので、初めは出さない
+    pub show_hp: bool,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            icon_only: true,
+            mit_only: false,
+            compact: false,
+            current_plan: String::new(),
+            fit_all: false,
+            show_notes: true,
+            show_hp: false,
+        }
+    }
+}
+
+const UI_KEY: &str = "ui.json";
+
+/// 最後に同期した時点のプラン（スプレッドシートごと）。次の同期で、アプリで直したところを見分ける控え（docs/specs/sheet-sync.md の 5.3）
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct SyncedState {
+    pub spreadsheet_id: String,
+    pub plan_json: String,
+}
+
+// ─── 部屋（docs/specs/schedule.md） ───
+
+/// 部屋の、この PC の控え。部屋 ＝ スプレッドシート。シートとつないでいないプランは「この PC」の部屋
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Room {
+    /// 部屋の名前（スプレッドシートの名前。同期のときに覚える）
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub schedule: raid_room_core::Schedule,
+    /// 前回の同期の日程（次の同期で、アプリで直したところを見分ける控え）
+    #[serde(default)]
+    pub synced_schedule: Option<raid_room_core::Schedule>,
+}
+
+/// シートとつないでいないプランの部屋の ID
+pub const LOCAL_ROOM: &str = "local";
+
+fn room_key(id: &str) -> String {
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    format!("rooms/{}.json", if safe.is_empty() { LOCAL_ROOM.to_string() } else { safe })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plans_survive_a_round_trip_and_know_their_room() {
+        let s = Storage::memory();
+        let plan = Plan { title: "1層".into(), ..Default::default() };
+        let id = s.new_plan_id(1.0);
+        s.save_plan_file(&id, &plan).unwrap();
+        assert_ne!(s.new_plan_id(1.0), id, "同じ時刻に作っても、前のプランを上書きしない");
+        assert_eq!(s.list_plans()[0].room, LOCAL_ROOM);
+
+        let synced = SyncedState { spreadsheet_id: "sheet".into(), plan_json: plan.to_json() };
+        s.save_meta(&id, &PlanMeta { synced: Some(synced), ..Default::default() });
+        s.save_room("sheet", &Room { title: "固定A".into(), ..Default::default() });
+        let list = s.list_plans();
+        assert_eq!((list[0].title.as_str(), list[0].room_title.as_str()), ("1層", "固定A"), "付属情報のファイルはプランとして出さない");
+
+        s.delete_plan_file(&id);
+        assert!(s.list_plans().is_empty());
+        assert!(s.load_meta(&id).synced.is_none(), "付属情報も消える");
+    }
+
+    #[test]
+    fn saving_does_not_overwrite_another_window() {
+        let s = Storage::memory();
+        let mut plan = Plan::default();
+        let mine = s.save_plan_checked("p", &plan, None).unwrap();
+        plan.title = "ほかのウィンドウ".into();
+        s.save_plan_file("p", &plan).unwrap();
+        assert_eq!(s.save_plan_checked("p", &Plan::default(), Some(&mine)), Err(SaveError::ChangedElsewhere));
+        assert_eq!(s.load_plan("p").unwrap().title, "ほかのウィンドウ");
+    }
+
+    #[test]
+    fn plans_are_grouped_by_room_with_the_current_room_first() {
+        let e = |id: &str, room: &str| PlanEntry {
+            id: id.into(),
+            title: id.into(),
+            modified_ms: 0,
+            room: room.into(),
+            room_title: format!("R{room}"),
+        };
+        let list = [e("a", "x"), e("b", "local"), e("c", "x"), e("d", "y")];
+        let g = group_by_room(&list, "local");
+        let ids: Vec<(&str, Vec<&str>)> = g.iter().map(|(t, ps)| (*t, ps.iter().map(|p| p.id.as_str()).collect())).collect();
+        assert_eq!(ids, [("Rlocal", vec!["b"]), ("Rx", vec!["a", "c"]), ("Ry", vec!["d"])]);
+    }
+
+    #[test]
+    fn writes_from_another_window_are_detected() {
+        assert!(!changed_elsewhere(Some("a"), Some("a")), "自分が書いたままなら保存してよい");
+        assert!(changed_elsewhere(Some("a"), Some("b")), "ほかが書いた");
+        assert!(!changed_elsewhere(None, Some("b")), "まだ読んでいない（新しいプラン）");
+        assert!(!changed_elsewhere(Some("a"), None), "ファイルが消えた（書き直してよい）");
+    }
+}

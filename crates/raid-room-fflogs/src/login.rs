@@ -5,7 +5,7 @@
 //! ログインした人の権限で読むので、その人が見られる非公開のレポートも読める。
 //!
 //! 受け取り用のポートを開く・トークンをファイルに保存するので、デスクトップだけ（`desktop` 機能）。
-//! Web 版では同じ PKCE をブラウザで行う（docs/web.md）。
+//! Web 版では同じ PKCE をブラウザで行う（docs/specs/web.md）。
 
 use std::path::PathBuf;
 use std::sync::Mutex;

@@ -20,12 +20,13 @@ impl PlannerView {
         self.commit_plan_title(cx);
         self.commit_session_inputs(cx);
         self.plan_id = id;
-        self.meta = if self.offline { storage::PlanMeta::default() } else { storage::load_meta(&self.plan_id) };
+        self.meta = self.storage.load_meta(&self.plan_id);
         // プランの部屋（つないでいるシート）の日程
-        let room_id = self.meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| storage::LOCAL_ROOM.to_string());
+        let room_id =
+            self.meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
         if room_id != self.room_id {
             self.room_id = room_id;
-            self.room = if self.offline { storage::Room::default() } else { storage::load_room(&self.room_id) };
+            self.room = self.storage.load_room(&self.room_id);
         }
         self.committed = plan.clone();
         self.plan = plan;
@@ -47,35 +48,23 @@ impl PlannerView {
         self.ui.current_plan = self.plan_id.clone();
         self.disk_changed = false;
         self.disk_text = None;
-        if !self.offline {
-            storage::save_ui_settings(&self.ui);
-            if storage::save_plan_file(&self.plan_id, &self.plan).is_ok() {
-                self.disk_text = storage::plan_file_text(&self.plan_id);
-            }
+        self.storage.save_ui_settings(&self.ui);
+        if self.storage.save_plan_file(&self.plan_id, &self.plan).is_ok() {
+            self.disk_text = self.storage.plan_file_text(&self.plan_id);
         }
         self.refresh_plan_list();
         cx.notify();
     }
 
     pub(super) fn refresh_plan_list(&mut self) {
-        self.plan_list = if self.offline {
-            vec![storage::PlanEntry {
-                id: self.plan_id.clone(),
-                title: self.plan.title.clone(),
-                modified_ms: 0,
-                room: self.room_id.clone(),
-                room_title: self.room_title(),
-            }]
-        } else {
-            storage::list_plans()
-        };
+        self.plan_list = self.storage.list_plans();
     }
 
     fn switch_plan(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         if id == self.plan_id || self.busy_with_plan(cx) {
             return;
         }
-        match storage::load_plan(&id) {
+        match self.storage.load_plan(&id) {
             Ok(plan) => self.open_plan(id, plan, window, cx),
             Err(e) => {
                 self.status = format!("プランを読み込めませんでした: {e}").into();
@@ -90,11 +79,12 @@ impl PlannerView {
             return;
         }
         // 新しいプランは最新のパッチの定義で作る
-        let mut plan = Plan { title: "新しいプラン".into(), game_version: self.skills.latest().game_version.clone(), ..Default::default() };
+        let mut plan =
+            Plan { title: "新しいプラン".into(), game_version: self.skills.latest().game_version.clone(), ..Default::default() };
         for (name, role) in raid_room_core::party_template(size) {
             plan.add_member(name, Some(role));
         }
-        self.open_plan(storage::new_plan_id(), plan, window, cx);
+        self.open_plan(self.storage.new_plan_id(platform::now_secs()), plan, window, cx);
     }
 
     /// 今のプランを複製する（スプレッドシートとの結び付きは引き継がない）
@@ -104,7 +94,7 @@ impl PlannerView {
         }
         let mut plan = self.plan.clone();
         plan.title = format!("{}（コピー）", plan.title);
-        self.open_plan(storage::new_plan_id(), plan, window, cx);
+        self.open_plan(self.storage.new_plan_id(platform::now_secs()), plan, window, cx);
     }
 
     /// プランを削除する（一覧の行の「削除する」から。確認は行の中で出す）。今のプランなら別のプランを開く
@@ -117,16 +107,14 @@ impl PlannerView {
         self.commit_event_name(cx);
         self.commit_member_name(cx);
         self.commit_plan_title(cx);
-        if !self.offline {
-            storage::delete_plan_file(&id);
-        }
+        self.storage.delete_plan_file(&id);
         if id != self.plan_id {
             self.refresh_plan_list();
             cx.notify();
             return;
         }
-        let next = if self.offline { None } else { storage::list_plans().into_iter().find(|p| p.id != id) };
-        match next.and_then(|p| storage::load_plan_file(&p.id).map(|plan| (p.id, plan))) {
+        let next = self.storage.list_plans().into_iter().find(|p| p.id != id);
+        match next.and_then(|p| self.storage.load_plan_file(&p.id).map(|plan| (p.id, plan))) {
             Some((id, plan)) => self.open_plan(id, plan, window, cx),
             None => self.new_plan(8, window, cx),
         }
@@ -161,7 +149,11 @@ impl PlannerView {
                 Button::new("plan-menu-btn")
                     .ghost()
                     // 部屋 › プラン（日程の画面では部屋だけ）
-                    .label(if self.mode == Mode::Schedule { self.room_title() } else { format!("{} › {}", self.room_title(), self.plan.title) })
+                    .label(if self.mode == Mode::Schedule {
+                        self.room_title()
+                    } else {
+                        format!("{} › {}", self.room_title(), self.plan.title)
+                    })
                     .dropdown_caret(true)
                     .tooltip("プランの切り替え・新規・複製・削除"),
             )
@@ -180,7 +172,7 @@ impl PlannerView {
             .content(move |_, _, _| {
                 let mut rows = div().flex().flex_col().gap_0p5();
                 // 部屋が2つ以上あるときだけ、部屋ごとに見出しを付けて分ける（P3）
-                let groups = storage::group_by_room(&list, &room_id);
+                let groups = raid_room_store::group_by_room(&list, &room_id);
                 let show_rooms = groups.len() > 1;
                 for (room_title, plans) in groups {
                     if show_rooms {
@@ -205,15 +197,24 @@ impl PlannerView {
                                         div()
                                             .flex()
                                             .gap_1()
-                                            .child(Button::new("plan-delete-yes").xsmall().danger().icon(Ic::Trash).label("削除する").on_click(
-                                                move |_, window, cx| v_yes.update(cx, |this, cx| this.delete_plan(id.clone(), window, cx)),
-                                            ))
-                                            .child(Button::new("plan-delete-no").xsmall().ghost().label("やめる").on_click(move |_, _, cx| {
-                                                v_no.update(cx, |this, cx| {
-                                                    this.confirm_delete = None;
-                                                    cx.notify();
-                                                })
-                                            })),
+                                            .child(
+                                                Button::new("plan-delete-yes")
+                                                    .xsmall()
+                                                    .danger()
+                                                    .icon(Ic::Trash)
+                                                    .label("削除する")
+                                                    .on_click(move |_, window, cx| {
+                                                        v_yes.update(cx, |this, cx| this.delete_plan(id.clone(), window, cx))
+                                                    }),
+                                            )
+                                            .child(Button::new("plan-delete-no").xsmall().ghost().label("やめる").on_click(
+                                                move |_, _, cx| {
+                                                    v_no.update(cx, |this, cx| {
+                                                        this.confirm_delete = None;
+                                                        cx.notify();
+                                                    })
+                                                },
+                                            )),
                                     ),
                             );
                             continue;
@@ -281,13 +282,17 @@ impl PlannerView {
                             .child(div().flex_1().child(format!("パッチ {patch}")))
                             .when(can_change_patch, |d| {
                                 let v = view.clone();
-                                d.child(Button::new("plan-patch").xsmall().ghost().icon(Ic::ArrowRightLeft).tooltip("パッチを変える").on_click(move |_, _, cx| {
-                                    v.update(cx, |this, cx| {
-                                        this.patch_target = None;
-                                        this.selection = Selection::Patch;
-                                        cx.notify();
-                                    })
-                                }))
+                                d.child(
+                                    Button::new("plan-patch").xsmall().ghost().icon(Ic::ArrowRightLeft).tooltip("パッチを変える").on_click(
+                                        move |_, _, cx| {
+                                            v.update(cx, |this, cx| {
+                                                this.patch_target = None;
+                                                this.selection = Selection::Patch;
+                                                cx.notify();
+                                            })
+                                        },
+                                    ),
+                                )
                             }),
                     )
                     .child(div().id("plan-list").max_h(px(300.0)).overflow_y_scroll().child(rows))
@@ -326,7 +331,7 @@ impl PlannerView {
                                     .label("複製")
                                     .tooltip("今のプランをコピーして新しいプランにする")
                                     .on_click(move |_, window, cx| v2.update(cx, |this, cx| this.duplicate_plan(window, cx))),
-                            )
+                            ),
                     )
             })
     }

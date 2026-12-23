@@ -2,7 +2,7 @@
 //! リフレッシュトークンをファイルに保存して、次回からはログイン不要。
 //!
 //! 受け取り用のポートを開く・ファイルに保存する・乱数を使うので、デスクトップだけ（`desktop` 機能）。
-//! Web 版のログインは別に作る（docs/web.md）。
+//! Web 版のログインは別に作る（docs/specs/web.md）。
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -75,9 +75,7 @@ impl InstalledApp {
             ("code_verifier", &pending.verifier),
         ]);
         let r = post_token(self.http.as_ref(), &body).await?;
-        let refresh = r
-            .refresh_token
-            .ok_or_else(|| Error::Auth("リフレッシュトークンが返されませんでした".into()))?;
+        let refresh = r.refresh_token.ok_or_else(|| Error::Auth("リフレッシュトークンが返されませんでした".into()))?;
         save_token(&self.token_path, &refresh)?;
         *self.refresh_token.lock().expect("refresh token") = Some(refresh);
         self.cache.lock().expect("token cache").set(r.access_token, r.expires_in);
@@ -121,9 +119,8 @@ fn save_token(path: &Path, refresh: &str) -> Result<(), Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::Auth(e.to_string()))?;
     }
-    let json = serde_json::to_string(&SavedToken { refresh_token: refresh.to_string(), scope: USER_SCOPE.to_string() })
-        .expect("token json");
+    let json =
+        serde_json::to_string(&SavedToken { refresh_token: refresh.to_string(), scope: USER_SCOPE.to_string() }).expect("token json");
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| Error::Auth(e.to_string()))
 }
-

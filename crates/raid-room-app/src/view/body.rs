@@ -25,34 +25,20 @@ impl PlannerView {
             .relative()
             .w_full()
             .h(px(content_h))
-            .child(
-                canvas(move |bounds, _, _| bounds_cell.set(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
+            .child(canvas(move |bounds, _, _| bounds_cell.set(bounds), |_, _, _, _| {}).absolute().size_full())
             // 攻撃の列の空きをダブルクリック → 攻撃を追加（攻撃の行はこの上に重なるので、行のクリックとは混ざらない）
-            .child(
-                div()
-                    .id("event-lane")
-                    .test_support()
-                    .absolute()
-                    .left(px(TIME_W))
-                    .top_0()
-                    .w(px(EVENT_W))
-                    .h_full()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                            if ev.click_count < 2 {
-                                return;
-                            }
-                            let t = (this.time_at_window_y(ev.position.y) * 10.0).round() / 10.0;
-                            let id = this.plan.add_event("新しい攻撃", t, DamageType::Magic);
-                            this.selection = Selection::Event(id);
-                            this.changed(cx);
-                        }),
-                    ),
-            );
+            .child(div().id("event-lane").test_support().absolute().left(px(TIME_W)).top_0().w(px(EVENT_W)).h_full().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    if ev.click_count < 2 {
+                        return;
+                    }
+                    let t = (this.time_at_window_y(ev.position.y) * 10.0).round() / 10.0;
+                    let id = this.plan.add_event("新しい攻撃", t, DamageType::Magic);
+                    this.selection = Selection::Event(id);
+                    this.changed(cx);
+                }),
+            ));
 
         content = self.paint_grid(content, (vis_lo, vis_hi), end);
 
@@ -61,13 +47,7 @@ impl PlannerView {
         content = self.paint_markers(content, (vis_lo, vis_hi), cx);
 
         // メンバー列（左3列は固定、ここだけ横スクロール）
-        let mut members_area = div()
-            .absolute()
-            .left(px(LEFT_W))
-            .right_0()
-            .top_0()
-            .h(px(content_h))
-            .overflow_hidden();
+        let mut members_area = div().absolute().left(px(LEFT_W)).right_0().top_0().h(px(content_h)).overflow_hidden();
         let mut x = -self.h_off;
         for m in self.visible_members() {
             let w = self.column_width(&m.id);
@@ -229,8 +209,7 @@ impl PlannerView {
             }
         }
         let tip = tip.join("\n");
-        pill.bg(bg.opacity(0.12))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        pill.bg(bg.opacity(0.12)).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
     }
 
     pub(super) fn render_member_column(
@@ -327,20 +306,13 @@ impl PlannerView {
         // 効果時間（帯）
         let dur_h = (skill.duration * self.pps).max(chip_h);
         if skill.duration > 0.0 {
-            col = col.child(
-                div()
-                    .absolute()
-                    .left(px(lx))
-                    .top(px(y))
-                    .w(px(band_w))
-                    .h(px(dur_h))
-                    .rounded_md()
-                    .bg(color.opacity(match (is_sel, theme::is_dark()) {
-                        (true, _) => 0.34,
-                        (false, true) => 0.24,
-                        (false, false) => 0.16,
-                    })),
-            );
+            col = col.child(div().absolute().left(px(lx)).top(px(y)).w(px(band_w)).h(px(dur_h)).rounded_md().bg(color.opacity(
+                match (is_sel, theme::is_dark()) {
+                    (true, _) => 0.34,
+                    (false, true) => 0.24,
+                    (false, false) => 0.16,
+                },
+            )));
         }
         // リキャスト（効果時間の後ろに細い線）
         // 圧縮表示では他のスキルと重なるので、選択中と競合中だけ表示
@@ -360,7 +332,13 @@ impl PlannerView {
         // チップ
         let pid = p.id.clone();
         let start_time = p.time;
-        let ring = if is_sel { Some(accent()) } else if conflict.is_some() { Some(danger()) } else { None };
+        let ring = if is_sel {
+            Some(accent())
+        } else if conflict.is_some() {
+            Some(danger())
+        } else {
+            None
+        };
         let mut chip = div()
             .id(ElementId::Name(format!("chip-{}", p.id).into()))
             .absolute()
@@ -379,12 +357,7 @@ impl PlannerView {
         let name_in_chip = !icon_only && skill.name.chars().count() as f32 * 10.5 <= band_w - chip_h - 6.0;
         if name_in_chip {
             {
-                chip = chip
-                    .gap_1()
-                    .text_size(px(10.0))
-                    .text_color(on_bubble())
-                    .whitespace_nowrap()
-                    .child(skill.name.clone());
+                chip = chip.gap_1().text_size(px(10.0)).text_color(on_bubble()).whitespace_nowrap().child(skill.name.clone());
             }
         }
         // 圧縮表示では列が誰のどのスキルか決まっていないので、帯の中に名前が全部収まるときだけ名前を出す
@@ -417,12 +390,7 @@ impl PlannerView {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     this.selection = Selection::Placement(pid.clone());
-                    this.drag = Some(Drag {
-                        id: pid.clone(),
-                        start_y: f32::from(ev.position.y),
-                        start_time,
-                        moved: false,
-                    });
+                    this.drag = Some(Drag { id: pid.clone(), start_y: f32::from(ev.position.y), start_time, moved: false });
                     this.focus.focus(window, cx);
                     cx.stop_propagation();
                     cx.notify();

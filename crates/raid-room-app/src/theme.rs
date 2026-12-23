@@ -2,8 +2,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::*;
 use gpui_kit::component::theme::Theme;
+use gpui_kit::*;
 use raid_room_core::DamageType;
 use raid_room_core::job::Role;
 

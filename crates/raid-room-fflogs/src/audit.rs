@@ -1,4 +1,4 @@
-//! スキル定義（skills.toml）を、実際のログと見比べる（パッチのあとの点検用。docs/skills-update.md）。
+//! スキル定義（skills.toml）を、実際のログと見比べる（パッチのあとの点検用。docs/runbooks/skills-update.md）。
 //!
 //! - 効果時間: ログのバフの付与（`duration`）と、定義の `duration` が合うか
 //! - リキャスト: 同じ人が続けて使った間隔が、定義（`recast_min` か `recast` と `charges`）より短くないか
@@ -110,7 +110,10 @@ impl Audit {
                 dur.push(format!("  {}（{}）: 定義 {}秒 / ログ {}秒", s.name, s.job, s.duration, list.join("・")));
             }
         }
-        out.push(format!("\n■ 効果時間が定義と合わないもの（{}件。ログの効果は、スキルが付ける効果のどれか。別の効果の時間のこともある）", dur.len()));
+        out.push(format!(
+            "\n■ 効果時間が定義と合わないもの（{}件。ログの効果は、スキルが付ける効果のどれか。別の効果の時間のこともある）",
+            dur.len()
+        ));
         out.extend(dur);
         let mut rec = Vec::new();
         for (id, span) in &self.spans {
@@ -133,7 +136,10 @@ impl Audit {
         out.extend(rec);
         let mut unknown: Vec<_> = self.unknown.iter().collect();
         unknown.sort_by(|a, b| b.1.cmp(a.1));
-        out.push(format!("\n■ ほかの人に効果を付けたのに、定義にないスキル（{}件。新しいスキル・名前が変わったスキルの候補。攻撃のバフなども混ざる）", unknown.len()));
+        out.push(format!(
+            "\n■ ほかの人に効果を付けたのに、定義にないスキル（{}件。新しいスキル・名前が変わったスキルの候補。攻撃のバフなども混ざる）",
+            unknown.len()
+        ));
         for ((job, action, buff), n) in unknown.iter().take(40) {
             out.push(format!("  {job}: {action} → {buff}（{n}回）"));
         }

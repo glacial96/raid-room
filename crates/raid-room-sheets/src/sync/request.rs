@@ -1,0 +1,204 @@
+//! Google Sheets API の `batchUpdate` の要求を組み立てる部品（セル・書式・範囲・タブ）。何を書くかは [`super::tabs`]。
+
+use raid_room_core::job::Role;
+use serde_json::{Value, json};
+
+// ─── 色と書式 ───
+
+pub(super) fn rgb(hex: u32) -> Value {
+    json!({
+        "red": ((hex >> 16) & 0xff) as f64 / 255.0,
+        "green": ((hex >> 8) & 0xff) as f64 / 255.0,
+        "blue": (hex & 0xff) as f64 / 255.0,
+    })
+}
+
+pub(super) fn role_color(role: Option<Role>) -> u32 {
+    match role {
+        Some(Role::Tank) => 0x3a6fd8,
+        Some(Role::Healer) => 0x23995a,
+        Some(_) => 0xcf4848,
+        None => 0x777777,
+    }
+}
+
+pub(super) fn role_pastel(role: Option<Role>) -> u32 {
+    match role {
+        Some(Role::Tank) => 0xdde7fb,
+        Some(Role::Healer) => 0xd8f1e3,
+        Some(_) => 0xf8dddd,
+        None => 0xeeeeee,
+    }
+}
+
+pub(super) const HEAD_BG: u32 = 0x2b3240;
+pub(super) const TB_BG: u32 = 0xfde8e8;
+pub(super) const RAIDWIDE_BG: u32 = 0xfff4d6;
+pub(super) const DIM_TEXT: u32 = 0x8a91a0;
+
+#[derive(Default, Clone)]
+pub(super) struct Fmt {
+    pub(super) bg: Option<u32>,
+    pub(super) fg: Option<u32>,
+    pub(super) bold: bool,
+    pub(super) size: Option<u32>,
+    pub(super) center: bool,
+    pub(super) vertical_text: bool,
+    pub(super) wrap: bool,
+    pub(super) valign_bottom: bool,
+}
+
+pub(super) fn cell(text: &str, f: &Fmt) -> Value {
+    let mut text_format = json!({ "bold": f.bold });
+    if let Some(fg) = f.fg {
+        text_format["foregroundColor"] = rgb(fg);
+    }
+    if let Some(sz) = f.size {
+        text_format["fontSize"] = json!(sz);
+    }
+    let mut fmt = json!({ "textFormat": text_format, "verticalAlignment": if f.valign_bottom { "BOTTOM" } else { "MIDDLE" } });
+    if let Some(bg) = f.bg {
+        fmt["backgroundColor"] = rgb(bg);
+    }
+    if f.center {
+        fmt["horizontalAlignment"] = json!("CENTER");
+    }
+    if f.vertical_text {
+        fmt["textRotation"] = json!({ "vertical": true });
+    }
+    // 縦書きの見出しも折り返す。縦書きを描かない表示（公開リンクの htmlview など）でも、
+    // 細い列の中で名前が数文字ずつ折り返されて最後まで読めるようにするため。
+    fmt["wrapStrategy"] = json!(if f.wrap || f.vertical_text { "WRAP" } else { "CLIP" });
+    json!({ "userEnteredValue": { "stringValue": text }, "userEnteredFormat": fmt })
+}
+
+pub(super) fn formula(f: &str, fmt: Value) -> Value {
+    json!({ "userEnteredValue": { "formulaValue": f }, "userEnteredFormat": fmt })
+}
+
+pub(super) fn number(v: f64, fmt: Value) -> Value {
+    json!({ "userEnteredValue": { "numberValue": v }, "userEnteredFormat": fmt })
+}
+
+pub(super) fn boolean(v: bool) -> Value {
+    json!({ "userEnteredValue": { "boolValue": v } })
+}
+
+/// 列番号（0始まり）を A1 形式の列名に
+pub(super) fn col_name(c: usize) -> String {
+    let mut s = String::new();
+    let mut c = c + 1;
+    while c > 0 {
+        let r = (c - 1) % 26;
+        s.insert(0, (b'A' + r as u8) as char);
+        c = (c - 1) / 26;
+    }
+    s
+}
+
+/// シートに書く時刻の値。「1:23」と手で打つと、シートは 1時間23分（83/1440 日）として数値にする。
+/// それと同じ単位（秒 / 1440）にそろえ、表示は「[h]:mm」にする（1:23 と見える）
+pub(super) fn sheet_time(t: f32) -> f64 {
+    t as f64 / 1440.0
+}
+
+pub(super) fn grid_range(sheet: i64, r0: usize, r1: usize, c0: usize, c1: usize) -> Value {
+    json!({ "sheetId": sheet, "startRowIndex": r0, "endRowIndex": r1, "startColumnIndex": c0, "endColumnIndex": c1 })
+}
+
+pub(super) fn col_width(sheet: i64, c0: usize, c1: usize, px: u32) -> Value {
+    json!({ "updateDimensionProperties": {
+        "range": { "sheetId": sheet, "dimension": "COLUMNS", "startIndex": c0, "endIndex": c1 },
+        "properties": { "pixelSize": px }, "fields": "pixelSize" } })
+}
+
+pub(super) fn row_height(sheet: i64, r0: usize, r1: usize, px: u32) -> Value {
+    json!({ "updateDimensionProperties": {
+        "range": { "sheetId": sheet, "dimension": "ROWS", "startIndex": r0, "endIndex": r1 },
+        "properties": { "pixelSize": px }, "fields": "pixelSize" } })
+}
+
+pub(super) fn hide(sheet: i64, dim: &str, i0: usize, i1: usize) -> Value {
+    json!({ "updateDimensionProperties": {
+        "range": { "sheetId": sheet, "dimension": dim, "startIndex": i0, "endIndex": i1 },
+        "properties": { "hiddenByUser": true }, "fields": "hiddenByUser" } })
+}
+
+/// 時刻の列は文字列のままにする（「1:23」が時刻として数値化されないように）
+pub(super) fn text_format(range: Value) -> Value {
+    json!({ "repeatCell": { "range": range,
+        "cell": { "userEnteredFormat": { "numberFormat": { "type": "TEXT" } } },
+        "fields": "userEnteredFormat.numberFormat" } })
+}
+
+pub(super) fn protect(range: Value, description: &str) -> Value {
+    json!({ "addProtectedRange": { "protectedRange": {
+        "range": range, "description": description, "warningOnly": true } } })
+}
+
+pub(super) fn write_rows(sheet: i64, rows: Vec<Vec<Value>>) -> Value {
+    json!({ "updateCells": {
+        "start": { "sheetId": sheet, "rowIndex": 0, "columnIndex": 0 },
+        "rows": rows.into_iter().map(|r| json!({ "values": r })).collect::<Vec<_>>(),
+        "fields": "userEnteredValue,userEnteredFormat,note" } })
+}
+
+// ─── タブの準備 ───
+
+pub(super) struct TabSpec<'a> {
+    pub(super) title: &'a str,
+    /// 並び位置（None なら動かさない）
+    pub(super) index: Option<usize>,
+    pub(super) rows: usize,
+    pub(super) cols: usize,
+    pub(super) frozen_rows: usize,
+    pub(super) frozen_cols: usize,
+    pub(super) hidden: bool,
+}
+
+/// タブを用意する（`existing` がなければ作り、あれば中身・書式・保護・入力規則を消して作り直す）。
+/// シートIDは変えないので、タブへのリンクは切れない
+pub(super) fn prepare_tab(existing: Option<&Value>, spec: &TabSpec, next_id: &mut i64, reqs: &mut Vec<Value>) -> i64 {
+    let grid = json!({
+        "rowCount": spec.rows.max(1), "columnCount": spec.cols.max(1),
+        "frozenRowCount": spec.frozen_rows, "frozenColumnCount": spec.frozen_cols,
+    });
+    let Some(sheet) = existing else {
+        *next_id += 1;
+        let id = *next_id;
+        let mut props = json!({ "sheetId": id, "title": spec.title, "hidden": spec.hidden, "gridProperties": grid });
+        if let Some(i) = spec.index {
+            props["index"] = json!(i);
+        }
+        reqs.push(json!({ "addSheet": { "properties": props } }));
+        return id;
+    };
+    let id = sheet["properties"]["sheetId"].as_i64().unwrap_or(0);
+    let whole = json!({ "sheetId": id });
+    for pr in sheet["protectedRanges"].as_array().into_iter().flatten() {
+        if let Some(pid) = pr["protectedRangeId"].as_i64() {
+            reqs.push(json!({ "deleteProtectedRange": { "protectedRangeId": pid } }));
+        }
+    }
+    for _ in sheet["conditionalFormats"].as_array().into_iter().flatten() {
+        reqs.push(json!({ "deleteConditionalFormatRule": { "sheetId": id, "index": 0 } }));
+    }
+    // 先に広げてから消す（書き込み範囲が収まるように）
+    let mut props = json!({ "sheetId": id, "title": spec.title, "hidden": spec.hidden, "gridProperties": grid });
+    let mut fields = "title,hidden,gridProperties(rowCount,columnCount,frozenRowCount,frozenColumnCount)".to_string();
+    if let Some(i) = spec.index {
+        props["index"] = json!(i);
+        fields.push_str(",index");
+    }
+    reqs.push(json!({ "updateSheetProperties": { "properties": props, "fields": fields } }));
+    reqs.push(json!({ "unmergeCells": { "range": whole } }));
+    reqs.push(json!({ "setDataValidation": { "range": whole } }));
+    reqs.push(json!({ "updateCells": { "range": whole, "fields": "*" } }));
+    reqs.push(json!({ "updateDimensionProperties": {
+        "range": { "sheetId": id, "dimension": "COLUMNS" },
+        "properties": { "hiddenByUser": false, "pixelSize": 100 }, "fields": "hiddenByUser,pixelSize" } }));
+    reqs.push(json!({ "updateDimensionProperties": {
+        "range": { "sheetId": id, "dimension": "ROWS" },
+        "properties": { "hiddenByUser": false, "pixelSize": 21 }, "fields": "hiddenByUser,pixelSize" } }));
+    id
+}

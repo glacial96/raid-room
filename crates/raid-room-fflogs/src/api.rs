@@ -23,11 +23,8 @@ pub struct ReportRef {
 
 impl ReportRef {
     pub fn parse(url: &str) -> Result<Self, Error> {
-        let rest = url
-            .trim()
-            .strip_prefix("https://")
-            .or_else(|| url.trim().strip_prefix("http://"))
-            .ok_or_else(|| Error::BadUrl(url.into()))?;
+        let rest =
+            url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://")).ok_or_else(|| Error::BadUrl(url.into()))?;
         let (host, path) = rest.split_once('/').ok_or_else(|| Error::BadUrl(url.into()))?;
         if !host.ends_with("fflogs.com") {
             return Err(Error::BadUrl(url.into()));
@@ -41,10 +38,7 @@ impl ReportRef {
         if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(Error::BadUrl(url.into()));
         }
-        let fight = query
-            .split(['&', '#', '?'])
-            .find_map(|kv| kv.strip_prefix("fight="))
-            .and_then(|v| v.parse().ok());
+        let fight = query.split(['&', '#', '?']).find_map(|kv| kv.strip_prefix("fight=")).and_then(|v| v.parse().ok());
         Ok(Self { host: host.into(), code: code.into(), fight })
     }
 }
@@ -141,7 +135,12 @@ fn same_boss<'a>(fights: &'a [Value], chosen: &Value) -> Vec<&'a Value> {
 
 /// いちばん多く挑んだボスの戦闘（同じ回数なら、あとに出てくる方）
 fn most_tried(fights: &[Value]) -> Vec<&Value> {
-    fights.iter().filter(|f| f["encounterID"].as_i64().unwrap_or(0) != 0).map(|f| same_boss(fights, f)).max_by_key(Vec::len).unwrap_or_default()
+    fights
+        .iter()
+        .filter(|f| f["encounterID"].as_i64().unwrap_or(0) != 0)
+        .map(|f| same_boss(fights, f))
+        .max_by_key(Vec::len)
+        .unwrap_or_default()
 }
 
 pub struct Client {
@@ -218,7 +217,15 @@ impl Client {
     }
 
     /// 1種類のイベントを、ページをたどって全部取る
-    async fn events(&self, r: &ReportRef, fights: &[u64], start: f64, end: f64, data_type: &str, hostility: &str) -> Result<Vec<Value>, Error> {
+    async fn events(
+        &self,
+        r: &ReportRef,
+        fights: &[u64],
+        start: f64,
+        end: f64,
+        data_type: &str,
+        hostility: &str,
+    ) -> Result<Vec<Value>, Error> {
         self.events_with(r, fights, start, end, data_type, hostility, false, None).await
     }
 
@@ -263,9 +270,8 @@ impl Client {
         raw.player_casts = self.events(r, &ids, start, end, "Casts", "Friendlies").await?;
         raw.enemy_casts = self.events(r, &ids, start, end, "Casts", "Enemies").await?;
         raw.damage_taken = self.events_with(r, &ids, start, end, "DamageTaken", "Friendlies", true, None).await?;
-        raw.barrier_buffs = self
-            .events_with(r, &ids, start, end, "Buffs", "Friendlies", false, Some(r#"type in ("applybuff", "refreshbuff")"#))
-            .await?;
+        raw.barrier_buffs =
+            self.events_with(r, &ids, start, end, "Buffs", "Friendlies", false, Some(r#"type in ("applybuff", "refreshbuff")"#)).await?;
         raw.barrier_absorbs = self.events_with(r, &ids, start, end, "Healing", "Friendlies", false, Some(r#"type = "absorbed""#)).await?;
         raw.deaths = self.events(r, &ids, start, end, "Deaths", "Friendlies").await?;
         Ok(raw)
@@ -299,17 +305,19 @@ impl Client {
     }
 
     async fn fetch_meta(&self, r: &ReportRef) -> Result<Meta, Error> {
-        let meta = self.gql(
-            &r.host,
-            r#"query($code:String) { reportData { report(code:$code) {
+        let meta = self
+            .gql(
+                &r.host,
+                r#"query($code:String) { reportData { report(code:$code) {
                 title
                 startTime
                 fights { id name startTime endTime kill encounterID difficulty friendlyPlayers phaseTransitions { id startTime } }
                 phases { encounterID phases { id name } }
                 masterData { actors { id name type subType petOwner } abilities { gameID name type } }
             }}}"#,
-            json!({ "code": r.code }),
-        ).await?;
+                json!({ "code": r.code }),
+            )
+            .await?;
         if meta.is_null() {
             return Err(Error::Api("レポートが見つかりません（非公開の可能性があります）".into()));
         }

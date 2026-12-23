@@ -1,4 +1,4 @@
-//! Google スプレッドシートとの同期（正本タブ＋表示用のタブ。docs/sheet-sync.md）。
+//! Google スプレッドシートとの同期（正本タブ＋表示用のタブ。docs/specs/sheet-sync.md）。
 //!
 //! 通信は `raid_room_net::Http` を通すので、デスクトップでも Web でも同じ処理を使う。
 //! デスクトップだけのもの（ループバックでのログイン）は `desktop` 機能。
@@ -16,9 +16,9 @@ pub mod sync;
 
 pub use api::{Sheets, spreadsheet_id};
 pub use auth::{ClientSecret, ServiceAccount, StaticToken, TokenSource};
+pub use canon::PlanSummary;
 #[cfg(feature = "desktop")]
 pub use desktop_login::{InstalledApp, PendingLogin};
-pub use canon::PlanSummary;
 pub use layout::SheetEdits;
 pub use merge::{Choice, Conflict};
 pub use sync::{PlanChoice, SyncOutcome, SyncReport, SyncRequest, list_plans, preview, sync};

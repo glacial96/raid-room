@@ -84,10 +84,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
         .abilities
         .iter()
         .filter_map(|a| {
-            Some((
-                a["gameID"].as_i64()?,
-                (a["name"].as_str()?.to_string(), a["type"].as_str().unwrap_or_default().to_string()),
-            ))
+            Some((a["gameID"].as_i64()?, (a["name"].as_str()?.to_string(), a["type"].as_str().unwrap_or_default().to_string())))
         })
         .collect();
     let rel = |ts: f64| round1((ts - raw.start) / 1000.0);
@@ -134,10 +131,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
     // ─── フェーズ ───
     let phase_name: HashMap<u32, &str> = raw.phase_names.iter().map(|(i, n)| (*i, n.as_str())).collect();
     for (id, ts) in &raw.phase_transitions {
-        let name = phase_name
-            .get(id)
-            .map(|n| n.split(':').next().unwrap_or(n).trim().to_string())
-            .unwrap_or_else(|| format!("P{id}"));
+        let name = phase_name.get(id).map(|n| n.split(':').next().unwrap_or(n).trim().to_string()).unwrap_or_else(|| format!("P{id}"));
         let pid = plan.new_id("ph");
         plan.phases.push(Phase { id: pid, name, start: rel(*ts) });
     }
@@ -169,9 +163,8 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
             continue;
         }
         let ts = e["timestamp"].as_f64().unwrap_or(0.0);
-        let dmg = e["unmitigatedAmount"]
-            .as_f64()
-            .unwrap_or_else(|| e["amount"].as_f64().unwrap_or(0.0) + e["absorbed"].as_f64().unwrap_or(0.0));
+        let dmg =
+            e["unmitigatedAmount"].as_f64().unwrap_or_else(|| e["amount"].as_f64().unwrap_or(0.0) + e["absorbed"].as_f64().unwrap_or(0.0));
         let target = e["targetID"].as_i64().unwrap_or(0);
         let i = match open.get(&ab) {
             Some(&i) if ts - clusters[i].start < 1000.0 => i,
@@ -280,22 +273,12 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
         }
         // 単体スキルは対象も取り込む（自分自身なら省略）
         let target = if skill.target == raid_room_core::Target::Single {
-            e["targetID"]
-                .as_i64()
-                .and_then(|t| member_of.get(&t))
-                .filter(|t| *t != member_id)
-                .cloned()
+            e["targetID"].as_i64().and_then(|t| member_of.get(&t)).filter(|t| *t != member_id).cloned()
         } else {
             None
         };
         let id = plan.new_id("p");
-        plan.placements.push(Placement {
-            id,
-            member_id: member_id.clone(),
-            skill_id: skill.id.clone(),
-            time: t,
-            target,
-        });
+        plan.placements.push(Placement { id, member_id: member_id.clone(), skill_id: skill.id.clone(), time: t, target });
         matched += 1;
     }
 
@@ -315,7 +298,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
         downs.push(raid_room_core::Down { member_id: member_id.clone(), from: rel(ts), to: back.map(rel) });
     }
 
-    // ─── 最大 HP とバリアの量（HP の判定に使う。docs/hp-check.md） ───
+    // ─── 最大 HP とバリアの量（HP の判定に使う。docs/specs/hp-check.md） ───
     // 最大 HP は被弾のときの値の中央値（最大 HP が増えるバフの間の値に引っぱられないように）
     let mut max_hp: HashMap<&str, Vec<u32>> = HashMap::new();
     for e in &raw.damage_taken {
@@ -399,11 +382,8 @@ const MIN_BARRIER: u64 = 2000;
 /// 戦闘名から、FF Logs の仮名（`_rsv_…`、未公開の名前）と省略記号を取り除く。
 /// 例: 「闇の巫女 / _rsv_12809_… / ...」→「闇の巫女」
 fn clean_fight_name(name: &str) -> String {
-    let parts: Vec<&str> = name
-        .split(" / ")
-        .map(str::trim)
-        .filter(|p| !p.is_empty() && !p.starts_with("_rsv_") && *p != "..." && *p != "…")
-        .collect();
+    let parts: Vec<&str> =
+        name.split(" / ").map(str::trim).filter(|p| !p.is_empty() && !p.starts_with("_rsv_") && *p != "..." && *p != "…").collect();
     if parts.is_empty() { name.trim().to_string() } else { parts.join(" / ") }
 }
 
@@ -423,8 +403,12 @@ mod tests {
         for t in 1..=8 {
             dmg.push(json!({"timestamp": 10_000 + t * 10, "type": "damage", "sourceID": 99, "targetID": t, "abilityGameID": 1, "unmitigatedAmount": if t == 6 { 500000 } else { 90000 }}));
         }
-        dmg.push(json!({"timestamp": 20_000, "type": "damage", "sourceID": 99, "targetID": 2, "abilityGameID": 2, "unmitigatedAmount": 600000}));
-        dmg.push(json!({"timestamp": 21_000, "type": "damage", "sourceID": 99, "targetID": 5, "abilityGameID": 3, "unmitigatedAmount": 1000}));
+        dmg.push(
+            json!({"timestamp": 20_000, "type": "damage", "sourceID": 99, "targetID": 2, "abilityGameID": 2, "unmitigatedAmount": 600000}),
+        );
+        dmg.push(
+            json!({"timestamp": 21_000, "type": "damage", "sourceID": 99, "targetID": 5, "abilityGameID": 3, "unmitigatedAmount": 1000}),
+        );
         dmg[0]["targetResources"] = json!({"hitPoints": 200000, "maxHitPoints": 230000});
         dmg[2]["targetResources"] = json!({"hitPoints": 100000, "maxHitPoints": 120000});
         RawFight {

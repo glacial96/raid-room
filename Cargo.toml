@@ -1,10 +1,32 @@
 [workspace]
 resolver = "2"
-members = ["crates/raid-room-core", "crates/raid-room-net", "crates/raid-room-app", "crates/raid-room-fflogs", "crates/raid-room-sheets"]
+members = ["crates/*", "xtask"]
 
 [workspace.package]
 edition = "2024"
 license = "MIT"
+
+# 版はここだけに書き、各クレートは `名前.workspace = true` で使う
+[workspace.dependencies]
+raid-room-core = { path = "crates/raid-room-core" }
+raid-room-net = { path = "crates/raid-room-net" }
+raid-room-store = { path = "crates/raid-room-store" }
+raid-room-fflogs = { path = "crates/raid-room-fflogs" }
+raid-room-sheets = { path = "crates/raid-room-sheets" }
+base64 = "0.23.1"
+dirs = "7.0.0"
+futures-lite = "2"
+getrandom = "0.3"
+gpui-kit = "1"
+jiff = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"
+thiserror = "2.0.21"
+toml = "1.2.3"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
 
 # 開発ビルドでも依存クレート（gpui など）は最適化して、画面の動きを軽くする
 [profile.dev.package."*"]

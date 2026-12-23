@@ -27,7 +27,7 @@ impl DamageType {
 /// メンバーの枠。人数は決め打ちしない（8人・4人などのひな形は [`party_template`]）。
 ///
 /// 枠は「ジョブまで決まっている」「ロールだけ決まっている（`slot_role`）」「空き（どちらもなし）」のどれか。
-/// 軽減の割り当て（`Placement::member_id`）は枠に付くので、ジョブが決まっても割り当ては残る（docs/party-slots.md）。
+/// 軽減の割り当て（`Placement::member_id`）は枠に付くので、ジョブが決まっても割り当ては残る（docs/specs/party-slots.md）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Member {
     pub id: String,
@@ -39,7 +39,7 @@ pub struct Member {
     /// ジョブが決まっていないときの、枠のロール（None でジョブもなければ空き枠）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_role: Option<SlotRole>,
-    /// 最大 HP（FF Logs から取り込んだとき）。HP の判定に使う（docs/hp-check.md）
+    /// 最大 HP（FF Logs から取り込んだとき）。HP の判定に使う（docs/specs/hp-check.md）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_hp: Option<u32>,
 }
@@ -278,7 +278,7 @@ pub struct Plan {
     #[serde(default)]
     pub next_id: u64,
     /// ID の末尾に付ける、この PC（この起動）だけの文字列。保存しない。
-    /// 2人が別々のアプリで同時に足しても ID がぶつからないようにする（docs/sheet-sync.md）。
+    /// 2人が別々のアプリで同時に足しても ID がぶつからないようにする（docs/specs/sheet-sync.md）。
     /// 乱数は core で作らず、アプリが `with_id_salt` で入れる。空なら通し番号だけ（テストなど）
     #[serde(skip)]
     pub id_salt: String,
@@ -288,7 +288,11 @@ impl Plan {
     pub fn new_id(&mut self, prefix: &str) -> String {
         loop {
             self.next_id += 1;
-            let id = if self.id_salt.is_empty() { format!("{prefix}{}", self.next_id) } else { format!("{prefix}{}{}", self.next_id, self.id_salt) };
+            let id = if self.id_salt.is_empty() {
+                format!("{prefix}{}", self.next_id)
+            } else {
+                format!("{prefix}{}{}", self.next_id, self.id_salt)
+            };
             if !self.has_id(&id) {
                 return id;
             }
@@ -372,12 +376,8 @@ impl Plan {
     fn drop_unusable(&mut self, book: &crate::skill::SkillBook, member_id: &str) -> usize {
         let Some(m) = self.member(member_id) else { return 0 };
         let usable: Vec<String> = book.for_member(m).iter().map(|s| s.id.clone()).collect();
-        let removed: Vec<String> = self
-            .placements
-            .iter()
-            .filter(|p| p.member_id == member_id && !usable.contains(&p.skill_id))
-            .map(|p| p.id.clone())
-            .collect();
+        let removed: Vec<String> =
+            self.placements.iter().filter(|p| p.member_id == member_id && !usable.contains(&p.skill_id)).map(|p| p.id.clone()).collect();
         for id in &removed {
             self.remove_placement(id);
         }
@@ -435,19 +435,12 @@ impl Plan {
 
     pub fn remove_placement(&mut self, id: &str) {
         self.placements.retain(|p| p.id != id);
-        self.comments
-            .retain(|c| c.target != CommentTarget::Placement(id.to_string()));
+        self.comments.retain(|c| c.target != CommentTarget::Placement(id.to_string()));
     }
 
     pub fn add_comment(&mut self, target: CommentTarget, author: &str, body: &str) -> String {
         let id = self.new_id("c");
-        self.comments.push(Comment {
-            id: id.clone(),
-            target,
-            author: author.to_string(),
-            body: body.to_string(),
-            reply_to: None,
-        });
+        self.comments.push(Comment { id: id.clone(), target, author: author.to_string(), body: body.to_string(), reply_to: None });
         id
     }
 
@@ -499,10 +492,7 @@ impl Plan {
 
     /// 時刻が属するフェーズ。
     pub fn phase_at(&self, time: f32) -> Option<&Phase> {
-        self.phases
-            .iter()
-            .filter(|p| p.start <= time)
-            .max_by(|a, b| a.start.total_cmp(&b.start))
+        self.phases.iter().filter(|p| p.start <= time).max_by(|a, b| a.start.total_cmp(&b.start))
     }
 
     /// 戦闘の終わり（最後のイベント時刻）。
@@ -616,8 +606,10 @@ mod tests {
         let rr = p.add_reply(&r, "H1", "OK").unwrap();
         assert_eq!(p.comments.iter().find(|c| c.id == rr).unwrap().reply_to.as_deref(), Some(a.as_str()));
         let t = CommentTarget::Event("e1".into());
-        assert_eq!(p.comment_threads(&t).iter().map(|(c, r)| (c.body.as_str(), *r)).collect::<Vec<_>>(),
-            vec![("散開", false), ("了解", true), ("OK", true)]);
+        assert_eq!(
+            p.comment_threads(&t).iter().map(|(c, r)| (c.body.as_str(), *r)).collect::<Vec<_>>(),
+            vec![("散開", false), ("了解", true), ("OK", true)]
+        );
         p.comments[0].target = CommentTarget::Time(3.0);
         p.fix_replies();
         assert!(p.comments.iter().all(|c| c.target == CommentTarget::Time(3.0)));
@@ -625,7 +617,7 @@ mod tests {
         assert!(p.comments.is_empty());
     }
 
-    /// ロールだけの枠・空き枠・人数を変える（docs/party-slots.md）
+    /// ロールだけの枠・空き枠・人数を変える（docs/specs/party-slots.md）
     #[test]
     fn slots() {
         let book = crate::skill::SkillBook::bundled();

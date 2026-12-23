@@ -72,13 +72,7 @@ impl PlannerView {
                                         cx.notify();
                                     })
                                 })
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(text_main())
-                                        .child(m.name.clone()),
-                                )
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(text_main()).child(m.name.clone()))
                                 .child(div().text_xs().text_color(color).child(job)),
                         )
                         .child(lane_row),
@@ -95,14 +89,7 @@ impl PlannerView {
             .text_color(text_dim())
             // 左の3列（時間・ボスの攻撃・軽減率）には見出しを付けない（中身で分かる）
             .child(div().flex_none().w(px(LEFT_W)))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .h_full()
-                    .overflow_hidden()
-                    .child(cols),
-            )
+            .child(div().relative().flex_1().h_full().overflow_hidden().child(cols))
     }
 
     /// 横スクロールのバーの、つまみの幅と左端（バーの左端から）

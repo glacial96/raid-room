@@ -1,7 +1,7 @@
 //! スキル定義（data/skills/<パッチ>.toml）の読み込み。
 //!
 //! 定義はパッチごとに1つのファイル（`SkillBook`）で、全部をまとめたものが `SkillLibrary`。
-//! プランは、どのパッチの定義で作ったか（`Plan::game_version`）を持ち、その版の定義で読む（docs/skills-update.md）。
+//! プランは、どのパッチの定義で作ったか（`Plan::game_version`）を持ち、その版の定義で読む（docs/runbooks/skills-update.md）。
 
 use std::cmp::Ordering;
 

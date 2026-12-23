@@ -1,0 +1,156 @@
+# アーキテクチャ
+
+コードの全体の形と、守る決まり。機能ごとの詳しい仕様は [specs/](README.md)、理由と捨てた案は [decisions.md](decisions.md)。
+
+## 層
+
+| クレート | 役割 | 依存してよいもの |
+|---|---|---|
+| `raid-room-core` | データ（Plan・Schedule）、スキル定義、計算。テストをここに厚くする | なし |
+| `raid-room-net` | 通信の約束（`Request` / `Response` / `Http`） | なし |
+| `raid-room-store` | 手元の保存（何をどのキーに、どの形で） | core |
+| `raid-room-fflogs` | ログ → Plan、FF Logs の API | core・net |
+| `raid-room-sheets` | スプレッドシートの形、人の編集の取り込み、同期、Google の API | core・net |
+| `raid-room-app` | 画面（GPUI）、起動、OS とのつなぎ（`platform/`）。全部をつなぐ | すべて |
+
+- 向きは `cargo xtask lint` が確かめる。store・fflogs・sheets は互いに依存しない（つなぐのは app）
+- GPUI を使うのは app だけ。コンパイルが重いので、app の外に置けるものは外に置く（`cargo xtask check --fast` で速く確かめられる）
+- app 以外は WebAssembly 向けにもコンパイルできる状態を保つ（[web.md](specs/web.md)）
+
+## OS に触れる場所
+
+ファイル・時計・乱数・環境変数・スレッド・通信の送信は、決めた場所だけに書く。ほかの場所では引数で受け取る。これも `cargo xtask lint` が確かめる。
+
+| もの | 場所 |
+|---|---|
+| ファイルの場所、時計、乱数、アイコンの取得、ログインの選び方、新しい版の確認 | `raid-room-app/src/platform/` |
+| 保存（キーと中身の読み書き） | `raid-room-store` の `Store`（デスクトップは `FileStore`、テストは `MemoryStore`） |
+| 通信 | `raid_room_net::Http`（デスクトップは `NativeHttp`） |
+| ブラウザでのログイン | net の `loopback.rs`、sheets の `desktop_login.rs`（`desktop` 機能）、fflogs の `login.rs` |
+
+## 機能を足すときの型
+
+機能は縦に1本通す。日程（[schedule.md](specs/schedule.md)）が見本。
+
+1. 部屋に1つのデータか、プランごとのデータかを決める
+2. core: データと計算、テスト。保存形式に足す項目は `#[serde(default)]`
+3. sheets: 正本タブ（`canon.rs`）→ 表示用のタブと人の編集の当て方 → 合わせ方（`merge.rs`）→ 流れ（`sync/`）
+4. store: 手元に保存するものがあれば
+5. app: `view/<機能>.rs` に画面、`view/tests.rs` に操作のテスト、左端の列にアイコン
+
+シートに出さない機能（分析など）は 2 と 5 だけでよい。
+
+## データ
+
+### Plan（共有するもの。スプレッドシートの正本タブに1行1件で入る。`sheet-sync.md`）
+
+| 型 | 中身 |
+|---|---|
+| `Plan` | タイトル、`members`、`phases`、`events`、`placements`、`comments`、ID 採番用の `next_id` |
+| `Member` | ID（`m1`…）、名前、ジョブ（`DRK` など） |
+| `BossEvent` | 時刻（秒）、名前、物理 / 魔法 / 特殊、全体・T強、被弾人数、最大ダメージ |
+| `Placement` | だれが（member）、どのスキルを（skill_id）、いつ（秒） |
+| `Comment` | 対象（`CommentTarget`: 攻撃 / 配置 / メンバーと時刻 / 時刻 / プラン全体）、書いた人、本文、`reply_to`（返信のとき。対象は返信先と同じ） |
+
+- 保存は JSON。先頭に保存形式の版（`format_version`。今は 1、ないものは 1 とみなす）を書く。読むときは `Plan::migrate` で古い版から今の形に移し、今のアプリより新しい版は読まない（知らない項目を落として保存し直すと壊すため）
+- 足すだけの項目は `#[serde(default)]` にして、版は上げない。消した項目（コメントの `resolved`）は読み飛ばす
+- ID は文字列で、プランの中だけで一意（`p12`、`c3`）。アプリで足したものは末尾に起動ごとのでたらめな文字列が付く（`p12x7k`）。2人が別々のアプリで同時に足しても ID がぶつからないように
+
+### 部屋と日程（`schedule.md`）
+
+部屋 ＝ 1つのスプレッドシート。日程・出欠（`Schedule`・`Session`・`Reply`。`raid-room-core` の `schedule.rs`）は部屋に1つで、プランとは別に持つ。
+出欠はメンバーの名前で結ぶ。手元では部屋ごとのファイル（`storage::Room`: 部屋の名前、日程、前回の同期の控え）。シートとつないでいないプランは「この PC」の部屋。
+
+### PlanMeta（その PC だけのもの。共有しない）
+
+シートの URL、シートの中のプランの ID（`sheet_plan`）、最後に同期した状態（`synced`。次の同期で、アプリで直したところを見分ける控え）、隠しているメンバー。
+
+### SkillLibrary（パッチごとの SkillBook）
+
+`crates/raid-room-core/data/skills/<パッチ>.toml`（パッチごとに1ファイル）を同梱し、設定フォルダの `skills.toml` があればスキル1つずつ重ねる。
+プランは `game_version`（どのパッチの定義で作ったか）を持ち、その版の定義で読む。パッチを変えるのは利用者で、変える前に引き継ぐ・移す・外すスキルの一覧を出す（`patch.rs`、決まりは `skills-update.md`）。
+スキルは効果時間・リキャスト・軽減率（物理 / 魔法）・対象・チャージ・同じリキャストを共有するグループ・アイコンを持つ。
+
+## 保存先
+
+| もの | 場所（Windows） | 備考 |
+|---|---|---|
+| プラン | `%LOCALAPPDATA%\RaidRoom\plans\<ID>.json` と `.meta.json` | 編集のたびに自動保存 |
+| 部屋（日程） | `%LOCALAPPDATA%\RaidRoom\rooms\<シートの ID>.json`（つないでいなければ `local.json`） | 編集のたびに自動保存 |
+| 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後に開いたプラン |
+| FF Logs の認証情報 | `%APPDATA%\RaidRoom\fflogs.toml` | アプリの画面から保存 |
+| Google のトークン | `%APPDATA%\RaidRoom\google_token.json` | リフレッシュトークンとスコープ |
+| スキルアイコン | `%LOCALAPPDATA%\RaidRoom\icons\` | 初回に FF Logs の画像配信から取得 |
+
+## FF Logs の取り込み
+
+1. URL からレポートと戦闘を取り出す → Client Credentials でトークンを取る（ユーザーのログインは不要。公開レポートのみ）
+2. 被弾・詠唱・味方のスキル使用を GraphQL で取る
+3. `convert.rs` で Plan にする
+   - 攻撃: 同じ技の1秒以内の被弾を1件に。6人以上なら全体攻撃、タンクだけ2人以下かつ15万以上なら T強
+   - 軽減: ログのスキル名をスキル定義の `name` と照合（日本語のレポートを読む前提）。定義は、ログの日付のパッチの版を使い、取り込んだプランもその版になる
+4. 反映のしかた: 新しいプラン / 置き換え / 攻撃だけ差し替え（`replace_events`）/ 照合（`compare_with_log`。プランは変えない）
+
+## スプレッドシートの同期
+
+詳しくは [sheet-sync.md](specs/sheet-sync.md)（正本と同期）と [sheet-layout.md](specs/sheet-layout.md)（表の見た目）。
+
+### タブ
+
+| タブ | 種類 | 用途 |
+|---|---|---|
+| `_meta`・`_plans`・`_members`・`_phases`・`_events`・`_placements`・`_comments`・`_barriers` | 正本（非表示） | 1行 ＝ 1件。列は名前で読み書き（`canon.rs`） |
+| `_schedule`・`_attendance` | 正本（非表示。部屋に1つ） | 練習日と出欠 |
+| 軽減表 | 表示（人が直す） | 流行の形のチェック表。行ごとに「書き出したときの値」を隠し列に持つ |
+| コメント | 表示（人が直す） | コメントの一覧。ID・返信先・書き出したときの値は隠し列 |
+| メンバー | 表示（人が直す） | 枠の名前とジョブ（`member_view.rs`） |
+| 担当 | 表示（読むだけ） | メンバーごとの使用順 |
+| 日程 | 表示（人が直す。部屋に1つ） | 練習日と出欠（`schedule_view.rs`） |
+
+### 同期（`sync/`）
+
+- アプリの「同期」1つで: 正本を読む → 表示用のタブの人の編集を当てる（`layout/` の `apply_grid_edits`・`apply_comment_edits`、`member_view.rs` の `apply_member_edits`）→ アプリの変更と3者で合わせる（`merge.rs`）→ 正本と表示を1回の `batchUpdate` で書く
+- 書くものを決める部分（`plan_sync`）は通信しない。テストはここに置く
+- ぶつかり（両方が同じ項目を違う値に）があれば何も書かずに返し、アプリで選んでもらう
+
+### 認証（`platform/google.rs` の順）
+
+1. 環境変数（`GOOGLE_ACCESS_TOKEN`、`GOOGLE_SA_KEY_B64`）… 開発・CLI 用
+2. 設定フォルダの `service_account.json` … 開発用。ログインなしでリンク共有のシートを読み書きできる。シートは作れない
+3. 設定フォルダの `google_client.json` … 自分の OAuth クライアントを使う人向け
+4. ビルドに入れた OAuth クライアント … 通常はこれ。`build.rs` が `secrets/` の `client_secret_*.json` を読む（[release.md](runbooks/release.md)）
+
+通常の流れはユーザーの OAuth（PKCE ＋ ループバック）で、スコープは `spreadsheets` と `drive.file`。
+`spreadsheets` で、共有されたどのシートも読み書きできる（複数人でアプリから同じシートを編集するため）。
+「作る」は Sheets API でシートを作り、Drive API（`drive.file`）で「リンクを知っている全員・編集者」の権限を付ける。
+スコープを変えると、保存済みのトークンは使わずにログインし直しになる。
+
+## 画面（raid-room-app/src/view）
+
+| ファイル | 中身 |
+|---|---|
+| `mod.rs` | `PlannerView` の状態、起動、全体の配置、キー操作 |
+| `edit.rs` | データの変更（refresh / changed / undo / redo / コメント）、列幅などの計算 |
+| `toolbar.rs`・`header.rs`・`body.rs`・`timeline.rs` | ツールバー、メンバーの見出し、時間軸（チップ・メモと横スクロールバーは body、背景の線・攻撃の行・目印は timeline） |
+| `side.rs`・`side_event.rs`・`side_member.rs`・`side_comments.rs` | 右パネル（概要と配置したスキル / ボスの攻撃と HP の判定 / スキルを置く一覧とメンバー / コメント） |
+| `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
+| `sheets.rs`・`plans.rs` | スプレッドシート、プランの一覧 |
+| `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |
+| `patch.rs` | スキル定義のパッチを見る・変える |
+| `bound.rs` | 入力欄と、選んでいるものの名前の結び付け |
+| `tests.rs` | ヘッドレスのウィンドウでクリックして確かめるテスト |
+
+- 状態は `PlannerView` が全部持つ。変更は `changed()` を通し、そこで保存・元に戻す用の記録・分析の再計算をする
+- 通信の途中でプランを切り替えさせない（結果の書き先を取り違えないため）
+
+## 未決の設計
+
+### 8人そろっていないパーティ（2人の固定＋野良など）
+
+設計は [party-slots.md](specs/party-slots.md)。「枠」と「人」を分け、枠に「ジョブまで / ロールだけ / 空き」と「野良」を持たせる（案A: 今の `Member` に足す）。決めてほしいことが4つある（P1〜P4）。
+
+### 同意画面を「本番環境」にするか（課題 D3）
+
+`spreadsheets` はセンシティブなスコープなので、本番にするには Google の確認が要る（ホームページ、プライバシーポリシー、使い方の動画など）。
+固定パーティで使う間は「テスト」のままにして、アプリを使う人をテストユーザーに登録する。
+広く配るときに、確認を受けるか、`drive.file` ＋ Google Picker に戻すかを決める。

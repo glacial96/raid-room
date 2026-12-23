@@ -1,0 +1,23 @@
+[package]
+name = "raid-room-store"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+# 手元の保存（プラン・部屋・画面の設定）。画面にも OS にも依存しない。
+[features]
+# デスクトップの保存先（ファイル）
+desktop = []
+
+[dependencies]
+raid-room-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+# テストではファイルの保存先も確かめる
+raid-room-store = { path = ".", features = ["desktop"] }
+
+[lints]
+workspace = true

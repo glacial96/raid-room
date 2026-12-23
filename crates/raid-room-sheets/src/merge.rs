@@ -1,4 +1,4 @@
-//! 3者の合わせ（docs/sheet-sync.md の 5.3）。
+//! 3者の合わせ（docs/specs/sheet-sync.md の 5.3）。
 //!
 //! 前回の同期の控え（base）・アプリの今（local）・シートの正本に人の編集を当てたもの（remote）を、
 //! 1件ずつ（ID で）、項目ごとに合わせる。両方が同じ項目を違う値に変えたときだけ「ぶつかり」にする。
@@ -76,12 +76,7 @@ fn field_label(field: &str) -> &str {
 
 fn items(plan: &Plan, kind: &str) -> Vec<(String, Map<String, Value>)> {
     let v = serde_json::to_value(plan).unwrap_or(Value::Null);
-    v[kind]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|x| Some((x["id"].as_str()?.to_string(), x.as_object()?.clone())))
-        .collect()
+    v[kind].as_array().into_iter().flatten().filter_map(|x| Some((x["id"].as_str()?.to_string(), x.as_object()?.clone()))).collect()
 }
 
 /// 人に見せる値
@@ -89,7 +84,9 @@ fn show(field: &str, v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) => "（なし）".into(),
         Some(Value::Number(n)) if field == "time" || field == "start" => n.as_f64().map(|t| format_time(t as f32)).unwrap_or_default(),
-        Some(Value::String(s)) if field == "status" => serde_json::from_value::<raid_room_core::Attend>(Value::String(s.clone())).map(|a| a.mark().to_string()).unwrap_or_else(|_| s.clone()),
+        Some(Value::String(s)) if field == "status" => serde_json::from_value::<raid_room_core::Attend>(Value::String(s.clone()))
+            .map(|a| a.mark().to_string())
+            .unwrap_or_else(|_| s.clone()),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Bool(b)) => (if *b { "はい" } else { "いいえ" }).into(),
         Some(v) => v.to_string(),
@@ -122,7 +119,14 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// 1件を項目ごとに合わせる
-    fn merge_item(&mut self, key_prefix: &str, label: &str, b: &Map<String, Value>, l: &Map<String, Value>, r: &Map<String, Value>) -> Map<String, Value> {
+    fn merge_item(
+        &mut self,
+        key_prefix: &str,
+        label: &str,
+        b: &Map<String, Value>,
+        l: &Map<String, Value>,
+        r: &Map<String, Value>,
+    ) -> Map<String, Value> {
         let fields: BTreeSet<&String> = b.keys().chain(l.keys()).chain(r.keys()).collect();
         let mut out = Map::new();
         for f in fields {
@@ -156,7 +160,13 @@ impl Ctx<'_> {
 }
 
 /// 3者を合わせる。ぶつかりがあれば、その一覧も返す（選ばれていない項目はアプリの値にしてある）
-pub fn merge3(base: &Plan, local: &Plan, remote: &Plan, book: &SkillBook, choices: &HashMap<String, Choice>) -> (Plan, Vec<Conflict>, MergeNotes) {
+pub fn merge3(
+    base: &Plan,
+    local: &Plan,
+    remote: &Plan,
+    book: &SkillBook,
+    choices: &HashMap<String, Choice>,
+) -> (Plan, Vec<Conflict>, MergeNotes) {
     let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
     let mut out = serde_json::to_value(remote).unwrap_or(Value::Null);
     let empty = Map::new();
@@ -192,12 +202,16 @@ pub fn merge3(base: &Plan, local: &Plan, remote: &Plan, book: &SkillBook, choice
                 (Some(_), None, None) | (None, None, None) => None,
                 // シートで消した: アプリで直していなければ消す。直していれば残して知らせる
                 (Some(b), Some(l), None) => (l != b).then(|| {
-                    cx.notes.kept_edited.push(format!("{}（シートで消されましたが、アプリで直していたので残しました）", describe(kind, l, local, book)));
+                    cx.notes
+                        .kept_edited
+                        .push(format!("{}（シートで消されましたが、アプリで直していたので残しました）", describe(kind, l, local, book)));
                     l.clone()
                 }),
                 // アプリで消した: シートで直していなければ消す
                 (Some(b), None, Some(r)) => (r != b).then(|| {
-                    cx.notes.kept_edited.push(format!("{}（アプリで消しましたが、シートで直されていたので残しました）", describe(kind, r, remote, book)));
+                    cx.notes
+                        .kept_edited
+                        .push(format!("{}（アプリで消しましたが、シートで直されていたので残しました）", describe(kind, r, remote, book)));
                     r.clone()
                 }),
                 (Some(b), Some(l), Some(r)) => {
@@ -244,7 +258,8 @@ pub fn merge3(base: &Plan, local: &Plan, remote: &Plan, book: &SkillBook, choice
 fn drop_orphans(plan: &mut Plan, sources: &[&Plan], notes: &mut MergeNotes) {
     let ids: BTreeSet<String> = plan.members.iter().map(|m| m.id.clone()).collect();
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
-    let lost: Vec<(String, String)> = plan.placements.iter().filter(|p| !ids.contains(&p.member_id)).map(|p| (p.id.clone(), p.member_id.clone())).collect();
+    let lost: Vec<(String, String)> =
+        plan.placements.iter().filter(|p| !ids.contains(&p.member_id)).map(|p| (p.id.clone(), p.member_id.clone())).collect();
     for (id, member) in lost {
         plan.remove_placement(&id);
         *dropped.entry(member).or_default() += 1;
@@ -270,7 +285,10 @@ fn schedule_items(s: &raid_room_core::Schedule) -> (Items, Items) {
     let mut sessions = Vec::new();
     let mut replies = Vec::new();
     for x in &s.sessions {
-        let m: Map<String, Value> = [("date", &x.date), ("start", &x.start), ("end", &x.end), ("memo", &x.memo)].iter().map(|(k, v)| (k.to_string(), Value::from(v.as_str()))).collect();
+        let m: Map<String, Value> = [("date", &x.date), ("start", &x.start), ("end", &x.end), ("memo", &x.memo)]
+            .iter()
+            .map(|(k, v)| (k.to_string(), Value::from(v.as_str())))
+            .collect();
         sessions.push((x.id.clone(), m));
         for (name, r) in &x.replies {
             let v = serde_json::to_value(r).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
@@ -294,13 +312,13 @@ pub fn merge_schedule(
     let (ls, lr) = schedule_items(local);
     let (rs, rr) = schedule_items(remote);
     let label_of = |id: &str| -> String {
-        [local, remote, base]
-            .iter()
-            .find_map(|s| s.get(id))
-            .map(|x| format!("練習日「{}」", x.label()))
-            .unwrap_or_else(|| "練習日".into())
+        [local, remote, base].iter().find_map(|s| s.get(id)).map(|x| format!("練習日「{}」", x.label())).unwrap_or_else(|| "練習日".into())
     };
-    let mut merge_kind = |kind: &str, b: &[(String, Map<String, Value>)], l: &[(String, Map<String, Value>)], r: &[(String, Map<String, Value>)]| -> Vec<(String, Map<String, Value>)> {
+    let mut merge_kind = |kind: &str,
+                          b: &[(String, Map<String, Value>)],
+                          l: &[(String, Map<String, Value>)],
+                          r: &[(String, Map<String, Value>)]|
+     -> Vec<(String, Map<String, Value>)> {
         let find = |v: &[(String, Map<String, Value>)], k: &str| v.iter().find(|(x, _)| x == k).map(|(_, m)| m.clone());
         let mut ids: Vec<String> = Vec::new();
         for (k, _) in r.iter().chain(l.iter()).chain(b.iter()) {
@@ -342,7 +360,14 @@ pub fn merge_schedule(
     let text = |m: &Map<String, Value>, k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let mut out = Schedule::default();
     for (id, m) in &sessions {
-        let mut s = Session { id: id.clone(), date: text(m, "date"), start: text(m, "start"), end: text(m, "end"), memo: text(m, "memo"), replies: Default::default() };
+        let mut s = Session {
+            id: id.clone(),
+            date: text(m, "date"),
+            start: text(m, "start"),
+            end: text(m, "end"),
+            memo: text(m, "memo"),
+            replies: Default::default(),
+        };
         for (key, rm) in &replies {
             if let Some((sid, name)) = key.split_once('|')
                 && sid == id
