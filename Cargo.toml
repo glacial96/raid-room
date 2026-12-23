@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/raid-room-core", "crates/raid-room-net", "crates/raid-room-app", "crates/raid-room-fflogs", "crates/raid-room-sheets"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+# 開発ビルドでも依存クレート（gpui など）は最適化して、画面の動きを軽くする
+[profile.dev.package."*"]
+opt-level = 2

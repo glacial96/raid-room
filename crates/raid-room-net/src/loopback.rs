@@ -1,0 +1,177 @@
+//! ブラウザでログインして、結果をこのパソコンの `127.0.0.1` で受け取る（OAuth の PKCE ＋ ループバック）。
+//! Google と FF Logs のログインで共通。ポートを開くのでデスクトップだけ（`native` 機能）。
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use sha2::{Digest, Sha256};
+
+/// URL に入れられる乱数の文字列
+pub fn random_string(bytes: usize) -> Result<String, String> {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).map_err(|e| format!("乱数の取得に失敗: {e}"))?;
+    Ok(URL_SAFE_NO_PAD.encode(buf))
+}
+
+/// `application/x-www-form-urlencoded` の形にする（URL のクエリにも使える）
+pub fn form_encode(pairs: &[(&str, &str)]) -> String {
+    fn enc(s: &str) -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    }
+    pairs.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
+}
+
+/// ログインを始めた状態。`url` をブラウザで開き、[`Pending::wait_for_code`] で結果を待つ
+pub struct Pending {
+    listener: TcpListener,
+    /// PKCE の検証用の文字列（トークンを取るときに送る）
+    pub verifier: String,
+    /// 受け取り先（トークンを取るときにも同じものを送る）
+    pub redirect_uri: String,
+    state: String,
+    /// ブラウザで開く URL
+    pub url: String,
+}
+
+/// ログインを始める。
+///
+/// - `authorize_uri`: ログインの画面（例: Google・FF Logs の `/oauth/authorize`）
+/// - `port`: 受け取るポート。`None` なら空いているポート（Google は任意のポートを許す）。
+///   受け取り先を完全一致で登録する必要があるサービス（FF Logs）では固定にする
+/// - `path`: 受け取り先のパス（`/` など）
+/// - `params`: `client_id`・`scope` など、サービスごとの値（`redirect_uri`・PKCE・`state` はここで足す）
+pub fn start(authorize_uri: &str, port: Option<u16>, path: &str, params: &[(&str, &str)]) -> Result<Pending, String> {
+    let listener = TcpListener::bind(("127.0.0.1", port.unwrap_or(0))).map_err(|e| match port {
+        Some(p) => format!("受け取り用のポート {p} を開けません（ほかのアプリが使っているかもしれません）: {e}"),
+        None => format!("受け取り用のポートを開けません: {e}"),
+    })?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let redirect_uri = format!("http://127.0.0.1:{port}{path}");
+    let verifier = random_string(48)?;
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let state = random_string(16)?;
+    let mut all: Vec<(&str, &str)> = params.to_vec();
+    all.extend([
+        ("redirect_uri", redirect_uri.as_str()),
+        ("response_type", "code"),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+        ("state", state.as_str()),
+    ]);
+    let url = format!("{authorize_uri}?{}", form_encode(&all));
+    Ok(Pending { listener, verifier, redirect_uri, state, url })
+}
+
+impl Pending {
+    /// ブラウザから戻ってくるのを待ち、認可コードを返す（待つ間はブロックするので、裏のスレッドで呼ぶ）
+    pub fn wait_for_code(&self, timeout: Duration) -> Result<String, String> {
+        let deadline = std::time::Instant::now() + timeout;
+        self.listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        loop {
+            match self.listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let mut line = String::new();
+                    BufReader::new(&stream).read_line(&mut line).map_err(|e| e.to_string())?;
+                    // "GET /?code=...&state=... HTTP/1.1"
+                    let path = line.split_whitespace().nth(1).unwrap_or("");
+                    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+                    let code = query_param(query, "code");
+                    let state_ok = query_param(query, "state").as_deref() == Some(self.state.as_str());
+                    let err = query_param(query, "error");
+                    let (msg, result) = match (code, state_ok, err) {
+                        (Some(c), true, _) => ("ログインしました。このタブを閉じてアプリに戻ってください。", Some(Ok(c))),
+                        (_, _, Some(e)) => ("ログインが中止されました。", Some(Err(format!("ログインが中止されました: {e}")))),
+                        _ => ("", None),
+                    };
+                    let Some(result) = result else {
+                        // favicon などの関係ないリクエスト
+                        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                        continue;
+                    };
+                    let html = format!("<!doctype html><meta charset=utf-8><p style=\"font-family:sans-serif\">{msg}</p>");
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n{html}",
+                        html.len()
+                    );
+                    return result;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() > deadline {
+                        return Err("ログインがタイムアウトしました".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then(|| percent_decode(v))
+    })
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+                match hex {
+                    Some(v) => {
+                        out.push(v);
+                        i += 3;
+                        continue;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            b'+' => out.push(b' '),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn helpers() {
+        assert_eq!(form_encode(&[("a", "x y/z")]), "a=x%20y%2Fz");
+        assert_eq!(query_param("code=4%2F0Ab&state=s", "code").as_deref(), Some("4/0Ab"));
+        assert_eq!(percent_decode("%E3%81%82"), "あ");
+    }
+
+    /// ブラウザの代わりに受け取り先へアクセスして、認可コードを受け取れる
+    #[test]
+    fn receives_code() {
+        let p = start("https://example.com/oauth/authorize", None, "/", &[("client_id", "id")]).unwrap();
+        assert!(p.url.contains("code_challenge_method=S256") && p.url.contains("client_id=id"));
+        let state = query_param(p.url.split_once('?').unwrap().1, "state").unwrap();
+        let addr = p.redirect_uri.trim_start_matches("http://").trim_end_matches('/').to_string();
+        let t = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            write!(s, "GET /?code=abc&state={state} HTTP/1.1\r\n\r\n").unwrap();
+        });
+        assert_eq!(p.wait_for_code(Duration::from_secs(5)).as_deref(), Ok("abc"));
+        t.join().unwrap();
+    }
+}

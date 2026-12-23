@@ -1,0 +1,491 @@
+//! 3者の合わせ（docs/sheet-sync.md の 5.3）。
+//!
+//! 前回の同期の控え（base）・アプリの今（local）・シートの正本に人の編集を当てたもの（remote）を、
+//! 1件ずつ（ID で）、項目ごとに合わせる。両方が同じ項目を違う値に変えたときだけ「ぶつかり」にする。
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use raid_room_core::{CommentTarget, Plan, SkillBook, format_time};
+use serde_json::{Map, Value};
+
+/// ぶつかりをどちらにするか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Local,
+    Remote,
+}
+
+/// ぶつかり（両方が同じ項目を違う値に変えた）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Conflict {
+    /// 選んだ結果を渡すときの鍵（種類:ID:項目）
+    pub key: String,
+    /// 何がぶつかったか（例: 「コメント『散開』の内容」）
+    pub label: String,
+    pub local: String,
+    pub remote: String,
+}
+
+/// 合わせた結果の、知らせること（片方が消し、もう片方が直したので残した、など）
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct MergeNotes {
+    pub kept_edited: Vec<String>,
+}
+
+const KINDS: [&str; 5] = ["members", "phases", "events", "placements", "comments"];
+
+fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "members" => "メンバー",
+        "phases" => "フェーズ",
+        "events" => "攻撃",
+        "placements" => "スキル",
+        "comments" => "コメント",
+        "barriers" => "バリアの量",
+        _ => "プラン",
+    }
+}
+
+fn field_label(field: &str) -> &str {
+    match field {
+        "name" => "名前",
+        "job" => "ジョブ",
+        "slot_role" => "ロール",
+        "time" => "時刻",
+        "start" => "開始",
+        "body" => "内容",
+        "author" => "書いた人",
+        "target" => "対象",
+        "damage_type" => "種類",
+        "raidwide" => "全体",
+        "tankbuster" => "T強",
+        "memo" => "メモ",
+        "title" => "タイトル",
+        "reply_to" => "返信先",
+        "max_hp" => "最大 HP",
+        "member_id" => "メンバー",
+        "skill_id" => "スキル",
+        "game_version" => "パッチ",
+        "date" => "日付",
+        "end" => "終了",
+        "status" => "答え",
+        "note" => "一言",
+        f => f,
+    }
+}
+
+fn items(plan: &Plan, kind: &str) -> Vec<(String, Map<String, Value>)> {
+    let v = serde_json::to_value(plan).unwrap_or(Value::Null);
+    v[kind]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| Some((x["id"].as_str()?.to_string(), x.as_object()?.clone())))
+        .collect()
+}
+
+/// 人に見せる値
+fn show(field: &str, v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => "（なし）".into(),
+        Some(Value::Number(n)) if field == "time" || field == "start" => n.as_f64().map(|t| format_time(t as f32)).unwrap_or_default(),
+        Some(Value::String(s)) if field == "status" => serde_json::from_value::<raid_room_core::Attend>(Value::String(s.clone())).map(|a| a.mark().to_string()).unwrap_or_else(|_| s.clone()),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Bool(b)) => (if *b { "はい" } else { "いいえ" }).into(),
+        Some(v) => v.to_string(),
+    }
+}
+
+/// ぶつかりの説明に使う、その件の名前
+fn describe(kind: &str, item: &Map<String, Value>, plan: &Plan, book: &SkillBook) -> String {
+    let s = |k: &str| item.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    match kind {
+        "members" | "phases" | "events" => format!("{}「{}」", kind_label(kind), s("name")),
+        "placements" => {
+            let who = plan.member(&s("member_id")).map(|m| m.name.clone()).unwrap_or_default();
+            let skill = book.get(&s("skill_id")).map(|k| k.name.clone()).unwrap_or_else(|| s("skill_id"));
+            format!("{who} の {skill}")
+        }
+        "comments" => {
+            let body: String = s("body").chars().take(12).collect();
+            format!("コメント「{body}」")
+        }
+        _ => kind_label(kind).to_string(),
+    }
+}
+
+struct Ctx<'a> {
+    choices: &'a HashMap<String, Choice>,
+    conflicts: Vec<Conflict>,
+    notes: MergeNotes,
+}
+
+impl Ctx<'_> {
+    /// 1件を項目ごとに合わせる
+    fn merge_item(&mut self, key_prefix: &str, label: &str, b: &Map<String, Value>, l: &Map<String, Value>, r: &Map<String, Value>) -> Map<String, Value> {
+        let fields: BTreeSet<&String> = b.keys().chain(l.keys()).chain(r.keys()).collect();
+        let mut out = Map::new();
+        for f in fields {
+            let (bv, lv, rv) = (b.get(f), l.get(f), r.get(f));
+            let v = if lv == rv || rv == bv {
+                lv
+            } else if lv == bv {
+                rv
+            } else {
+                let key = format!("{key_prefix}:{f}");
+                match self.choices.get(&key) {
+                    Some(Choice::Local) => lv,
+                    Some(Choice::Remote) => rv,
+                    None => {
+                        self.conflicts.push(Conflict {
+                            key,
+                            label: format!("{label}の{}", field_label(f)),
+                            local: show(f, lv),
+                            remote: show(f, rv),
+                        });
+                        lv
+                    }
+                }
+            };
+            if let Some(v) = v {
+                out.insert(f.clone(), v.clone());
+            }
+        }
+        out
+    }
+}
+
+/// 3者を合わせる。ぶつかりがあれば、その一覧も返す（選ばれていない項目はアプリの値にしてある）
+pub fn merge3(base: &Plan, local: &Plan, remote: &Plan, book: &SkillBook, choices: &HashMap<String, Choice>) -> (Plan, Vec<Conflict>, MergeNotes) {
+    let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    let mut out = serde_json::to_value(remote).unwrap_or(Value::Null);
+    let empty = Map::new();
+    for kind in KINDS {
+        let (b, l, r) = (items(base, kind), items(local, kind), items(remote, kind));
+        let bm: HashMap<&str, &Map<String, Value>> = b.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        let lm: HashMap<&str, &Map<String, Value>> = l.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        let rm: HashMap<&str, &Map<String, Value>> = r.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        // 並び: メンバーはアプリで並べ替えていればアプリの順、そうでなければシートの順。足した件はその後ろ
+        let base_order: Vec<&str> = b.iter().map(|(k, _)| k.as_str()).collect();
+        let local_order: Vec<&str> = l.iter().map(|(k, _)| k.as_str()).collect();
+        let local_reordered = kind == "members" && {
+            let common: Vec<&str> = local_order.iter().copied().filter(|k| bm.contains_key(k)).collect();
+            let base_common: Vec<&str> = base_order.iter().copied().filter(|k| lm.contains_key(k)).collect();
+            common != base_common
+        };
+        let mut order: Vec<&str> = if local_reordered { local_order.clone() } else { r.iter().map(|(k, _)| k.as_str()).collect() };
+        for k in local_order.iter().chain(r.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().iter()) {
+            if !order.contains(k) {
+                order.push(k);
+            }
+        }
+        let mut merged: Vec<Value> = Vec::new();
+        for id in order {
+            let (bo, lo, ro) = (bm.get(id).copied(), lm.get(id).copied(), rm.get(id).copied());
+            let item = match (bo, lo, ro) {
+                (None, Some(l), None) => Some(l.clone()),
+                (None, None, Some(r)) => Some(r.clone()),
+                (None, Some(l), Some(r)) => {
+                    let label = describe(kind, l, local, book);
+                    Some(cx.merge_item(&format!("{kind}:{id}"), &label, &empty, l, r))
+                }
+                (Some(_), None, None) | (None, None, None) => None,
+                // シートで消した: アプリで直していなければ消す。直していれば残して知らせる
+                (Some(b), Some(l), None) => (l != b).then(|| {
+                    cx.notes.kept_edited.push(format!("{}（シートで消されましたが、アプリで直していたので残しました）", describe(kind, l, local, book)));
+                    l.clone()
+                }),
+                // アプリで消した: シートで直していなければ消す
+                (Some(b), None, Some(r)) => (r != b).then(|| {
+                    cx.notes.kept_edited.push(format!("{}（アプリで消しましたが、シートで直されていたので残しました）", describe(kind, r, remote, book)));
+                    r.clone()
+                }),
+                (Some(b), Some(l), Some(r)) => {
+                    // 直す前の名前で説明する（両方が違う内容に変えているので）
+                    let label = describe(kind, b, base, book);
+                    Some(cx.merge_item(&format!("{kind}:{id}"), &label, b, l, r))
+                }
+            };
+            if let Some(i) = item {
+                merged.push(Value::Object(i));
+            }
+        }
+        out[kind] = Value::Array(merged);
+    }
+    // プラン全体の項目
+    let (bv, lv, rv) = (serde_json::to_value(base).unwrap_or_default(), serde_json::to_value(local).unwrap_or_default(), out.clone());
+    const PLAN_FIELDS: [&str; 2] = ["title", "game_version"];
+    let pick = |v: &Value| -> Map<String, Value> { PLAN_FIELDS.iter().filter_map(|f| Some((f.to_string(), v.get(*f)?.clone()))).collect() };
+    let m = cx.merge_item("plan:plan", "プラン", &pick(&bv), &pick(&lv), &pick(&rv));
+    for f in PLAN_FIELDS {
+        match m.get(f) {
+            Some(x) => out[f] = x.clone(),
+            None => {
+                if let Some(o) = out.as_object_mut() {
+                    o.remove(f);
+                }
+            }
+        }
+    }
+    // バリアの量（スキルごと）
+    let bar = |p: &Plan| -> Map<String, Value> { p.barriers.iter().map(|(k, v)| (k.clone(), Value::from(*v))).collect() };
+    let barriers = cx.merge_item("barriers:barriers", "バリアの量", &bar(base), &bar(local), &bar(remote));
+    out["barriers"] = Value::Object(barriers);
+    out["next_id"] = Value::from(base.next_id.max(local.next_id).max(remote.next_id));
+    let mut plan: Plan = serde_json::from_value(out).unwrap_or_else(|_| remote.clone());
+    plan.id_salt = local.id_salt.clone();
+    drop_orphans(&mut plan, &[base, local, remote], &mut cx.notes);
+    plan.fix_replies();
+    plan.sort();
+    (plan, cx.conflicts, cx.notes)
+}
+
+/// 片方がメンバーの枠を消し、もう片方がその枠にスキルやメモを足していたら、行き先がないので外して知らせる
+fn drop_orphans(plan: &mut Plan, sources: &[&Plan], notes: &mut MergeNotes) {
+    let ids: BTreeSet<String> = plan.members.iter().map(|m| m.id.clone()).collect();
+    let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
+    let lost: Vec<(String, String)> = plan.placements.iter().filter(|p| !ids.contains(&p.member_id)).map(|p| (p.id.clone(), p.member_id.clone())).collect();
+    for (id, member) in lost {
+        plan.remove_placement(&id);
+        *dropped.entry(member).or_default() += 1;
+    }
+    plan.comments.retain(|c| match &c.target {
+        CommentTarget::Member { member, .. } if !ids.contains(member) => {
+            *dropped.entry(member.clone()).or_default() += 1;
+            false
+        }
+        _ => true,
+    });
+    for (member, n) in dropped {
+        let name = sources.iter().find_map(|p| p.member(&member)).map(|m| m.name.clone()).unwrap_or(member);
+        notes.kept_edited.push(format!("「{name}」の枠が消されていたので、その枠に足されていたスキルとメモ {n}件を外しました"));
+    }
+}
+
+/// 日程の項目を、合わせやすい形（ID → 項目）にする。練習日と答え（「練習日ID|名前」）を別の種類として持つ
+/// ID → 項目（合わせるときの形）
+type Items = Vec<(String, Map<String, Value>)>;
+
+fn schedule_items(s: &raid_room_core::Schedule) -> (Items, Items) {
+    let mut sessions = Vec::new();
+    let mut replies = Vec::new();
+    for x in &s.sessions {
+        let m: Map<String, Value> = [("date", &x.date), ("start", &x.start), ("end", &x.end), ("memo", &x.memo)].iter().map(|(k, v)| (k.to_string(), Value::from(v.as_str()))).collect();
+        sessions.push((x.id.clone(), m));
+        for (name, r) in &x.replies {
+            let v = serde_json::to_value(r).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+            replies.push((format!("{}|{name}", x.id), v));
+        }
+    }
+    (sessions, replies)
+}
+
+/// 日程を3者で合わせる（`merge3` と同じ決まり。練習日は項目ごと、答えは1人ずつ）。
+/// ぶつかりの鍵は「schedule:練習日ID:項目」「replies:練習日ID|名前:項目」
+pub fn merge_schedule(
+    base: &raid_room_core::Schedule,
+    local: &raid_room_core::Schedule,
+    remote: &raid_room_core::Schedule,
+    choices: &HashMap<String, Choice>,
+) -> (raid_room_core::Schedule, Vec<Conflict>, MergeNotes) {
+    use raid_room_core::{Reply, Schedule, Session};
+    let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    let (bs, br) = schedule_items(base);
+    let (ls, lr) = schedule_items(local);
+    let (rs, rr) = schedule_items(remote);
+    let label_of = |id: &str| -> String {
+        [local, remote, base]
+            .iter()
+            .find_map(|s| s.get(id))
+            .map(|x| format!("練習日「{}」", x.label()))
+            .unwrap_or_else(|| "練習日".into())
+    };
+    let mut merge_kind = |kind: &str, b: &[(String, Map<String, Value>)], l: &[(String, Map<String, Value>)], r: &[(String, Map<String, Value>)]| -> Vec<(String, Map<String, Value>)> {
+        let find = |v: &[(String, Map<String, Value>)], k: &str| v.iter().find(|(x, _)| x == k).map(|(_, m)| m.clone());
+        let mut ids: Vec<String> = Vec::new();
+        for (k, _) in r.iter().chain(l.iter()).chain(b.iter()) {
+            if !ids.contains(k) {
+                ids.push(k.clone());
+            }
+        }
+        let empty = Map::new();
+        let mut out = Vec::new();
+        for id in ids {
+            let session_id = id.split('|').next().unwrap_or_default().to_string();
+            let label = match id.split_once('|') {
+                Some((_, name)) => format!("{}の {name} の出欠", label_of(&session_id)),
+                None => label_of(&session_id),
+            };
+            let item = match (find(b, &id), find(l, &id), find(r, &id)) {
+                (None, Some(l), None) => Some(l),
+                (None, None, Some(r)) => Some(r),
+                (None, Some(l), Some(r)) => Some(cx.merge_item(&format!("{kind}:{id}"), &label, &empty, &l, &r)),
+                (Some(_), None, None) | (None, None, None) => None,
+                (Some(b), Some(l), None) => (l != b).then(|| {
+                    cx.notes.kept_edited.push(format!("{label}（シートで消されましたが、アプリで直していたので残しました）"));
+                    l
+                }),
+                (Some(b), None, Some(r)) => (r != b).then(|| {
+                    cx.notes.kept_edited.push(format!("{label}（アプリで消しましたが、シートで直されていたので残しました）"));
+                    r
+                }),
+                (Some(b), Some(l), Some(r)) => Some(cx.merge_item(&format!("{kind}:{id}"), &label, &b, &l, &r)),
+            };
+            if let Some(i) = item {
+                out.push((id, i));
+            }
+        }
+        out
+    };
+    let sessions = merge_kind("schedule", &bs, &ls, &rs);
+    let replies = merge_kind("replies", &br, &lr, &rr);
+    let text = |m: &Map<String, Value>, k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let mut out = Schedule::default();
+    for (id, m) in &sessions {
+        let mut s = Session { id: id.clone(), date: text(m, "date"), start: text(m, "start"), end: text(m, "end"), memo: text(m, "memo"), replies: Default::default() };
+        for (key, rm) in &replies {
+            if let Some((sid, name)) = key.split_once('|')
+                && sid == id
+                && let Ok(r) = serde_json::from_value::<Reply>(Value::Object(rm.clone()))
+            {
+                s.replies.insert(name.to_string(), r);
+            }
+        }
+        out.sessions.push(s);
+    }
+    out.sort();
+    (out, cx.conflicts, cx.notes)
+}
+
+/// 合わせた結果の確認用: ぶつかりの鍵の一覧
+pub fn conflict_keys(c: &[Conflict]) -> BTreeMap<String, String> {
+    c.iter().map(|c| (c.key.clone(), c.label.clone())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use raid_room_core::{CommentTarget, DamageType, Member};
+
+    fn base() -> Plan {
+        let mut p = Plan { title: "t".into(), ..Default::default() };
+        p.members.push(Member::with_job("m1", "MT", "PLD"));
+        p.members.push(Member::with_job("m2", "H1", "WHM"));
+        p.add_event("全体攻撃", 20.0, DamageType::Magic);
+        p.add_placement("m1", "reprisal", 19.0);
+        p.add_placement("m1", "rampart", 40.0);
+        p.add_comment(CommentTarget::Plan, "A", "散開は北");
+        p
+    }
+
+    fn m(b: &Plan, l: &Plan, r: &Plan) -> (Plan, Vec<Conflict>, MergeNotes) {
+        merge3(b, l, r, &SkillBook::bundled(), &HashMap::new())
+    }
+
+    /// シートで枠を消し、アプリでその枠にスキルとメモを足していた: 行き先がないので外して知らせる
+    #[test]
+    fn additions_to_a_removed_member_are_dropped_with_a_note() {
+        let b = base();
+        let mut l = b.clone();
+        l.add_placement("m2", "whm_temperance", 30.0);
+        l.add_comment(CommentTarget::Member { member: "m2".into(), time: 30.0 }, "A", "メモ");
+        let mut r = b.clone();
+        r.remove_member("m2");
+        let (p, conflicts, notes) = m(&b, &l, &r);
+        assert!(conflicts.is_empty() && p.member("m2").is_none());
+        assert_eq!((p.placements.len(), p.comments.len()), (2, 1));
+        assert_eq!(notes.kept_edited, ["「H1」の枠が消されていたので、その枠に足されていたスキルとメモ 2件を外しました"]);
+    }
+
+    #[test]
+    fn changes_on_different_items_and_fields_both_survive() {
+        let b = base();
+        let mut l = b.clone().with_id_salt("a");
+        let mut r = b.clone().with_id_salt("b");
+        // アプリ: リプライザルを動かし、スキルを足す。シート: ランパートを消し、コメントを直し、スキルを足す
+        l.placement_mut("p2").unwrap().time = 18.0;
+        l.add_placement("m2", "whm_temperance", 50.0);
+        r.remove_placement("p3");
+        r.comments[0].body = "散開は南".into();
+        r.add_placement("m1", "rampart", 60.0);
+        let (p, c, _) = m(&b, &l, &r);
+        assert!(c.is_empty(), "{c:?}");
+        assert_eq!(p.placement("p2").unwrap().time, 18.0);
+        assert!(p.placement("p3").is_none());
+        assert_eq!(p.comments[0].body, "散開は南");
+        assert_eq!(p.placements.len(), 3, "{:?}", p.placements);
+        assert_eq!(p.id_salt, "a");
+    }
+
+    #[test]
+    fn same_field_changed_both_ways_is_a_conflict_until_chosen() {
+        let b = base();
+        let mut l = b.clone();
+        let mut r = b.clone();
+        l.comments[0].body = "北".into();
+        r.comments[0].body = "南".into();
+        let (_, c, _) = m(&b, &l, &r);
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].local.as_str(), c[0].remote.as_str()), ("北", "南"));
+        assert!(c[0].label.contains("散開は北") && c[0].label.ends_with("内容"), "{}", c[0].label);
+        let choices = HashMap::from([(c[0].key.clone(), Choice::Remote)]);
+        let (p, c, _) = merge3(&b, &l, &r, &SkillBook::bundled(), &choices);
+        assert!(c.is_empty());
+        assert_eq!(p.comments[0].body, "南");
+    }
+
+    #[test]
+    fn deleted_on_one_side_and_edited_on_the_other_is_kept() {
+        let b = base();
+        let mut l = b.clone();
+        let mut r = b.clone();
+        l.placement_mut("p3").unwrap().time = 41.0;
+        r.remove_placement("p3");
+        let (p, c, notes) = m(&b, &l, &r);
+        assert!(c.is_empty());
+        assert_eq!(p.placement("p3").unwrap().time, 41.0);
+        assert_eq!(notes.kept_edited.len(), 1);
+        // どちらも直していなければ、消したほうが通る
+        let (p, _, notes) = m(&b, &b, &r);
+        assert!(p.placement("p3").is_none() && notes.kept_edited.is_empty());
+    }
+
+    #[test]
+    fn member_order_follows_the_side_that_reordered() {
+        let b = base();
+        let mut l = b.clone();
+        l.members.swap(0, 1);
+        let (p, _, _) = m(&b, &l, &b);
+        assert_eq!(p.members[0].id, "m2");
+        let (p, _, _) = m(&b, &b, &l);
+        assert_eq!(p.members[0].id, "m2", "シートの順");
+    }
+
+    #[test]
+    fn schedules_merge_by_session_and_reply() {
+        use raid_room_core::{Attend, Schedule};
+        let mut base = Schedule::default();
+        let a = base.add("2027-01-08", "21:00", "24:00", "");
+        let mut local = base.clone();
+        let mut remote = base.clone();
+        // アプリ: MT が参加。シート: ST が不参加、メモを足し、新しい練習日
+        local.set_reply(&a, "MT", Some(Attend::Yes));
+        remote.set_reply(&a, "ST", Some(Attend::No));
+        remote.get_mut(&a).unwrap().memo = "零式4層".into();
+        remote.add("2027-01-15", "21:00", "", "r");
+        let (m, c, _) = merge_schedule(&base, &local, &remote, &HashMap::new());
+        assert!(c.is_empty());
+        assert_eq!(m.sessions.len(), 2);
+        let s = m.get(&a).unwrap();
+        assert_eq!((s.replies["MT"].status, s.replies["ST"].status, s.memo.as_str()), (Attend::Yes, Attend::No, "零式4層"));
+        // 同じ人の答えを両方で違うものに: ぶつかり
+        let mut l2 = base.clone();
+        l2.set_reply(&a, "MT", Some(Attend::Yes));
+        let mut r2 = base.clone();
+        r2.set_reply(&a, "MT", Some(Attend::No));
+        let (_, c, _) = merge_schedule(&base, &l2, &r2, &HashMap::new());
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].key, format!("replies:{a}|MT:status"));
+        assert!(c[0].label.contains("MT の出欠"), "{}", c[0].label);
+    }
+}

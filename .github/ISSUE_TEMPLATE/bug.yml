@@ -1,0 +1,38 @@
+name: 不具合
+description: うまく動かない・おかしな表示がある
+labels: ["不具合"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **キャラクター名・フリーカンパニー名・FF Logs のレポートの URL・スプレッドシートの URL は書かないでください。**
+        ここは誰でも見られる場所です。ログが必要なときは、こちらから別の方法でお願いします。
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きたか
+      description: 何をしたら、どうなったか。期待していた動き
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 手順
+      placeholder: |
+        1. 〇〇を押す
+        2. 〇〇を選ぶ
+  - type: input
+    id: version
+    attributes:
+      label: 版
+      description: "右上の「?」の下に出ている版（例: 0.1.0）"
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options: [Windows 11, Windows 10, その他]
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: 画面の写真（あれば）
+      description: 名前が写っていたら塗りつぶしてください

@@ -1,0 +1,36 @@
+//! Google スプレッドシートとの同期（正本タブ＋表示用のタブ。docs/sheet-sync.md）。
+//!
+//! 通信は `raid_room_net::Http` を通すので、デスクトップでも Web でも同じ処理を使う。
+//! デスクトップだけのもの（ループバックでのログイン）は `desktop` 機能。
+
+pub mod api;
+pub mod auth;
+pub mod canon;
+#[cfg(feature = "desktop")]
+pub mod desktop_login;
+pub mod layout;
+pub mod member_view;
+pub mod merge;
+pub mod schedule_view;
+pub mod sync;
+
+pub use api::{Sheets, spreadsheet_id};
+pub use auth::{ClientSecret, ServiceAccount, StaticToken, TokenSource};
+#[cfg(feature = "desktop")]
+pub use desktop_login::{InstalledApp, PendingLogin};
+pub use canon::PlanSummary;
+pub use layout::SheetEdits;
+pub use merge::{Choice, Conflict};
+pub use sync::{PlanChoice, SyncOutcome, SyncReport, SyncRequest, list_plans, preview, sync};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("認証エラー: {0}")]
+    Auth(String),
+    #[error("スプレッドシートのエラー: {0}")]
+    Api(String),
+    #[error("通信エラー: {0}")]
+    Http(String),
+    #[error("{0}")]
+    Format(String),
+}

@@ -1,0 +1,26 @@
+[package]
+name = "raid-room-fflogs"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[features]
+# デスクトップだけのもの: ureq での通信、コマンドライン版
+desktop = ["dep:futures-lite", "raid-room-net/native"]
+
+[[bin]]
+name = "fflogs-import"
+required-features = ["desktop"]
+
+[[bin]]
+name = "skill-audit"
+required-features = ["desktop"]
+
+[dependencies]
+base64 = "0.23.1"
+futures-lite = { version = "2", optional = true }
+raid-room-core = { version = "0.1.0", path = "../raid-room-core" }
+raid-room-net = { version = "0.1.0", path = "../raid-room-net" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"

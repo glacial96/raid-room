@@ -1,0 +1,72 @@
+//! FF Logs からの取り込み。
+
+pub mod api;
+pub mod audit;
+pub mod convert;
+#[cfg(feature = "desktop")]
+pub mod login;
+
+pub use api::{Client, RawFight, ReportRef, fetch_icon};
+pub use audit::Audit;
+pub use convert::{Options, Report, to_plan};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("FF Logs のレポートURLではありません: {0}")]
+    BadUrl(String),
+    #[error("FF Logs の認証に失敗しました（Client ID / Secret を確認してください）: {0}")]
+    Auth(String),
+    #[error("FF Logs API エラー: {0}")]
+    Api(String),
+    #[error("通信エラー: {0}")]
+    Http(String),
+}
+
+/// URL から取り込みまでを一度に行う。
+pub async fn import(
+    http: raid_room_net::SharedHttp,
+    url: &str,
+    client_id: &str,
+    client_secret: &str,
+    skills: &raid_room_core::SkillLibrary,
+    opts: &Options,
+) -> Result<Report, Error> {
+    let client = Client::connect(http, client_id, client_secret).await?;
+    import_with(&client, url, skills, opts).await
+}
+
+/// 用意したクライアント（ログインした人のトークンなど）で取り込む。
+/// スキル定義は、ログの日付のパッチの版を使う（取り込んだプランもその版になる）
+pub async fn import_with(client: &Client, url: &str, skills: &raid_room_core::SkillLibrary, opts: &Options) -> Result<Report, Error> {
+    let r = ReportRef::parse(url)?;
+    let raw = client.fetch_fight(&r).await?;
+    let book = skills.for_date(&utc_date(raw.report_start_ms));
+    let mut report = to_plan(&raw, book, opts);
+    report.plan.game_version = book.game_version.clone();
+    Ok(report)
+}
+
+/// UNIX ミリ秒を UTC の日付（"2027-06-15"）に。パッチの始まった日と比べるだけなので、時差は気にしない
+pub fn utc_date(ms: f64) -> String {
+    // 1970-01-01 からの日数を、年月日に（Howard Hinnant の civil_from_days）
+    let z = (ms / 86_400_000.0).floor() as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn utc_dates() {
+        assert_eq!(super::utc_date(0.0), "1970-01-01");
+        assert_eq!(super::utc_date(1_798_761_600_000.0), "2027-01-01");
+        assert_eq!(super::utc_date(1_709_164_800_000.0), "2024-02-29");
+    }
+}

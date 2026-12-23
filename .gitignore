@@ -22,3 +22,14 @@ rustc-ice-*.txt
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
+
+# Google の OAuth クライアント（ビルドのときに読み込む。コミットしない）
+google_client.json
+client_secret*.json
+# FF Logs のログイン用のクライアント ID（ビルドのときに読み込む）
+fflogs_client_id.txt
+# 開発用の鍵・トークン（設定フォルダに置くもの。まちがってリポジトリに置いてもコミットしない）
+service_account.json
+google_token.json
+fflogs_token.json
+fflogs.toml

@@ -1,0 +1,19 @@
+name: 要望
+description: こうなってほしい・こんな機能がほしい
+labels: ["要望"]
+body:
+  - type: markdown
+    attributes:
+      value: "**キャラクター名・ログやスプレッドシートの URL は書かないでください。**（誰でも見られる場所です）"
+  - type: textarea
+    id: want
+    attributes:
+      label: してほしいこと
+      description: 何に困っていて、どうなるとうれしいか
+    validations:
+      required: true
+  - type: textarea
+    id: scene
+    attributes:
+      label: 使う場面
+      description: "例: 零式の攻略で、野良の人とスプレッドシートを見ながら決めるとき"
