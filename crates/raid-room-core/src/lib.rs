@@ -8,10 +8,10 @@ pub mod schedule;
 pub mod skill;
 
 pub use analysis::{
-    Availability, Candidate, Conflict, Coverage, Deviation, DeviationKind, Down, HP_MARGIN, Habit, LOW_COVERAGE, ON_TIME_SEC,
+    Availability, Candidate, Conflict, Coverage, Deviation, DeviationKind, Down, Fill, Filled, HP_MARGIN, Habit, LOW_COVERAGE, ON_TIME_SEC,
     PracticeSummary, Pull, Review, Survival, attack_for, availability, candidates, compare_pull, compare_with_log, conflicts, coverage_at,
-    event_coverage, lethal_events, match_members, member_coverage_at, member_max_hp, replace_events, shortfalls, summarize_practice,
-    survival, worst_survival,
+    event_coverage, fill_gaps, is_low, lethal_events, match_members, member_coverage_at, member_max_hp, replace_events, shortfalls,
+    summarize_practice, survival, worst_survival,
 };
 pub use patch::{PatchChange, change_version, preview_change};
 pub use plan::{

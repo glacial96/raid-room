@@ -124,6 +124,8 @@ impl PlannerView {
             Selection::Placement(id) => self.plan.placement(id).is_none(),
             Selection::Event(id) => self.plan.event(id).is_none(),
             Selection::Member(id) => self.plan.member(id).is_none(),
+            // 元に戻して、見せるものがなくなった
+            Selection::Filled => self.fill_is_gone(),
             _ => false,
         };
         if gone {
@@ -336,6 +338,7 @@ impl PlannerView {
             | Selection::Import
             | Selection::Sheets
             | Selection::Patch
+            | Selection::Filled
             | Selection::Session(_) => CommentTarget::Plan,
         }
     }

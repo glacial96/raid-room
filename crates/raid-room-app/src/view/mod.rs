@@ -28,6 +28,7 @@ mod body;
 mod bound;
 mod edit;
 mod fflogs_login;
+mod fill;
 mod header;
 mod import;
 mod patch;
@@ -82,6 +83,8 @@ enum Selection {
     Patch,
     /// 日程の練習日（ID）
     Session(String),
+    /// 足りない攻撃をまとめて埋めた結果
+    Filled,
 }
 
 /// 左端の列で選ぶ機能（docs/specs/schedule.md の 3）
@@ -247,6 +250,8 @@ pub struct PlannerView {
     import_mode: ImportMode,
     /// 今のプランを照合したログ（別のプランを開くと消す）
     review_log: Option<ReviewLog>,
+    /// 足りない攻撃をまとめて埋めた結果（docs/specs/fill-gaps.md）
+    fill: fill::FillResult,
     importing: bool,
     import_msg: Option<String>,
     /// FF Logs の接続設定（Client ID / Secret の入力）
@@ -445,6 +450,7 @@ impl PlannerView {
             import_casts: true,
             import_mode: ImportMode::NewPlan,
             review_log: None,
+            fill: Default::default(),
             importing: false,
             import_msg: None,
             ff_id_input,

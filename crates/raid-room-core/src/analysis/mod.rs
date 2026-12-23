@@ -7,12 +7,14 @@ use crate::plan::{BossEvent, DamageType, Member, Plan};
 use crate::skill::{Kind, SkillBook, Target};
 
 mod coverage;
+mod fill;
 mod recast;
 mod replace;
 mod review;
 mod survival;
 
 pub use coverage::*;
+pub use fill::*;
 pub use recast::*;
 pub use replace::*;
 pub use review::*;

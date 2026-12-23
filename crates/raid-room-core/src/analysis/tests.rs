@@ -456,3 +456,123 @@ fn habits_count_misses_over_pulls() {
     assert_eq!((h[0].reached, h[0].missing, h[0].late.len(), h[0].down), (4, 1, 1, 1));
     assert_eq!(h[0].off(), 2);
 }
+
+fn attack(id: &str, time: f32, raidwide: bool, damage: Option<u64>) -> BossEvent {
+    BossEvent {
+        id: id.into(),
+        time,
+        name: id.into(),
+        damage_type: DamageType::Magic,
+        raidwide,
+        tankbuster: !raidwide,
+        memo: String::new(),
+        hits: None,
+        max_damage: damage,
+        party_damage: damage,
+        tank_damage: damage,
+    }
+}
+
+/// 下書きをプランに置く
+fn apply(p: &mut Plan, fill: &Fill) {
+    for c in fill.filled.iter().flat_map(|f| &f.placements) {
+        p.add_placement(&c.member_id, &c.skill_id, c.time);
+    }
+}
+
+#[test]
+fn filling_gaps_covers_weak_attacks_without_touching_existing_uses() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    p.members.push(Member::with_job("m1", "MT", "PLD"));
+    p.members.push(Member::with_job("m2", "H1", "SCH"));
+    p.events = vec![attack("a", 20.0, true, None), attack("tb", 60.0, false, None), attack("b", 100.0, true, None)];
+    // 90秒のリキャスト。100秒の攻撃に置くと、この使用が間に合わなくなる
+    let kept = p.add_placement("m1", "pld_divine_veil", 120.0);
+    let fill = fill_gaps(&p, &book, false);
+    assert!(fill.left.is_empty(), "{fill:?}");
+    assert_eq!(fill.filled.iter().map(|f| f.event_id.as_str()).collect::<Vec<_>>(), vec!["a", "tb", "b"], "時刻順");
+    apply(&mut p, &fill);
+    assert!(shortfalls(&p, &book).is_empty());
+    assert!(conflicts(&p, &book).is_empty());
+    assert_eq!(p.placement(&kept).unwrap().time, 120.0);
+    let used: Vec<&str> = fill.filled.iter().flat_map(|f| &f.placements).map(|c| c.skill_id.as_str()).collect();
+    assert!(!used.contains(&"pld_hallowed") && !used.contains(&"sch_succor"), "無敵と GCD のバリアは、ほかで足りるなら使わない: {used:?}");
+    // もう足りているので、2回目は何も置かない
+    assert_eq!(fill_gaps(&p, &book, false), Fill::default());
+}
+
+#[test]
+fn filling_gaps_adds_nothing_to_attacks_it_cannot_solve() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    p.members.push(Member { max_hp: Some(100_000), ..Member::with_job("m1", "D1", "SAM") });
+    p.events = vec![attack("a", 20.0, true, None)];
+    let fill = fill_gaps(&p, &book, false);
+    assert_eq!(fill.left, vec!["a"], "牽制だけでは魔法 5% にしかならない");
+    assert!(fill.filled.is_empty(), "足りないままなら無駄に置かない");
+    // 倒れる見込みが消せなくても、軽減率は 15% に届かせる。足りないことは left で分かる
+    p.members.push(Member { max_hp: Some(100_000), ..Member::with_job("m2", "D3", "BRD") });
+    p.events = vec![attack("a", 20.0, true, Some(900_000))];
+    let fill = fill_gaps(&p, &book, true);
+    assert_eq!(fill.left, vec!["a"]);
+    assert_eq!(fill.filled[0].placements.iter().map(|c| c.skill_id.as_str()).collect::<Vec<_>>(), vec!["brd_troubadour"]);
+}
+
+#[test]
+fn filling_gaps_uses_enough_to_survive_when_hp_is_known() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    for (id, name, job) in [("m1", "MT", "PLD"), ("m2", "H1", "WHM"), ("m3", "D3", "BRD")] {
+        p.members.push(Member { max_hp: Some(100_000), ..Member::with_job(id, name, job) });
+    }
+    p.events = vec![attack("a", 20.0, true, Some(125_000))];
+    let mut low = p.clone();
+    apply(&mut low, &fill_gaps(&p, &book, false));
+    assert!(!lethal_events(&low, &book).is_empty(), "15% では倒れる");
+    let fill = fill_gaps(&p, &book, true);
+    apply(&mut p, &fill);
+    assert!(fill.left.is_empty() && lethal_events(&p, &book).is_empty());
+}
+
+#[test]
+fn exactly_fifteen_percent_is_enough() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    p.members.push(Member::with_job("m1", "D3", "BRD"));
+    p.events = vec![attack("a", 20.0, true, None)];
+    p.add_placement("m1", "brd_troubadour", 19.0);
+    assert!(shortfalls(&p, &book).is_empty());
+}
+
+#[test]
+fn candidates_respect_skills_that_need_another_skill_first() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    p.members.push(Member::with_job("m1", "MT", "PLD"));
+    p.members.push(Member::with_job("m2", "H1", "SCH"));
+    p.events = vec![attack("a", 60.0, true, None), attack("tb", 80.0, false, None)];
+    let ids = |p: &Plan, e: usize| candidates(p, &book, &p.events[e]).into_iter().map(|c| c.skill_id).collect::<Vec<_>>();
+    assert!(!ids(&p, 0).contains(&"sch_consolation".to_string()), "セラフィムを呼んでいない");
+    p.add_placement("m2", "sch_seraph", 45.0);
+    assert!(ids(&p, 0).contains(&"sch_consolation".to_string()));
+    assert!(!ids(&p, 1).contains(&"pld_intervention".to_string()), "自分には使えない");
+    for s in book.all().iter().filter_map(|s| s.after.as_ref()) {
+        assert!(book.get(&s.skill).is_some(), "先に使うスキルの ID が間違っている: {}", s.skill);
+    }
+}
+
+#[test]
+fn replacing_attacks_from_another_party_takes_hp_by_role() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    p.members.push(Member::with_job("m1", "MT", "PLD"));
+    p.members.push(Member::with_job("m2", "ST", "WAR"));
+    p.members.push(Member::with_job("m3", "H1", "WHM"));
+    let mut log = Plan::default();
+    log.members.push(Member { max_hp: Some(300_000), ..Member::with_job("a", "MT", "PLD") });
+    log.members.push(Member { max_hp: Some(290_000), ..Member::with_job("b", "ST", "DRK") });
+    replace_events(&mut p, &book, log);
+    let hp: Vec<_> = p.members.iter().map(|m| m.max_hp).collect();
+    assert_eq!(hp, vec![Some(300_000), Some(290_000), None], "同じジョブ、同じロール、手がかりなし");
+}

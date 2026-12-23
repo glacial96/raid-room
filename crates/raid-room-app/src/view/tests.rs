@@ -914,3 +914,61 @@ fn time_comments_show_a_mark(cx: &mut TestAppContext) {
     assert!(has(cx, window, format!("time-comment-{free}")));
     assert!(has(cx, window, format!("time-comment-{near}")));
 }
+
+#[gpui_kit::test]
+fn filling_gaps_lists_what_it_added_and_undoes_at_once(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members.push(Member::with_job("m3", "D3", "BRD"));
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    let before = view.read_with(cx, |v, _| v.plan.to_json());
+    click(cx, window, "fill-gaps");
+    frame(cx, window);
+    assert!(view.read_with(cx, |v, _| v.shortfalls.is_empty() && v.conflicts.is_empty()));
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Filled);
+    assert!(has(cx, window, "fill-e1"), "足した攻撃が一覧に出る");
+    assert!(!has(cx, window, "fill-e2"), "足りていた攻撃には足さない");
+    assert!(!has(cx, window, "fill-gaps"), "足りたらボタンは出さない");
+    view.update(cx, |v, cx| v.undo(cx));
+    frame(cx, window);
+    let (after, sel) = view.read_with(cx, |v, _| (v.plan.to_json(), v.selection.clone()));
+
+    assert_eq!(after, before);
+    assert_eq!(sel, Selection::None, "元に戻したら一覧も閉じる");
+}
+
+#[gpui_kit::test]
+fn filling_gaps_tells_what_it_could_not_solve(cx: &mut TestAppContext) {
+    // 侍1人では、牽制の魔法 5% にしかならない
+    let mut plan = small_plan();
+    plan.members = vec![Member::with_job("m1", "D1", "SAM")];
+    plan.placements.clear();
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    click(cx, window, "fill-gaps");
+    frame(cx, window);
+    assert!(view.read_with(cx, |v, _| v.plan.placements.is_empty()));
+    assert!(has(cx, window, "fill-left-e1"));
+}
+
+#[gpui_kit::test]
+fn shortfall_badge_continues_after_the_attack_just_fixed(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    for (id, t) in [("e3", 100.0), ("e4", 140.0)] {
+        plan.events.push(BossEvent { id: id.into(), time: t, ..plan.events[0].clone() });
+    }
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    // e1 は飛ばして、e3 を足りるようにする
+    click(cx, window, "shortfalls");
+    click(cx, window, "shortfalls");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("e3".into()));
+    view.update(cx, |v, cx| {
+        v.plan.add_placement("m1", "reprisal", 99.0);
+        v.plan.add_placement("m2", "whm_temperance", 99.0);
+        v.changed(cx);
+    });
+    frame(cx, window);
+    click(cx, window, "shortfalls");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("e4".into()), "飛ばした e1 に戻らず、続きへ");
+}

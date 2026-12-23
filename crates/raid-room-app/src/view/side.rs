@@ -54,6 +54,9 @@ impl PlannerView {
             Selection::Patch => {
                 panel_div = panel_div.child(self.render_patch_panel(cx));
             }
+            Selection::Filled => {
+                panel_div = panel_div.child(self.render_fill(cx));
+            }
             Selection::Session(id) => {
                 if let Some(el) = self.render_session_panel(&id, cx) {
                     panel_div = panel_div.child(el);
