@@ -2,7 +2,7 @@
 
 開発は Linux（仮想の画面と、Windows 向けの型チェック）で確かめています。Windows の実機と、実際の Google / FF Logs のアカウントでしか確かめられないことを、**やる順番**に並べました。
 
-- 各項目の右の `V1` などは、課題一覧（[issues.md](issues.md)）の番号です
+- 各項目の右の `V1` などは、課題一覧（[issues.md](../process/issues.md)）の番号です
 - ✅ のところに「こうなればよい」を書いています。違ったら、その項目の番号と、画面下に出た文（ステータス）を送ってください
 - 全部を一度にやる必要はありません。**0〜3 と、4・5（Google）、6（FF Logs）** が本番の前に必須です
 
@@ -10,12 +10,12 @@
 
 | 用意するもの | どこで | 使う場面 |
 |---|---|---|
-| Google のクライアントの JSON（デスクトップ型） | Google Cloud（README「配る人が最初に1回だけやること」）。スコープに `spreadsheets` と `drive.file`、テストユーザーに自分と2つ目のアカウント | 4・5 |
+| Google のクライアントの JSON（デスクトップ型） | Google Cloud（[release.md](release.md)「Google のログインを入れる」）。スコープに `spreadsheets` と `drive.file`、テストユーザーに自分と2つ目のアカウント | 4・5 |
 | 2つ目の Google アカウント | 家族用・サブのものでよい。テストユーザーに追加しておく | 5 |
-| FF Logs の Public Client の ID | FF Logs のクライアントのページ（README「配る人がやること（FF Logs のログインを入れる）」）。Redirect URLs は `http://127.0.0.1:53135/` | 6 |
+| FF Logs の Public Client の ID | FF Logs のクライアントのページ（[release.md](release.md)「FF Logs のログインを入れる」）。Redirect URLs は `http://127.0.0.1:53135/` | 6 |
 | 取り込むレポートの URL | 公開レポート1つ（できれば FRU 以外の零式・絶も1つ）。あれば自分の非公開レポートも1つ | 6・9 |
 
-用意したら、リポジトリのいちばん上に置きます（どちらもコミットされません）。
+用意したら、リポジトリの `secrets/` に置きます（どちらもコミットされません）。
 
 - `client_secret_….json`（Google からダウンロードしたまま）
 - `fflogs_client_id.txt`（FF Logs のクライアント ID だけを1行）

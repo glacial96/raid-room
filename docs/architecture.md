@@ -1,25 +1,44 @@
-# 設計
+# アーキテクチャ
 
-画面の方針は [ui-design.md](ui-design.md)、課題は [issues.md](issues.md)、ストーリーは [user-stories.md](user-stories.md)、スプレッドシートの形は [sheet-layout.md](sheet-layout.md)、Web 版の設計は [web.md](web.md)。
+コードの全体の形と、守る決まり。機能ごとの詳しい仕様は [specs/](README.md)、理由と捨てた案は [decisions.md](decisions.md)。
 
-## 全体の形
+## 層
 
-```
-                 ┌──────────────────────────────┐
-  FF Logs API ──▶│ raid-room-fflogs            │  ログ → Plan（攻撃・メンバー・軽減）
-                 └──────────────┬───────────────┘
-                                ▼
-                 ┌──────────────────────────────┐
-                 │ raid-room-core              │  Plan / SkillLibrary / 分析（軽減率・競合・照合）
-                 └──────────────┬───────────────┘
-                     ▲          │          ▲
-                     │          ▼          │
-  Google Sheets ◀──▶ raid-room-sheets     raid-room-app（GPUI の画面・保存・認証の選択）
-```
+| クレート | 役割 | 依存してよいもの |
+|---|---|---|
+| `raid-room-core` | データ（Plan・Schedule）、スキル定義、計算。テストをここに厚くする | なし |
+| `raid-room-net` | 通信の約束（`Request` / `Response` / `Http`） | なし |
+| `raid-room-store` | 手元の保存（何をどのキーに、どの形で） | core |
+| `raid-room-fflogs` | ログ → Plan、FF Logs の API | core・net |
+| `raid-room-sheets` | スプレッドシートの形、人の編集の取り込み、同期、Google の API | core・net |
+| `raid-room-app` | 画面（GPUI）、起動、OS とのつなぎ（`platform/`）。全部をつなぐ | すべて |
 
-- **core** は他に依存しない。データの形と計算だけ。テストはここに厚く置く
-- **fflogs**・**sheets** は core にだけ依存する。通信は `ureq`（Windows では OS 標準の TLS と証明書ストア）
-- **app** がすべてをつなぐ。通信は GPUI のバックグラウンド実行で行い、結果を画面のスレッドに戻す
+- 向きは `cargo xtask lint` が確かめる。store・fflogs・sheets は互いに依存しない（つなぐのは app）
+- GPUI を使うのは app だけ。コンパイルが重いので、app の外に置けるものは外に置く（`cargo xtask check --fast` で速く確かめられる）
+- app 以外は WebAssembly 向けにもコンパイルできる状態を保つ（[web.md](specs/web.md)）
+
+## OS に触れる場所
+
+ファイル・時計・乱数・環境変数・スレッド・通信の送信は、決めた場所だけに書く。ほかの場所では引数で受け取る。これも `cargo xtask lint` が確かめる。
+
+| もの | 場所 |
+|---|---|
+| ファイルの場所、時計、乱数、アイコンの取得、ログインの選び方、新しい版の確認 | `raid-room-app/src/platform/` |
+| 保存（キーと中身の読み書き） | `raid-room-store` の `Store`（デスクトップは `FileStore`、テストは `MemoryStore`） |
+| 通信 | `raid_room_net::Http`（デスクトップは `NativeHttp`） |
+| ブラウザでのログイン | net の `loopback.rs`、sheets の `desktop_login.rs`（`desktop` 機能）、fflogs の `login.rs` |
+
+## 機能を足すときの型
+
+機能は縦に1本通す。日程（[schedule.md](specs/schedule.md)）が見本。
+
+1. 部屋に1つのデータか、プランごとのデータかを決める
+2. core: データと計算、テスト。保存形式に足す項目は `#[serde(default)]`
+3. sheets: 正本タブ（`canon.rs`）→ 表示用のタブと人の編集の当て方 → 合わせ方（`merge.rs`）→ 流れ（`sync/`）
+4. store: 手元に保存するものがあれば
+5. app: `view/<機能>.rs` に画面、`view/tests.rs` に操作のテスト、左端の列にアイコン
+
+シートに出さない機能（分析など）は 2 と 5 だけでよい。
 
 ## データ
 
@@ -74,7 +93,7 @@
 
 ## スプレッドシートの同期
 
-詳しくは [sheet-sync.md](sheet-sync.md)（正本と同期）と [sheet-layout.md](sheet-layout.md)（表の見た目）。
+詳しくは [sheet-sync.md](specs/sheet-sync.md)（正本と同期）と [sheet-layout.md](specs/sheet-layout.md)（表の見た目）。
 
 ### タブ
 
@@ -88,18 +107,18 @@
 | 担当 | 表示（読むだけ） | メンバーごとの使用順 |
 | 日程 | 表示（人が直す。部屋に1つ） | 練習日と出欠（`schedule_view.rs`） |
 
-### 同期（`sync.rs`）
+### 同期（`sync/`）
 
-- アプリの「同期」1つで: 正本を読む → 表示用のタブの人の編集を当てる（`layout.rs` の `apply_grid_edits`・`apply_comment_edits`、`member_view.rs` の `apply_member_edits`）→ アプリの変更と3者で合わせる（`merge.rs`）→ 正本と表示を1回の `batchUpdate` で書く
+- アプリの「同期」1つで: 正本を読む → 表示用のタブの人の編集を当てる（`layout/` の `apply_grid_edits`・`apply_comment_edits`、`member_view.rs` の `apply_member_edits`）→ アプリの変更と3者で合わせる（`merge.rs`）→ 正本と表示を1回の `batchUpdate` で書く
 - 書くものを決める部分（`plan_sync`）は通信しない。テストはここに置く
 - ぶつかり（両方が同じ項目を違う値に）があれば何も書かずに返し、アプリで選んでもらう
 
-### 認証（`storage::google_auth` の順）
+### 認証（`platform/google.rs` の順）
 
 1. 環境変数（`GOOGLE_ACCESS_TOKEN`、`GOOGLE_SA_KEY_B64`）… 開発・CLI 用
 2. 設定フォルダの `service_account.json` … 開発用。ログインなしでリンク共有のシートを読み書きできる。シートは作れない
 3. 設定フォルダの `google_client.json` … 自分の OAuth クライアントを使う人向け
-4. ビルドに入れた OAuth クライアント … 通常はこれ。`build.rs` がリポジトリ直下の `client_secret_*.json` を読む
+4. ビルドに入れた OAuth クライアント … 通常はこれ。`build.rs` が `secrets/` の `client_secret_*.json` を読む（[release.md](runbooks/release.md)）
 
 通常の流れはユーザーの OAuth（PKCE ＋ ループバック）で、スコープは `spreadsheets` と `drive.file`。
 `spreadsheets` で、共有されたどのシートも読み書きできる（複数人でアプリから同じシートを編集するため）。
@@ -123,24 +142,11 @@
 - 状態は `PlannerView` が全部持つ。変更は `changed()` を通し、そこで保存・元に戻す用の記録・分析の再計算をする
 - 通信の途中でプランを切り替えさせない（結果の書き先を取り違えないため）
 
-## 決めたこと（理由つき）
-
-| 決めたこと | 理由 | 捨てた案 |
-|---|---|---|
-| アプリにクライアント ID（FF Logs の Public Client、Google のデスクトップ用）を入れて配る | クライアント ID は「どのアプリか」を示す名札で、ログインの URL にも必ず出るので秘密ではない。データを読めるのは本人がログインして許可したときだけで、結果は本人のパソコン（127.0.0.1）にしか返らず、PKCE で途中の盗み見も使えない。配るアプリは中身を読めるので、標準（RFC 8252）でも secret に頼らない「public client」として扱う。Google もデスクトップ用の secret は秘密として扱わないと明言している。**本当に秘密なのは、ログイン後のトークン・自分で作ったクライアントの Secret・サービスアカウントの鍵**で、これらはリポジトリにも exe にも入れない。悪用されても起きるのは利用回数の枠を使われる・クライアントを止められるまでで、利用者のデータは漏れない | 各自がクライアントを作る（手間が大きく、間違えやすい。逃げ道として残す）、自前のサーバーで管理する（運用が重い） |
-| クライアント ID を外から読み込む仕組み（リモート設定）は作らない | 止めるのは FF Logs / Google の画面で即座にできる。切り替えは新しい版で行い、起動時の更新の通知で知らせる。固定パーティ向けの規模では、GitHub Pages などに設定を置く手軽な代用もまだ要らない | 起動時に GitHub Pages の JSON を読む（配る範囲が広がったら検討） |
-| スプレッドシートを共有の場にする | メンバーはアプリを入れずにブラウザで見て書ける。以前からその使い方だった | 独自のサーバー（運用が要る） |
-| Google は `spreadsheets` ＋ `drive.file` | 複数人がアプリから同じシートを編集する（作った本人以外も）。ドライブのほかのファイルには触れない | `drive.file` だけ（作った本人しかアプリで触れない）、Google Picker（デスクトップでは手間が多い）、サービスアカウントの鍵の埋め込み（exe から取り出せて悪用できる） |
-| スプレッドシートを正本にし、正本タブ（1行1件）＋表示用のタブにする（2026-12-20） | シートからもアプリからも同じ正本に当てられる。反映はアプリが同期のときに「比べて直す」。詳しくは `sheet-sync.md` | プラン全体を1つの JSON のタブに入れる（シートから直せず、正本が2つになる）、Apps Script での反映（凍結）、表示を正本にして直接直す |
-| 返信は1段だけ | 注意書きへの返事という使い方には十分で、シートでも並べやすい | スレッドの入れ子 |
-| GPUI | Windows で軽く動き、表を自前で描ける | Web 技術（配布物が大きい） |
-| 効果は「効果時間 ＋ 0.6 秒」まで効くとみなす（2026-12-20） | ゲームでは押してから少し遅れて効果が付く。実際のログで、効果時間ちょうどの攻撃に効いていた。軽減率の表示・HP の判定・スプレッドシートの式で同じ数え方 | 効果時間ちょうどで切る（ログと合わない） |
-
 ## 未決の設計
 
 ### 8人そろっていないパーティ（2人の固定＋野良など）
 
-設計は [party-slots.md](party-slots.md)。「枠」と「人」を分け、枠に「ジョブまで / ロールだけ / 空き」と「野良」を持たせる（案A: 今の `Member` に足す）。決めてほしいことが4つある（P1〜P4）。
+設計は [party-slots.md](specs/party-slots.md)。「枠」と「人」を分け、枠に「ジョブまで / ロールだけ / 空き」と「野良」を持たせる（案A: 今の `Member` に足す）。決めてほしいことが4つある（P1〜P4）。
 
 ### 同意画面を「本番環境」にするか（課題 D3）
 

@@ -32,19 +32,19 @@ GPUI の Web 用の土台が実用にならなかった場合（IME が打てな
 
 ```
 raid-room-core      データ・分析（今のまま。Web でも動く）
+raid-room-net       通信の約束（Http）。Web 版の送り方（fetch）を足す
+raid-room-store     保存の約束（Store）と保存の形。Web 版の保存先（IndexedDB）を足す
 raid-room-sheets    表の形・差分の取り込み（純粋な処理）＋ Google API の「要求を作る・応答を読む」
 raid-room-fflogs    取り込みの変換（純粋な処理）＋ FF Logs API の「要求を作る・応答を読む」
-mitigation-platform  差し替える部分の約束（トレイト）: 通信 / 保存 / ログイン / 外部を開く
-mitigation-ui        画面（今の src/view）。platform のトレイトだけを使う
-mitigation-desktop   起動・ウィンドウ・platform のデスクトップ版（ureq、ファイル、ループバックのログイン）
-mitigation-web       起動・platform の Web 版（fetch、IndexedDB、ブラウザのログイン）
+raid-room-app       画面（src/view。共有する）と、起動・src/platform（デスクトップだけ）
+raid-room-web       起動と、platform の Web 版（fetch、IndexedDB、ブラウザのログイン）。まだない
 ```
 
-今の `raid-room-app` が `ui` と `desktop` に分かれる。今すぐ分ける必要はなく、下の「今やること」を守っていれば、あとで機械的に分けられる。
+Web 版を始めるときに、`raid-room-app` を画面と、デスクトップの起動・`platform` の2つに分ける。画面から OS に触れるのは `platform` だけなので、そのときに機械的に分けられる。
 
 ### 1. 通信: 「要求を作る」と「送る」を分ける
 
-`sheets`・`fflogs` の API 呼び出しは、今は `ureq` で直接送っている。これを次のように分ける。
+`sheets`・`fflogs` の API 呼び出しは、次のように分けてある。
 
 - **要求を作る**: メソッド・URL・ヘッダー・本文を組み立てる（純粋な関数。Web でも動く）
 - **応答を読む**: 状態コードと本文から結果を作る（純粋な関数）
@@ -54,7 +54,7 @@ mitigation-web       起動・platform の Web 版（fetch、IndexedDB、ブラ�
 
 ### 2. 保存: `Store` トレイト
 
-`storage.rs` はファイルを直接読み書きしている。キーと文字列の読み書き（`get`・`put`・`delete`・`list`）を `Store` トレイトにする。
+`raid-room-store` が、キーと中身の読み書き（`Store` トレイト）と、何をどの形で保存するか（`Storage`）を持つ。
 
 | 保存するもの | デスクトップ | Web |
 |---|---|---|

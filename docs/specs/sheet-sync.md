@@ -224,10 +224,10 @@ Apps Script での反映は凍結（2026-12-20。理由は末尾）。反映は�
 |---|---|
 | `raid-room-core` の `Plan::new_id` | ID の末尾に `id_salt`（アプリが起動ごとに入れる、でたらめな3文字）を付ける |
 | `raid-room-sheets/src/canon.rs` | 正本タブ ⇔ `Plan`（列の名前で読み書き、ほかのプランの行・知らない列を残す）。設計では core に置く予定だったが、シートの形の話なので sheets に置いた |
-| `layout.rs` | 表示の作り方（行ごとの「書き出したときの値」、固定列の印）と、人の編集の当て方（`apply_grid_edits`・`apply_comment_edits`） |
+| `layout/`（表の形 `mod.rs`、人の編集 `edits.rs`、コメント `comments.rs`） | 表示の作り方（行ごとの「書き出したときの値」、固定列の印）と、人の編集の当て方（`apply_grid_edits`・`apply_comment_edits`） |
 | `member_view.rs` | 「メンバー」タブの形と、人の編集の当て方（`apply_member_edits`） |
 | `merge.rs` | 3者の合わせ（`merge3`）。項目ごと。ぶつかりは `Conflict`（鍵・説明・両方の値） |
-| `sync.rs` | 同期の流れ（`sync`）。書くものを決める `plan_sync` は通信しない。同期中の印・`revision`・読めないタブの退避 |
+| `sync/`（流れ `mod.rs`、各タブの中身 `tabs.rs`、要求の部品 `request.rs`） | 同期の流れ（`sync`）。書くものを決める `plan_sync` は通信しない。同期中の印・`revision`・読めないタブの退避 |
 | `raid-room-app/src/view/sheets.rs` | 「同期」ボタン、ぶつかりの選択、プランの選択 |
 | `sheets-sync`（開発用 CLI） | `plans`・`check`・`sync`・`type`（人がブラウザで打つのと同じ書き込み）・`dump` |
 
