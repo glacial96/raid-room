@@ -1,0 +1,387 @@
+//! 右パネル（概要、スキル一覧、配置済みスキル、ボスの攻撃、コメント）
+//!
+//! 方針は docs/ui-design.md。見出しは付けず、数値はアイコンと数字で出し、詳しい説明はツールチップに回す。
+
+use super::*;
+
+impl PlannerView {
+    // ─── 描画: サイドパネル ───
+
+    pub(super) fn render_side(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut panel_div = div()
+            .id("side")
+            .test_support()
+            .w(px(SIDE_W))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_3()
+            .bg(panel())
+            .overflow_y_scroll()
+            .text_sm()
+            .text_color(text_main());
+
+        match self.selection.clone() {
+            Selection::Slot { member_id, time } => {
+                panel_div = panel_div.child(self.render_picker(&member_id, time, cx));
+                let target = CommentTarget::Member { member: member_id.clone(), time };
+                panel_div = panel_div.child(self.render_comments(target, cx));
+            }
+            Selection::Placement(id) => {
+                if let Some(el) = self.render_placement_detail(&id, cx) {
+                    panel_div = panel_div.child(el);
+                }
+                panel_div = panel_div.child(self.render_comments(CommentTarget::Placement(id), cx));
+            }
+            Selection::Event(id) => {
+                if let Some(el) = self.render_event_detail(&id, cx) {
+                    panel_div = panel_div.child(el);
+                }
+                panel_div = panel_div.child(self.render_comments(CommentTarget::Event(id), cx));
+            }
+            Selection::Member(id) => {
+                if let Some(el) = self.render_member_edit(&id, cx) {
+                    panel_div = panel_div.child(el);
+                }
+            }
+            Selection::Import => {
+                panel_div = panel_div.child(self.render_import(cx));
+            }
+            Selection::Sheets => {
+                panel_div = panel_div.child(self.render_sheets(cx));
+            }
+            Selection::Patch => {
+                panel_div = panel_div.child(self.render_patch_panel(cx));
+            }
+            Selection::Session(id) => {
+                if let Some(el) = self.render_session_panel(&id, cx) {
+                    panel_div = panel_div.child(el);
+                }
+            }
+            Selection::Notes => {
+                panel_div = panel_div
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(Icon::new(Ic::MessageCircle).size(px(16.0)).text_color(accent()))
+                            .child(div().text_base().font_weight(FontWeight::BOLD).child("プラン全体へのコメント")),
+                    )
+                    .child(self.render_comments(CommentTarget::Plan, cx));
+            }
+            Selection::None => {
+                panel_div = panel_div.child(self.render_overview(cx));
+            }
+        }
+        panel_div
+    }
+
+    /// スキルのアイコン（ツールチップに正式名称）
+    pub(super) fn skill_icon_tip(&self, key: String, skill: &Skill, size: f32) -> impl IntoElement {
+        let name: SharedString = skill.name.clone().into();
+        div()
+            .id(ElementId::Name(key.into()))
+            .child(self.icon(skill, size))
+            .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+    }
+
+    /// スキルのチップ（アイコン＋正式名称）。バリアには小さな盾を付ける
+    pub(super) fn skill_chip(&self, skill: &Skill, barrier: bool) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .pl_0p5()
+            .pr_2()
+            .py_0p5()
+            .rounded_md()
+            .bg(surface())
+            .text_xs()
+            .child(self.icon(skill, 18.0))
+            .child(skill.name.clone())
+            .when(barrier, |d| d.child(Icon::new(Ic::ShieldPlus).size(px(11.0)).text_color(accent())))
+    }
+
+    /// 時刻と、ずらすボタン（«  ‹  時刻  ›  »）。選んでいる配置・攻撃に効く
+    pub(super) fn time_row(&self, time: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let phase = self.plan.phase_at(time).map(|ph| (ph.name.clone(), time - ph.start));
+        let mv = |key: &'static str, icon: Ic, tip: &'static str, delta: f32, cx: &mut Context<Self>| {
+            icon_btn(key, icon, tip).on_click(cx.listener(move |this, _, _, cx| this.move_selected(delta, cx)))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .child(mv("mv-5", Ic::ChevronsLeft, "5秒早める（Shift+↑）", -5.0, cx))
+            .child(mv("mv-1", Ic::ChevronLeft, "1秒早める（↑）", -1.0, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(format_time(time)))
+                    .when_some(phase.filter(|(_, rel)| (rel - time).abs() > 0.05), |d, (name, rel)| {
+                        d.child(div().text_xs().text_color(text_faint()).child(format!("{name} {}", format_time(rel))))
+                    }),
+            )
+            .child(mv("mv+1", Ic::ChevronRight, "1秒遅らせる（↓）", 1.0, cx))
+            .child(mv("mv+5", Ic::ChevronsRight, "5秒遅らせる（Shift+↓）", 5.0, cx))
+    }
+
+    pub(super) fn render_placement_detail(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let p = self.plan.placement(id)?;
+        let skill = self.book.get(&p.skill_id)?;
+        let member = self.plan.member(&p.member_id)?;
+        let color = member_color(member);
+        let conflict = self.conflicts.get(id).copied();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .child(self.icon(skill, 36.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().text_base().font_weight(FontWeight::BOLD).child(skill.name.clone()))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .text_xs()
+                                        .child(div().text_color(color).font_weight(FontWeight::SEMIBOLD).child(member.name.clone()))
+                                        .child(div().text_color(text_dim()).child(member.job_label())),
+                                ),
+                        )
+                        .child(
+                            icon_btn("delete", Ic::Trash, "削除（Delete）")
+                                .danger()
+                                .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
+                        ),
+                )
+                .child(skill_stats(skill, true))
+                .when_some(skill.note.clone(), |d, n| {
+                    d.child(
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .text_xs()
+                            .text_color(text_dim())
+                            .child(Icon::new(Ic::Info).size(px(12.0)).mt_0p5())
+                            .child(div().flex_1().child(n)),
+                    )
+                })
+                .child(self.time_row(p.time, cx))
+                // 単体スキルの対象
+                .when(skill.target == raid_room_core::Target::Single, |d| {
+                    let current = p.target.clone().unwrap_or_else(|| p.member_id.clone());
+                    let mut row = div().flex().flex_wrap().items_center().gap_1().child(
+                        div()
+                            .id("tgt-label")
+                            .mr_1()
+                            .child(Icon::new(Ic::Target).size(px(14.0)).text_color(text_dim()))
+                            .tooltip(|window, cx| Tooltip::new("対象").build(window, cx)),
+                    );
+                    for m in &self.plan.members {
+                        let mid = m.id.clone();
+                        let pid = id.to_string();
+                        let is_cur = m.id == current;
+                        row = row.child(
+                            Button::new(ElementId::Name(format!("tgt-{}", m.id).into()))
+                                .xsmall()
+                                .when(is_cur, |b| b.primary())
+                                .when(!is_cur, |b| b.ghost())
+                                .label(m.name.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(pl) = this.plan.placement_mut(&pid) {
+                                        pl.target = if pl.member_id == mid { None } else { Some(mid.clone()) };
+                                    }
+                                    this.changed(cx);
+                                })),
+                        );
+                    }
+                    d.child(row)
+                })
+                .when_some(conflict, |d, at| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .p_2()
+                            .rounded_md()
+                            .bg(danger().opacity(0.14))
+                            .text_xs()
+                            .child(Icon::new(Ic::TriangleAlert).size(px(14.0)).text_color(danger()))
+                            .child(format!("リキャストが間に合いません（{} から使えます）", format_time(at))),
+                    )
+                }),
+        )
+    }
+
+    pub(super) fn render_overview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut confs: Vec<_> = self
+            .conflicts
+            .iter()
+            .filter_map(|(id, at)| self.plan.placement(id).map(|p| (p.clone(), *at)))
+            .collect();
+        confs.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
+        let mut list = div().flex().flex_col().gap_1();
+        for (p, at) in confs {
+            let member = self.plan.member(&p.member_id).map(|m| m.name.clone()).unwrap_or_default();
+            let Some(skill) = self.book.get(&p.skill_id) else { continue };
+            let pid = p.id.clone();
+            let t = p.time;
+            list = list.child(
+                div()
+                    .id(ElementId::Name(format!("conf-{}", p.id).into()))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(danger().opacity(0.10))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(danger().opacity(0.22)))
+                    .text_xs()
+                    .child(Icon::new(Ic::TriangleAlert).size(px(13.0)).text_color(danger()))
+                    .child(div().w(px(40.0)).child(format_time(t)))
+                    .child(div().w(px(24.0)).font_weight(FontWeight::SEMIBOLD).child(member))
+                    .child(self.icon(skill, 18.0))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(skill.name.clone()))
+                    .child(stat(Ic::Hourglass, format!("{:.0}", at - t), danger()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selection = Selection::Placement(pid.clone());
+                        this.scroll_to_time(t);
+                        cx.notify();
+                    })),
+            );
+        }
+        let empty = self.plan.placements.is_empty() && !self.plan.events.is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(self.disk_changed, |d| d.child(self.render_disk_changed(cx)))
+            .child(self.render_patch_row(cx))
+            // はじめての人向け: 何も置いていないときだけ、最初の一歩を出す
+            .when(empty, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .p_2()
+                        .rounded_md()
+                        .bg(surface())
+                        .text_xs()
+                        .text_color(text_dim())
+                        .child(Icon::new(Ic::MousePointerClick).size(px(16.0)).text_color(accent()))
+                        .child(div().flex_1().min_w_0().child("メンバーの列の空きをクリックして、スキルを置きます")),
+                )
+            })
+            .child(list)
+    }
+}
+
+impl PlannerView {
+    /// ほかのウィンドウで同じプランが直されたときの知らせと、読み直すボタン
+    fn render_disk_changed(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("disk-changed")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .p_2()
+            .rounded_md()
+            .bg(warn().opacity(0.14))
+            .text_xs()
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(Icon::new(Ic::TriangleAlert).size(px(14.0)).mt(px(1.0)).text_color(warn()))
+                    .child(div().flex_1().min_w_0().child(
+                        "ほかのウィンドウでこのプランが直されました。上書きしないよう、このウィンドウでの編集は保存していません。読み直すと、このウィンドウで保存していない編集は消えます",
+                    )),
+            )
+            .child(
+                div().child(Button::new("reload-plan").xsmall().primary().icon(Ic::RefreshCw).label("読み直す").on_click(cx.listener(
+                    |this, _, window, cx| this.reload_plan(window, cx),
+                ))),
+            )
+    }
+}
+
+/// アイコン＋短い文字（数字）
+pub(super) fn stat(icon: Ic, text: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_0p5()
+        .text_xs()
+        .text_color(color)
+        .child(Icon::new(icon).size(px(12.0)))
+        .child(text.into())
+}
+
+/// スキルの性能をアイコンと数字で（対象・効果・効果時間・リキャスト）。ツールチップに文章で全部出す。
+/// `full` でなければ（スキル一覧の行）、対象と効果だけにして行を軽くする
+pub(super) fn skill_stats(s: &Skill, full: bool) -> impl IntoElement {
+    use raid_room_core::Target;
+    let dim = text_dim();
+    let target = match s.target {
+        Target::Party => Ic::Users,
+        Target::SelfOnly => Ic::User,
+        Target::Single => Ic::Target,
+        Target::Enemy => Ic::Skull,
+    };
+    let mut row = div().flex().items_center().gap_2().child(Icon::new(target).size(px(12.0)).text_color(dim));
+    let pct = |v: f32| format!("{v:.0}%");
+    row = match s.kind {
+        Kind::Mit if s.physical == s.magic => row.child(stat(Ic::Shield, pct(s.physical), dim)),
+        Kind::Mit if s.physical == 0.0 => row.child(stat(Ic::WandSparkles, pct(s.magic), dim)),
+        Kind::Mit if s.magic == 0.0 => row.child(stat(Ic::Sword, pct(s.physical), dim)),
+        Kind::Mit => row.child(stat(Ic::Sword, pct(s.physical), dim)).child(stat(Ic::WandSparkles, pct(s.magic), dim)),
+        Kind::Barrier => row.child(stat(Ic::ShieldPlus, "バリア", dim)),
+        Kind::Invuln => row.child(stat(Ic::ShieldCheck, "無敵", good())),
+        Kind::Heal => row.child(Icon::new(Ic::Heart).size(px(12.0)).text_color(dim)),
+        Kind::Buff => row.child(Icon::new(Ic::Sparkle).size(px(12.0)).text_color(dim)),
+    };
+    if full {
+        // 詳細では単位も付ける（アイコンだけでは効果時間とリキャストの区別が付きにくい）
+        if s.duration > 0.0 {
+            row = row.child(stat(Ic::Timer, format!("{}秒", s.duration), dim));
+        }
+        row = row.child(stat(
+            Ic::RefreshCw,
+            if s.gcd {
+                "GCD".to_string()
+            } else if s.charges > 1 {
+                format!("{}秒 ×{}回", s.recast, s.charges)
+            } else if let Some(min) = s.recast_min {
+                format!("{min}〜{}秒", s.recast)
+            } else {
+                format!("{}秒", s.recast)
+            },
+            dim,
+        ));
+    }
+    let tip: SharedString = skill_summary(s).into();
+    row.id(ElementId::Name(format!("stats-{}", s.id).into()))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+}

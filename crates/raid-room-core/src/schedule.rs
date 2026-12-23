@@ -1,0 +1,356 @@
+//! 日程と出欠（docs/schedule.md）。
+//!
+//! 部屋（スプレッドシート）に1つ。プランとは別に持つ。出欠はメンバーの名前ごと（部屋のプランで同じ名前を使う）。
+//! 今日の日付は呼ぶ側から渡す（core は時計を読まない）。日付は "2027-01-08"、時刻は "21:00" の文字列。
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// 出欠の答え
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Attend {
+    Yes,
+    Maybe,
+    No,
+}
+
+impl Attend {
+    /// シートとアプリで使う印
+    pub fn mark(self) -> &'static str {
+        match self {
+            Attend::Yes => "○",
+            Attend::Maybe => "△",
+            Attend::No => "×",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Attend::Yes => "参加",
+            Attend::Maybe => "未定・遅れる",
+            Attend::No => "不参加",
+        }
+    }
+
+    /// 印を読む（○◯〇o / △ / ×xX✕）
+    pub fn from_mark(s: &str) -> Option<Self> {
+        match s.trim() {
+            "○" | "◯" | "〇" | "o" | "O" => Some(Attend::Yes),
+            "△" | "▲" => Some(Attend::Maybe),
+            "×" | "✕" | "x" | "X" => Some(Attend::No),
+            _ => None,
+        }
+    }
+
+    /// クリックで次の答えに（なし → ○ → △ → × → なし）
+    pub fn cycle(cur: Option<Self>) -> Option<Self> {
+        match cur {
+            None => Some(Attend::Yes),
+            Some(Attend::Yes) => Some(Attend::Maybe),
+            Some(Attend::Maybe) => Some(Attend::No),
+            Some(Attend::No) => None,
+        }
+    }
+}
+
+/// 1人の答え
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reply {
+    pub status: Attend,
+    /// 一言（「30分遅れます」など）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// 1回の練習日
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Session {
+    pub id: String,
+    /// "2027-01-08"
+    pub date: String,
+    /// "21:00"（空なら未定）
+    #[serde(default)]
+    pub start: String,
+    #[serde(default)]
+    pub end: String,
+    #[serde(default)]
+    pub memo: String,
+    /// メンバーの名前 → 答え
+    #[serde(default)]
+    pub replies: BTreeMap<String, Reply>,
+}
+
+impl Session {
+    pub fn count(&self, status: Attend) -> usize {
+        self.replies.values().filter(|r| r.status == status).count()
+    }
+
+    /// まだ答えていないメンバー（`members` の順）
+    pub fn unanswered<'a>(&self, members: &'a [String]) -> Vec<&'a String> {
+        members.iter().filter(|m| !self.replies.contains_key(*m)).collect()
+    }
+
+    /// 「1/8（金）21:00〜24:00」
+    pub fn label(&self) -> String {
+        let day = match parse_date(&self.date) {
+            Some((y, m, d)) => format!("{m}/{d}（{}）", weekday(y, m, d)),
+            None => self.date.clone(),
+        };
+        match (self.start.is_empty(), self.end.is_empty()) {
+            (true, _) => day,
+            (false, true) => format!("{day} {}〜", self.start),
+            (false, false) => format!("{day} {}〜{}", self.start, self.end),
+        }
+    }
+}
+
+/// 部屋の日程
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Schedule {
+    #[serde(default)]
+    pub sessions: Vec<Session>,
+}
+
+impl Schedule {
+    /// 日付・開始の順に並べる
+    pub fn sort(&mut self) {
+        self.sessions.sort_by(|a, b| (a.date.as_str(), a.start.as_str()).cmp(&(b.date.as_str(), b.start.as_str())));
+    }
+
+    /// 練習日を足す。`id_salt` は、2人が同時に足しても ID がぶつからないようにする文字列（呼ぶ側が作る）
+    pub fn add(&mut self, date: &str, start: &str, end: &str, id_salt: &str) -> String {
+        let mut n = self.sessions.len() + 1;
+        let id = loop {
+            let id = format!("s{n}{id_salt}");
+            if self.sessions.iter().all(|s| s.id != id) {
+                break id;
+            }
+            n += 1;
+        };
+        self.sessions.push(Session { id: id.clone(), date: date.into(), start: start.into(), end: end.into(), memo: String::new(), replies: BTreeMap::new() });
+        self.sort();
+        id
+    }
+
+    /// 最後の練習日までの1週間（7日）の練習日を、同じ曜日・時刻で次の週に写す。
+    /// 写した先が `today` より前になるときは、今日以降になるまで週を送る。
+    /// 同じ日・同じ開始の練習日がもうあれば足さない。メモと出欠は写さない。足した ID を返す
+    pub fn repeat_week(&mut self, today: &str, id_salt: &str) -> Vec<String> {
+        let Some(last) = self.sessions.iter().map(|s| s.date.clone()).max() else { return Vec::new() };
+        let Some(from) = add_days(&last, -6) else { return Vec::new() };
+        let week: Vec<(String, String, String)> =
+            self.sessions.iter().filter(|s| s.date >= from && s.date <= last).map(|s| (s.date.clone(), s.start.clone(), s.end.clone())).collect();
+        let first = week.iter().map(|w| w.0.clone()).min().unwrap_or(from);
+        let mut shift = 7;
+        while add_days(&first, shift).is_some_and(|d| d.as_str() < today) {
+            shift += 7;
+        }
+        let mut added = Vec::new();
+        for (date, start, end) in week {
+            let Some(date) = add_days(&date, shift) else { continue };
+            if self.sessions.iter().any(|s| s.date == date && s.start == start) {
+                continue;
+            }
+            added.push(self.add(&date, &start, &end, id_salt));
+        }
+        added
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Session> {
+        self.sessions.iter().find(|s| s.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Session> {
+        self.sessions.iter_mut().find(|s| s.id == id)
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.sessions.retain(|s| s.id != id);
+    }
+
+    /// 次の練習日（今日を含む）
+    pub fn next(&self, today: &str) -> Option<&Session> {
+        self.sessions.iter().filter(|s| s.date.as_str() >= today).min_by(|a, b| (a.date.as_str(), a.start.as_str()).cmp(&(b.date.as_str(), b.start.as_str())))
+    }
+
+    /// 答えを変える（None で取り消す）。一言は答えを変えても残す
+    pub fn set_reply(&mut self, session: &str, member: &str, status: Option<Attend>) {
+        let Some(s) = self.get_mut(session) else { return };
+        match status {
+            Some(st) => {
+                let note = s.replies.get(member).map(|r| r.note.clone()).unwrap_or_default();
+                s.replies.insert(member.to_string(), Reply { status: st, note });
+            }
+            None => {
+                s.replies.remove(member);
+            }
+        }
+    }
+}
+
+// ─── 日付 ───
+
+/// "2027-01-08" / "2027/1/8" を (年, 月, 日) に。正しい日付でなければ None
+pub fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
+    let s = s.trim();
+    let parts: Vec<&str> = s.split(['-', '/']).collect();
+    let [y, m, d] = parts.as_slice() else { return None };
+    let (y, m, d) = (y.parse::<i32>().ok()?, m.parse::<u32>().ok()?, d.parse::<u32>().ok()?);
+    let (y2, m2, d2) = civil_from_days(days_from_civil(y, m, d));
+    ((y2, m2, d2) == (y, m, d) && (1..=12).contains(&m)).then_some((y, m, d))
+}
+
+/// (年, 月, 日) を "2027-01-08" に
+pub fn format_date(y: i32, m: u32, d: u32) -> String {
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 1970-01-01 からの日数（Howard Hinnant の days_from_civil）
+pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = i64::from(y) - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (i64::from(m) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// 1970-01-01 からの日数を (年, 月, 日) に
+pub fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = (yoe + era * 400 + i64::from(m <= 2)) as i32;
+    (y, m, d)
+}
+
+/// 曜日（「月」〜「日」）
+pub fn weekday(y: i32, m: u32, d: u32) -> &'static str {
+    // 1970-01-01 は木曜
+    ["木", "金", "土", "日", "月", "火", "水"][days_from_civil(y, m, d).rem_euclid(7) as usize]
+}
+
+/// その日から `days` 日後
+pub fn add_days(date: &str, days: i64) -> Option<String> {
+    let (y, m, d) = parse_date(date)?;
+    let (y, m, d) = civil_from_days(days_from_civil(y, m, d) + days);
+    Some(format_date(y, m, d))
+}
+
+/// スプレッドシートの日付の数（1899-12-30 からの日数）を "2027-01-08" に
+pub fn date_from_serial(serial: f64) -> String {
+    let (y, m, d) = civil_from_days(serial.floor() as i64 - 25_569);
+    format_date(y, m, d)
+}
+
+/// "2027-01-08" をスプレッドシートの日付の数に
+pub fn serial_from_date(date: &str) -> Option<f64> {
+    let (y, m, d) = parse_date(date)?;
+    Some((days_from_civil(y, m, d) + 25_569) as f64)
+}
+
+/// 「21:00」「21時」「2100」を "21:00" に。読めなければ None。24時以降（「25:00」）も書ける
+pub fn parse_clock(s: &str) -> Option<String> {
+    let s: String = s.trim().chars().map(|c| if c.is_ascii_digit() { c } else if ('０'..='９').contains(&c) { char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c) } else { c }).collect();
+    let s = s.trim_end_matches('分').replace(['時', '：'], ":");
+    let (h, m) = match s.split_once(':') {
+        Some((h, m)) => (h.parse::<u32>().ok()?, if m.is_empty() { 0 } else { m.parse::<u32>().ok()? }),
+        None if s.len() >= 3 && s.is_ascii() => (s[..s.len() - 2].parse().ok()?, s[s.len() - 2..].parse().ok()?),
+        None => (s.parse().ok()?, 0),
+    };
+    (h < 48 && m < 60).then(|| format!("{h}:{m:02}"))
+}
+
+/// スプレッドシートの時刻の数（日の割合）を "21:00" に
+pub fn clock_from_fraction(f: f64) -> String {
+    let mins = (f * 1440.0).round() as i64;
+    format!("{}:{:02}", mins / 60, mins % 60)
+}
+
+/// "21:00" をスプレッドシートの時刻の数に
+pub fn fraction_from_clock(s: &str) -> Option<f64> {
+    let (h, m) = s.split_once(':')?;
+    Some((h.parse::<f64>().ok()? * 60.0 + m.parse::<f64>().ok()?) / 1440.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeat_week_copies_every_day_of_the_last_week() {
+        let mut s = Schedule::default();
+        s.add("2027-01-05", "21:00", "24:00", "a"); // 火
+        s.add("2027-01-08", "22:00", "", "a"); // 金
+        s.add("2026-12-29", "21:00", "", "a"); // 前の週は写さない
+        let added = s.repeat_week("2027-01-01", "a");
+        assert_eq!(added.len(), 2);
+        let dates: Vec<_> = s.sessions.iter().map(|x| (x.date.as_str(), x.start.as_str())).collect();
+        assert_eq!(dates[3..], [("2027-01-12", "21:00"), ("2027-01-15", "22:00")]);
+        assert_eq!(s.get(&added[0]).unwrap().end, "24:00");
+        // 続けて押すと、その次の週
+        assert_eq!(s.repeat_week("2027-01-01", "a").len(), 2);
+        assert_eq!(s.sessions.last().unwrap().date, "2027-01-22");
+    }
+
+    #[test]
+    fn repeat_week_skips_past_weeks_and_existing_days() {
+        let mut s = Schedule::default();
+        s.add("2026-11-06", "21:00", "", "a");
+        let added = s.repeat_week("2026-12-23", "a");
+        assert_eq!(s.get(&added[0]).unwrap().date, "2026-12-25");
+        let mut s = Schedule::default();
+        s.add("2027-01-08", "21:00", "", "a");
+        s.add("2027-01-15", "21:00", "", "a");
+        assert_eq!(s.repeat_week("2027-01-01", "a").len(), 1); // 1/15 から 1/22 へ。1/15 は既にある
+        assert!(Schedule::default().repeat_week("2027-01-01", "a").is_empty());
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(parse_date("2027/1/8"), Some((2027, 1, 8)));
+        assert_eq!(parse_date("2027-02-30"), None);
+        assert_eq!(weekday(2027, 1, 8), "金");
+        assert_eq!(weekday(2026, 12, 23), "水");
+        assert_eq!(add_days("2026-12-31", 1).as_deref(), Some("2027-01-01"));
+        assert_eq!(date_from_serial(46_395.0), "2027-01-08");
+        assert_eq!(serial_from_date("2027-01-08"), Some(46_395.0));
+        assert_eq!(parse_clock("21時").as_deref(), Some("21:00"));
+        assert_eq!(parse_clock("2130").as_deref(), Some("21:30"));
+        assert_eq!(parse_clock("２５：００").as_deref(), Some("25:00"));
+        assert_eq!(parse_clock("夜"), None);
+        assert_eq!(clock_from_fraction(0.875), "21:00");
+        assert_eq!(fraction_from_clock("21:00"), Some(0.875));
+    }
+
+    #[test]
+    fn sessions_and_replies() {
+        let mut s = Schedule::default();
+        let b = s.add("2027-01-15", "21:00", "24:00", "x");
+        let a = s.add("2027-01-08", "21:00", "", "x");
+        assert_eq!(s.sessions[0].id, a, "日付の順");
+        assert_eq!(s.next("2027-01-09").map(|x| x.id.as_str()), Some(b.as_str()));
+        assert_eq!(s.next("2027-01-08").map(|x| x.id.as_str()), Some(a.as_str()), "今日の分も次の練習日");
+        assert!(s.next("2027-02-01").is_none());
+        s.set_reply(&a, "MT", Some(Attend::Yes));
+        s.get_mut(&a).unwrap().replies.get_mut("MT").unwrap().note = "遅れる".into();
+        s.set_reply(&a, "MT", Some(Attend::Maybe));
+        assert_eq!(s.get(&a).unwrap().replies["MT"].note, "遅れる", "答えを変えても一言は残す");
+        s.set_reply(&a, "ST", Some(Attend::No));
+        let members = vec!["MT".to_string(), "ST".to_string(), "H1".to_string()];
+        let sa = s.get(&a).unwrap();
+        assert_eq!((sa.count(Attend::Maybe), sa.count(Attend::No)), (1, 1));
+        assert_eq!(sa.unanswered(&members), [&"H1".to_string()]);
+        assert_eq!(sa.label(), "1/8（金） 21:00〜");
+        assert_eq!(Attend::cycle(Some(Attend::No)), None);
+        assert_eq!(Attend::from_mark("◯"), Some(Attend::Yes));
+    }
+}

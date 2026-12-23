@@ -1,0 +1,5702 @@
+{
+  "format_version": 1,
+  "title": "サンプル（FF Logs 取り込み: Futures Rewritten）",
+  "game_version": "7.5",
+  "members": [
+    {
+      "id": "m1",
+      "name": "MT",
+      "job": "DRK"
+    },
+    {
+      "id": "m2",
+      "name": "ST",
+      "job": "PLD"
+    },
+    {
+      "id": "m3",
+      "name": "H1",
+      "job": "SCH"
+    },
+    {
+      "id": "m4",
+      "name": "H2",
+      "job": "SGE"
+    },
+    {
+      "id": "m5",
+      "name": "D1",
+      "job": "DRG"
+    },
+    {
+      "id": "m6",
+      "name": "D2",
+      "job": "NIN"
+    },
+    {
+      "id": "m7",
+      "name": "D3",
+      "job": "DNC"
+    },
+    {
+      "id": "m8",
+      "name": "D4",
+      "job": "RDM"
+    }
+  ],
+  "phases": [
+    {
+      "id": "ph9",
+      "name": "P1",
+      "start": 0.0
+    },
+    {
+      "id": "ph10",
+      "name": "P2",
+      "start": 165.6
+    },
+    {
+      "id": "ph11",
+      "name": "P3",
+      "start": 443.3
+    },
+    {
+      "id": "ph12",
+      "name": "P4",
+      "start": 610.2
+    },
+    {
+      "id": "ph13",
+      "name": "P5",
+      "start": 855.2
+    }
+  ],
+  "events": [
+    {
+      "id": "e14",
+      "time": 15.8,
+      "name": "サイクロニックブレイク",
+      "damage_type": "physical",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 92967
+    },
+    {
+      "id": "e15",
+      "time": 17.9,
+      "name": "シンフレイム",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 122171
+    },
+    {
+      "id": "e170",
+      "time": 21.4,
+      "name": "サイクロニックブレイク",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e16",
+      "time": 25.9,
+      "name": "連鎖爆印刻",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 643790
+    },
+    {
+      "id": "e171",
+      "time": 35.7,
+      "name": "楽園絶技",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e17",
+      "time": 41.8,
+      "name": "爆印",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 298766
+    },
+    {
+      "id": "e18",
+      "time": 51.4,
+      "name": "シンファイガ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 125737
+    },
+    {
+      "id": "e19",
+      "time": 57.7,
+      "name": "サイクロニックブレイク",
+      "damage_type": "physical",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 95419
+    },
+    {
+      "id": "e20",
+      "time": 59.8,
+      "name": "シンフレイム",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 67065
+    },
+    {
+      "id": "e172",
+      "time": 63.2,
+      "name": "サイクロニックブレイク",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e173",
+      "time": 67.2,
+      "name": "バーンアウト",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e174",
+      "time": 73.5,
+      "name": "バーンブラスト",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e21",
+      "time": 80.0,
+      "name": "シンフレイム",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 123040
+    },
+    {
+      "id": "e22",
+      "time": 87.9,
+      "name": "光焔光背",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 65937
+    },
+    {
+      "id": "e175",
+      "time": 102.6,
+      "name": "シンソイルセヴァー",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e176",
+      "time": 103.4,
+      "name": "浮遊拘束",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e177",
+      "time": 105.4,
+      "name": "チャージスラスト",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e23",
+      "time": 107.3,
+      "name": "シンボルト",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 100971
+    },
+    {
+      "id": "e24",
+      "time": 107.7,
+      "name": "バウショック",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 3,
+      "max_damage": 95008
+    },
+    {
+      "id": "e25",
+      "time": 110.3,
+      "name": "シンブレイズ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 106603
+    },
+    {
+      "id": "e26",
+      "time": 112.8,
+      "name": "シンボルト",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 115636
+    },
+    {
+      "id": "e27",
+      "time": 113.2,
+      "name": "バウショック",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 3,
+      "max_damage": 111938
+    },
+    {
+      "id": "e28",
+      "time": 115.3,
+      "name": "シンボルト",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 119160
+    },
+    {
+      "id": "e29",
+      "time": 115.7,
+      "name": "バウショック",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 3,
+      "max_damage": 122284
+    },
+    {
+      "id": "e30",
+      "time": 123.4,
+      "name": "光焔光背",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 145754
+    },
+    {
+      "id": "e31",
+      "time": 131.1,
+      "name": "連鎖爆印刻",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 0
+    },
+    {
+      "id": "e178",
+      "time": 142.6,
+      "name": "バーンストライク",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e179",
+      "time": 144.3,
+      "name": "バーンアウト",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e32",
+      "time": 147.2,
+      "name": "爆発",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 44642
+    },
+    {
+      "id": "e33",
+      "time": 147.2,
+      "name": "爆発",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 46117
+    },
+    {
+      "id": "e34",
+      "time": 147.8,
+      "name": "爆印",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 279542
+    },
+    {
+      "id": "e35",
+      "time": 177.6,
+      "name": "クアドラスラップ",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 527512
+    },
+    {
+      "id": "e36",
+      "time": 181.8,
+      "name": "クアドラスラップ",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 559815
+    },
+    {
+      "id": "e180",
+      "time": 190.5,
+      "name": "鏡写し",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e37",
+      "time": 198.5,
+      "name": "ダイアモンドダスト",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 199086
+    },
+    {
+      "id": "e38",
+      "time": 207.7,
+      "name": "光の津波",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 123169
+    },
+    {
+      "id": "e39",
+      "time": 209.1,
+      "name": "アイスストーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 114407
+    },
+    {
+      "id": "e181",
+      "time": 209.3,
+      "name": "アイシクルインパクト",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e182",
+      "time": 213.3,
+      "name": "アイシクルインパクト",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e40",
+      "time": 214.0,
+      "name": "ヘヴンリーストライク",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 7,
+      "max_damage": 32573
+    },
+    {
+      "id": "e183",
+      "time": 215.9,
+      "name": "アイスニードル",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e184",
+      "time": 217.3,
+      "name": "アイシクルインパクト",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e41",
+      "time": 217.8,
+      "name": "シンホーリー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 44343
+    },
+    {
+      "id": "e42",
+      "time": 219.4,
+      "name": "シンホーリー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 44343
+    },
+    {
+      "id": "e43",
+      "time": 220.9,
+      "name": "シンホーリー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 79289
+    },
+    {
+      "id": "e44",
+      "time": 222.5,
+      "name": "シンホーリー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 130684
+    },
+    {
+      "id": "e45",
+      "time": 225.5,
+      "name": "ブライトアーマー",
+      "damage_type": "unique",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 0
+    },
+    {
+      "id": "e185",
+      "time": 225.5,
+      "name": "フロストアーマー",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e46",
+      "time": 246.4,
+      "name": "ホーリーレイ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 194321
+    },
+    {
+      "id": "e186",
+      "time": 254.6,
+      "name": "鏡の国",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e187",
+      "time": 268.7,
+      "name": "サイスキック",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e47",
+      "time": 270.1,
+      "name": "光の津波",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 126322
+    },
+    {
+      "id": "e48",
+      "time": 280.1,
+      "name": "光の津波",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 125563
+    },
+    {
+      "id": "e49",
+      "time": 285.6,
+      "name": "バニシュガ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 93529
+    },
+    {
+      "id": "e50",
+      "time": 295.1,
+      "name": "光の暴走",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 194719
+    },
+    {
+      "id": "e51",
+      "time": 302.8,
+      "name": "ルミナスイロード",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 9316
+    },
+    {
+      "id": "e52",
+      "time": 304.4,
+      "name": "ルミナスイロード",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 11609
+    },
+    {
+      "id": "e53",
+      "time": 305.9,
+      "name": "ルミナスイロード",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 14807
+    },
+    {
+      "id": "e54",
+      "time": 306.1,
+      "name": "浸食光",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 6,
+      "max_damage": 46944
+    },
+    {
+      "id": "e55",
+      "time": 307.5,
+      "name": "ルミナスイロード",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 14398
+    },
+    {
+      "id": "e56",
+      "time": 309.0,
+      "name": "ルミナスイロード",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 3,
+      "max_damage": 14352
+    },
+    {
+      "id": "e57",
+      "time": 311.8,
+      "name": "光爆",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 132788
+    },
+    {
+      "id": "e58",
+      "time": 320.9,
+      "name": "浸食光",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 46261
+    },
+    {
+      "id": "e59",
+      "time": 324.1,
+      "name": "バニシュガ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 90891
+    },
+    {
+      "id": "e60",
+      "time": 333.1,
+      "name": "光の津波",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 126141
+    },
+    {
+      "id": "e61",
+      "time": 351.8,
+      "name": "絶対零度",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 198975
+    },
+    {
+      "id": "e188",
+      "time": 354.0,
+      "name": "凍波",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e189",
+      "time": 385.9,
+      "name": "シンブリザガ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e190",
+      "time": 387.0,
+      "name": "ハイマルストーム",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e191",
+      "time": 390.3,
+      "name": "ハイマルストーム",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e192",
+      "time": 391.3,
+      "name": "シンブリザガ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e193",
+      "time": 393.6,
+      "name": "ハイマルストーム",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e62",
+      "time": 394.1,
+      "name": "ハイマルレイ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 45983
+    },
+    {
+      "id": "e63",
+      "time": 396.2,
+      "name": "ハイマルレイ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 3,
+      "max_damage": 47628
+    },
+    {
+      "id": "e194",
+      "time": 396.7,
+      "name": "シンブリザガ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e195",
+      "time": 396.9,
+      "name": "ハイマルストーム",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e196",
+      "time": 402.1,
+      "name": "シンブリザガ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e197",
+      "time": 407.5,
+      "name": "シンブリザガ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e198",
+      "time": 412.9,
+      "name": "シンブリザガ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e64",
+      "time": 429.6,
+      "name": "ジャンクション",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 177542
+    },
+    {
+      "id": "e199",
+      "time": 447.4,
+      "name": "ヘル・ジャッジメント",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e65",
+      "time": 462.5,
+      "name": "時間圧縮・絶",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 200020
+    },
+    {
+      "id": "e200",
+      "time": 471.2,
+      "name": "スピード",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e201",
+      "time": 471.3,
+      "name": "スロウ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e202",
+      "time": 471.3,
+      "name": "クイック",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e66",
+      "time": 474.2,
+      "name": "ダークファイガ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 153112
+    },
+    {
+      "id": "e67",
+      "time": 474.3,
+      "name": "ダークホーリー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 6,
+      "max_damage": 59970
+    },
+    {
+      "id": "e68",
+      "time": 479.2,
+      "name": "シンメルトン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 3,
+      "max_damage": 123603
+    },
+    {
+      "id": "e203",
+      "time": 483.5,
+      "name": "ダークブリザガ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e69",
+      "time": 484.2,
+      "name": "ダークファイガ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 152798
+    },
+    {
+      "id": "e70",
+      "time": 484.3,
+      "name": "ダークホーリー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 6,
+      "max_damage": 102730
+    },
+    {
+      "id": "e71",
+      "time": 489.3,
+      "name": "シンメルトン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 3,
+      "max_damage": 157065
+    },
+    {
+      "id": "e72",
+      "time": 494.2,
+      "name": "ダークファイガ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 3,
+      "max_damage": 144234
+    },
+    {
+      "id": "e73",
+      "time": 494.3,
+      "name": "ダークホーリー",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 5,
+      "max_damage": 113617
+    },
+    {
+      "id": "e74",
+      "time": 500.3,
+      "name": "シンメルトン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 115343
+    },
+    {
+      "id": "e75",
+      "time": 505.6,
+      "name": "シャドウアイ",
+      "damage_type": "unique",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 0
+    },
+    {
+      "id": "e76",
+      "time": 506.0,
+      "name": "ダークウォタガ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 79792
+    },
+    {
+      "id": "e204",
+      "time": 506.0,
+      "name": "シンメルトン",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e77",
+      "time": 506.2,
+      "name": "ダークエラプション",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 77075
+    },
+    {
+      "id": "e205",
+      "time": 509.2,
+      "name": "シンメルトン",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e78",
+      "time": 510.7,
+      "name": "シェルクラッシャー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 119139
+    },
+    {
+      "id": "e79",
+      "time": 518.7,
+      "name": "ショックウェーブ・パルサー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 164534
+    },
+    {
+      "id": "e80",
+      "time": 527.0,
+      "name": "ブラックヘイロー",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 716159
+    },
+    {
+      "id": "e206",
+      "time": 535.4,
+      "name": "ディレイスペル・リフレイン",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e207",
+      "time": 550.7,
+      "name": "アポカリプス",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e81",
+      "time": 554.7,
+      "name": "ダークウォタガ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 79433
+    },
+    {
+      "id": "e82",
+      "time": 557.1,
+      "name": "スピリットテイカー",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 43455
+    },
+    {
+      "id": "e208",
+      "time": 564.6,
+      "name": "アポカリプス",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e83",
+      "time": 568.1,
+      "name": "ダークエラプション",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 77699
+    },
+    {
+      "id": "e209",
+      "time": 568.6,
+      "name": "アポカリプス",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e210",
+      "time": 572.6,
+      "name": "アポカリプス",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e84",
+      "time": 573.7,
+      "name": "ダークウォタガ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 78996
+    },
+    {
+      "id": "e85",
+      "time": 576.6,
+      "name": "暗夜の舞踏技",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 677278
+    },
+    {
+      "id": "e86",
+      "time": 579.1,
+      "name": "暗夜の舞踏技",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 9366
+    },
+    {
+      "id": "e87",
+      "time": 582.7,
+      "name": "ダークウォタガ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 91926
+    },
+    {
+      "id": "e88",
+      "time": 588.4,
+      "name": "ショックウェーブ・パルサー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 164168
+    },
+    {
+      "id": "e89",
+      "time": 601.5,
+      "name": "エンド・オブ・メモリーズ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 203446
+    },
+    {
+      "id": "e211",
+      "time": 618.4,
+      "name": "具象化",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e212",
+      "time": 629.6,
+      "name": "ドラゴンアーマー",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e213",
+      "time": 632.1,
+      "name": "アク・ラーイ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e90",
+      "time": 635.2,
+      "name": "忘却の此方",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 62286
+    },
+    {
+      "id": "e214",
+      "time": 635.6,
+      "name": "アク・ラーイ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e91",
+      "time": 644.9,
+      "name": "光と闇の竜詩",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 193531
+    },
+    {
+      "id": "e92",
+      "time": 655.8,
+      "name": "浸食光",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 46524
+    },
+    {
+      "id": "e93",
+      "time": 656.6,
+      "name": "光の波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 115870
+    },
+    {
+      "id": "e94",
+      "time": 659.3,
+      "name": "スピリットテイカー",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 65932
+    },
+    {
+      "id": "e215",
+      "time": 663.2,
+      "name": "ホーリーウィング",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e95",
+      "time": 663.6,
+      "name": "ダークウォタガ",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 75516
+    },
+    {
+      "id": "e96",
+      "time": 666.7,
+      "name": "宵闇の舞踏技",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 0
+    },
+    {
+      "id": "e97",
+      "time": 669.9,
+      "name": "宵闇の舞踏技",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 0
+    },
+    {
+      "id": "e98",
+      "time": 673.3,
+      "name": "忘却の此方",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 62350
+    },
+    {
+      "id": "e99",
+      "time": 681.2,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 64985
+    },
+    {
+      "id": "e100",
+      "time": 681.2,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 69333
+    },
+    {
+      "id": "e101",
+      "time": 682.3,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 68346
+    },
+    {
+      "id": "e102",
+      "time": 682.3,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 70024
+    },
+    {
+      "id": "e103",
+      "time": 683.4,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 67425
+    },
+    {
+      "id": "e104",
+      "time": 683.4,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 71498
+    },
+    {
+      "id": "e105",
+      "time": 684.4,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 67248
+    },
+    {
+      "id": "e106",
+      "time": 684.4,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 71144
+    },
+    {
+      "id": "e107",
+      "time": 691.3,
+      "name": "モーン・アファー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 177718
+    },
+    {
+      "id": "e108",
+      "time": 706.2,
+      "name": "時間結晶",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 199109
+    },
+    {
+      "id": "e109",
+      "time": 712.1,
+      "name": "忘却の此方",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 55789
+    },
+    {
+      "id": "e216",
+      "time": 715.0,
+      "name": "スピード",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e217",
+      "time": 715.1,
+      "name": "スロウ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e218",
+      "time": 715.1,
+      "name": "クイック",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e110",
+      "time": 718.7,
+      "name": "ダークウォタガ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 77488
+    },
+    {
+      "id": "e219",
+      "time": 720.2,
+      "name": "ダークブリザガ",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e111",
+      "time": 720.6,
+      "name": "聖竜気",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 110310
+    },
+    {
+      "id": "e112",
+      "time": 720.9,
+      "name": "ダークエラプション",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 63342
+    },
+    {
+      "id": "e113",
+      "time": 720.9,
+      "name": "ダークエアロガ",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 5,
+      "max_damage": 27564
+    },
+    {
+      "id": "e114",
+      "time": 724.0,
+      "name": "ダークホーリー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 6,
+      "max_damage": 105594
+    },
+    {
+      "id": "e115",
+      "time": 725.0,
+      "name": "聖竜気",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 102054
+    },
+    {
+      "id": "e220",
+      "time": 726.7,
+      "name": "光の大波",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e221",
+      "time": 730.8,
+      "name": "光の大波",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e222",
+      "time": 735.1,
+      "name": "光の大波",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e116",
+      "time": 737.9,
+      "name": "クワイタス",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 47646
+    },
+    {
+      "id": "e223",
+      "time": 739.2,
+      "name": "光の大波",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e117",
+      "time": 743.9,
+      "name": "スピリットテイカー",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 68852
+    },
+    {
+      "id": "e118",
+      "time": 750.1,
+      "name": "ホーリーウィング",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 167647
+    },
+    {
+      "id": "e119",
+      "time": 754.5,
+      "name": "ホーリーウィング",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 248082
+    },
+    {
+      "id": "e120",
+      "time": 763.9,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 15319
+    },
+    {
+      "id": "e121",
+      "time": 763.9,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 7,
+      "max_damage": 40368
+    },
+    {
+      "id": "e122",
+      "time": 765.0,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 15319
+    },
+    {
+      "id": "e123",
+      "time": 765.0,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 7,
+      "max_damage": 48880
+    },
+    {
+      "id": "e124",
+      "time": 766.1,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 17872
+    },
+    {
+      "id": "e125",
+      "time": 766.1,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 7,
+      "max_damage": 40618
+    },
+    {
+      "id": "e126",
+      "time": 767.2,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 218719
+    },
+    {
+      "id": "e127",
+      "time": 767.2,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 7,
+      "max_damage": 73493
+    },
+    {
+      "id": "e128",
+      "time": 771.1,
+      "name": "忘却の此方",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 61607
+    },
+    {
+      "id": "e129",
+      "time": 774.1,
+      "name": "モーン・アファー",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 188660
+    },
+    {
+      "id": "e130",
+      "time": 867.3,
+      "name": "光塵の剣",
+      "damage_type": "physical",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 197038
+    },
+    {
+      "id": "e224",
+      "time": 877.5,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e225",
+      "time": 877.5,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e226",
+      "time": 881.5,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e227",
+      "time": 881.5,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e228",
+      "time": 885.5,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e229",
+      "time": 885.5,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e230",
+      "time": 889.7,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e231",
+      "time": 889.7,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e131",
+      "time": 893.8,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 190748
+    },
+    {
+      "id": "e132",
+      "time": 893.8,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 201888
+    },
+    {
+      "id": "e232",
+      "time": 893.8,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e233",
+      "time": 893.8,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e234",
+      "time": 897.9,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e235",
+      "time": 897.9,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e236",
+      "time": 901.6,
+      "name": "パラダイスリゲインド",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e133",
+      "time": 912.7,
+      "name": "爆発",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 43252
+    },
+    {
+      "id": "e134",
+      "time": 912.9,
+      "name": "光と闇の片翼",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 503900
+    },
+    {
+      "id": "e135",
+      "time": 913.4,
+      "name": "光と闇の片翼",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 463832
+    },
+    {
+      "id": "e136",
+      "time": 916.2,
+      "name": "爆発",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 45802
+    },
+    {
+      "id": "e137",
+      "time": 916.6,
+      "name": "光と闇の片翼",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 466920
+    },
+    {
+      "id": "e138",
+      "time": 917.2,
+      "name": "光と闇の片翼",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 490660
+    },
+    {
+      "id": "e139",
+      "time": 919.7,
+      "name": "爆発",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 44178
+    },
+    {
+      "id": "e237",
+      "time": 933.2,
+      "name": "星霊の剣",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e140",
+      "time": 934.4,
+      "name": "光の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 114755
+    },
+    {
+      "id": "e141",
+      "time": 934.4,
+      "name": "闇の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 114658
+    },
+    {
+      "id": "e238",
+      "time": 937.8,
+      "name": "星霊の剣",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e142",
+      "time": 939.1,
+      "name": "光の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 119368
+    },
+    {
+      "id": "e143",
+      "time": 939.1,
+      "name": "闇の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 118007
+    },
+    {
+      "id": "e239",
+      "time": 942.4,
+      "name": "星霊の剣",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e144",
+      "time": 943.6,
+      "name": "光の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 115725
+    },
+    {
+      "id": "e145",
+      "time": 943.6,
+      "name": "闇の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 114965
+    },
+    {
+      "id": "e240",
+      "time": 947.1,
+      "name": "星霊の剣",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e146",
+      "time": 948.3,
+      "name": "光の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 107014
+    },
+    {
+      "id": "e147",
+      "time": 948.3,
+      "name": "闇の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 104015
+    },
+    {
+      "id": "e148",
+      "time": 969.8,
+      "name": "パンドラの櫃",
+      "damage_type": "magic",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 817989
+    },
+    {
+      "id": "e149",
+      "time": 980.5,
+      "name": "光塵の剣",
+      "damage_type": "physical",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 197067
+    },
+    {
+      "id": "e241",
+      "time": 990.7,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e242",
+      "time": 990.7,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e243",
+      "time": 994.7,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e244",
+      "time": 994.7,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e245",
+      "time": 998.7,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e246",
+      "time": 998.7,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e247",
+      "time": 1002.9,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e248",
+      "time": 1002.9,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e150",
+      "time": 1007.0,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 200139
+    },
+    {
+      "id": "e151",
+      "time": 1007.0,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 195176
+    },
+    {
+      "id": "e249",
+      "time": 1007.0,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e250",
+      "time": 1007.0,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e251",
+      "time": 1011.1,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e252",
+      "time": 1019.0,
+      "name": "パラダイスリゲインド",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e152",
+      "time": 1030.0,
+      "name": "爆発",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 43496
+    },
+    {
+      "id": "e153",
+      "time": 1030.3,
+      "name": "光と闇の片翼",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 128704
+    },
+    {
+      "id": "e154",
+      "time": 1030.8,
+      "name": "光と闇の片翼",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 480761
+    },
+    {
+      "id": "e155",
+      "time": 1033.5,
+      "name": "爆発",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 46249
+    },
+    {
+      "id": "e156",
+      "time": 1034.0,
+      "name": "光と闇の片翼",
+      "damage_type": "physical",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 469495
+    },
+    {
+      "id": "e157",
+      "time": 1034.7,
+      "name": "光と闇の片翼",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": true,
+      "memo": "",
+      "hits": 1,
+      "max_damage": 427151
+    },
+    {
+      "id": "e158",
+      "time": 1037.0,
+      "name": "爆発",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 2,
+      "max_damage": 47531
+    },
+    {
+      "id": "e253",
+      "time": 1045.3,
+      "name": "星霊の剣",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e159",
+      "time": 1046.5,
+      "name": "闇の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 110565
+    },
+    {
+      "id": "e160",
+      "time": 1046.5,
+      "name": "光の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 112407
+    },
+    {
+      "id": "e254",
+      "time": 1049.9,
+      "name": "星霊の剣",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e161",
+      "time": 1051.1,
+      "name": "闇の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 119413
+    },
+    {
+      "id": "e162",
+      "time": 1051.1,
+      "name": "光の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 120338
+    },
+    {
+      "id": "e255",
+      "time": 1054.6,
+      "name": "星霊の剣",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e163",
+      "time": 1055.8,
+      "name": "闇の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 116565
+    },
+    {
+      "id": "e164",
+      "time": 1055.8,
+      "name": "光の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 117100
+    },
+    {
+      "id": "e256",
+      "time": 1059.2,
+      "name": "星霊の剣",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e165",
+      "time": 1060.4,
+      "name": "闇の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 121953
+    },
+    {
+      "id": "e166",
+      "time": 1060.4,
+      "name": "光の重波動",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 117252
+    },
+    {
+      "id": "e167",
+      "time": 1071.3,
+      "name": "光塵の剣",
+      "damage_type": "physical",
+      "raidwide": true,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 8,
+      "max_damage": 181480
+    },
+    {
+      "id": "e257",
+      "time": 1081.6,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e258",
+      "time": 1081.6,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e259",
+      "time": 1085.6,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e260",
+      "time": 1085.6,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e261",
+      "time": 1089.6,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e262",
+      "time": 1089.6,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e263",
+      "time": 1093.8,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e264",
+      "time": 1093.8,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e168",
+      "time": 1097.9,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 200232
+    },
+    {
+      "id": "e169",
+      "time": 1097.9,
+      "name": "アク・モーン",
+      "damage_type": "magic",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 4,
+      "max_damage": 196387
+    },
+    {
+      "id": "e265",
+      "time": 1097.9,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e266",
+      "time": 1097.9,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e267",
+      "time": 1101.9,
+      "name": "闇の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e268",
+      "time": 1101.9,
+      "name": "光の波動",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    },
+    {
+      "id": "e269",
+      "time": 1117.9,
+      "name": "パラダイスロスト",
+      "damage_type": "unknown",
+      "raidwide": false,
+      "tankbuster": false,
+      "memo": "",
+      "hits": 0
+    }
+  ],
+  "placements": [
+    {
+      "id": "p270",
+      "member_id": "m3",
+      "skill_id": "sch_dissipation",
+      "time": 3.2
+    },
+    {
+      "id": "p271",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 3.6
+    },
+    {
+      "id": "p272",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 5.5
+    },
+    {
+      "id": "p273",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 6.5
+    },
+    {
+      "id": "p274",
+      "member_id": "m2",
+      "skill_id": "pld_divine_veil",
+      "time": 13.6
+    },
+    {
+      "id": "p275",
+      "member_id": "m1",
+      "skill_id": "rampart",
+      "time": 20.9
+    },
+    {
+      "id": "p276",
+      "member_id": "m1",
+      "skill_id": "drk_vigil",
+      "time": 21.6
+    },
+    {
+      "id": "p277",
+      "member_id": "m5",
+      "skill_id": "feint",
+      "time": 22.0
+    },
+    {
+      "id": "p278",
+      "member_id": "m2",
+      "skill_id": "rampart",
+      "time": 23.2
+    },
+    {
+      "id": "p279",
+      "member_id": "m1",
+      "skill_id": "drk_living_dead",
+      "time": 23.3
+    },
+    {
+      "id": "p280",
+      "member_id": "m4",
+      "skill_id": "sge_pneuma",
+      "time": 26.0
+    },
+    {
+      "id": "p281",
+      "member_id": "m2",
+      "skill_id": "pld_bulwark",
+      "time": 26.1
+    },
+    {
+      "id": "p282",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 26.5
+    },
+    {
+      "id": "p283",
+      "member_id": "m2",
+      "skill_id": "pld_guardian",
+      "time": 33.0
+    },
+    {
+      "id": "p284",
+      "member_id": "m1",
+      "skill_id": "drk_dark_mind",
+      "time": 33.3
+    },
+    {
+      "id": "p285",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 33.5
+    },
+    {
+      "id": "p286",
+      "member_id": "m1",
+      "skill_id": "drk_oblation",
+      "time": 34.0
+    },
+    {
+      "id": "p287",
+      "member_id": "m2",
+      "skill_id": "pld_intervention",
+      "time": 35.7,
+      "target": "m1"
+    },
+    {
+      "id": "p288",
+      "member_id": "m4",
+      "skill_id": "sge_taurochole",
+      "time": 36.7,
+      "target": "m2"
+    },
+    {
+      "id": "p289",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 43.9
+    },
+    {
+      "id": "p290",
+      "member_id": "m3",
+      "skill_id": "sch_seraph",
+      "time": 46.1
+    },
+    {
+      "id": "p291",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 46.7
+    },
+    {
+      "id": "p292",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 47.9
+    },
+    {
+      "id": "p293",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 52.3
+    },
+    {
+      "id": "p294",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 52.7
+    },
+    {
+      "id": "p295",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 53.3
+    },
+    {
+      "id": "p296",
+      "member_id": "m3",
+      "skill_id": "sch_indomitability",
+      "time": 53.8
+    },
+    {
+      "id": "p297",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 57.7
+    },
+    {
+      "id": "p298",
+      "member_id": "m3",
+      "skill_id": "sch_expedient",
+      "time": 69.0
+    },
+    {
+      "id": "p299",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 70.9
+    },
+    {
+      "id": "p300",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 74.4
+    },
+    {
+      "id": "p301",
+      "member_id": "m1",
+      "skill_id": "drk_missionary",
+      "time": 75.6
+    },
+    {
+      "id": "p302",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 76.8
+    },
+    {
+      "id": "p303",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 77.0,
+      "target": "m3"
+    },
+    {
+      "id": "p304",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 77.5
+    },
+    {
+      "id": "p305",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 79.6
+    },
+    {
+      "id": "p306",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 82.0
+    },
+    {
+      "id": "p307",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 82.4
+    },
+    {
+      "id": "p308",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 82.7
+    },
+    {
+      "id": "p309",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 84.3
+    },
+    {
+      "id": "p310",
+      "member_id": "m2",
+      "skill_id": "pld_passage",
+      "time": 84.5
+    },
+    {
+      "id": "p311",
+      "member_id": "m7",
+      "skill_id": "dnc_improvisation",
+      "time": 84.8
+    },
+    {
+      "id": "p312",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 87.6
+    },
+    {
+      "id": "p313",
+      "member_id": "m4",
+      "skill_id": "sge_panhaima",
+      "time": 89.3
+    },
+    {
+      "id": "p314",
+      "member_id": "m7",
+      "skill_id": "dnc_curing_waltz",
+      "time": 90.7
+    },
+    {
+      "id": "p315",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 94.8
+    },
+    {
+      "id": "p316",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 97.6
+    },
+    {
+      "id": "p317",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 100.6
+    },
+    {
+      "id": "p318",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 102.1
+    },
+    {
+      "id": "p319",
+      "member_id": "m8",
+      "skill_id": "rdm_magick_barrier",
+      "time": 105.2
+    },
+    {
+      "id": "p320",
+      "member_id": "m3",
+      "skill_id": "sch_seraphism",
+      "time": 108.0
+    },
+    {
+      "id": "p321",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 108.9
+    },
+    {
+      "id": "p322",
+      "member_id": "m4",
+      "skill_id": "sge_holos",
+      "time": 110.0
+    },
+    {
+      "id": "p323",
+      "member_id": "m3",
+      "skill_id": "sch_indomitability",
+      "time": 110.2
+    },
+    {
+      "id": "p324",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 110.7
+    },
+    {
+      "id": "p325",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 112.2
+    },
+    {
+      "id": "p326",
+      "member_id": "m3",
+      "skill_id": "sch_fey_illumination",
+      "time": 113.1
+    },
+    {
+      "id": "p327",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 115.5
+    },
+    {
+      "id": "p328",
+      "member_id": "m2",
+      "skill_id": "pld_divine_veil",
+      "time": 115.8
+    },
+    {
+      "id": "p329",
+      "member_id": "m4",
+      "skill_id": "sge_philosophia",
+      "time": 118.0
+    },
+    {
+      "id": "p330",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 119.9
+    },
+    {
+      "id": "p331",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 120.1
+    },
+    {
+      "id": "p332",
+      "member_id": "m3",
+      "skill_id": "sch_whispering_dawn",
+      "time": 123.1
+    },
+    {
+      "id": "p333",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 127.4
+    },
+    {
+      "id": "p334",
+      "member_id": "m2",
+      "skill_id": "pld_hallowed",
+      "time": 128.1
+    },
+    {
+      "id": "p335",
+      "member_id": "m4",
+      "skill_id": "sge_haima",
+      "time": 133.0,
+      "target": "m2"
+    },
+    {
+      "id": "p336",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 135.6
+    },
+    {
+      "id": "p337",
+      "member_id": "m1",
+      "skill_id": "rampart",
+      "time": 139.7
+    },
+    {
+      "id": "p338",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 141.9
+    },
+    {
+      "id": "p339",
+      "member_id": "m1",
+      "skill_id": "drk_oblation",
+      "time": 142.6
+    },
+    {
+      "id": "p340",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 143.1
+    },
+    {
+      "id": "p341",
+      "member_id": "m1",
+      "skill_id": "drk_dark_mind",
+      "time": 143.2
+    },
+    {
+      "id": "p342",
+      "member_id": "m2",
+      "skill_id": "rampart",
+      "time": 143.6
+    },
+    {
+      "id": "p343",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 144.4
+    },
+    {
+      "id": "p344",
+      "member_id": "m4",
+      "skill_id": "sge_pneuma",
+      "time": 149.9
+    },
+    {
+      "id": "p345",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 153.5,
+      "target": "m2"
+    },
+    {
+      "id": "p346",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 162.1
+    },
+    {
+      "id": "p347",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 170.0,
+      "target": "m2"
+    },
+    {
+      "id": "p348",
+      "member_id": "m2",
+      "skill_id": "pld_bulwark",
+      "time": 172.4
+    },
+    {
+      "id": "p349",
+      "member_id": "m1",
+      "skill_id": "drk_oblation",
+      "time": 174.2,
+      "target": "m2"
+    },
+    {
+      "id": "p350",
+      "member_id": "m5",
+      "skill_id": "feint",
+      "time": 174.2
+    },
+    {
+      "id": "p351",
+      "member_id": "m2",
+      "skill_id": "pld_guardian",
+      "time": 174.2
+    },
+    {
+      "id": "p352",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 174.9
+    },
+    {
+      "id": "p353",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 176.7,
+      "target": "m2"
+    },
+    {
+      "id": "p354",
+      "member_id": "m4",
+      "skill_id": "sge_taurochole",
+      "time": 178.8,
+      "target": "m2"
+    },
+    {
+      "id": "p355",
+      "member_id": "m4",
+      "skill_id": "sge_soteria",
+      "time": 181.3
+    },
+    {
+      "id": "p356",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 182.9
+    },
+    {
+      "id": "p357",
+      "member_id": "m3",
+      "skill_id": "sch_dissipation",
+      "time": 185.1
+    },
+    {
+      "id": "p358",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 187.1
+    },
+    {
+      "id": "p359",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 189.3
+    },
+    {
+      "id": "p360",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 191.8
+    },
+    {
+      "id": "p361",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 195.4
+    },
+    {
+      "id": "p362",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 200.0
+    },
+    {
+      "id": "p363",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 200.0
+    },
+    {
+      "id": "p364",
+      "member_id": "m3",
+      "skill_id": "sch_indomitability",
+      "time": 200.7
+    },
+    {
+      "id": "p365",
+      "member_id": "m3",
+      "skill_id": "sch_expedient",
+      "time": 202.1
+    },
+    {
+      "id": "p366",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 202.1
+    },
+    {
+      "id": "p367",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 207.3
+    },
+    {
+      "id": "p368",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 208.8
+    },
+    {
+      "id": "p369",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 210.1
+    },
+    {
+      "id": "p370",
+      "member_id": "m7",
+      "skill_id": "dnc_curing_waltz",
+      "time": 210.3
+    },
+    {
+      "id": "p371",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 210.9
+    },
+    {
+      "id": "p372",
+      "member_id": "m4",
+      "skill_id": "sge_panhaima",
+      "time": 211.4
+    },
+    {
+      "id": "p373",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 211.9
+    },
+    {
+      "id": "p374",
+      "member_id": "m1",
+      "skill_id": "drk_missionary",
+      "time": 212.0
+    },
+    {
+      "id": "p375",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 212.9
+    },
+    {
+      "id": "p376",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 227.5,
+      "target": "m5"
+    },
+    {
+      "id": "p377",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 233.9
+    },
+    {
+      "id": "p378",
+      "member_id": "m8",
+      "skill_id": "rdm_magick_barrier",
+      "time": 237.6
+    },
+    {
+      "id": "p379",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 240.8
+    },
+    {
+      "id": "p380",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 242.0
+    },
+    {
+      "id": "p381",
+      "member_id": "m1",
+      "skill_id": "rampart",
+      "time": 242.4
+    },
+    {
+      "id": "p382",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 243.9
+    },
+    {
+      "id": "p383",
+      "member_id": "m2",
+      "skill_id": "pld_passage",
+      "time": 244.4
+    },
+    {
+      "id": "p384",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 253.9
+    },
+    {
+      "id": "p385",
+      "member_id": "m2",
+      "skill_id": "pld_intervention",
+      "time": 254.6,
+      "target": "m1"
+    },
+    {
+      "id": "p386",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 255.0
+    },
+    {
+      "id": "p387",
+      "member_id": "m4",
+      "skill_id": "sge_haima",
+      "time": 256.4,
+      "target": "m1"
+    },
+    {
+      "id": "p388",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 258.3
+    },
+    {
+      "id": "p389",
+      "member_id": "m1",
+      "skill_id": "drk_oblation",
+      "time": 263.2
+    },
+    {
+      "id": "p390",
+      "member_id": "m2",
+      "skill_id": "rampart",
+      "time": 265.0
+    },
+    {
+      "id": "p391",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 268.6
+    },
+    {
+      "id": "p392",
+      "member_id": "m2",
+      "skill_id": "pld_intervention",
+      "time": 269.5,
+      "target": "m1"
+    },
+    {
+      "id": "p393",
+      "member_id": "m3",
+      "skill_id": "sch_seraph",
+      "time": 269.9
+    },
+    {
+      "id": "p394",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 270.0
+    },
+    {
+      "id": "p395",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 271.2
+    },
+    {
+      "id": "p396",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 271.5
+    },
+    {
+      "id": "p397",
+      "member_id": "m2",
+      "skill_id": "pld_divine_veil",
+      "time": 272.1
+    },
+    {
+      "id": "p398",
+      "member_id": "m3",
+      "skill_id": "sch_indomitability",
+      "time": 272.2
+    },
+    {
+      "id": "p399",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 274.0
+    },
+    {
+      "id": "p400",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 279.7
+    },
+    {
+      "id": "p401",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 280.0
+    },
+    {
+      "id": "p402",
+      "member_id": "m5",
+      "skill_id": "feint",
+      "time": 282.0
+    },
+    {
+      "id": "p403",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 282.6
+    },
+    {
+      "id": "p404",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 282.8
+    },
+    {
+      "id": "p405",
+      "member_id": "m4",
+      "skill_id": "sge_holos",
+      "time": 283.1
+    },
+    {
+      "id": "p406",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 283.8
+    },
+    {
+      "id": "p407",
+      "member_id": "m3",
+      "skill_id": "sch_fey_illumination",
+      "time": 287.4
+    },
+    {
+      "id": "p408",
+      "member_id": "m3",
+      "skill_id": "sch_whispering_dawn",
+      "time": 289.9
+    },
+    {
+      "id": "p409",
+      "member_id": "m4",
+      "skill_id": "sge_pneuma",
+      "time": 296.0
+    },
+    {
+      "id": "p410",
+      "member_id": "m3",
+      "skill_id": "sch_seraphism",
+      "time": 297.4
+    },
+    {
+      "id": "p411",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 298.3
+    },
+    {
+      "id": "p412",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 298.5
+    },
+    {
+      "id": "p413",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 298.5
+    },
+    {
+      "id": "p414",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 304.6
+    },
+    {
+      "id": "p415",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 309.4
+    },
+    {
+      "id": "p416",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 310.8
+    },
+    {
+      "id": "p417",
+      "member_id": "m7",
+      "skill_id": "dnc_curing_waltz",
+      "time": 312.2
+    },
+    {
+      "id": "p418",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 312.6
+    },
+    {
+      "id": "p419",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 315.2
+    },
+    {
+      "id": "p420",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 317.5
+    },
+    {
+      "id": "p421",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 317.9
+    },
+    {
+      "id": "p422",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 318.2
+    },
+    {
+      "id": "p423",
+      "member_id": "m1",
+      "skill_id": "drk_missionary",
+      "time": 319.8
+    },
+    {
+      "id": "p424",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 321.0
+    },
+    {
+      "id": "p425",
+      "member_id": "m3",
+      "skill_id": "sch_expedient",
+      "time": 323.5
+    },
+    {
+      "id": "p426",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 325.1
+    },
+    {
+      "id": "p427",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 327.9
+    },
+    {
+      "id": "p428",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 329.8
+    },
+    {
+      "id": "p429",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 333.1,
+      "target": "m3"
+    },
+    {
+      "id": "p430",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 335.6
+    },
+    {
+      "id": "p431",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 340.8
+    },
+    {
+      "id": "p432",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 343.9
+    },
+    {
+      "id": "p433",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 345.2
+    },
+    {
+      "id": "p434",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 345.7
+    },
+    {
+      "id": "p435",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 345.9
+    },
+    {
+      "id": "p436",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 346.7
+    },
+    {
+      "id": "p437",
+      "member_id": "m4",
+      "skill_id": "sge_panhaima",
+      "time": 347.3
+    },
+    {
+      "id": "p438",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 348.1
+    },
+    {
+      "id": "p439",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 348.2
+    },
+    {
+      "id": "p440",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 352.3
+    },
+    {
+      "id": "p441",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 371.8
+    },
+    {
+      "id": "p442",
+      "member_id": "m3",
+      "skill_id": "sch_dissipation",
+      "time": 380.1
+    },
+    {
+      "id": "p443",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 387.0
+    },
+    {
+      "id": "p444",
+      "member_id": "m4",
+      "skill_id": "sge_druochole",
+      "time": 400.4,
+      "target": "m6"
+    },
+    {
+      "id": "p445",
+      "member_id": "m7",
+      "skill_id": "dnc_improvisation",
+      "time": 414.6
+    },
+    {
+      "id": "p446",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 418.9
+    },
+    {
+      "id": "p447",
+      "member_id": "m2",
+      "skill_id": "pld_passage",
+      "time": 419.0
+    },
+    {
+      "id": "p448",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 419.6
+    },
+    {
+      "id": "p449",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 430.3
+    },
+    {
+      "id": "p450",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 435.7
+    },
+    {
+      "id": "p451",
+      "member_id": "m4",
+      "skill_id": "sge_pneuma",
+      "time": 449.1
+    },
+    {
+      "id": "p452",
+      "member_id": "m4",
+      "skill_id": "sge_pepsis",
+      "time": 449.7
+    },
+    {
+      "id": "p453",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 449.9
+    },
+    {
+      "id": "p454",
+      "member_id": "m3",
+      "skill_id": "sch_indomitability",
+      "time": 450.6
+    },
+    {
+      "id": "p455",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 454.2
+    },
+    {
+      "id": "p456",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 454.3
+    },
+    {
+      "id": "p457",
+      "member_id": "m3",
+      "skill_id": "sch_fey_illumination",
+      "time": 455.3
+    },
+    {
+      "id": "p458",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 456.6
+    },
+    {
+      "id": "p459",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 457.8
+    },
+    {
+      "id": "p460",
+      "member_id": "m1",
+      "skill_id": "drk_missionary",
+      "time": 459.6
+    },
+    {
+      "id": "p461",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 459.7
+    },
+    {
+      "id": "p462",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 459.7,
+      "target": "m3"
+    },
+    {
+      "id": "p463",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 460.2
+    },
+    {
+      "id": "p464",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 460.4
+    },
+    {
+      "id": "p465",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 462.2
+    },
+    {
+      "id": "p466",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 462.9
+    },
+    {
+      "id": "p467",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 463.8
+    },
+    {
+      "id": "p468",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 465.2
+    },
+    {
+      "id": "p469",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 465.9
+    },
+    {
+      "id": "p470",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 470.2
+    },
+    {
+      "id": "p471",
+      "member_id": "m8",
+      "skill_id": "rdm_magick_barrier",
+      "time": 475.0
+    },
+    {
+      "id": "p472",
+      "member_id": "m4",
+      "skill_id": "sge_panhaima",
+      "time": 475.3
+    },
+    {
+      "id": "p473",
+      "member_id": "m4",
+      "skill_id": "sge_philosophia",
+      "time": 479.9
+    },
+    {
+      "id": "p474",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 481.6
+    },
+    {
+      "id": "p475",
+      "member_id": "m3",
+      "skill_id": "sch_seraphism",
+      "time": 484.9
+    },
+    {
+      "id": "p476",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 485.9
+    },
+    {
+      "id": "p477",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 486.6
+    },
+    {
+      "id": "p478",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 490.9
+    },
+    {
+      "id": "p479",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 491.6
+    },
+    {
+      "id": "p480",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 495.9
+    },
+    {
+      "id": "p481",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 496.6
+    },
+    {
+      "id": "p482",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 497.3
+    },
+    {
+      "id": "p483",
+      "member_id": "m5",
+      "skill_id": "feint",
+      "time": 499.9
+    },
+    {
+      "id": "p484",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 500.9
+    },
+    {
+      "id": "p485",
+      "member_id": "m4",
+      "skill_id": "sge_holos",
+      "time": 501.3
+    },
+    {
+      "id": "p486",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 507.4
+    },
+    {
+      "id": "p487",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 507.7
+    },
+    {
+      "id": "p488",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 507.8
+    },
+    {
+      "id": "p489",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 508.5
+    },
+    {
+      "id": "p490",
+      "member_id": "m2",
+      "skill_id": "pld_divine_veil",
+      "time": 512.3
+    },
+    {
+      "id": "p491",
+      "member_id": "m2",
+      "skill_id": "rampart",
+      "time": 518.1
+    },
+    {
+      "id": "p492",
+      "member_id": "m1",
+      "skill_id": "drk_oblation",
+      "time": 519.9,
+      "target": "m2"
+    },
+    {
+      "id": "p493",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 520.6,
+      "target": "m2"
+    },
+    {
+      "id": "p494",
+      "member_id": "m2",
+      "skill_id": "pld_guardian",
+      "time": 522.6
+    },
+    {
+      "id": "p495",
+      "member_id": "m2",
+      "skill_id": "pld_bulwark",
+      "time": 523.2
+    },
+    {
+      "id": "p496",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 523.9
+    },
+    {
+      "id": "p497",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 525.5
+    },
+    {
+      "id": "p498",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 526.4
+    },
+    {
+      "id": "p499",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 533.3
+    },
+    {
+      "id": "p500",
+      "member_id": "m1",
+      "skill_id": "rampart",
+      "time": 534.8
+    },
+    {
+      "id": "p501",
+      "member_id": "m1",
+      "skill_id": "drk_dark_mind",
+      "time": 535.5
+    },
+    {
+      "id": "p502",
+      "member_id": "m3",
+      "skill_id": "sch_expedient",
+      "time": 553.2
+    },
+    {
+      "id": "p503",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 553.7
+    },
+    {
+      "id": "p504",
+      "member_id": "m3",
+      "skill_id": "sch_seraph",
+      "time": 555.4
+    },
+    {
+      "id": "p505",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 556.1
+    },
+    {
+      "id": "p506",
+      "member_id": "m3",
+      "skill_id": "sch_whispering_dawn",
+      "time": 558.4
+    },
+    {
+      "id": "p507",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 568.4
+    },
+    {
+      "id": "p508",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 571.3
+    },
+    {
+      "id": "p509",
+      "member_id": "m1",
+      "skill_id": "drk_living_dead",
+      "time": 572.0
+    },
+    {
+      "id": "p510",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 574.4
+    },
+    {
+      "id": "p511",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 576.3
+    },
+    {
+      "id": "p512",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 583.2
+    },
+    {
+      "id": "p513",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 584.0
+    },
+    {
+      "id": "p514",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 584.1
+    },
+    {
+      "id": "p515",
+      "member_id": "m3",
+      "skill_id": "sch_indomitability",
+      "time": 584.2
+    },
+    {
+      "id": "p516",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 584.4
+    },
+    {
+      "id": "p517",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 585.7
+    },
+    {
+      "id": "p518",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 586.9
+    },
+    {
+      "id": "p519",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 589.2
+    },
+    {
+      "id": "p520",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 589.4,
+      "target": "m3"
+    },
+    {
+      "id": "p521",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 591.4
+    },
+    {
+      "id": "p522",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 591.7
+    },
+    {
+      "id": "p523",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 591.9
+    },
+    {
+      "id": "p524",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 594.0
+    },
+    {
+      "id": "p525",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 594.7
+    },
+    {
+      "id": "p526",
+      "member_id": "m3",
+      "skill_id": "sch_dissipation",
+      "time": 597.4
+    },
+    {
+      "id": "p527",
+      "member_id": "m2",
+      "skill_id": "pld_passage",
+      "time": 598.5
+    },
+    {
+      "id": "p528",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 599.5
+    },
+    {
+      "id": "p529",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 609.9
+    },
+    {
+      "id": "p530",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 618.0
+    },
+    {
+      "id": "p531",
+      "member_id": "m5",
+      "skill_id": "feint",
+      "time": 631.4
+    },
+    {
+      "id": "p532",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 632.6
+    },
+    {
+      "id": "p533",
+      "member_id": "m8",
+      "skill_id": "rdm_magick_barrier",
+      "time": 636.4
+    },
+    {
+      "id": "p534",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 637.4
+    },
+    {
+      "id": "p535",
+      "member_id": "m3",
+      "skill_id": "sch_fey_illumination",
+      "time": 639.2
+    },
+    {
+      "id": "p536",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 639.8
+    },
+    {
+      "id": "p537",
+      "member_id": "m2",
+      "skill_id": "rampart",
+      "time": 641.3
+    },
+    {
+      "id": "p538",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 642.0
+    },
+    {
+      "id": "p539",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 643.2
+    },
+    {
+      "id": "p540",
+      "member_id": "m3",
+      "skill_id": "sch_whispering_dawn",
+      "time": 646.4
+    },
+    {
+      "id": "p541",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 647.7
+    },
+    {
+      "id": "p542",
+      "member_id": "m4",
+      "skill_id": "sge_pneuma",
+      "time": 650.1
+    },
+    {
+      "id": "p543",
+      "member_id": "m1",
+      "skill_id": "drk_missionary",
+      "time": 655.0
+    },
+    {
+      "id": "p544",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 655.9
+    },
+    {
+      "id": "p545",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 656.5
+    },
+    {
+      "id": "p546",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 660.4
+    },
+    {
+      "id": "p547",
+      "member_id": "m2",
+      "skill_id": "pld_hallowed",
+      "time": 665.0
+    },
+    {
+      "id": "p548",
+      "member_id": "m4",
+      "skill_id": "sge_philosophia",
+      "time": 666.0
+    },
+    {
+      "id": "p549",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 670.7
+    },
+    {
+      "id": "p550",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 672.9
+    },
+    {
+      "id": "p551",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 676.1
+    },
+    {
+      "id": "p552",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 676.6
+    },
+    {
+      "id": "p553",
+      "member_id": "m1",
+      "skill_id": "drk_dark_mind",
+      "time": 677.6
+    },
+    {
+      "id": "p554",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 678.0
+    },
+    {
+      "id": "p555",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 678.8
+    },
+    {
+      "id": "p556",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 679.2
+    },
+    {
+      "id": "p557",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 681.3
+    },
+    {
+      "id": "p558",
+      "member_id": "m3",
+      "skill_id": "sch_seraph",
+      "time": 681.9
+    },
+    {
+      "id": "p559",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 684.1
+    },
+    {
+      "id": "p560",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 684.8
+    },
+    {
+      "id": "p561",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 686.1
+    },
+    {
+      "id": "p562",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 688.8
+    },
+    {
+      "id": "p563",
+      "member_id": "m7",
+      "skill_id": "dnc_curing_waltz",
+      "time": 691.0
+    },
+    {
+      "id": "p564",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 692.0
+    },
+    {
+      "id": "p565",
+      "member_id": "m7",
+      "skill_id": "dnc_improvisation",
+      "time": 693.2
+    },
+    {
+      "id": "p566",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 693.6
+    },
+    {
+      "id": "p567",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 700.0
+    },
+    {
+      "id": "p568",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 700.2
+    },
+    {
+      "id": "p569",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 701.7,
+      "target": "m3"
+    },
+    {
+      "id": "p570",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 701.8
+    },
+    {
+      "id": "p571",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 703.2
+    },
+    {
+      "id": "p572",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 704.3
+    },
+    {
+      "id": "p573",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 706.3
+    },
+    {
+      "id": "p574",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 707.3
+    },
+    {
+      "id": "p575",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 707.9
+    },
+    {
+      "id": "p576",
+      "member_id": "m4",
+      "skill_id": "sge_panhaima",
+      "time": 709.0
+    },
+    {
+      "id": "p577",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 709.6
+    },
+    {
+      "id": "p578",
+      "member_id": "m3",
+      "skill_id": "sch_whispering_dawn",
+      "time": 711.2
+    },
+    {
+      "id": "p579",
+      "member_id": "m2",
+      "skill_id": "pld_divine_veil",
+      "time": 712.0
+    },
+    {
+      "id": "p580",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 719.8
+    },
+    {
+      "id": "p581",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 723.4
+    },
+    {
+      "id": "p582",
+      "member_id": "m3",
+      "skill_id": "sch_seraphism",
+      "time": 724.7
+    },
+    {
+      "id": "p583",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 725.4
+    },
+    {
+      "id": "p584",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 726.5
+    },
+    {
+      "id": "p585",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 728.9
+    },
+    {
+      "id": "p586",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 731.4
+    },
+    {
+      "id": "p587",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 732.0
+    },
+    {
+      "id": "p588",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 734.8
+    },
+    {
+      "id": "p589",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 736.9
+    },
+    {
+      "id": "p590",
+      "member_id": "m3",
+      "skill_id": "sch_expedient",
+      "time": 736.9
+    },
+    {
+      "id": "p591",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 739.9
+    },
+    {
+      "id": "p592",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 740.6
+    },
+    {
+      "id": "p593",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 741.2
+    },
+    {
+      "id": "p594",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 741.6
+    },
+    {
+      "id": "p595",
+      "member_id": "m1",
+      "skill_id": "rampart",
+      "time": 741.9
+    },
+    {
+      "id": "p596",
+      "member_id": "m1",
+      "skill_id": "drk_vigil",
+      "time": 742.5
+    },
+    {
+      "id": "p597",
+      "member_id": "m2",
+      "skill_id": "pld_guardian",
+      "time": 744.1
+    },
+    {
+      "id": "p598",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 744.2
+    },
+    {
+      "id": "p599",
+      "member_id": "m4",
+      "skill_id": "sge_holos",
+      "time": 745.5
+    },
+    {
+      "id": "p600",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 745.6
+    },
+    {
+      "id": "p601",
+      "member_id": "m4",
+      "skill_id": "sge_taurochole",
+      "time": 756.7,
+      "target": "m7"
+    },
+    {
+      "id": "p602",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 756.9
+    },
+    {
+      "id": "p603",
+      "member_id": "m2",
+      "skill_id": "rampart",
+      "time": 757.3
+    },
+    {
+      "id": "p604",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 757.4
+    },
+    {
+      "id": "p605",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 759.1
+    },
+    {
+      "id": "p606",
+      "member_id": "m1",
+      "skill_id": "drk_missionary",
+      "time": 759.5
+    },
+    {
+      "id": "p607",
+      "member_id": "m3",
+      "skill_id": "sch_fey_illumination",
+      "time": 759.5
+    },
+    {
+      "id": "p608",
+      "member_id": "m5",
+      "skill_id": "feint",
+      "time": 759.7
+    },
+    {
+      "id": "p609",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 759.7
+    },
+    {
+      "id": "p610",
+      "member_id": "m4",
+      "skill_id": "sge_haima",
+      "time": 759.8,
+      "target": "m2"
+    },
+    {
+      "id": "p611",
+      "member_id": "m2",
+      "skill_id": "pld_bulwark",
+      "time": 760.5
+    },
+    {
+      "id": "p612",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 761.2
+    },
+    {
+      "id": "p613",
+      "member_id": "m1",
+      "skill_id": "drk_oblation",
+      "time": 762.4,
+      "target": "m2"
+    },
+    {
+      "id": "p614",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 763.1,
+      "target": "m2"
+    },
+    {
+      "id": "p615",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 765.0
+    },
+    {
+      "id": "p616",
+      "member_id": "m8",
+      "skill_id": "rdm_magick_barrier",
+      "time": 767.0
+    },
+    {
+      "id": "p617",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 767.5
+    },
+    {
+      "id": "p618",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 767.8
+    },
+    {
+      "id": "p619",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 769.6
+    },
+    {
+      "id": "p620",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 770.6
+    },
+    {
+      "id": "p621",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 772.2
+    },
+    {
+      "id": "p622",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 774.5
+    },
+    {
+      "id": "p623",
+      "member_id": "m3",
+      "skill_id": "sch_succor",
+      "time": 775.3
+    },
+    {
+      "id": "p624",
+      "member_id": "m3",
+      "skill_id": "sch_whispering_dawn",
+      "time": 786.3
+    },
+    {
+      "id": "p625",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 855.2
+    },
+    {
+      "id": "p626",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 855.9
+    },
+    {
+      "id": "p627",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 856.6
+    },
+    {
+      "id": "p628",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 859.0
+    },
+    {
+      "id": "p629",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 859.1
+    },
+    {
+      "id": "p630",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 862.3
+    },
+    {
+      "id": "p631",
+      "member_id": "m3",
+      "skill_id": "sch_dissipation",
+      "time": 867.2
+    },
+    {
+      "id": "p632",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 868.4
+    },
+    {
+      "id": "p633",
+      "member_id": "m2",
+      "skill_id": "pld_divine_veil",
+      "time": 869.4
+    },
+    {
+      "id": "p634",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 870.8,
+      "target": "m3"
+    },
+    {
+      "id": "p635",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 872.2
+    },
+    {
+      "id": "p636",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 874.7
+    },
+    {
+      "id": "p637",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 877.0
+    },
+    {
+      "id": "p638",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 877.7
+    },
+    {
+      "id": "p639",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 887.1
+    },
+    {
+      "id": "p640",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 888.4
+    },
+    {
+      "id": "p641",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 891.2
+    },
+    {
+      "id": "p642",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 892.1
+    },
+    {
+      "id": "p643",
+      "member_id": "m4",
+      "skill_id": "sge_druochole",
+      "time": 898.8,
+      "target": "m2"
+    },
+    {
+      "id": "p644",
+      "member_id": "m4",
+      "skill_id": "sge_taurochole",
+      "time": 901.1,
+      "target": "m1"
+    },
+    {
+      "id": "p645",
+      "member_id": "m2",
+      "skill_id": "pld_guardian",
+      "time": 902.0
+    },
+    {
+      "id": "p646",
+      "member_id": "m1",
+      "skill_id": "rampart",
+      "time": 902.8
+    },
+    {
+      "id": "p647",
+      "member_id": "m4",
+      "skill_id": "sge_rhizomata",
+      "time": 903.6
+    },
+    {
+      "id": "p648",
+      "member_id": "m3",
+      "skill_id": "sch_excogitation",
+      "time": 903.6,
+      "target": "m2"
+    },
+    {
+      "id": "p649",
+      "member_id": "m2",
+      "skill_id": "rampart",
+      "time": 904.4
+    },
+    {
+      "id": "p650",
+      "member_id": "m2",
+      "skill_id": "pld_bulwark",
+      "time": 905.2
+    },
+    {
+      "id": "p651",
+      "member_id": "m1",
+      "skill_id": "drk_vigil",
+      "time": 905.2
+    },
+    {
+      "id": "p652",
+      "member_id": "m4",
+      "skill_id": "sge_haima",
+      "time": 905.7,
+      "target": "m1"
+    },
+    {
+      "id": "p653",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 908.1
+    },
+    {
+      "id": "p654",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 909.5
+    },
+    {
+      "id": "p655",
+      "member_id": "m1",
+      "skill_id": "drk_dark_mind",
+      "time": 909.6
+    },
+    {
+      "id": "p656",
+      "member_id": "m3",
+      "skill_id": "sch_expedient",
+      "time": 911.4
+    },
+    {
+      "id": "p657",
+      "member_id": "m4",
+      "skill_id": "sge_holos",
+      "time": 913.7
+    },
+    {
+      "id": "p658",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 926.9
+    },
+    {
+      "id": "p659",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 928.6
+    },
+    {
+      "id": "p660",
+      "member_id": "m1",
+      "skill_id": "drk_missionary",
+      "time": 929.6
+    },
+    {
+      "id": "p661",
+      "member_id": "m3",
+      "skill_id": "sch_fey_illumination",
+      "time": 929.9
+    },
+    {
+      "id": "p662",
+      "member_id": "m4",
+      "skill_id": "sge_panhaima",
+      "time": 931.1
+    },
+    {
+      "id": "p663",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 931.9
+    },
+    {
+      "id": "p664",
+      "member_id": "m8",
+      "skill_id": "rdm_magick_barrier",
+      "time": 932.5
+    },
+    {
+      "id": "p665",
+      "member_id": "m5",
+      "skill_id": "feint",
+      "time": 932.8
+    },
+    {
+      "id": "p666",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 933.6
+    },
+    {
+      "id": "p667",
+      "member_id": "m3",
+      "skill_id": "sch_seraphism",
+      "time": 937.5
+    },
+    {
+      "id": "p668",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 938.2
+    },
+    {
+      "id": "p669",
+      "member_id": "m7",
+      "skill_id": "dnc_curing_waltz",
+      "time": 939.7
+    },
+    {
+      "id": "p670",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 940.7
+    },
+    {
+      "id": "p671",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 943.2
+    },
+    {
+      "id": "p672",
+      "member_id": "m3",
+      "skill_id": "sch_accession",
+      "time": 945.7
+    },
+    {
+      "id": "p673",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 953.7
+    },
+    {
+      "id": "p674",
+      "member_id": "m3",
+      "skill_id": "sch_seraph",
+      "time": 955.9
+    },
+    {
+      "id": "p675",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 958.2
+    },
+    {
+      "id": "p676",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 962.3
+    },
+    {
+      "id": "p677",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 965.8
+    },
+    {
+      "id": "p678",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 966.8
+    },
+    {
+      "id": "p679",
+      "member_id": "m3",
+      "skill_id": "sch_consolation",
+      "time": 970.8
+    },
+    {
+      "id": "p680",
+      "member_id": "m4",
+      "skill_id": "sge_pneuma",
+      "time": 971.2
+    },
+    {
+      "id": "p681",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 971.8
+    },
+    {
+      "id": "p682",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 973.7
+    },
+    {
+      "id": "p683",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 974.5
+    },
+    {
+      "id": "p684",
+      "member_id": "m1",
+      "skill_id": "drk_oblation",
+      "time": 975.4
+    },
+    {
+      "id": "p685",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 975.8
+    },
+    {
+      "id": "p686",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 977.8
+    },
+    {
+      "id": "p687",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 980.7
+    },
+    {
+      "id": "p688",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 981.9,
+      "target": "m3"
+    },
+    {
+      "id": "p689",
+      "member_id": "m2",
+      "skill_id": "pld_divine_veil",
+      "time": 982.0
+    },
+    {
+      "id": "p690",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 985.8
+    },
+    {
+      "id": "p691",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 988.1
+    },
+    {
+      "id": "p692",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 988.8
+    },
+    {
+      "id": "p693",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 989.3
+    },
+    {
+      "id": "p694",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 992.3
+    },
+    {
+      "id": "p695",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 999.8
+    },
+    {
+      "id": "p696",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 1000.3
+    },
+    {
+      "id": "p697",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 1002.5
+    },
+    {
+      "id": "p698",
+      "member_id": "m4",
+      "skill_id": "sge_taurochole",
+      "time": 1012.9,
+      "target": "m2"
+    },
+    {
+      "id": "p699",
+      "member_id": "m4",
+      "skill_id": "sge_druochole",
+      "time": 1015.4,
+      "target": "m2"
+    },
+    {
+      "id": "p700",
+      "member_id": "m2",
+      "skill_id": "rampart",
+      "time": 1018.9
+    },
+    {
+      "id": "p701",
+      "member_id": "m4",
+      "skill_id": "sge_rhizomata",
+      "time": 1020.4
+    },
+    {
+      "id": "p702",
+      "member_id": "m1",
+      "skill_id": "drk_oblation",
+      "time": 1025.5,
+      "target": "m2"
+    },
+    {
+      "id": "p703",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 1025.5
+    },
+    {
+      "id": "p704",
+      "member_id": "m4",
+      "skill_id": "sge_haima",
+      "time": 1025.7,
+      "target": "m2"
+    },
+    {
+      "id": "p705",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 1026.1,
+      "target": "m2"
+    },
+    {
+      "id": "p706",
+      "member_id": "m2",
+      "skill_id": "pld_guardian",
+      "time": 1026.2
+    },
+    {
+      "id": "p707",
+      "member_id": "m2",
+      "skill_id": "pld_bulwark",
+      "time": 1026.8
+    },
+    {
+      "id": "p708",
+      "member_id": "m1",
+      "skill_id": "drk_living_dead",
+      "time": 1027.7
+    },
+    {
+      "id": "p709",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 1029.8,
+      "target": "m2"
+    },
+    {
+      "id": "p710",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 1033.2
+    },
+    {
+      "id": "p711",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 1033.3,
+      "target": "m2"
+    },
+    {
+      "id": "p712",
+      "member_id": "m4",
+      "skill_id": "sge_ixochole",
+      "time": 1040.6
+    },
+    {
+      "id": "p713",
+      "member_id": "m5",
+      "skill_id": "feint",
+      "time": 1042.8
+    },
+    {
+      "id": "p714",
+      "member_id": "m1",
+      "skill_id": "reprisal",
+      "time": 1043.0
+    },
+    {
+      "id": "p715",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 1043.4
+    },
+    {
+      "id": "p716",
+      "member_id": "m1",
+      "skill_id": "drk_missionary",
+      "time": 1043.7
+    },
+    {
+      "id": "p717",
+      "member_id": "m7",
+      "skill_id": "dnc_shield_samba",
+      "time": 1044.0
+    },
+    {
+      "id": "p718",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 1045.1
+    },
+    {
+      "id": "p719",
+      "member_id": "m4",
+      "skill_id": "sge_philosophia",
+      "time": 1045.7
+    },
+    {
+      "id": "p720",
+      "member_id": "m4",
+      "skill_id": "sge_physis",
+      "time": 1048.0
+    },
+    {
+      "id": "p721",
+      "member_id": "m3",
+      "skill_id": "sch_whispering_dawn",
+      "time": 1048.8
+    },
+    {
+      "id": "p722",
+      "member_id": "m7",
+      "skill_id": "dnc_curing_waltz",
+      "time": 1051.7
+    },
+    {
+      "id": "p723",
+      "member_id": "m4",
+      "skill_id": "sge_panhaima",
+      "time": 1052.4
+    },
+    {
+      "id": "p724",
+      "member_id": "m3",
+      "skill_id": "sch_fey_illumination",
+      "time": 1054.0
+    },
+    {
+      "id": "p725",
+      "member_id": "m8",
+      "skill_id": "rdm_magick_barrier",
+      "time": 1054.8
+    },
+    {
+      "id": "p726",
+      "member_id": "m4",
+      "skill_id": "sge_holos",
+      "time": 1055.5
+    },
+    {
+      "id": "p727",
+      "member_id": "m3",
+      "skill_id": "sch_expedient",
+      "time": 1056.3
+    },
+    {
+      "id": "p728",
+      "member_id": "m4",
+      "skill_id": "sge_zoe",
+      "time": 1063.3
+    },
+    {
+      "id": "p729",
+      "member_id": "m4",
+      "skill_id": "sge_eprognosis",
+      "time": 1065.2
+    },
+    {
+      "id": "p730",
+      "member_id": "m2",
+      "skill_id": "reprisal",
+      "time": 1066.5
+    },
+    {
+      "id": "p731",
+      "member_id": "m6",
+      "skill_id": "feint",
+      "time": 1068.1
+    },
+    {
+      "id": "p732",
+      "member_id": "m1",
+      "skill_id": "rampart",
+      "time": 1068.5
+    },
+    {
+      "id": "p733",
+      "member_id": "m7",
+      "skill_id": "dnc_improvisation",
+      "time": 1068.9
+    },
+    {
+      "id": "p734",
+      "member_id": "m1",
+      "skill_id": "drk_tbn",
+      "time": 1069.2
+    },
+    {
+      "id": "p735",
+      "member_id": "m4",
+      "skill_id": "sge_krasis",
+      "time": 1073.4,
+      "target": "m3"
+    },
+    {
+      "id": "p736",
+      "member_id": "m2",
+      "skill_id": "pld_divine_veil",
+      "time": 1074.3
+    },
+    {
+      "id": "p737",
+      "member_id": "m2",
+      "skill_id": "pld_sheltron",
+      "time": 1079.1
+    },
+    {
+      "id": "p738",
+      "member_id": "m3",
+      "skill_id": "sch_recitation",
+      "time": 1081.0
+    },
+    {
+      "id": "p739",
+      "member_id": "m3",
+      "skill_id": "sch_protraction",
+      "time": 1082.4
+    },
+    {
+      "id": "p740",
+      "member_id": "m3",
+      "skill_id": "sch_adlo",
+      "time": 1083.5
+    },
+    {
+      "id": "p741",
+      "member_id": "m3",
+      "skill_id": "sch_deployment",
+      "time": 1085.0
+    },
+    {
+      "id": "p742",
+      "member_id": "m2",
+      "skill_id": "pld_hallowed",
+      "time": 1086.5
+    },
+    {
+      "id": "p743",
+      "member_id": "m8",
+      "skill_id": "addle",
+      "time": 1090.9
+    },
+    {
+      "id": "p744",
+      "member_id": "m3",
+      "skill_id": "sch_sacred_soil",
+      "time": 1091.9
+    },
+    {
+      "id": "p745",
+      "member_id": "m4",
+      "skill_id": "sge_kerachole",
+      "time": 1092.1
+    },
+    {
+      "id": "p746",
+      "member_id": "m4",
+      "skill_id": "sge_pneuma",
+      "time": 1101.5
+    },
+    {
+      "id": "p747",
+      "member_id": "m3",
+      "skill_id": "sch_dissipation",
+      "time": 1113.6
+    }
+  ],
+  "comments": [],
+  "next_id": 747
+}

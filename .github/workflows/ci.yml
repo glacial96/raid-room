@@ -1,0 +1,86 @@
+# テストと Windows の exe のビルド。
+# Windows 向けの確認は、Windows のジョブで本当にビルドする（Linux からの型チェックは gpui が llvm-rc を要るので CI ではしない）。
+# Google のクライアントはリポジトリの Secrets にだけ入れる（フォークからの PR では空のままビルドされる。
+# pull_request_target は使わない）
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: テスト（Linux）・Web 向けの確認
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout は SHA-256 形式のリポジトリに対応していないので、git で取り出す（SHA-1 でも同じように動く）
+      - name: 取り出し
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=$auth" clone --no-checkout --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git -c "http.extraheader=$auth" fetch --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+      - name: 画面のライブラリ
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-dev libxcb1-dev libxcb-xkb-dev libfontconfig-dev libfreetype-dev libssl-dev
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+      - run: cargo check -p raid-room-core -p raid-room-net -p raid-room-sheets -p raid-room-fflogs --lib --target wasm32-unknown-unknown
+
+  windows:
+    name: Windows の exe
+    runs-on: windows-latest
+    steps:
+      # actions/checkout は SHA-256 形式のリポジトリに対応していないので、git で取り出す（SHA-1 でも同じように動く）
+      - name: 取り出し
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=$auth" clone --no-checkout --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git -c "http.extraheader=$auth" fetch --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+      - uses: Swatinem/rust-cache@v2
+      - name: ビルド
+        run: cargo build --release -p raid-room-app
+        env:
+          RAID_ROOM_GOOGLE_CLIENT_ID: ${{ secrets.RAID_ROOM_GOOGLE_CLIENT_ID }}
+          RAID_ROOM_GOOGLE_CLIENT_SECRET: ${{ secrets.RAID_ROOM_GOOGLE_CLIENT_SECRET }}
+          RAID_ROOM_FFLOGS_CLIENT_ID: ${{ secrets.RAID_ROOM_FFLOGS_CLIENT_ID }}
+          # 新しい版の知らせが確かめる先（このリポジトリの Releases）
+          RAID_ROOM_UPDATE_REPO: ${{ github.repository }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raid-room-windows
+          path: target/release/raid-room.exe
+
+  release:
+    name: リリース（v から始まるタグを push したとき）
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raid-room-windows
+      - name: Releases に exe を置く
+        run: gh release create "$GITHUB_REF_NAME" raid-room.exe --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

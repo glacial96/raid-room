@@ -1,0 +1,298 @@
+//! 「日程」タブ（部屋に1つ。docs/schedule.md）。行 ＝ 練習日、列 ＝ メンバー、セル ＝ ○ / △ / ×（あとに一言を書ける）。
+//!
+//! 人の編集は、軽減表と同じく「書き出したときの値」（隠し列の JSON）と今の値を比べて取り出す。
+
+use std::collections::BTreeMap;
+
+use raid_room_core::schedule::{clock_from_fraction, date_from_serial, parse_clock, parse_date};
+use raid_room_core::{Attend, Reply, Schedule};
+use serde::{Deserialize, Serialize};
+
+use crate::layout::{Grid, SheetEdits, cell_str};
+
+/// 固定の列（1行目の見出し）。メンバーの列はこのあと
+pub const SCHEDULE_HEADERS: [&str; 8] = ["ID", "書き出し", "日付", "曜日", "開始", "終了", "メモ", "参加"];
+pub const S_ID: usize = 0;
+pub const S_SNAP: usize = 1;
+pub const S_DATE: usize = 2;
+pub const S_WEEKDAY: usize = 3;
+pub const S_START: usize = 4;
+pub const S_END: usize = 5;
+pub const S_MEMO: usize = 6;
+pub const S_COUNT: usize = 7;
+/// 部屋のタブの印に使う、プランの ID の代わり
+pub const ROOM: &str = "_room";
+
+/// 行ごとの「書き出したときの値」
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSnap {
+    #[serde(rename = "d")]
+    pub date: String,
+    #[serde(rename = "s", default)]
+    pub start: String,
+    #[serde(rename = "e", default)]
+    pub end: String,
+    #[serde(rename = "m", default)]
+    pub memo: String,
+    /// メンバーの名前 → 書いた値（「○」「△ 遅れる」）
+    #[serde(rename = "a", default)]
+    pub replies: BTreeMap<String, String>,
+}
+
+/// 答えのセルの値（「○」「△ 遅れます」）
+pub fn reply_text(r: &Reply) -> String {
+    if r.note.is_empty() { r.status.mark().to_string() } else { format!("{} {}", r.status.mark(), r.note) }
+}
+
+/// 答えのセルを読む。空なら Some(None)、読めなければ None
+pub fn parse_reply(s: &str) -> Option<Option<Reply>> {
+    let s = s.trim();
+    let Some(first) = s.chars().next() else { return Some(None) };
+    let status = Attend::from_mark(&first.to_string())?;
+    Some(Some(Reply { status, note: s[first.len_utf8()..].trim().to_string() }))
+}
+
+/// 列の見出しに使うメンバー: 部屋のメンバーの名前と、答えにだけ出てくる名前
+pub fn columns(schedule: &Schedule, members: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = members.to_vec();
+    for s in &schedule.sessions {
+        for name in s.replies.keys() {
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+    }
+    out
+}
+
+/// 練習日の「書き出したときの値」
+pub fn snapshot(s: &raid_room_core::Session) -> String {
+    let snap = SessionSnap { date: s.date.clone(), start: s.start.clone(), end: s.end.clone(), memo: s.memo.clone(), replies: s.replies.iter().map(|(k, r)| (k.clone(), reply_text(r))).collect() };
+    serde_json::to_string(&snap).unwrap_or_default()
+}
+
+/// 日付のセル（シートの日付の数か、「2027/1/8」の文字）
+fn date_value(v: Option<&serde_json::Value>) -> Option<String> {
+    match v? {
+        serde_json::Value::Number(n) => n.as_f64().map(date_from_serial),
+        v => parse_date(&cell_str(v)).map(|(y, m, d)| raid_room_core::schedule::format_date(y, m, d)),
+    }
+}
+
+/// 時刻のセル（「21:00」の文字か、シートの時刻の数）。空は Some("")、読めなければ None
+fn clock_value(v: Option<&serde_json::Value>) -> Option<String> {
+    match v {
+        None | Some(serde_json::Value::Null) => Some(String::new()),
+        Some(serde_json::Value::Number(n)) => n.as_f64().map(clock_from_fraction),
+        Some(v) => {
+            let t = cell_str(v);
+            if t.is_empty() { Some(String::new()) } else { parse_clock(&t) }
+        }
+    }
+}
+
+/// 「日程」タブの人の編集を、正本の日程に当てる（docs/schedule.md）。
+///
+/// - ID のある行: 隠し列（書き出したときの値）と比べて、直したところだけ当てる。日付を消したら、その練習日を消す
+/// - ID のない行: 日付があれば新しい練習日（同じ日付・開始の練習日がもうあれば足さない）
+/// - 正本にあるのに、タブから行ごと消えた練習日: 消す
+///
+/// 列は1行目の見出しで探す。見つからなければ Err（理由）。`id_salt` は新しい練習日の ID に付ける文字列
+pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str) -> Result<SheetEdits, String> {
+    let mut out = SheetEdits::default();
+    let head: Vec<String> = grid.first().map(|r| r.iter().map(cell_str).collect()).unwrap_or_default();
+    let find = |h: &str| head.iter().position(|x| x == h);
+    let fixed: Option<Vec<usize>> = [S_ID, S_SNAP, S_DATE, S_START, S_END, S_MEMO].iter().map(|i| find(SCHEDULE_HEADERS[*i])).collect();
+    let Some(c) = fixed else {
+        return Err("日程のタブの見出しが見つかりません".into());
+    };
+    let (c_id, c_snap, c_date, c_start, c_end, c_memo) = (c[0], c[1], c[2], c[3], c[4], c[5]);
+    // メンバーの列: 固定の列より右で、見出しのある列
+    let member_cols: Vec<(usize, String)> = head.iter().enumerate().filter(|(i, h)| !h.is_empty() && !SCHEDULE_HEADERS.contains(&h.as_str()) && *i > c_memo).map(|(i, h)| (i, h.clone())).collect();
+    let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    let mut adds = Vec::new();
+    for (ri, row) in grid.iter().enumerate().skip(1) {
+        let at = format!("日程の {}行目", ri + 1);
+        let id = get(row, c_id);
+        let date = date_value(row.get(c_date));
+        let date_text = get(row, c_date);
+        if id.is_empty() {
+            if date_text.is_empty() {
+                continue;
+            }
+            match date {
+                Some(d) => adds.push((d, row.clone())),
+                None => out.warnings.push(format!("{at}: 日付が読めないので、足しませんでした（2027/1/8 のように書いてください）")),
+            }
+            continue;
+        }
+        if !seen.insert(id.clone()) {
+            out.warnings.push(format!("{at}: 同じ練習日が2行あります。この行は読みませんでした"));
+            continue;
+        }
+        let Some(snap) = serde_json::from_str::<SessionSnap>(&get(row, c_snap)).ok() else {
+            out.warnings.push(format!("{at}: 隠し列の値が読めないので、この行は読みませんでした"));
+            continue;
+        };
+        if schedule.get(&id).is_none() {
+            continue; // ほかで消された
+        }
+        if date_text.is_empty() {
+            schedule.remove(&id);
+            out.removed += 1;
+            continue;
+        }
+        let mut changed = false;
+        let Some(s) = schedule.get_mut(&id) else { continue };
+        match date {
+            Some(d) if d != snap.date && d != s.date => {
+                s.date = d;
+                changed = true;
+            }
+            Some(_) => {}
+            None => out.warnings.push(format!("{at}: 日付が読めないので、日付は変えませんでした")),
+        }
+        for (col, was, field) in [(c_start, &snap.start, 0), (c_end, &snap.end, 1)] {
+            match clock_value(row.get(col)) {
+                Some(t) if t != *was => {
+                    let target = if field == 0 { &mut s.start } else { &mut s.end };
+                    if *target != t {
+                        *target = t;
+                        changed = true;
+                    }
+                }
+                Some(_) => {}
+                None => out.warnings.push(format!("{at}: 時刻が読めないので変えませんでした（21:00 のように書いてください）")),
+            }
+        }
+        let memo = get(row, c_memo);
+        if memo != snap.memo && memo != s.memo {
+            s.memo = memo;
+            changed = true;
+        }
+        for (col, name) in &member_cols {
+            let now = get(row, *col);
+            let was = snap.replies.get(name).cloned().unwrap_or_default();
+            if now == was {
+                continue;
+            }
+            match parse_reply(&now) {
+                Some(r) => {
+                    if s.replies.get(name) != r.as_ref() {
+                        match r {
+                            Some(r) => s.replies.insert(name.clone(), r),
+                            None => s.replies.remove(name),
+                        };
+                        changed = true;
+                    }
+                }
+                None => out.warnings.push(format!("{at}: {name} の出欠「{now}」が読めないので変えませんでした（○・△・× のどれかで始めてください）")),
+            }
+        }
+        if changed {
+            out.changed += 1;
+        }
+    }
+    // 行ごと消した練習日
+    let gone: Vec<String> = schedule.sessions.iter().filter(|s| !seen.contains(&s.id)).map(|s| s.id.clone()).collect();
+    for id in gone {
+        schedule.remove(&id);
+        out.removed += 1;
+    }
+    for (date, row) in adds {
+        let start = clock_value(row.get(c_start)).unwrap_or_default();
+        if schedule.sessions.iter().any(|s| s.date == date && s.start == start) {
+            continue;
+        }
+        let end = clock_value(row.get(c_end)).unwrap_or_default();
+        let id = schedule.add(&date, &start, &end, id_salt);
+        if let Some(s) = schedule.get_mut(&id) {
+            s.memo = get(&row, c_memo);
+            for (col, name) in &member_cols {
+                if let Some(Some(r)) = parse_reply(&get(&row, *col)) {
+                    s.replies.insert(name.clone(), r);
+                }
+            }
+        }
+        out.added += 1;
+    }
+    schedule.sort();
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 日程をタブの形にする（テスト用。日付はシートの日付の数）
+    fn grid(s: &Schedule, members: &[String]) -> Grid {
+        let cols = columns(s, members);
+        let mut g: Grid = vec![SCHEDULE_HEADERS.iter().map(|h| json!(h)).chain(cols.iter().map(|m| json!(m))).collect()];
+        for x in &s.sessions {
+            let mut row = vec![json!(x.id), json!(snapshot(x)), json!(raid_room_core::schedule::serial_from_date(&x.date)), json!(""), json!(x.start), json!(x.end), json!(x.memo), json!(0)];
+            row.extend(cols.iter().map(|m| json!(x.replies.get(m).map(reply_text).unwrap_or_default())));
+            g.push(row);
+        }
+        g
+    }
+
+    fn sample() -> (Schedule, String) {
+        let mut s = Schedule::default();
+        let a = s.add("2027-01-08", "21:00", "24:00", "");
+        s.set_reply(&a, "MT", Some(Attend::Yes));
+        (s, a)
+    }
+
+    #[test]
+    fn round_trip_is_unchanged() {
+        let (s, _) = sample();
+        let members = vec!["MT".to_string(), "ST".to_string()];
+        let mut t = s.clone();
+        assert_eq!(apply_schedule_edits(&mut t, &grid(&s, &members), "x").unwrap(), SheetEdits::default());
+        assert_eq!(t, s);
+    }
+
+    #[test]
+    fn edits_are_applied_once() {
+        let (s, a) = sample();
+        let members = vec!["MT".to_string(), "ST".to_string()];
+        let mut g = grid(&s, &members);
+        // ST が「△ 30分遅れ」、MT を消す、開始を 21:30 に、メモ
+        g[1][SCHEDULE_HEADERS.len() + 1] = json!("△ 30分遅れ");
+        g[1][SCHEDULE_HEADERS.len()] = json!("");
+        g[1][S_START] = json!("21:30");
+        g[1][S_MEMO] = json!("零式4層");
+        // 新しい行（シートが 1/15 を日付の数にしたもの）
+        let mut row = vec![json!(""); g[0].len()];
+        row[S_DATE] = json!(46_402);
+        row[S_START] = json!(0.875);
+        row[SCHEDULE_HEADERS.len()] = json!("○");
+        g.push(row);
+        let mut t = s.clone();
+        let e = apply_schedule_edits(&mut t, &g, "x").unwrap();
+        assert!(e.warnings.is_empty(), "{:?}", e.warnings);
+        assert_eq!((e.added, e.changed, e.removed), (1, 1, 0));
+        let x = t.get(&a).unwrap();
+        assert_eq!((x.start.as_str(), x.memo.as_str()), ("21:30", "零式4層"));
+        assert_eq!(x.replies.get("ST"), Some(&Reply { status: Attend::Maybe, note: "30分遅れ".into() }));
+        assert!(!x.replies.contains_key("MT"));
+        let n = &t.sessions[1];
+        assert_eq!((n.date.as_str(), n.start.as_str(), n.replies["MT"].status), ("2027-01-15", "21:00", Attend::Yes));
+        // もう一度当てても同じ
+        let before = t.clone();
+        apply_schedule_edits(&mut t, &g, "x").unwrap();
+        assert_eq!(t, before);
+        // 日付を消すと練習日が消える。読めない出欠は変えずに知らせる
+        let mut g = grid(&s, &members);
+        g[1][SCHEDULE_HEADERS.len() + 1] = json!("たぶん");
+        let mut t = s.clone();
+        let e = apply_schedule_edits(&mut t, &g, "x").unwrap();
+        assert_eq!(e.warnings.len(), 1);
+        g[1][S_DATE] = json!("");
+        let e = apply_schedule_edits(&mut t, &g, "x").unwrap();
+        assert_eq!(e.removed, 1);
+        assert!(t.sessions.is_empty());
+    }
+}

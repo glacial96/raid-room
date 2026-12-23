@@ -1,0 +1,1227 @@
+# 軽減スキル定義（パッチ 7.5）
+#
+# 定義はパッチごとに1つのファイル（data/skills/<パッチ>.toml）。プランは、どのパッチの定義で作ったかを持ち、その版の定義で読みます。
+# 同じパッチの中の調整（数値の直し）は、このファイルを直します。新しいパッチ（スキルが増える・消える）は、
+# 新しいファイルを足します（docs/skills-update.md）。
+# 設定フォルダに skills.toml を置くと、スキル1つずつ上書きできます（game_version を書くとその版に、書かなければ最新の版に重ねます）。
+#
+# game_version : どのパッチの定義か
+# since        : そのパッチが始まった日（"2027-06-15"）。ログの日付から定義を選ぶのに使う。最初の版は省略
+#
+# 各スキルのフィールド:
+#   id        : 一意なID（英数字）。保存データやシートの列はこのIDで紐付きます。
+#   job       : ジョブ略称（GNB, SCH など）。ロールアクションは "tank" / "healer" / "melee" / "ranged" / "caster"
+#   name      : 正式名称（略称は人によって違うので使わない）
+#   icon      : ゲーム内アイコンID（tools/fill_icons.py で補完できる）
+#   recast    : リキャスト秒数
+#   duration  : 効果時間（秒）。0 は即時（回復など）
+#   charges   : チャージ数（省略時 1）
+#   group     : リキャストを共有するスキル同士で同じ文字列を指定
+#   target    : "party"（全体） / "self"（自分） / "single"（単体） / "enemy"（敵デバフ＝全体に効く）
+#   kind      : "mit"（軽減） / "barrier"（バリア） / "invuln"（無敵） / "heal"（回復・HoT） / "buff"（回復量UPなど）
+#   physical  : 物理軽減率（%）
+#   magic     : 魔法軽減率（%）
+#   gcd       : GCDスキルなら true（リキャスト判定の対象外）
+#   replaces  : 前のパッチでの ID（名前が変わった・まとめられたスキル）。パッチを変えるとき、古い ID の配置をこのスキルに移す
+#   max_hp_pct: 最大HPが増える割合（%）。HP の判定で使う
+#   limit_break: リミットブレイクなら true（リキャストの判定と「足せる軽減」の候補から外す）
+#   barrier_names: バリアを張る別の名前（続けて押す技など）。FF Logs でバリアの量を測るときの照合用
+#   barrier_pct: バリアの量の目安（対象の最大HPに対する%）。FF Logs から取り込んだプランでは、ログで実際に張られた量を優先する
+#   note      : 補足（条件付きの効果など）
+#
+# 注意: 数値は 7.x 系を想定した初期値です。name は FF Logs 取り込み時の照合に使うため、
+#       ゲーム内の正式名称（日本語クライアント）と完全一致させてください。
+#最新パッチの値と照らして確認してください。
+
+game_version = "7.5"
+
+# ───────────── ロールアクション ─────────────
+[[skill]]
+id = "rampart"
+icon = 801
+job = "tank"
+name = "ランパート"
+recast = 90
+duration = 20
+target = "self"
+kind = "mit"
+physical = 20
+magic = 20
+
+[[skill]]
+id = "reprisal"
+icon = 806
+job = "tank"
+name = "リプライザル"
+recast = 60
+duration = 15
+target = "enemy"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "feint"
+icon = 828
+job = "melee"
+name = "牽制"
+recast = 90
+duration = 15
+target = "enemy"
+kind = "mit"
+physical = 10
+magic = 5
+
+[[skill]]
+id = "addle"
+icon = 861
+job = "caster"
+name = "アドル"
+recast = 90
+duration = 15
+target = "enemy"
+kind = "mit"
+physical = 5
+magic = 10
+
+# ───────────── タンクのリミットブレイク ─────────────
+[[skill]]
+id = "tank_lb1"
+icon = 103
+job = "tank"
+name = "シールドウォール"
+recast = 0
+duration = 10
+target = "party"
+kind = "mit"
+physical = 20
+magic = 20
+limit_break = true
+note = "タンクのリミットブレイク（レベル1）。ゲージを使うのでリキャストの判定はしない"
+
+[[skill]]
+id = "tank_lb2"
+icon = 103
+job = "tank"
+name = "ストロングホールド"
+recast = 0
+duration = 15
+target = "party"
+kind = "mit"
+physical = 40
+magic = 40
+limit_break = true
+note = "タンクのリミットブレイク（レベル2）。ゲージを使うのでリキャストの判定はしない"
+
+[[skill]]
+id = "pld_lb3"
+icon = 103
+job = "PLD"
+name = "ラストバスティオン"
+recast = 0
+duration = 8
+target = "party"
+kind = "mit"
+physical = 80
+magic = 80
+limit_break = true
+note = "タンクのリミットブレイク（レベル3）。ゲージを使うのでリキャストの判定はしない"
+
+[[skill]]
+id = "war_lb3"
+icon = 103
+job = "WAR"
+name = "原初の大地"
+recast = 0
+duration = 8
+target = "party"
+kind = "mit"
+physical = 80
+magic = 80
+limit_break = true
+note = "タンクのリミットブレイク（レベル3）。ゲージを使うのでリキャストの判定はしない"
+
+[[skill]]
+id = "drk_lb3"
+icon = 103
+job = "DRK"
+name = "ダークフォース"
+recast = 0
+duration = 8
+target = "party"
+kind = "mit"
+physical = 80
+magic = 80
+limit_break = true
+note = "タンクのリミットブレイク（レベル3）。ゲージを使うのでリキャストの判定はしない"
+
+[[skill]]
+id = "gnb_lb3"
+icon = 103
+job = "GNB"
+name = "ソウルガンメタル"
+recast = 0
+duration = 8
+target = "party"
+kind = "mit"
+physical = 80
+magic = 80
+limit_break = true
+note = "タンクのリミットブレイク（レベル3）。ゲージを使うのでリキャストの判定はしない"
+
+# ───────────── ナイト ─────────────
+[[skill]]
+id = "pld_guardian"
+icon = 2524
+job = "PLD"
+name = "エクストリームガード"
+recast = 120
+duration = 15
+target = "self"
+kind = "mit"
+physical = 40
+magic = 40
+
+[[skill]]
+id = "pld_bulwark"
+icon = 167
+job = "PLD"
+name = "ブルワーク"
+recast = 90
+duration = 10
+target = "self"
+kind = "mit"
+note = "ブロック発動率100%"
+
+[[skill]]
+id = "pld_sheltron"
+icon = 2950
+job = "PLD"
+name = "ホーリーシェルトロン"
+recast = 5
+duration = 8
+target = "self"
+kind = "mit"
+physical = 15
+magic = 15
+note = "オウスゲージ50消費"
+
+[[skill]]
+id = "pld_intervention"
+icon = 2512
+job = "PLD"
+name = "インターベンション"
+recast = 10
+duration = 8
+target = "single"
+kind = "mit"
+physical = 10
+magic = 10
+note = "オウスゲージ50消費。ランパ/ガーディアン中は追加軽減"
+
+[[skill]]
+id = "pld_hallowed"
+icon = 2502
+job = "PLD"
+name = "インビンシブル"
+recast = 420
+duration = 10
+target = "self"
+kind = "invuln"
+
+[[skill]]
+id = "pld_divine_veil"
+barrier_pct = 10
+icon = 2508
+job = "PLD"
+name = "ディヴァインヴェール"
+recast = 90
+duration = 30
+target = "party"
+kind = "barrier"
+note = "最大HP10%のバリア"
+
+[[skill]]
+id = "pld_passage"
+icon = 2515
+job = "PLD"
+name = "パッセージ・オブ・アームズ"
+recast = 120
+duration = 18
+target = "party"
+kind = "mit"
+physical = 15
+magic = 15
+note = "後方扇範囲のみ"
+
+# ───────────── 戦士 ─────────────
+[[skill]]
+id = "war_damnation"
+icon = 2573
+job = "WAR"
+name = "ダムネーション"
+recast = 120
+duration = 15
+target = "self"
+kind = "mit"
+physical = 40
+magic = 40
+
+[[skill]]
+id = "war_bloodwhetting"
+icon = 2569
+job = "WAR"
+name = "原初の血気"
+recast = 25
+duration = 8
+group = "war_bloodwhetting"
+target = "self"
+kind = "mit"
+physical = 10
+magic = 10
+note = "最初の4秒は追加で10%軽減"
+
+[[skill]]
+id = "war_nascent_flash"
+icon = 2567
+job = "WAR"
+name = "原初の猛り"
+recast = 25
+duration = 8
+group = "war_bloodwhetting"
+target = "single"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "war_thrill"
+max_hp_pct = 20
+icon = 263
+job = "WAR"
+name = "スリル・オブ・バトル"
+recast = 90
+duration = 10
+target = "self"
+kind = "buff"
+
+[[skill]]
+id = "war_holmgang"
+icon = 266
+job = "WAR"
+name = "ホルムギャング"
+recast = 240
+duration = 10
+target = "self"
+kind = "invuln"
+
+[[skill]]
+id = "war_shake_it_off"
+barrier_pct = 15
+icon = 2563
+job = "WAR"
+name = "シェイクオフ"
+recast = 90
+duration = 30
+target = "party"
+kind = "barrier"
+
+# ───────────── 暗黒騎士 ─────────────
+[[skill]]
+id = "drk_vigil"
+icon = 3094
+job = "DRK"
+name = "シャドウヴィジル"
+recast = 120
+duration = 15
+target = "self"
+kind = "mit"
+physical = 40
+magic = 40
+
+[[skill]]
+id = "drk_dark_mind"
+icon = 3076
+job = "DRK"
+name = "ダークマインド"
+recast = 60
+duration = 10
+target = "self"
+kind = "mit"
+physical = 10
+magic = 20
+
+[[skill]]
+id = "drk_tbn"
+barrier_pct = 25
+icon = 3081
+job = "DRK"
+name = "ブラックナイト"
+recast = 15
+duration = 7
+target = "single"
+kind = "barrier"
+note = "最大HP25%のバリア"
+
+[[skill]]
+id = "drk_oblation"
+icon = 3089
+job = "DRK"
+name = "オブレーション"
+recast = 60
+duration = 10
+charges = 2
+target = "single"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "drk_living_dead"
+icon = 3077
+job = "DRK"
+name = "リビングデッド"
+recast = 300
+duration = 10
+target = "self"
+kind = "invuln"
+
+[[skill]]
+id = "drk_missionary"
+icon = 3087
+job = "DRK"
+name = "ダークミッショナリー"
+recast = 90
+duration = 15
+target = "party"
+kind = "mit"
+magic = 10
+
+# ───────────── ガンブレイカー ─────────────
+[[skill]]
+id = "gnb_great_nebula"
+icon = 3435
+job = "GNB"
+name = "グレートネビュラ"
+recast = 120
+duration = 15
+target = "self"
+kind = "mit"
+physical = 40
+magic = 40
+
+[[skill]]
+id = "gnb_camouflage"
+icon = 3404
+job = "GNB"
+name = "カモフラージュ"
+recast = 90
+duration = 20
+target = "self"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "gnb_corundum"
+icon = 3430
+job = "GNB"
+name = "ハート・オブ・コランダム"
+recast = 25
+duration = 8
+target = "single"
+kind = "mit"
+physical = 15
+magic = 15
+note = "最初の4秒は追加で15%軽減"
+
+[[skill]]
+id = "gnb_superbolide"
+icon = 3416
+job = "GNB"
+name = "ボーライド"
+recast = 360
+duration = 10
+target = "self"
+kind = "invuln"
+
+[[skill]]
+id = "gnb_heart_of_light"
+icon = 3424
+job = "GNB"
+name = "ハート・オブ・ライト"
+recast = 90
+duration = 15
+target = "party"
+kind = "mit"
+magic = 10
+
+[[skill]]
+id = "gnb_aurora"
+icon = 3415
+job = "GNB"
+name = "オーロラ"
+recast = 60
+duration = 18
+charges = 2
+target = "single"
+kind = "heal"
+
+# ───────────── 白魔道士 ─────────────
+[[skill]]
+id = "whm_temperance"
+icon = 2645
+job = "WHM"
+name = "テンパランス"
+recast = 120
+duration = 20
+target = "party"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "whm_divine_caress"
+icon = 2128
+job = "WHM"
+name = "ディヴァインカレス"
+recast = 120
+duration = 10
+target = "party"
+kind = "barrier"
+recast_min = 90
+note = "テンパランスで付くディヴァイングレイス（30秒）の間に1回使える。テンパランスのリキャストは120秒なので、最短は90秒"
+
+[[skill]]
+id = "whm_liturgy"
+icon = 2649
+job = "WHM"
+name = "リタージー・オブ・ベル"
+recast = 180
+duration = 20
+target = "party"
+kind = "heal"
+reactivates = true
+note = "効果中にもう一度押すと、すぐに回復する"
+
+[[skill]]
+id = "whm_asylum"
+icon = 2632
+job = "WHM"
+name = "アサイラム"
+recast = 90
+duration = 24
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "whm_aquaveil"
+icon = 2648
+job = "WHM"
+name = "アクアヴェール"
+recast = 60
+duration = 8
+target = "single"
+kind = "mit"
+physical = 15
+magic = 15
+
+[[skill]]
+id = "whm_benison"
+icon = 2638
+job = "WHM"
+name = "ディヴァインベニゾン"
+recast = 30
+duration = 15
+charges = 2
+target = "single"
+kind = "barrier"
+
+[[skill]]
+id = "whm_plenary"
+icon = 2639
+job = "WHM"
+name = "インドゥルゲンティア"
+recast = 60
+duration = 10
+target = "party"
+kind = "heal"
+
+# ───────────── 学者 ─────────────
+[[skill]]
+id = "sch_sacred_soil"
+icon = 2804
+job = "SCH"
+name = "野戦治療の陣"
+recast = 30
+duration = 15
+target = "party"
+kind = "mit"
+physical = 10
+magic = 10
+note = "陣の中にいる場合のみ"
+
+[[skill]]
+id = "sch_expedient"
+icon = 2878
+job = "SCH"
+name = "疾風怒濤の計"
+recast = 120
+duration = 20
+target = "party"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "sch_fey_illumination"
+icon = 2853
+job = "SCH"
+name = "フェイイルミネーション"
+recast = 120
+duration = 20
+target = "party"
+kind = "mit"
+magic = 5
+
+[[skill]]
+id = "sch_dissipation"
+icon = 2810
+job = "SCH"
+name = "転化"
+recast = 180
+duration = 30
+target = "self"
+kind = "buff"
+note = "フェアリー不在になる"
+
+[[skill]]
+id = "sch_recitation"
+icon = 2822
+job = "SCH"
+name = "秘策"
+recast = 60
+duration = 15
+target = "self"
+kind = "buff"
+
+[[skill]]
+id = "sch_deployment"
+icon = 2808
+job = "SCH"
+name = "展開戦術"
+recast = 90
+duration = 30
+target = "party"
+kind = "barrier"
+
+[[skill]]
+id = "sch_seraph"
+icon = 2850
+job = "SCH"
+name = "サモン・セラフィム"
+recast = 120
+duration = 22
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sch_consolation"
+icon = 2851
+job = "SCH"
+name = "コンソレイション"
+recast = 30
+duration = 30
+charges = 2
+target = "party"
+kind = "barrier"
+note = "セラフィム召喚中のみ"
+
+[[skill]]
+id = "sch_whispering_dawn"
+icon = 2852
+job = "SCH"
+name = "光の囁き"
+recast = 60
+duration = 21
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sch_seraphism"
+icon = 2881
+job = "SCH"
+name = "セラフィズム"
+recast = 180
+duration = 20
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sch_protraction"
+icon = 2877
+job = "SCH"
+name = "生命回生法"
+recast = 60
+duration = 10
+target = "single"
+kind = "buff"
+
+[[skill]]
+id = "sch_succor"
+icon = 2880
+job = "SCH"
+name = "意気軒昂の策"
+recast = 0
+duration = 30
+gcd = true
+target = "party"
+kind = "barrier"
+
+[[skill]]
+id = "sch_adlo"
+icon = 2801
+job = "SCH"
+name = "鼓舞激励の策"
+recast = 0
+duration = 30
+gcd = true
+target = "single"
+kind = "barrier"
+
+[[skill]]
+id = "sch_indomitability"
+icon = 2806
+job = "SCH"
+name = "不撓不屈の策"
+recast = 30
+duration = 0
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sch_excogitation"
+icon = 2813
+job = "SCH"
+name = "深謀遠慮の策"
+recast = 45
+duration = 45
+target = "single"
+kind = "heal"
+
+[[skill]]
+id = "sch_accession"
+icon = 2883
+job = "SCH"
+name = "アクセッション"
+recast = 0
+duration = 30
+gcd = true
+target = "party"
+kind = "barrier"
+note = "セラフィズム中のみ"
+
+# ───────────── 占星術師 ─────────────
+[[skill]]
+id = "ast_neutral_sect"
+icon = 3552
+job = "AST"
+name = "ニュートラルセクト"
+recast = 120
+duration = 20
+target = "self"
+kind = "buff"
+
+[[skill]]
+id = "ast_sun_sign"
+icon = 3109
+job = "AST"
+name = "サンサイン"
+recast = 120
+recast_min = 90
+duration = 15
+target = "party"
+kind = "mit"
+physical = 10
+magic = 10
+note = "ニュートラルセクトの後30秒の間に使用可（そのため間隔は90〜150秒）"
+
+[[skill]]
+id = "ast_collective"
+icon = 3140
+job = "AST"
+name = "運命の輪"
+recast = 60
+duration = 10
+target = "party"
+kind = "mit"
+physical = 10
+magic = 10
+note = "輪を展開している間（最長18秒。動く・ほかのアクションで消える）と、消えてから10秒、軽減が続く。ほとんどは一瞬だけ展開するので10秒にしている。ログからは展開の長さが分からない"
+
+[[skill]]
+id = "ast_bole"
+icon = 3111
+job = "AST"
+name = "世界樹の幹"
+recast = 120
+duration = 15
+target = "single"
+kind = "mit"
+physical = 10
+magic = 10
+recast_min = 60
+note = "カード（アンブラルドローで引く）。ドローは60秒ごとにアストラル / アンブラルが交互なので、同じカードは基本120秒ごと。次のドローの直前まで持っておけるので、最短は60秒"
+
+[[skill]]
+id = "ast_spire"
+icon = 3115
+job = "AST"
+name = "ビエルゴの塔"
+recast = 120
+duration = 30
+target = "single"
+kind = "barrier"
+recast_min = 60
+note = "カード（アストラルドローで引く）。同じカードは基本120秒ごと。次のドローの直前まで持っておけるので、最短は60秒"
+
+[[skill]]
+id = "ast_macrocosmos"
+icon = 3562
+job = "AST"
+name = "マクロコスモス"
+recast = 180
+duration = 15
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "ast_earthly_star"
+icon = 3143
+job = "AST"
+name = "アーサリースター"
+recast = 60
+duration = 20
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "ast_celestial_opposition"
+icon = 3142
+job = "AST"
+name = "星天対抗"
+recast = 60
+duration = 15
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "ast_horoscope"
+icon = 3550
+job = "AST"
+name = "ホロスコープ"
+recast = 60
+duration = 30
+target = "party"
+kind = "heal"
+reactivates = true
+note = "効果中にもう一度押すと発動"
+
+[[skill]]
+id = "ast_exaltation"
+icon = 3561
+job = "AST"
+name = "エクザルテーション"
+recast = 60
+duration = 8
+target = "single"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "ast_intersection"
+icon = 3556
+job = "AST"
+name = "星天交差"
+recast = 30
+duration = 30
+charges = 2
+target = "single"
+kind = "barrier"
+
+# ───────────── 賢者 ─────────────
+[[skill]]
+id = "sge_kerachole"
+icon = 3666
+job = "SGE"
+name = "ケーラコレ"
+recast = 30
+duration = 15
+target = "party"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "sge_ixochole"
+icon = 3667
+job = "SGE"
+name = "イックソコレ"
+recast = 30
+duration = 0
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sge_taurochole"
+icon = 3671
+job = "SGE"
+name = "タウロコレ"
+recast = 45
+duration = 15
+target = "single"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "sge_druochole"
+icon = 3664
+job = "SGE"
+name = "ドルオコレ"
+recast = 1
+duration = 0
+target = "single"
+kind = "heal"
+
+[[skill]]
+id = "sge_holos"
+icon = 3678
+job = "SGE"
+name = "ホーリズム"
+recast = 120
+duration = 20
+target = "party"
+kind = "mit"
+physical = 10
+magic = 10
+
+[[skill]]
+id = "sge_panhaima"
+icon = 3679
+job = "SGE"
+name = "パンハイマ"
+recast = 120
+duration = 15
+target = "party"
+kind = "barrier"
+
+[[skill]]
+id = "sge_haima"
+icon = 3673
+job = "SGE"
+name = "ハイマ"
+recast = 120
+duration = 15
+target = "single"
+kind = "barrier"
+
+[[skill]]
+id = "sge_physis"
+icon = 3670
+job = "SGE"
+name = "ピュシスII"
+recast = 60
+duration = 15
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sge_zoe"
+icon = 3668
+job = "SGE"
+name = "ゾーエ"
+recast = 90
+duration = 30
+target = "self"
+kind = "buff"
+
+[[skill]]
+id = "sge_pneuma"
+icon = 3686
+job = "SGE"
+name = "プネウマ"
+recast = 120
+duration = 0
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sge_philosophia"
+icon = 3690
+job = "SGE"
+name = "フィロソフィア"
+recast = 180
+duration = 20
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sge_krasis"
+icon = 3685
+job = "SGE"
+name = "クラーシス"
+recast = 60
+duration = 10
+target = "single"
+kind = "buff"
+
+[[skill]]
+id = "sge_eprognosis"
+icon = 3689
+job = "SGE"
+name = "エウクラシア・プログノシスII"
+recast = 0
+duration = 30
+gcd = true
+target = "party"
+kind = "barrier"
+
+[[skill]]
+id = "sge_ediagnosis"
+icon = 3659
+job = "SGE"
+name = "エウクラシア・ディアグノシス"
+recast = 0
+duration = 30
+gcd = true
+target = "single"
+kind = "barrier"
+
+[[skill]]
+id = "sge_rhizomata"
+icon = 3677
+job = "SGE"
+name = "リゾーマタ"
+recast = 90
+duration = 0
+target = "self"
+kind = "buff"
+
+[[skill]]
+id = "sge_soteria"
+icon = 3662
+job = "SGE"
+name = "ソーテリア"
+recast = 60
+duration = 15
+target = "single"
+kind = "buff"
+
+[[skill]]
+id = "sge_pepsis"
+icon = 3669
+job = "SGE"
+name = "ペプシス"
+recast = 30
+duration = 0
+target = "party"
+kind = "heal"
+
+# ───────────── モンク ─────────────
+[[skill]]
+id = "mnk_mantra"
+icon = 216
+job = "MNK"
+name = "マントラ"
+recast = 90
+duration = 15
+target = "party"
+kind = "buff"
+
+# ───────────── 竜騎士 ─────────────
+# 固有の軽減なし（牽制のみ）
+
+# ───────────── 忍者 ─────────────
+[[skill]]
+id = "nin_shade_shift"
+barrier_pct = 20
+icon = 607
+job = "NIN"
+name = "残影"
+recast = 120
+duration = 20
+target = "self"
+kind = "barrier"
+
+# ───────────── 侍 ─────────────
+[[skill]]
+id = "sam_tengentsu"
+icon = 3190
+job = "SAM"
+name = "天眼通"
+recast = 15
+duration = 4
+target = "self"
+kind = "mit"
+physical = 10
+magic = 10
+
+# ───────────── リーパー ─────────────
+[[skill]]
+id = "rpr_arcane_crest"
+barrier_pct = 10
+icon = 3632
+job = "RPR"
+name = "アルケインクレスト"
+recast = 30
+duration = 5
+target = "self"
+kind = "barrier"
+
+# ───────────── 吟遊詩人 ─────────────
+[[skill]]
+id = "brd_troubadour"
+icon = 2612
+job = "BRD"
+name = "トルバドゥール"
+recast = 90
+duration = 15
+target = "party"
+kind = "mit"
+physical = 15
+magic = 15
+
+[[skill]]
+id = "brd_minne"
+icon = 2615
+job = "BRD"
+name = "地神のミンネ"
+recast = 120
+duration = 15
+target = "party"
+kind = "buff"
+
+# ───────────── 機工士 ─────────────
+[[skill]]
+id = "mch_tactician"
+icon = 3040
+job = "MCH"
+name = "タクティシャン"
+recast = 90
+duration = 15
+target = "party"
+kind = "mit"
+physical = 15
+magic = 15
+
+[[skill]]
+id = "mch_dismantle"
+icon = 3011
+job = "MCH"
+name = "ウェポンブレイク"
+recast = 120
+duration = 10
+target = "enemy"
+kind = "mit"
+physical = 10
+magic = 10
+
+# ───────────── 踊り子 ─────────────
+[[skill]]
+id = "dnc_shield_samba"
+icon = 3469
+job = "DNC"
+name = "守りのサンバ"
+recast = 90
+duration = 15
+target = "party"
+kind = "mit"
+physical = 15
+magic = 15
+
+[[skill]]
+id = "dnc_improvisation"
+barrier_names = ["インプロビゼーション・フィニッシュ"]
+icon = 3477
+job = "DNC"
+name = "インプロビゼーション"
+recast = 120
+duration = 30
+target = "party"
+kind = "barrier"
+
+[[skill]]
+id = "dnc_curing_waltz"
+icon = 3468
+job = "DNC"
+name = "癒やしのワルツ"
+recast = 60
+duration = 0
+target = "party"
+kind = "heal"
+
+# ───────────── 黒魔道士 ─────────────
+[[skill]]
+id = "blm_manaward"
+barrier_pct = 30
+icon = 463
+job = "BLM"
+name = "マバリア"
+recast = 120
+duration = 20
+target = "self"
+kind = "barrier"
+
+# ───────────── 召喚士 ─────────────
+[[skill]]
+id = "smn_radiant_aegis"
+barrier_pct = 20
+icon = 2750
+job = "SMN"
+name = "守りの光"
+recast = 60
+duration = 30
+charges = 2
+target = "self"
+kind = "barrier"
+
+# ───────────── 赤魔道士 ─────────────
+[[skill]]
+id = "rdm_magick_barrier"
+icon = 3237
+job = "RDM"
+name = "バマジク"
+recast = 120
+duration = 10
+target = "party"
+kind = "mit"
+magic = 10
+note = "被回復量10%UP"
+
+# ───────────── ピクトマンサー ─────────────
+[[skill]]
+id = "pct_tempera_coat"
+barrier_pct = 20
+icon = 3835
+job = "PCT"
+name = "テンペラコート"
+recast = 120
+recast_min = 60
+duration = 10
+target = "self"
+kind = "barrier"
+note = "バリアを使い切るとリキャストが60秒短縮（使い切らなければ120秒）。リキャストの判定は短縮できる前提"
+
+[[skill]]
+id = "pct_tempera_grassa"
+barrier_pct = 10
+icon = 3836
+job = "PCT"
+name = "テンペラグラッサ"
+recast = 1
+duration = 10
+target = "party"
+kind = "barrier"
+note = "テンペラコート中に使用可"

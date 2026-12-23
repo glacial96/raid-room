@@ -1,0 +1,867 @@
+//! 画面の結合テスト（ヘッドレスのウィンドウでクリックして、状態と表示を確かめる）。
+//! 保存先やネットワークには触れない（`Startup::offline`）。
+
+// `use super::*` は gpui_kit の `test` マクロまで取り込み、`#[test]` の展開が循環するので、必要なものだけ取り込む
+use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext, ElementId, Entity, TestAppContext, WindowHandle, px, size};
+use raid_room_core::{BossEvent, DamageType, Member, Plan};
+
+use super::{PlannerView, Selection, Startup};
+
+/// MT（暗黒騎士）と H1（白魔道士）、全体攻撃とタンク強攻撃が1つずつのプラン
+fn small_plan() -> Plan {
+    let mut p = Plan {
+        title: "テスト".into(),
+        members: vec![
+            Member::with_job("m1", "MT", "DRK"),
+            Member::with_job("m2", "H1", "WHM"),
+        ],
+        ..Default::default()
+    };
+    p.events.push(BossEvent {
+        id: "e1".into(),
+        time: 20.0,
+        name: "全体攻撃".into(),
+        damage_type: DamageType::Magic,
+        raidwide: true,
+        tankbuster: false,
+        memo: String::new(),
+        hits: None,
+        max_damage: None,
+        party_damage: None,
+        tank_damage: None,
+    });
+    p.events.push(BossEvent {
+        id: "e2".into(),
+        time: 60.0,
+        name: "強攻撃".into(),
+        damage_type: DamageType::Physical,
+        raidwide: false,
+        tankbuster: true,
+        memo: String::new(),
+        hits: None,
+        max_damage: None,
+        party_damage: None,
+        tank_damage: None,
+    });
+    p.add_placement("m1", "rampart", 58.0);
+    p
+}
+
+fn open(cx: &mut TestAppContext, plan: Plan) -> (WindowHandle<Root>, Entity<PlannerView>) {
+    open_with(cx, Startup::offline(plan))
+}
+
+fn open_with(cx: &mut TestAppContext, start: Startup) -> (WindowHandle<Root>, Entity<PlannerView>) {
+    cx.update(gpui_kit::init);
+    let mut view = None;
+    let window = cx.open_window(size(px(1400.0), px(900.0)), |window, cx| {
+        let v = cx.new(|cx| PlannerView::with_startup(start, window, cx));
+        view = Some(v.clone());
+        Root::new(v, window, cx)
+    });
+    (window, view.expect("ウィンドウが作られた"))
+}
+
+fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
+    let id = id.into();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+}
+
+fn has(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    cx.update_window(window.into(), |_, window, _| window.try_find(id).is_some()).unwrap()
+}
+
+#[gpui_kit::test]
+fn side_panel_is_closed_when_there_is_nothing_to_show(cx: &mut TestAppContext) {
+    let (window, _) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(!has(cx, window, "side"), "何も選んでいなくて、競合もないなら右パネルは閉じる");
+    // 競合がないので、警告のボタンも出ない
+    assert!(!has(cx, window, "conflicts"));
+}
+
+#[gpui_kit::test]
+fn toolbar_buttons_toggle_their_panel(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "open-sheets");
+    assert!(view.read_with(cx, |v, _| v.selection == Selection::Sheets));
+    frame(cx, window);
+    assert!(has(cx, window, "side"));
+    // もう一度押すと閉じる
+    click(cx, window, "open-sheets");
+    assert!(view.read_with(cx, |v, _| v.selection == Selection::None));
+
+    click(cx, window, "open-import");
+    assert!(view.read_with(cx, |v, _| v.selection == Selection::Import));
+    click(cx, window, "open-notes");
+    assert!(view.read_with(cx, |v, _| v.selection == Selection::Notes));
+}
+
+#[gpui_kit::test]
+fn conflict_badge_jumps_to_the_first_conflict(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    // ランパート（リキャスト90秒）を 30秒差で置くと、後ろが競合する
+    let late = plan.add_placement("m1", "rampart", 88.0);
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    assert!(has(cx, window, "conflicts"), "競合があれば警告のボタンが出る");
+    click(cx, window, "conflicts");
+    let sel = view.read_with(cx, |v, _| v.selection.clone());
+    assert_eq!(sel, Selection::Placement(late));
+}
+
+#[gpui_kit::test]
+fn picking_a_skill_places_it(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Slot { member_id: "m2".into(), time: 19.0 };
+        cx.notify();
+    });
+    frame(cx, window);
+    let before = view.read_with(cx, |v, _| v.plan.placements.len());
+    click(cx, window, "pick-whm_temperance");
+    let (after, sel) = view.read_with(cx, |v, _| (v.plan.placements.len(), v.selection.clone()));
+    assert_eq!(after, before + 1);
+    assert!(matches!(sel, Selection::Placement(_)), "置いたスキルが選ばれる");
+    // 元に戻すで消える
+    click(cx, window, "undo");
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placements.len()), before);
+}
+
+#[gpui_kit::test]
+fn placement_detail_moves_and_deletes(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let id = view.read_with(cx, |v, _| v.plan.placements[0].id.clone());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Placement(id.clone());
+        cx.notify();
+    });
+    click(cx, window, "mv+5");
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&id).map(|p| p.time)), Some(63.0));
+    click(cx, window, "mv-1");
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&id).map(|p| p.time)), Some(62.0));
+    click(cx, window, "delete");
+    assert!(view.read_with(cx, |v, _| v.plan.placement(&id).is_none()));
+}
+
+#[gpui_kit::test]
+fn every_panel_renders(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let pid = view.read_with(cx, |v, _| v.plan.placements[0].id.clone());
+    for sel in [
+        Selection::Event("e1".into()),
+        Selection::Event("e2".into()),
+        Selection::Placement(pid),
+        Selection::Slot { member_id: "m1".into(), time: 30.0 },
+        Selection::Notes,
+        Selection::Import,
+        Selection::Sheets,
+    ] {
+        view.update(cx, |v, cx| {
+            v.selection = sel;
+            cx.notify();
+        });
+        frame(cx, window);
+        assert!(has(cx, window, "side"));
+    }
+}
+
+#[gpui_kit::test]
+fn shortfall_badge_jumps_to_weak_attacks(cx: &mut TestAppContext) {
+    // 全体攻撃（20秒）には軽減がなく、T強（60秒）はランパートで足りている
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(has(cx, window, "shortfalls"));
+    click(cx, window, "shortfalls");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("e1".into()));
+    // 全体攻撃にリプライザルとバリアを足すと、警告は消える
+    view.update(cx, |v, cx| {
+        v.plan.add_placement("m1", "reprisal", 18.0);
+        v.plan.add_placement("m2", "whm_temperance", 18.0);
+        v.changed(cx);
+    });
+    frame(cx, window);
+    assert!(!has(cx, window, "shortfalls"));
+}
+
+#[gpui_kit::test]
+fn event_panel_edits_the_attack(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    // 名前の入力欄は選んだ攻撃の名前になる
+    assert_eq!(view.read_with(cx, |v, cx| v.event_name.input.read(cx).value().to_string()), "全体攻撃");
+    click(cx, window, "ev-tb");
+    click(cx, window, "ev-type-物理");
+    click(cx, window, "mv+1");
+    let e = view.read_with(cx, |v, _| v.plan.event("e1").cloned().unwrap());
+    assert!(e.tankbuster && e.raidwide);
+    assert_eq!(e.damage_type, DamageType::Physical);
+    assert_eq!(e.time, 21.0);
+    // 名前を変えて確定する
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.event_name.input.update(cx, |s, cx| s.set_value("散開攻撃", window, cx));
+            v.commit_event_name(cx);
+        });
+    })
+    .unwrap();
+    assert_eq!(view.read_with(cx, |v, _| v.plan.event("e1").map(|e| e.name.clone())), Some("散開攻撃".into()));
+    // 削除
+    click(cx, window, "delete");
+    assert!(view.read_with(cx, |v, _| v.plan.event("e1").is_none()));
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::None);
+}
+
+#[gpui_kit::test]
+fn double_click_on_the_attack_lane_adds_an_attack(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    let before = view.read_with(cx, |v, _| v.plan.events.len());
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("event-lane", cx);
+    })
+    .unwrap();
+    assert_eq!(view.read_with(cx, |v, _| v.plan.events.len()), before, "1回のクリックでは足さない");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.double_click("event-lane", cx);
+    })
+    .unwrap();
+    let (after, sel) = view.read_with(cx, |v, _| (v.plan.events.len(), v.selection.clone()));
+    assert_eq!(after, before + 1);
+    assert!(matches!(sel, Selection::Event(_)));
+}
+
+#[gpui_kit::test]
+fn member_header_opens_the_member_editor(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.add_placement("m1", "drk_vigil", 30.0); // 暗黒騎士だけのスキル
+    let (window, view) = open(cx, plan);
+    click(cx, window, "mhead-m1");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Member("m1".into()));
+    frame(cx, window);
+    assert_eq!(view.read_with(cx, |v, cx| v.member_name.input.read(cx).value().to_string()), "MT");
+    // ジョブを戦士に変えると、暗黒騎士のスキルは消えて知らせが出る（タンク共通のランパートは残る）
+    click(cx, window, "job-WAR");
+    let (job, n, status) = view.read_with(cx, |v, _| {
+        (v.plan.member("m1").unwrap().job.clone(), v.plan.placements.len(), v.status.to_string())
+    });
+    assert_eq!(job, "WAR");
+    assert_eq!(n, 1);
+    assert!(status.contains("1 件"));
+    // 並び替え
+    click(cx, window, "mem-right");
+    assert_eq!(view.read_with(cx, |v, _| v.plan.members[1].id.clone()), "m1");
+    // 名前を変えて確定する
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.member_name.input.update(cx, |s, cx| s.set_value("タンク1", window, cx));
+            v.commit_member_name(cx);
+        });
+    })
+    .unwrap();
+    assert_eq!(view.read_with(cx, |v, _| v.plan.member("m1").map(|m| m.name.clone())), Some("タンク1".into()));
+}
+
+#[gpui_kit::test]
+fn unfinished_name_is_kept_when_selecting_another_attack(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let select = |cx: &mut TestAppContext, id: &str| {
+        let id = id.to_string();
+        view.update(cx, |v, cx| {
+            v.selection = Selection::Event(id);
+            cx.notify();
+        });
+        frame(cx, window);
+    };
+    select(cx, "e1");
+    // e1 の名前を打ちかけ（Enter なし）で e2 を選ぶ → e1 に確定される
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("打ちかけ", window, cx)));
+    })
+    .unwrap();
+    select(cx, "e2");
+    let names = view.read_with(cx, |v, _| (v.plan.event("e1").unwrap().name.clone(), v.plan.event("e2").unwrap().name.clone()));
+    assert_eq!(names, ("打ちかけ".to_string(), "強攻撃".to_string()));
+    assert_eq!(view.read_with(cx, |v, cx| v.event_name.input.read(cx).value().to_string()), "強攻撃");
+}
+
+#[gpui_kit::test]
+fn undo_refreshes_the_name_field_without_writing_it_back(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.event_name.input.update(cx, |s, cx| s.set_value("新しい名前", window, cx));
+            v.commit_event_name(cx);
+        });
+    })
+    .unwrap();
+    click(cx, window, "undo");
+    frame(cx, window);
+    // 入力欄は元の名前に戻り、もう一度確定しても何も書き戻さない
+    assert_eq!(view.read_with(cx, |v, cx| v.event_name.input.read(cx).value().to_string()), "全体攻撃");
+    view.update(cx, |v, cx| v.commit_event_name(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.event("e1").unwrap().name.clone()), "全体攻撃");
+    assert_eq!(view.read_with(cx, |v, _| v.redo_stack.len()), 1, "やり直しの履歴は残る");
+}
+
+#[gpui_kit::test]
+fn moving_an_attack_moves_the_skills_placed_for_it(cx: &mut TestAppContext) {
+    // T強（60秒）の2秒前のランパート（58秒）は前後1秒の外なので動かない。59.5秒のものは一緒に動く
+    let mut plan = small_plan();
+    let near = plan.add_placement("m1", "reprisal", 59.5);
+    let (window, view) = open(cx, plan);
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e2".into());
+        cx.notify();
+    });
+    click(cx, window, "mv+5");
+    let (ev, near_t, far_t) = view.read_with(cx, |v, _| {
+        (v.plan.event("e2").unwrap().time, v.plan.placement(&near).unwrap().time, v.plan.placements[0].time)
+    });
+    assert_eq!((ev, near_t, far_t), (65.0, 64.5, 58.0));
+    // 元に戻すと消えた攻撃の選択は外れる（新しく足した攻撃の場合）
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.double_click("event-lane", cx);
+    })
+    .unwrap();
+    click(cx, window, "undo");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::None);
+}
+
+#[gpui_kit::test]
+fn new_and_duplicated_plans_start_fresh(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.duplicate_plan(window, cx))).unwrap();
+    let (title, n_events, undo) = view.read_with(cx, |v, _| (v.plan.title.clone(), v.plan.events.len(), v.undo_stack.len()));
+    assert_eq!(title, "テスト（コピー）");
+    assert_eq!(n_events, 2);
+    assert_eq!(undo, 0, "プランを開き直したら元に戻す履歴は空");
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(8, window, cx))).unwrap();
+    let (members, events) = view.read_with(cx, |v, _| (v.plan.members.len(), v.plan.events.len()));
+    assert_eq!((members, events), (8, 0));
+    frame(cx, window);
+    // 攻撃がまだないプランでは、攻撃の列に最初の一歩（取り込み）を出し、右パネルは閉じたまま
+    assert!(has(cx, window, "empty-import"));
+    assert!(!has(cx, window, "side"));
+    click(cx, window, "empty-import");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Import);
+}
+
+#[gpui_kit::test]
+fn importing_only_attacks_keeps_members_and_assignments(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let mut imported = small_plan();
+    imported.events.retain(|e| e.id == "e2");
+    imported.events[0].time = 61.0;
+    imported.placements.clear();
+    imported.members.clear();
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.apply_import(imported, super::ImportMode::EventsOnly, window, cx);
+        })
+    })
+    .unwrap();
+    let (members, placements, events) =
+        view.read_with(cx, |v, _| (v.plan.members.len(), v.plan.placements.len(), v.plan.events.iter().map(|e| (e.name.clone(), e.time)).collect::<Vec<_>>()));
+    assert_eq!(members, 2);
+    assert_eq!(placements, 1);
+    assert_eq!(events, vec![("強攻撃".to_string(), 61.0)]);
+}
+
+#[gpui_kit::test]
+fn hidden_members_leave_the_timeline(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(has(cx, window, "mhead-m1"));
+    view.update(cx, |v, cx| v.toggle_member_visible("m1", cx));
+    frame(cx, window);
+    assert!(!has(cx, window, "mhead-m1"));
+    assert!(has(cx, window, "mhead-m2"));
+    // 全員は隠せない
+    view.update(cx, |v, cx| v.toggle_member_visible("m2", cx));
+    frame(cx, window);
+    assert!(has(cx, window, "mhead-m2"));
+    // もう一度押すと戻る
+    view.update(cx, |v, cx| v.toggle_member_visible("m1", cx));
+    frame(cx, window);
+    assert!(has(cx, window, "mhead-m1"));
+}
+
+#[gpui_kit::test]
+fn member_panel_lists_their_uses_and_jumps_to_them(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let pid = view.read_with(cx, |v, _| v.plan.placements[0].id.clone());
+    click(cx, window, "mhead-m1");
+    frame(cx, window);
+    assert!(has(cx, window, ElementId::Name(format!("duty-{pid}").into())));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(ElementId::Name(format!("duty-{pid}").into()), cx);
+    })
+    .unwrap();
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Placement(pid));
+}
+
+#[gpui_kit::test]
+fn moving_an_attack_repeatedly_does_not_pick_up_its_neighbours_skills(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let e3 = plan.add_event("隣の攻撃", 25.0, DamageType::Magic);
+    let own = plan.add_placement("m2", "whm_temperance", 20.0); // 全体攻撃（20秒）のためのスキル
+    let neighbour = plan.add_placement("m1", "reprisal", 24.0); // 隣の攻撃（25秒）のためのスキル
+    let (window, view) = open(cx, plan);
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    for _ in 0..4 {
+        click(cx, window, "mv+1");
+    }
+    let (own_t, nb_t, e3_t) = view.read_with(cx, |v, _| {
+        (v.plan.placement(&own).unwrap().time, v.plan.placement(&neighbour).unwrap().time, v.plan.event(&e3).unwrap().time)
+    });
+    assert_eq!((own_t, nb_t, e3_t), (24.0, 24.0, 25.0));
+}
+
+#[gpui_kit::test]
+fn replacing_attacks_keeps_comments_on_matching_attacks(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.add_comment(raid_room_core::CommentTarget::Event("e1".into()), "A", "散開");
+    plan.add_comment(raid_room_core::CommentTarget::Event("e2".into()), "A", "無敵");
+    let mut imported = small_plan();
+    imported.events.retain(|e| e.id == "e1");
+    imported.events[0].id = "x9".into();
+    imported.events[0].time = 21.5; // 同じ名前で 1.5秒ずれた攻撃 → 同じ攻撃とみなす
+    let mut plan2 = plan.clone();
+    raid_room_core::replace_events(&mut plan2, &raid_room_core::SkillBook::bundled(), imported);
+    assert_eq!(plan2.events.len(), 1);
+    assert_eq!(plan2.events[0].id, "e1");
+    assert_eq!(plan2.events[0].time, 21.5);
+    let bodies: Vec<_> = plan2.comments.iter().map(|c| c.body.clone()).collect();
+    assert_eq!(bodies, vec!["散開".to_string()], "対応する攻撃のコメントは残り、消えた攻撃のコメントは消える");
+    let _ = (cx, plan);
+}
+
+#[gpui_kit::test]
+fn plans_cannot_be_switched_while_importing(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| v.importing = true);
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(8, window, cx))).unwrap();
+    let (title, status) = view.read_with(cx, |v, _| (v.plan.title.clone(), v.status.to_string()));
+    assert_eq!(title, "テスト");
+    assert!(status.contains("切り替えられません"));
+}
+
+#[gpui_kit::test]
+fn short_attack_offers_skills_to_add_on_the_spot(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    let before = view.read_with(cx, |v, _| v.plan.placements.len());
+    click(cx, window, "cand-m1-reprisal");
+    click(cx, window, "cand-m2-whm_temperance");
+    let (after, sel, short) = view.read_with(cx, |v, _| (v.plan.placements.len(), v.selection.clone(), v.shortfalls.clone()));
+    assert_eq!(after, before + 2);
+    assert_eq!(sel, Selection::Event("e1".into()), "選択は攻撃のまま（続けて足せる）");
+    assert!(short.is_empty());
+    frame(cx, window);
+    assert!(!has(cx, window, "cand-m1-reprisal"), "足りたら候補は出さない");
+}
+
+#[gpui_kit::test]
+fn fit_all_switches_to_compact_icons_and_back(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| {
+        v.ui.compact = false;
+        v.ui.icon_only = false;
+    });
+    click(cx, window, "fit-all");
+    assert!(view.read_with(cx, |v, _| v.compact() && v.icon_only()));
+    click(cx, window, "fit-all");
+    // 元の表示（スキル別・名前つき）に戻る
+    assert!(view.read_with(cx, |v, _| !v.compact() && !v.icon_only()));
+}
+
+#[gpui_kit::test]
+fn comparing_with_a_log_lists_deviations_without_changing_the_plan(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    // 練習のログ: MT（暗黒騎士）がランパートを 5秒遅く使った
+    let mut log = small_plan();
+    log.placements[0].time += 5.0;
+    let before = view.read_with(cx, |v, _| v.plan.to_json());
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.selection = Selection::Import;
+            v.apply_import(log, super::ImportMode::Compare, window, cx);
+        })
+    })
+    .unwrap();
+    let after = view.read_with(cx, |v, _| v.plan.to_json());
+    assert_eq!(after, before, "照合ではプランを変えない");
+    let review = view.read_with(cx, |v, _| raid_room_core::compare_with_log(&v.plan, &v.review_log.as_ref().unwrap().1));
+    assert_eq!(review.deviations.len(), 1);
+    assert_eq!(review.deviations[0].kind, raid_room_core::DeviationKind::Late(5.0));
+    frame(cx, window);
+    assert!(has(cx, window, "rev-0"));
+    // 予定のほうを直すと、一覧はその場で更新される
+    view.update(cx, |v, cx| {
+        v.plan.placements[0].time += 5.0;
+        v.changed(cx);
+    });
+    frame(cx, window);
+    assert!(!has(cx, window, "rev-0"));
+    // 別のプランを開くと、照合の結果は消える
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(8, window, cx))).unwrap();
+    assert!(view.read_with(cx, |v, _| v.review_log.is_none()));
+}
+
+/// コメントに返信・書き直し・削除ができ、表の中のコメントは表示を切り替えられる
+#[gpui_kit::test]
+fn comments_reply_edit_delete(cx: &mut TestAppContext) {
+    use raid_room_core::CommentTarget;
+    let mut plan = small_plan();
+    let c = plan.add_comment(CommentTarget::Plan, "MT", "散開は南");
+    let (window, view) = open(cx, plan);
+    click(cx, window, "open-notes");
+    frame(cx, window);
+    // 返信
+    click(cx, window, ElementId::Name(format!("reply-{c}").into()));
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| {
+        v.comment_input.update(cx, |s, cx| s.set_value("了解", w, cx));
+        v.submit_comment(w, cx);
+    })).unwrap();
+    view.read_with(cx, |v, _| {
+        let r = v.plan.comments.iter().find(|x| x.body == "了解").expect("返信");
+        assert_eq!(r.reply_to.as_deref(), Some(c.as_str()));
+    });
+    // 書き直し
+    frame(cx, window);
+    click(cx, window, ElementId::Name(format!("edit-{c}").into()));
+    view.read_with(cx, |v, cx| assert_eq!(v.comment_input.read(cx).value(), "散開は南"));
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| {
+        v.comment_input.update(cx, |s, cx| s.set_value("散開は北", w, cx));
+        v.submit_comment(w, cx);
+    })).unwrap();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.plan.comments.len(), 2);
+        assert!(v.plan.comments.iter().any(|x| x.body == "散開は北"));
+    });
+    // 削除すると返信も消える
+    frame(cx, window);
+    click(cx, window, ElementId::Name(format!("del-{c}").into()));
+    view.read_with(cx, |v, _| assert!(v.plan.comments.is_empty()));
+    // 表示の切り替え
+    let before = view.read_with(cx, |v, _| v.ui.show_notes);
+    click(cx, window, "show-notes");
+    assert_eq!(view.read_with(cx, |v, _| v.ui.show_notes), !before);
+}
+
+/// FF Logs の認証情報がないときは、取り込みの代わりに接続の案内を出す
+#[gpui_kit::test]
+fn import_panel_guides_fflogs_setup(cx: &mut TestAppContext) {
+    let (window, _view) = open(cx, small_plan());
+    click(cx, window, "open-import");
+    frame(cx, window);
+    assert!(has(cx, window, "ff-open-clients"));
+    assert!(has(cx, window, "ff-save"));
+    assert!(!has(cx, window, "do-import"));
+}
+
+/// 新しい版があるときだけ、ツールバーに知らせのボタンを出す
+#[gpui_kit::test]
+fn update_notice_only_when_newer(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(!has(cx, window, "update-available"), "テスト用の起動では確かめない（出さない）");
+    view.update(cx, |v, cx| {
+        v.update_available = Some(crate::update::Release { version: "v9.0.0".into(), url: "https://example.com".into() });
+        cx.notify();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "update-available"));
+}
+
+/// 人数を変えられる: 4人の新しいプラン、ジョブ未定の枠、枠を足す・消す
+#[gpui_kit::test]
+fn party_size_and_undecided_slots(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(4, window, cx))).unwrap();
+    let (n, first) = view.read_with(cx, |v, _| (v.plan.members.len(), v.plan.members[0].clone()));
+    assert_eq!(n, 4);
+    assert_eq!(first.job_label(), "タンク（未定）");
+    // 見出しから枠を選び、ジョブ未定のまま「キャスター」にする
+    let mid = first.id.clone();
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Member(mid.clone());
+        cx.notify();
+    });
+    click(cx, window, "slot-キャスター");
+    assert_eq!(view.read_with(cx, |v, _| v.plan.member(&mid).unwrap().job_label()), "キャスター（未定）");
+    // ジョブを決める
+    click(cx, window, "job-RDM");
+    assert!(view.read_with(cx, |v, _| v.plan.member(&mid).unwrap().has_job()));
+    // 枠を足すと5人、足した枠が選ばれる。消すと4人に戻る
+    click(cx, window, "mem-add");
+    let (n, sel) = view.read_with(cx, |v, _| (v.plan.members.len(), v.selection.clone()));
+    assert_eq!(n, 5);
+    assert!(matches!(sel, Selection::Member(_)));
+    click(cx, window, "mem-remove");
+    assert_eq!(view.read_with(cx, |v, _| v.plan.members.len()), 4);
+}
+
+/// HP の判定は初めは出さず、ツールバーのボタンで出す。倒れる見込みの攻撃と、攻撃のパネルの HP バー
+#[gpui_kit::test]
+fn hp_check_is_hidden_until_turned_on(cx: &mut TestAppContext) {
+    let mut p = small_plan();
+    p.members[0].max_hp = Some(200_000);
+    p.members[1].max_hp = Some(100_000);
+    p.events[0].max_damage = Some(150_000); // 全体攻撃: H1 は軽減なしでは倒れる
+    let (window, view) = open(cx, p);
+    frame(cx, window);
+    assert!(has(cx, window, "show-hp"), "HP の分かる攻撃があるので切り替えのボタンを出す");
+    assert!(!has(cx, window, "lethal"), "初めは出さない");
+    // 出さないあいだは、今までどおり「軽減が足りない攻撃」に数える
+    assert!(view.read_with(cx, |v, _| v.shortfalls.contains(&"e1".to_string())));
+    click(cx, window, "show-hp");
+    view.read_with(cx, |v, _| {
+        assert!(v.ui.show_hp);
+        assert_eq!(v.lethal, vec!["e1".to_string()]);
+        assert!(!v.shortfalls.contains(&"e1".to_string()));
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "lethal"));
+    click(cx, window, "lethal");
+    view.read_with(cx, |v, _| assert!(matches!(&v.selection, Selection::Event(id) if id == "e1")));
+    frame(cx, window);
+    assert!(has(cx, window, ElementId::Name("hp-m2".into())), "攻撃のパネルに HP バー");
+    // 隠すと消える
+    click(cx, window, "show-hp");
+    frame(cx, window);
+    assert!(!has(cx, window, ElementId::Name("hp-m2".into())));
+    assert!(!has(cx, window, "lethal"));
+}
+
+/// HP の分からないプラン（手で作ったもの）では、切り替えのボタンも出さない
+#[gpui_kit::test]
+fn hp_toggle_is_absent_without_log_data(cx: &mut TestAppContext) {
+    let (window, _view) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(!has(cx, window, "show-hp"));
+}
+
+/// 「?」から、このアプリについて（版・著作権表示）が見られる
+#[gpui_kit::test]
+fn help_shows_about_and_copyright(cx: &mut TestAppContext) {
+    let (window, _view) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(!has(cx, window, "about"));
+    click(cx, window, "help-btn");
+    frame(cx, window);
+    assert!(has(cx, window, "about"));
+}
+
+/// 同期でぶつかったら、1つずつアプリ / シートを選べる。やめると選んだ内容も消える
+#[gpui_kit::test]
+fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let conflict = |key: &str, label: &str| raid_room_sheets::Conflict { key: key.into(), label: label.into(), local: "北".into(), remote: "南".into() };
+    view.update(cx, |v, cx| {
+        v.google = Some(Ok(crate::storage::GoogleAuth::Service(std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())), String::new())));
+        v.selection = Selection::Sheets;
+        v.sheet_confirm = Some(super::SheetConfirm::Conflicts(vec![conflict("comments:c1:body", "コメント「散開」の内容"), conflict("events:e1:name", "攻撃「全体攻撃」の名前")]));
+        cx.notify();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "sheet-conflicts"));
+    click(cx, window, "pick-remote-0");
+    click(cx, window, "pick-local-1");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.sheet_choices.get("comments:c1:body"), Some(&raid_room_sheets::Choice::Remote));
+        assert_eq!(v.sheet_choices.get("events:e1:name"), Some(&raid_room_sheets::Choice::Local));
+    });
+    click(cx, window, "conflicts-cancel");
+    view.read_with(cx, |v, _| assert!(v.sheet_confirm.is_none() && v.sheet_choices.is_empty()));
+    // シートにプランがあるときは、どれと同期するか選んでもらう
+    view.update(cx, |v, cx| {
+        v.sheet_confirm = Some(super::SheetConfirm::ChoosePlan(vec![raid_room_sheets::PlanSummary { id: "pa".into(), title: "1層".into(), short: "1層".into() }]));
+        cx.notify();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "sheet-choose-plan"));
+    assert!(has(cx, window, "plan-new"));
+}
+
+/// 同梱の定義に、ランパートの名前が変わり、リプライザルがなくなった次のパッチ（テスト用の 99.0）を足したもの
+fn two_patches() -> raid_room_core::SkillLibrary {
+    use raid_room_core::{SkillBook, SkillLibrary, skill::BUNDLED_SKILLS};
+    let src = BUNDLED_SKILLS[0]
+        .replacen("game_version = \"7.5\"", "game_version = \"99.0\"", 1)
+        .replacen("id = \"rampart\"", "id = \"rampart2\"\nreplaces = [\"rampart\"]", 1)
+        .replacen("id = \"reprisal\"", "id = \"reprisal_old\"", 1);
+    SkillLibrary::from_books(vec![SkillBook::from_toml(BUNDLED_SKILLS[0]).unwrap(), SkillBook::from_toml(&src).unwrap()]).unwrap()
+}
+
+/// 概要のボタンからパッチを変える。変える前に一覧が出て、変えたあとは元に戻せる
+#[gpui_kit::test]
+fn patch_is_changed_from_the_overview(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.game_version = "7.5".into();
+    plan.add_placement("m1", "rampart", 18.0);
+    plan.add_placement("m1", "reprisal", 19.0);
+    let before = plan.placements.len();
+    let mut start = Startup::offline(plan);
+    start.skills = two_patches();
+    let (window, view) = open_with(cx, start);
+    frame(cx, window);
+    assert!(has(cx, window, "patch-version"));
+    click(cx, window, "patch-open");
+    assert!(view.read_with(cx, |v, _| v.selection == Selection::Patch));
+    click(cx, window, "patch-99.0");
+    assert!(has(cx, window, "patch-apply"), "選ぶと、変えたときの一覧と変えるボタンが出る");
+    click(cx, window, "patch-apply");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.plan.game_version, "99.0");
+        assert_eq!(v.book.game_version, "99.0", "画面もそのパッチの定義で描く");
+        assert!(v.plan.placements.iter().any(|p| p.skill_id == "rampart2"), "名前の変わったものは移る");
+        assert!(v.plan.placements.iter().all(|p| p.skill_id != "rampart" && p.skill_id != "reprisal"), "なくなったものは外す");
+    });
+    view.update(cx, |v, cx| v.undo(cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.plan.game_version, "7.5");
+        assert_eq!(v.book.game_version, "7.5");
+        assert_eq!(v.plan.placements.len(), before);
+    });
+}
+
+/// このアプリにないパッチのプランは、警告を出す（変えるボタンは出さない）
+#[gpui_kit::test]
+fn unknown_patch_is_warned(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.game_version = "100.0".into();
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    assert!(has(cx, window, "patch-version"));
+    assert!(!has(cx, window, "patch-open"));
+    view.read_with(cx, |v, _| assert_eq!(v.plan_patch(), "100.0"));
+}
+
+/// ほかのウィンドウで同じプランが直されたら、右パネルに知らせと読み直すボタンを出す
+#[gpui_kit::test]
+fn a_plan_changed_in_another_window_is_shown(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(!has(cx, window, "disk-changed"));
+    view.update(cx, |v, cx| {
+        v.disk_changed = true;
+        cx.notify();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "side"), "何も選んでいなくても右パネルを開く");
+    assert!(has(cx, window, "disk-changed"));
+    assert!(has(cx, window, "reload-plan"));
+}
+
+/// 左端の列で日程に切り替え、練習日を足し、出欠をクリックで変え、日付をパネルで直す
+#[gpui_kit::test]
+fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(has(cx, window, "mode-schedule"));
+    click(cx, window, "mode-schedule");
+    view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Schedule));
+    assert!(!has(cx, window, "conflicts"), "日程の画面では軽減表の道具を出さない");
+    click(cx, window, "schedule-add");
+    let sid = view.read_with(cx, |v, _| {
+        assert_eq!(v.room.schedule.sessions.len(), 1);
+        let s = &v.room.schedule.sessions[0];
+        assert_eq!(v.selection, Selection::Session(s.id.clone()), "足した練習日を選ぶ");
+        s.id.clone()
+    });
+    assert!(has(cx, window, "session-panel"));
+    // MT（1列目）の出欠: ○ → △
+    click(cx, window, format!("reply-{sid}-0"));
+    click(cx, window, format!("reply-{sid}-0"));
+    view.read_with(cx, |v, _| {
+        let r = &v.room.schedule.get(&sid).unwrap().replies;
+        assert_eq!(r.get("MT").map(|r| r.status), Some(raid_room_core::Attend::Maybe));
+    });
+    // 日付とメモを打って確定
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.session_inputs[0].input.update(cx, |s, cx| s.set_value("2030/1/15", window, cx));
+            v.session_inputs[3].input.update(cx, |s, cx| s.set_value("零式4層", window, cx));
+            v.commit_session_inputs(cx);
+        })
+    })
+    .unwrap();
+    view.read_with(cx, |v, _| {
+        let s = v.room.schedule.get(&sid).unwrap();
+        assert_eq!((s.date.as_str(), s.memo.as_str()), ("2030-01-15", "零式4層"));
+    });
+    // 次の週にも足す（S6）
+    click(cx, window, "schedule-repeat");
+    view.read_with(cx, |v, _| {
+        let dates: Vec<_> = v.room.schedule.sessions.iter().map(|s| s.date.as_str()).collect();
+        assert_eq!(dates, ["2030-01-15", "2030-01-22"]);
+    });
+    // 消す
+    click(cx, window, format!("session-{sid}"));
+    click(cx, window, "session-delete");
+    view.read_with(cx, |v, _| assert!(v.room.schedule.sessions.len() == 1 && v.room.schedule.get(&sid).is_none() && v.selection == Selection::None));
+    // 軽減表に戻る
+    click(cx, window, "mode-plan");
+    view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));
+}
+
+/// 部屋の名前: シートとつないでいなければ「この PC」。メンバーの名前を変えると、出欠の名前も変わる
+#[gpui_kit::test]
+fn room_title_and_renaming_members(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        assert_eq!(v.room_title(), "この PC");
+        let id = v.room.schedule.add("2030-01-08", "21:00", "", "t");
+        v.room.schedule.set_reply(&id, "MT", Some(raid_room_core::Attend::Yes));
+        v.rename_in_schedule("MT", "タンク");
+        assert!(v.room.schedule.sessions[0].replies.contains_key("タンク"));
+        assert_eq!(v.schedule_members(), ["MT", "H1", "タンク"], "答えにだけある名前も列になる");
+        cx.notify();
+    });
+}
+
+/// 時刻だけに付いたコメント（シートで足したもの）: 印は必ず出す。本文は攻撃の行と重ならないときだけ（F5）
+#[gpui_kit::test]
+fn time_comments_show_a_mark(cx: &mut TestAppContext) {
+    let mut p = small_plan();
+    let free = p.add_comment(raid_room_core::CommentTarget::Time(40.0), "H1", "ここで散開");
+    let near = p.add_comment(raid_room_core::CommentTarget::Time(20.5), "", "攻撃と重なる");
+    let (window, _view) = open(cx, p);
+    frame(cx, window);
+    assert!(has(cx, window, format!("time-comment-{free}")));
+    assert!(has(cx, window, format!("time-comment-{near}")));
+}
