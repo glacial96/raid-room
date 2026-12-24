@@ -34,7 +34,8 @@ jobs:
       - name: 環境の用意
         run: tools/setup.sh
       # キャッシュを保存するのは main だけ。PR は main のものを読む。PR ごとに保存すると、1つ約2GBで上限の10GBをすぐ超える。
-      # Rust の新しい版が出て PR の確認が20分ほどになったら、main の最新の CI を1回やり直すと、ほかの PR も短くなる
+      # Rust の新しい版が出たり、1週間ほど CI が動かなかったりして PR の確認が20分ほどになったら、main の最新の CI をやり直す。
+      # それが成功すると、ほかの PR も短くなる
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
