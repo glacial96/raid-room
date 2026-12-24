@@ -525,7 +525,8 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
         put_row(&mut rows, at, row);
     }
     tab.write(rows, reqs);
-    reqs.push(text_format(grid_range(sheet, 1, end, C_TIME, C_TIME + 1)));
+    // 「2:15」とだけ書いた返信も、時刻の数に変えられず、書いたとおりに読めるように
+    reqs.extend([C_TIME, C_BODY, C_REPLY].map(|c| text_format(grid_range(sheet, 1, end, c, c + 1))));
     for (c, px) in [(C_TIME, 60), (C_MEMBER, 80), (C_TARGET, 170), (C_BODY, 380), (C_AUTHOR, 110), (C_REPLY, 260)] {
         reqs.push(col_width(sheet, c, c + 1, px));
     }

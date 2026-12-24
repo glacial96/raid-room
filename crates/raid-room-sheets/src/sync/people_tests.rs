@@ -684,3 +684,42 @@ fn an_answer_on_a_new_line_is_not_lost() {
     assert!(s.book().tab("コメント").cells.iter().any(|r| r.iter().any(|v| v == "集合") && r.iter().any(|v| v == "はい")));
     assert_settled(&s, &mut a);
 }
+
+/// 行ごとコピーして直した行に書いた返信は、その新しいコメントへの返信。元のコメントには付かず、2つにもならない
+#[test]
+fn an_answer_on_an_edited_copy_belongs_to_the_copy() {
+    use crate::layout::{C_BODY, C_REPLY, C_TIME};
+    let (s, mut a, _) = start();
+    a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "散開は北");
+    a.sync(&s);
+    s.edit(|b| {
+        copy_row(b, "コメント", 1, 2);
+        b.tab("コメント").put(2, C_BODY, json!("集合は南"));
+        b.tab("コメント").put(2, C_REPLY, json!("了解"));
+        b.tab("コメント").put(2, C_TIME, json!("あとで"));
+    });
+    a.sync(&s);
+    assert_eq!(a.plan.comments.len(), 1, "読めない時刻の行は、返信ごと残す: {:?}", a.plan.comments);
+    s.edit(|b| {
+        let r = row_of(b, "コメント", "集合は南");
+        b.tab("コメント").put(r, C_TIME, json!(""));
+    });
+    a.sync(&s);
+    let id = |body: &str| a.plan.comments.iter().find(|c| c.body == body).unwrap().id.clone();
+    let answers: Vec<_> = a.plan.comments.iter().filter(|c| c.body == "了解").map(|c| c.reply_to.clone()).collect();
+    assert_eq!(answers, [Some(id("集合は南"))]);
+    assert_settled(&s, &mut a);
+}
+
+/// 時刻のないコメントの「時刻」に読めない文字を書いても、消さずに残して知らせる
+#[test]
+fn an_unreadable_time_on_a_plan_comment_is_kept() {
+    use crate::layout::C_TIME;
+    let (s, mut a, _) = start();
+    a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "散開は北");
+    a.sync(&s);
+    s.edit(|b| b.tab("コメント").put(1, C_TIME, json!("あとで")));
+    let r = a.sync(&s);
+    assert_eq!(r.sheet_edits.warnings.len(), 1, "{:?}", r.sheet_edits.warnings);
+    assert_eq!(s.book().tab("コメント").cells[1][C_TIME], "あとで");
+}

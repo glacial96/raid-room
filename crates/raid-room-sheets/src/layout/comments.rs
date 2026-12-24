@@ -131,19 +131,20 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         let hidden = &grid[owner.from.unwrap_or(ri)];
         let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
         let answer = c_answer.map(|c| get(row, c)).unwrap_or_default();
-        if !id.is_empty() && !answer.is_empty() {
-            answers.push(Answer { row: ri, to: id.clone(), body: answer.clone() });
-        }
-        // コメントと返信を1つの新しい行に書いたら、足したコメントへの返信にする（黙って捨てない）
-        let new_answer = if id.is_empty() { answer } else { String::new() };
-        if owner.copy {
-            if lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now) {
-                out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。元の行と同じなので、足しませんでした", ri + 1));
-                continue;
-            }
+        let same_copy = owner.copy && lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now);
+        if owner.copy && !same_copy {
             // コピーして直した行は、新しいコメント
             id.clear();
         }
+        if !id.is_empty() && !answer.is_empty() {
+            answers.push(Answer { row: ri, to: id.clone(), body: answer.clone() });
+        }
+        if same_copy {
+            out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。元の行と同じなので、足しませんでした", ri + 1));
+            continue;
+        }
+        // 新しいコメントと返信を1つの行に書いたら、そのコメントへの返信にする（黙って捨てない）
+        let new_answer = if id.is_empty() { answer } else { String::new() };
         let body = get(row, c_body);
         if id.is_empty() {
             if !body.is_empty() {
@@ -193,7 +194,8 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         }
         let time = row.get(c_time).and_then(time_value);
         let member = get(row, c_member);
-        let retarget = tenth(time) != tenth(hidden.get(s_time).and_then(time_value)) || member != get(hidden, s_member);
+        let unreadable = time.is_none() && !get(row, c_time).is_empty();
+        let retarget = unreadable || tenth(time) != tenth(hidden.get(s_time).and_then(time_value)) || member != get(hidden, s_member);
         let target = match retarget.then(|| comment_target(plan, &get(row, c_time), time, &member)).transpose() {
             Ok(t) => t,
             Err(reason) => {
