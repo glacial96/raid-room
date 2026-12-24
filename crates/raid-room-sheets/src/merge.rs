@@ -308,6 +308,20 @@ pub fn merge_schedule(
 ) -> (raid_room_core::Schedule, Vec<Conflict>, MergeNotes) {
     use raid_room_core::{Reply, Schedule, Session};
     let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    // 片方が消した練習日を、もう片方で直していた・出欠に答えていたら、消さずに出欠ごと残す（出欠だけを別に見ると、消えてしまう）
+    let mut keep = |gone: &Schedule, other: &Schedule, why: &str| -> Schedule {
+        let mut out = gone.clone();
+        for b in base.sessions.iter().filter(|b| gone.get(&b.id).is_none()) {
+            if let Some(x) = other.get(&b.id).filter(|x| *x != b) {
+                cx.notes.kept_edited.push(format!("練習日「{}」（{why}）", x.label()));
+                out.sessions.push(b.clone());
+            }
+        }
+        out
+    };
+    let kept_local = keep(local, remote, "アプリで消しましたが、シートで直されていたので残しました");
+    let kept_remote = keep(remote, local, "シートで消されましたが、アプリで直していたので残しました");
+    let (local, remote) = (&kept_local, &kept_remote);
     let (bs, br) = schedule_items(base);
     let (ls, lr) = schedule_items(local);
     let (rs, rr) = schedule_items(remote);

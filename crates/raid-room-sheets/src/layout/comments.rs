@@ -69,20 +69,25 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
     let tenth = |v: Option<f32>| v.map(|t| (t * 10.0).round() as i64);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    // 書き出したときから直したところの数
-    let edits = |row: &Vec<serde_json::Value>| {
-        let time = |i: usize| tenth(row.get(i).and_then(time_value));
-        let text = [(c_member, s_member), (c_body, s_body), (c_author, s_author)];
-        usize::from(time(c_time) != time(s_time)) + text.iter().filter(|(a, b)| get(row, *a) != get(row, *b)).count()
+    let time = |row: &Vec<serde_json::Value>, i: usize| tenth(row.get(i).and_then(time_value)).map(|t| t.to_string()).unwrap_or_default();
+    let trace = |row: &Vec<serde_json::Value>| Line {
+        id: get(row, c_id),
+        now: vec![get(row, c_body), time(row, c_time), get(row, c_member), get(row, c_author)],
+        was: Some(vec![get(row, s_body), time(row, s_time), get(row, s_member), get(row, s_author)]),
     };
-    let ids: Vec<String> = grid.iter().enumerate().map(|(r, x)| if r == 0 { String::new() } else { get(x, c_id) }).collect();
-    let copies = copied_rows(&ids, |r| edits(&grid[r]));
+    let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
+    // 中身がどの行のものか（並べ替えとコピー）
+    let owners = whose(&lines);
+    out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_COMMENTS, r, id)));
     let mut adds = Vec::new();
     let skip: Vec<&str> = [COMMENT_HEADERS[0], COMMENT_HEADERS[3], COMMENT_HEADERS[6]].into_iter().chain(COMMENT_SNAP_HEADERS).collect();
     for (ri, row) in grid.iter().enumerate().skip(1) {
-        let mut id = ids[ri].clone();
-        if copies.contains(&ri) {
-            if edits(row) == 0 {
+        let owner = owners[ri];
+        // 隠し列（書き出したときの値と返信先）のある行
+        let hidden = &grid[owner.from.unwrap_or(ri)];
+        let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
+        if owner.copy {
+            if lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now) {
                 out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。元の行と同じなので、足しませんでした", ri + 1));
                 continue;
             }
@@ -118,10 +123,10 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         }
         let time = row.get(c_time).and_then(time_value);
         let member = get(row, c_member);
-        let retarget = tenth(time) != tenth(row.get(s_time).and_then(time_value)) || member != get(row, s_member);
+        let retarget = tenth(time) != tenth(hidden.get(s_time).and_then(time_value)) || member != get(hidden, s_member);
         let target = retarget.then(|| comment_target(plan, time, &member));
-        let (body_changed, author) = (body != get(row, s_body), get(row, c_author));
-        let author_changed = author != get(row, s_author);
+        let (body_changed, author) = (body != get(hidden, s_body), get(row, c_author));
+        let author_changed = author != get(hidden, s_author);
         let Some(cm) = plan.comments.iter_mut().find(|x| x.id == id) else { continue };
         if let Some(t) = target {
             cm.target = t;

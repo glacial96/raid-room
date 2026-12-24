@@ -75,6 +75,15 @@ impl Paint {
         Self { bg: self.bg.or(app.bg), fg: self.fg.or(app.fg), lines: self.lines, note: join_notes(&self.note, &app.note) }
     }
 
+    /// アプリのメモを付けるとき、前に付けたもの（`was`）があれば、それのままにする
+    pub(super) fn keep_note(&mut self, was: &Self) {
+        if let Some((note, _)) = was.note.split_once(NOTE_START).and_then(|x| x.1.split_once(NOTE_END))
+            && !self.note.is_empty()
+        {
+            self.note = note.to_string();
+        }
+    }
+
     /// 書くセルに、この見た目を付ける
     pub(super) fn put_on(&self, cell: &mut Value) {
         if let Some(c) = self.bg {

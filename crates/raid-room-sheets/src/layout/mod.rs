@@ -18,9 +18,11 @@ use serde::{Deserialize, Serialize};
 
 mod comments;
 mod edits;
+mod whose;
 
 pub use comments::*;
 pub use edits::*;
+pub(crate) use whose::{Line, rehomed, whose};
 
 /// 表の見出し行数。見えるのは上の3行（メンバー名 / アイコン / スキル名）。
 /// 4行目からは非表示: 列キー / 効果時間 / 物理の軽減率 / 魔法の軽減率 / 効く相手 / メンバーID（軽減率の式が使う）

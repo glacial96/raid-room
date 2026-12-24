@@ -3,18 +3,19 @@
 use raid_room_core::{Attend, DamageType, Member};
 
 use super::fake::{Book, FakeSheets, run};
+use super::people_tests::{YELLOW, bg, mine};
 use super::*;
-use crate::layout::{COL_TAG, COL_TIME};
+use crate::layout::COL_TIME;
 use crate::member_view::M_NAME;
 use crate::schedule_view::{S_DATE, S_MEMO, S_START};
 
 /// アプリ1つ分（1台の PC）の状態
 #[derive(Clone)]
-struct App {
+pub(super) struct App {
     name: &'static str,
-    plan: Plan,
+    pub(super) plan: Plan,
     base: Option<Plan>,
-    schedule: Schedule,
+    pub(super) schedule: Schedule,
     schedule_base: Option<Schedule>,
 }
 
@@ -34,7 +35,7 @@ impl App {
         run(sync(&s.sheets(), &SkillLibrary::bundled(), &req))
     }
 
-    fn sync(&mut self, s: &FakeSheets) -> SyncReport {
+    pub(super) fn sync(&mut self, s: &FakeSheets) -> SyncReport {
         match self.try_sync(s) {
             Ok(SyncOutcome::Done(r)) => {
                 (self.plan, self.base) = (r.plan.clone(), Some(r.plan.clone()));
@@ -47,7 +48,7 @@ impl App {
 }
 
 /// 同期を済ませたシートと、2台の PC
-fn start() -> (FakeSheets, App, App) {
+pub(super) fn start() -> (FakeSheets, App, App) {
     let mut plan = Plan { title: "1層".into(), ..Default::default() }.with_id_salt("a");
     plan.members.push(Member::with_job("m1", "MT", "PLD"));
     plan.members.push(Member::with_job("m2", "ST", "WAR"));
@@ -65,7 +66,7 @@ fn start() -> (FakeSheets, App, App) {
 }
 
 /// 軽減表の、その名前の攻撃の行
-fn attack_row(book: &mut Book, name: &str) -> usize {
+pub(super) fn attack_row(book: &mut Book, name: &str) -> usize {
     book.tab("軽減表").cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == name)).unwrap()
 }
 
@@ -77,7 +78,7 @@ fn check(book: &mut Book, attack: &str, key: &str) {
     t.put(r, c, json!(true));
 }
 
-fn rename_attack(book: &mut Book, from: &str, to: &str) {
+pub(super) fn rename_attack(book: &mut Book, from: &str, to: &str) {
     let r = attack_row(book, from);
     book.tab("軽減表").put(r, COL_NAME, json!(to));
 }
@@ -91,7 +92,7 @@ fn meta(book: &mut Book) -> Canon {
 }
 
 /// 何も直さずにもう一度同期して、何も変わらない。余分なタブも同期中の印も残っていない
-fn assert_settled(s: &FakeSheets, a: &mut App) {
+pub(super) fn assert_settled(s: &FakeSheets, a: &mut App) {
     let before = a.plan.to_json();
     let r = a.sync(s);
     assert_eq!((r.sheet_edits.added, r.sheet_edits.changed, r.sheet_edits.removed), (0, 0, 0), "{r:?}");
@@ -483,314 +484,5 @@ fn nothing_written_is_lost_under_random_interleaving() {
         all.extend((0..8).map(|n| format!("<app{n}>")));
         all.sort();
         assert_eq!(bodies, all, "seed {seed}");
-    }
-}
-
-// ─── 人が付けた色とメモ ───
-
-fn bg(hex: u32) -> Value {
-    json!({ "backgroundColor": rgb(hex) })
-}
-
-const YELLOW: u32 = 0xffff00;
-
-/// 人が付けたものだけ
-fn mine(book: &mut Book, tab: &str, r: usize, c: usize) -> Value {
-    book.tab(tab).paint(r, c).by_people().cell()
-}
-
-fn row_of(book: &mut Book, tab: &str, text: &str) -> usize {
-    book.tab(tab).cells.iter().position(|r| r.iter().any(|v| v == text)).unwrap()
-}
-
-/// 人が付けた色とメモは、タブのほかのところが変わっても残り、行と列が動けば一緒に動く。アプリの色とメモは新しくなる
-#[test]
-fn colors_and_notes_people_added_are_kept() {
-    let (s, mut a, _) = start();
-    a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "アプリのメモ");
-    a.sync(&s);
-    let how = s.book().tab("軽減表").paint(0, FIXED_KEYS.len()).cell()["note"].as_str().unwrap().to_string();
-    s.edit(|b| {
-        let r = attack_row(b, "強攻撃");
-        let t = b.tab("軽減表");
-        t.dress(r, COL_NAME, bg(YELLOW));
-        t.dress(r, COL_NAME, json!({ "note": "ここは無敵", "strikethrough": true }));
-        t.dress(r, FIXED_KEYS.len(), bg(0x00ff00));
-        // アプリのメモの続きに書いた
-        t.dress(0, FIXED_KEYS.len(), json!({ "note": format!("{how}\n人の続き") }));
-        t.rules.push(json!({ "ranges": [], "booleanRule": { "format": { "backgroundColor": rgb(YELLOW) } } }));
-        let r = row_of(b, "コメント", "アプリのメモ");
-        b.tab("コメント").dress(r, 4, bg(YELLOW));
-        b.tab("メンバー").dress(1, M_NAME, bg(YELLOW));
-        b.tab("日程").dress(1, S_MEMO, json!({ "note": "会場" }));
-        let r = row_of(b, "担当", "リプライザル");
-        b.tab("担当").dress(r, 1, bg(YELLOW));
-    });
-    // 行と列が増え、動き、色を付けた攻撃の区分も変わる
-    let id = a.plan.events.iter().find(|e| e.name == "強攻撃").unwrap().id.clone();
-    a.plan.event_mut(&id).unwrap().time = 5.0;
-    a.plan.event_mut(&id).unwrap().raidwide = true;
-    a.plan.add_event("足す攻撃", 3.0, DamageType::Magic);
-    a.plan.add_placement("m1", "rampart", 2.0);
-    a.plan.members.swap(0, 1);
-    let h1 = a.plan.add_member("H1", None);
-    a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &h1, "WHM");
-    a.schedule.add("2027-01-01", "21:00", "24:00", "b");
-    let key = |b: &mut Book| b.tab("軽減表").cells[KEY_ROW][FIXED_KEYS.len()].clone();
-    let col = key(&mut s.book());
-    for _ in 0..2 {
-        a.sync(&s);
-        let mut b = s.book();
-        let r = attack_row(&mut b, "強攻撃");
-        let c = b.tab("軽減表").cells[KEY_ROW].iter().position(|k| *k == col).unwrap();
-        assert!(c > FIXED_KEYS.len(), "列が動いた");
-        assert_eq!(
-            mine(&mut b, "軽減表", r, COL_NAME),
-            json!({ "userEnteredFormat": { "backgroundColor": rgb(YELLOW), "textFormat": { "strikethrough": true } }, "note": "ここは無敵" })
-        );
-        assert_eq!(mine(&mut b, "軽減表", r, c), json!({ "userEnteredFormat": bg(0x00ff00) }));
-        assert_eq!(mine(&mut b, "軽減表", 0, c), json!({ "note": "人の続き" }));
-        assert!(b.tab("軽減表").paint(0, c).cell()["note"].as_str().unwrap().contains(HOW_TO_FILL));
-        let row = row_of(&mut b, "コメント", "アプリのメモ");
-        assert_eq!(mine(&mut b, "コメント", row, 4), json!({ "userEnteredFormat": bg(YELLOW) }));
-        assert_eq!(mine(&mut b, "メンバー", 2, M_NAME)["userEnteredFormat"]["backgroundColor"], rgb(YELLOW));
-        assert_eq!(mine(&mut b, "日程", 2, S_MEMO), json!({ "note": "会場" }));
-        let row = row_of(&mut b, "担当", "リプライザル");
-        let c = b.tab("担当").cells[row].iter().position(|v| v == "リプライザル").unwrap();
-        assert_eq!(mine(&mut b, "担当", row, c), json!({ "userEnteredFormat": bg(YELLOW) }));
-        // 付けたところ以外には、人の色もメモもない（挿入した行に、隣の色が広がらない）
-        let count = |t: &super::fake::Tab| t.paints.iter().flatten().filter(|p| p.by_people() != Paint::default()).count();
-        let counts: Vec<usize> = b.tabs.iter().filter(|t| !t.hidden).map(count).collect();
-        assert_eq!(counts, [3, 1, 1, 1, 1], "{:?}", b.tabs.iter().map(|t| &t.title).collect::<Vec<_>>());
-        let rules = &b.tab("軽減表").rules;
-        assert_eq!(rules.iter().filter(|r| r["booleanRule"]["format"]["backgroundColor"] == rgb(YELLOW)).count(), 1);
-        assert_eq!(rules.len(), 1 + 1 + 2 * 3, "アプリの条件付き書式は増えない");
-        // もう一度、別のところを変える
-        a.plan.add_event("また足す攻撃", 1.0, DamageType::Magic);
-    }
-}
-
-/// 読み取れなかった書き込みの色と理由は、直せば消える。人がそこに付けたメモは残る
-#[test]
-fn the_apps_marks_go_away_but_peoples_notes_stay() {
-    let (s, mut a, _) = start();
-    let c = FIXED_KEYS.len();
-    s.edit(|b| {
-        let r = attack_row(b, "全体攻撃");
-        b.tab("軽減表").put(r, c, json!("あとで"));
-        b.tab("軽減表").dress(r, c, json!({ "note": "相談する" }));
-    });
-    a.sync(&s);
-    let r = attack_row(&mut s.book(), "全体攻撃");
-    let now = s.book().tab("軽減表").paint(r, c).cell();
-    assert_eq!(now["userEnteredFormat"], bg(KEPT_BG));
-    assert!(now["note"].as_str().unwrap().starts_with("相談する\n"), "{now}");
-    s.edit(|b| b.tab("軽減表").put(r, c, json!(false)));
-    a.sync(&s);
-    assert_eq!(s.book().tab("軽減表").paint(r, c).cell(), json!({ "note": "相談する" }));
-}
-
-/// アプリの付ける色は、どれも人の色と見分けられる（色を足したら `is_app_color` にも足す）
-#[test]
-fn every_color_the_app_uses_is_known() {
-    let (s, mut a, _) = start();
-    s.edit(|b| {
-        b.tab("コメント").type_row(1, &[(1, "あとで"), (4, "x")]);
-        b.tab("日程").type_row(1, &[(S_DATE, "未定")]);
-    });
-    for job in ["WHM", "DRG", "BRD", "BLM"] {
-        let id = a.plan.add_member(job, None);
-        a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &id, job);
-    }
-    a.plan.add_member("空き", None);
-    let id = a.plan.events[1].id.clone();
-    a.plan.event_mut(&id).unwrap().tankbuster = true;
-    a.sync(&s);
-    for t in &s.book().tabs {
-        let people: Vec<Value> = t.paints.iter().flatten().map(|p| p.by_people().cell()).filter(|c| *c != json!({})).collect();
-        assert!(people.is_empty(), "{}: {people:?}", t.title);
-    }
-    // 条件付き書式も、作り直すたびに増えない
-    let count = |s: &FakeSheets| s.book().tabs.iter().map(|t| (t.title.clone(), t.rules.len())).collect::<Vec<_>>();
-    let before = count(&s);
-    a.plan.add_event("足す攻撃", 3.0, DamageType::Magic);
-    a.schedule.add("2027-02-01", "21:00", "24:00", "b");
-    a.sync(&s);
-    assert_eq!(count(&s), before);
-}
-
-/// 同期が書いている最中に付けた色とメモも、行の数が変わらなければ残る
-#[test]
-fn colors_added_while_writing_survive() {
-    let (s, mut a, _) = start();
-    let id = a.plan.events[0].id.clone();
-    a.plan.event_mut(&id).unwrap().name = "新しい名前".into();
-    let mut done = false;
-    s.during_batch(move |b| {
-        if !std::mem::replace(&mut done, true) {
-            let r = attack_row(b, "強攻撃");
-            b.tab("軽減表").dress(r, COL_NAME, json!({ "backgroundColor": rgb(YELLOW), "note": "割り込み" }));
-        }
-    });
-    a.sync(&s);
-    let mut b = s.book();
-    let r = attack_row(&mut b, "強攻撃");
-    assert_eq!(mine(&mut b, "軽減表", r, COL_NAME), json!({ "userEnteredFormat": bg(YELLOW), "note": "割り込み" }));
-}
-
-// ─── 行のコピー ───
-
-/// 行を、隠し列ごとコピーして `to` 行目に挿入する
-fn copy_row(book: &mut Book, tab: &str, from: usize, to: usize) {
-    let t = book.tab(tab);
-    let row = t.cells[from].clone();
-    t.resize(true, true, to, to + 1).unwrap();
-    row.into_iter().enumerate().for_each(|(c, v)| t.put(to, c, v));
-}
-
-fn attacks(p: &Plan) -> Vec<(&str, f32)> {
-    p.events.iter().map(|e| (e.name.as_str(), e.time)).collect()
-}
-
-/// 攻撃の行をコピーして直すと、新しい攻撃になる。元の行の上に貼っても、下に貼っても同じで、元の攻撃は変わらない
-#[test]
-fn an_edited_copy_of_an_attack_becomes_a_new_one() {
-    for above in [true, false] {
-        let (s, mut a, _) = start();
-        let original = a.plan.events.iter().find(|e| e.name == "全体攻撃").unwrap().clone();
-        let old = a.plan.placements[0].clone();
-        s.edit(|b| {
-            let r = attack_row(b, "全体攻撃");
-            let to = if above { r } else { r + 1 };
-            copy_row(b, "軽減表", r, to);
-            b.tab("軽減表").put(to, COL_NAME, json!("コピーした攻撃"));
-            b.tab("軽減表").put(to, COL_TIME, json!(90.0 / 1440.0));
-            b.tab("軽減表").dress(to, COL_NAME, bg(YELLOW));
-        });
-        let r = a.sync(&s);
-        assert_eq!(attacks(&a.plan), [("全体攻撃", 20.0), ("強攻撃", 60.0), ("コピーした攻撃", 90.0)], "{above}");
-        assert_eq!(format!("{:?}", a.plan.event(&original.id)), format!("{:?}", Some(&original)));
-        assert_eq!(format!("{:?}", a.plan.placement(&old.id)), format!("{:?}", Some(&old)));
-        // チェックと区分・種類も写る
-        let new = &a.plan.events[2];
-        assert_eq!((new.damage_type, new.raidwide), (original.damage_type, original.raidwide));
-        assert!(a.plan.placements.iter().any(|p| p.skill_id == "reprisal" && p.time == 89.0) && a.plan.placements.len() == 2);
-        assert!(r.sheet_edits.warnings.is_empty() && r.sheet_edits.kept.is_empty(), "{:?}", r.sheet_edits);
-        // 付けた色も、新しい攻撃の行に付いていく
-        let mut b = s.book();
-        let r = attack_row(&mut b, "コピーした攻撃");
-        assert_eq!(mine(&mut b, "軽減表", r, COL_NAME), json!({ "userEnteredFormat": bg(YELLOW) }));
-        let r = attack_row(&mut b, "全体攻撃");
-        assert_eq!(mine(&mut b, "軽減表", r, COL_NAME), json!({}));
-        assert_settled(&s, &mut a);
-    }
-}
-
-/// 名前だけを直したコピー: 同じ時刻の攻撃が増える。同じ時刻のスキルは二重に置かない
-#[test]
-fn a_renamed_copy_at_the_same_time_does_not_double_the_skills() {
-    let (s, mut a, _) = start();
-    let id = a.plan.placements[0].id.clone();
-    a.plan.placement_mut(&id).unwrap().time = 17.5;
-    a.sync(&s);
-    s.edit(|b| {
-        let r = attack_row(b, "全体攻撃");
-        copy_row(b, "軽減表", r, r);
-        b.tab("軽減表").put(r, COL_NAME, json!("コピーした攻撃"));
-    });
-    a.sync(&s);
-    assert_eq!(a.plan.events.len(), 3);
-    assert_eq!(a.plan.placements.len(), 1);
-    assert_settled(&s, &mut a);
-}
-
-/// 何も直していないコピーは足さずに、知らせて残す。あとから時間を書けば、新しい攻撃になる
-#[test]
-fn an_untouched_copy_is_added_once_it_gets_a_time() {
-    let (s, mut a, _) = start();
-    s.edit(|b| {
-        let r = attack_row(b, "強攻撃");
-        b.tab("軽減表").put(r, COL_TAG, json!("T強"));
-    });
-    a.sync(&s);
-    s.edit(|b| {
-        let r = attack_row(b, "強攻撃");
-        copy_row(b, "軽減表", r, r);
-    });
-    let r = a.sync(&s);
-    assert_eq!((a.plan.events.len(), r.sheet_edits.warnings.len()), (2, 1));
-    a.sync(&s);
-    s.edit(|b| {
-        let t = b.tab("軽減表");
-        let r = t.cells.iter().rposition(|r| r.get(COL_NAME).is_some_and(|v| v == "強攻撃")).unwrap();
-        assert_eq!(crate::layout::cell_str(&t.cells[r][COL_ID]), "");
-        t.put(r, COL_TIME, json!(100.0 / 1440.0));
-    });
-    a.sync(&s);
-    assert_eq!(attacks(&a.plan)[1..], [("強攻撃", 60.0), ("強攻撃", 100.0)]);
-    assert!(a.plan.events[2].tankbuster, "区分も残っている");
-    assert_settled(&s, &mut a);
-}
-
-/// 時刻だけの行のコピーは、時刻を直せばスキルだけが増える。別の攻撃の行に上書きで貼っても、貼られた攻撃は消えない
-#[test]
-fn copies_of_free_rows_and_copies_pasted_over_a_row() {
-    let (s, mut a, _) = start();
-    // 攻撃の行は2つなので、3つ目は時刻だけの行になる
-    for t in [55.0, 57.0, 59.0] {
-        a.plan.add_placement("m1", "rampart", t);
-    }
-    a.sync(&s);
-    s.edit(|b| {
-        let r = row_of(b, "軽減表", crate::layout::FREE_LABEL);
-        copy_row(b, "軽減表", r, r);
-        b.tab("軽減表").put(r, COL_TIME, json!(250.0 / 1440.0));
-        // 「全体攻撃」の行を「強攻撃」の行に上書きで貼って、名前と時間を直した
-        let (from, to) = (attack_row(b, "全体攻撃"), attack_row(b, "強攻撃"));
-        let row = b.tab("軽減表").cells[from].clone();
-        row.into_iter().enumerate().for_each(|(c, v)| b.tab("軽減表").put(to, c, v));
-        b.tab("軽減表").put(to, COL_NAME, json!("上書きした攻撃"));
-        b.tab("軽減表").put(to, COL_TIME, json!(200.0 / 1440.0));
-    });
-    a.sync(&s);
-    assert_eq!(attacks(&a.plan), [("全体攻撃", 20.0), ("強攻撃", 60.0), ("上書きした攻撃", 200.0)]);
-    let mut rampart: Vec<f32> = a.plan.placements.iter().filter(|p| p.skill_id == "rampart").map(|p| p.time).collect();
-    rampart.sort_by(f32::total_cmp);
-    // 上書きした行の写しは、チェックも写るので 199 秒に
-    assert_eq!(rampart, [55.0, 57.0, 59.0, 199.0, 250.0]);
-    assert_settled(&s, &mut a);
-}
-
-/// コメント・メンバー・日程の行をコピーして直しても、書いた内容が残り、元の行は変わらない
-#[test]
-fn edited_copies_in_the_other_tabs_are_added() {
-    for above in [true, false] {
-        let (s, mut a, _) = start();
-        a.plan.add_comment(raid_room_core::CommentTarget::Member { member: "m1".into(), time: 30.0 }, "app", "早めに");
-        let day = a.schedule.sessions[0].id.clone();
-        a.schedule.set_reply(&day, "MT", Some(Attend::Yes));
-        a.sync(&s);
-        s.edit(|b| {
-            let to = if above { 1 } else { 2 };
-            copy_row(b, "コメント", 1, to);
-            b.tab("コメント").put(to, 2, json!("ST")); // 内容は同じで、相手だけを変えた
-            copy_row(b, "メンバー", 1, to);
-            b.tab("メンバー").put(to, M_NAME, json!("助っ人"));
-            copy_row(b, "日程", 1, to);
-            let date = raid_room_core::schedule::serial_from_date("2027-01-15").unwrap();
-            b.tab("日程").put(to, S_DATE, json!(date));
-        });
-        let r = a.sync(&s);
-        assert!(r.sheet_edits.kept.is_empty() && r.sheet_edits.warnings.is_empty(), "{above} {:?}", r.sheet_edits);
-        let to: Vec<_> = a.plan.comments.iter().map(|c| (c.body.as_str(), c.target.clone())).collect();
-        let at = |m: &str| ("早めに", raid_room_core::CommentTarget::Member { member: m.into(), time: 30.0 });
-        assert!(to.len() == 2 && to[0] == at("m1") && to[1] == at("m2"), "{to:?}");
-        assert_eq!(a.plan.member("m1").unwrap().name, "MT");
-        let new = a.plan.members.iter().find(|m| m.name == "助っ人").unwrap();
-        assert_eq!((new.job.as_str(), a.plan.members.len()), ("PLD", 3));
-        let days: Vec<_> = a.schedule.sessions.iter().map(|x| (x.date.as_str(), x.replies["MT"].status)).collect();
-        assert_eq!(days, [("2027-01-08", Attend::Yes), ("2027-01-15", Attend::Yes)]);
-        assert_eq!(a.schedule.sessions[0].id, day);
-        assert_settled(&s, &mut a);
     }
 }

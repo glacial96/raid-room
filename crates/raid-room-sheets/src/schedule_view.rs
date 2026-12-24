@@ -8,7 +8,7 @@ use raid_room_core::schedule::{clock_from_fraction, date_from_serial, parse_cloc
 use raid_room_core::{Attend, Reply, Schedule};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, IN_SCHEDULE, Kept, SheetEdits, cell_str, copied_rows, kept_line};
+use crate::layout::{Grid, IN_SCHEDULE, Kept, Line, SheetEdits, cell_str, kept_line, rehomed, whose};
 
 /// 固定の列（1行目の見出し）。メンバーの列はこのあと
 pub const SCHEDULE_HEADERS: [&str; 8] = ["ID", "書き出し", "日付", "曜日", "開始", "終了", "メモ", "参加"];
@@ -140,22 +140,30 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
     let moved = |row: &Vec<serde_json::Value>, snap: &SessionSnap| {
         [date_value(row.get(c_date)).as_ref() != Some(&snap.date), clock_value(row.get(c_start)).as_ref() != Some(&snap.start)]
     };
-    let ids: Vec<String> = grid.iter().enumerate().map(|(r, x)| if r == 0 { String::new() } else { get(x, c_id) }).collect();
-    let copies = copied_rows(&ids, |r| {
-        let row = &grid[r];
-        let Some(snap) = snap_of(row) else { return usize::MAX };
-        let rest = [clock_value(row.get(c_end)).as_ref() != Some(&snap.end), get(row, c_memo) != snap.memo];
-        let replies = member_cols.iter().map(|(c, name)| get(row, *c) != snap.replies.get(name).cloned().unwrap_or_default());
-        moved(row, &snap).into_iter().chain(rest).chain(replies).filter(|x| *x).count()
-    });
+    let trace = |row: &Vec<serde_json::Value>| {
+        let clock = |c: usize| clock_value(row.get(c)).unwrap_or_else(|| get(row, c));
+        let mut now = vec![date_value(row.get(c_date)).unwrap_or_else(|| get(row, c_date)), clock(c_start), clock(c_end), get(row, c_memo)];
+        now.extend(member_cols.iter().map(|(c, _)| get(row, *c)));
+        let was = snap_of(row).map(|s| {
+            let replies = member_cols.iter().map(|(_, name)| s.replies.get(name).cloned().unwrap_or_default()).collect::<Vec<_>>();
+            [s.date, s.start, s.end, s.memo].into_iter().chain(replies).collect()
+        });
+        Line { id: get(row, c_id), now, was }
+    };
+    let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
+    // 中身がどの練習日のものか（並べ替えとコピー）
+    let owners = whose(&lines);
+    out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_SCHEDULE, r, id)));
     let mut adds = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let at = format!("日程の {}行目", ri + 1);
-        let mut id = ids[ri].clone();
+        let owner = owners[ri];
+        let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
+        let snap = owner.from.and_then(|j| snap_of(&grid[j]));
         let date = date_value(row.get(c_date));
         let date_text = get(row, c_date);
-        if copies.contains(&ri) {
-            if !snap_of(row).is_some_and(|snap| moved(row, &snap).contains(&true)) {
+        if owner.copy {
+            if !snap.as_ref().is_some_and(|snap| moved(row, snap).contains(&true)) {
                 out.warnings.push(format!("{at}: 同じ練習日が2行あります。日付も開始も元の行と同じなので、足しませんでした"));
                 let was = date.clone().unwrap_or(date_text);
                 out.kept.extend(keep_undated(ri, row, &format!("コピーされた行です。元の行と日付も開始も同じだったので、足していません（日付は {was} でした）。別の練習日なら、日付を書いてください。いらなければ、この行を消してください")));
@@ -180,7 +188,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
             continue;
         }
         seen.insert(id.clone());
-        let Some(snap) = snap_of(row) else {
+        let Some(snap) = snap else {
             out.warnings.push(format!("{at}: 隠し列の値が読めないので、この行は読みませんでした"));
             out.kept.extend(keep_undated(
                 ri,

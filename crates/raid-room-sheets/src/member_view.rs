@@ -9,7 +9,7 @@ use raid_room_core::job::{all_jobs, job_name};
 use raid_room_core::{Member, Plan, SkillBook, SlotRole};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, IN_MEMBERS, Kept, SheetEdits, cell_str, copied_rows, kept_line};
+use crate::layout::{Grid, IN_MEMBERS, Kept, Line, SheetEdits, cell_str, kept_line, rehomed, whose};
 
 /// 見出し。左の2列（枠の ID と書き出したときの値）は非表示
 pub const MEMBER_HEADERS: [&str; 4] = ["ID", "書き出し", "名前", "ジョブ"];
@@ -100,20 +100,25 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
     let keep = |ri: usize, row: &Vec<serde_json::Value>, reason: &str| {
         kept_line(IN_MEMBERS, &head, ri, row, &[MEMBER_HEADERS[M_ID], MEMBER_HEADERS[M_SNAP]], reason)
     };
-    // 書き出したときから直したところの数
-    let edits = |row: &Vec<serde_json::Value>| match serde_json::from_str::<MemberSnap>(&get(row, c[M_SNAP])) {
-        Ok(snap) => usize::from(get(row, c[M_NAME]) != snap.name) + usize::from(get(row, c[M_JOB]) != snap.job),
-        Err(_) => usize::MAX,
+    let snap_of = |row: &Vec<serde_json::Value>| serde_json::from_str::<MemberSnap>(&get(row, c[M_SNAP])).ok();
+    let trace = |row: &Vec<serde_json::Value>| Line {
+        id: get(row, c[M_ID]),
+        now: vec![get(row, c[M_NAME]), get(row, c[M_JOB])],
+        was: snap_of(row).map(|s| vec![s.name, s.job]),
     };
-    let ids: Vec<String> = grid.iter().enumerate().map(|(r, x)| if r == 0 { String::new() } else { get(x, c[M_ID]) }).collect();
-    let copies = copied_rows(&ids, |r| edits(&grid[r]));
+    let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
+    // 中身がどの枠のものか（並べ替えとコピー）
+    let owners = whose(&lines);
+    let mut adopted: Vec<_> = rehomed(&lines, &owners).map(|(r, id)| (IN_MEMBERS, r, id)).collect();
     // タブの行の順（枠の ID と、書き出したときの並び順。足した枠は None）
     let mut order: Vec<(String, Option<usize>)> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let line = ri + 1;
-        let (mut id, name, job) = (ids[ri].clone(), get(row, c[M_NAME]), get(row, c[M_JOB]));
-        if copies.contains(&ri) {
-            if edits(row) == 0 {
+        let (name, job) = (get(row, c[M_NAME]), get(row, c[M_JOB]));
+        let owner = owners[ri];
+        let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
+        if owner.copy {
+            if lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now) {
                 out.warnings.push(format!(
                     "メンバーの {line}行目: 「{name}」の行がコピーされています。元の行と同じなので、足しませんでした（枠を足すときは、名前を変えてください）"
                 ));
@@ -146,14 +151,14 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                 None if job.is_empty() => {}
                 None => unreadable_job(&mut out, line, &new, job),
             }
-            out.adopted.push((IN_MEMBERS, ri, new.clone()));
+            adopted.push((IN_MEMBERS, ri, new.clone()));
             order.push((new, None));
             out.added += 1;
             continue;
         }
         let Some(m) = plan.member(&id) else { continue }; // ほかで消された枠
         let (old_name, old_job) = (m.name.clone(), m.job_label());
-        let Ok(snap) = serde_json::from_str::<MemberSnap>(&get(row, c[M_SNAP])) else {
+        let Some(snap) = owner.from.and_then(|j| snap_of(&grid[j])) else {
             out.warnings.push(format!("メンバーの {line}行目: 隠し列の値が読めないので、この行は読みませんでした"));
             continue;
         };
@@ -202,6 +207,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                 .push(format!("「{}」という名前の枠が2つあります。スキルの対象や出欠を取り違えないよう、名前を分けてください", m.name));
         }
     }
+    out.adopted = adopted;
     Ok(out)
 }
 

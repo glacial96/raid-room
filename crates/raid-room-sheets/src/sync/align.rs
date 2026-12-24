@@ -138,7 +138,7 @@ pub(super) struct Shape<'a> {
     pub(super) rows: Vec<String>,
     /// 前にアプリが書いた列の見出しか（今の `cols` になければ消す。それ以外は人が足した列なので残す）
     pub(super) ours: &'a dyn Fn(&str) -> bool,
-    /// 人が足した行で、取り込んで ID が付いたもの（今の行, ID）
+    /// 中身の持ち主が、隠し列の ID と違う行（今の行, 本当の ID。持ち主がなければ空）
     pub(super) adopted: Vec<(usize, String)>,
     /// 読み取れなかった書き込みのある行（今の行）
     pub(super) kept: Vec<usize>,
@@ -277,17 +277,15 @@ impl Shape<'_> {
         let c_id = keys.iter().position(|k| *k == self.cols[0]).unwrap_or(0);
         let ids: Vec<String> = (0..height).map(|r| cell_str(at(now, r, c_id))).collect();
         let mut table = ids.iter().rposition(|x| !x.is_empty()).map_or(self.head, |i| (i + 1).max(self.head));
-        let adopted = |r: usize| self.adopted.iter().find(|a| a.0 == r).map(|a| &a.1);
+        let adopted = |r: usize| self.adopted.iter().rev().find(|a| a.0 == r).map(|a| &a.1);
         let item = |id: &String| self.rows.iter().position(|x| x == id);
         // 表のすぐ下に人が足した行は、その場所で表の行にする
         while adopted(table).is_some_and(|id| item(id).is_some()) {
             table += 1;
         }
         let row = |r: usize| {
-            // 行ごとコピーされた行は ID が元の行と同じなので、付け直した ID で見る。取り込まなかったコピーは、下に写して消す
-            let copied = || self.kept.contains(&r) && ids.iter().filter(|x| **x == ids[r]).count() > 1;
-            let id = adopted(r).or((!copied()).then_some(&ids[r]));
-            id.and_then(item).map_or(Now::Drop, Now::Item)
+            // 中身の持ち主が分かっていれば、隠し列の ID より先に見る（コピーと、中身だけの並べ替え）
+            item(adopted(r).unwrap_or(&ids[r])).map_or(Now::Drop, Now::Item)
         };
         let rows: Vec<Now> = (self.head..table).map(row).collect();
         let mut rows = arrange(self.head, &rows, self.rows.len(), size.0.max(height) - table);
@@ -295,7 +293,7 @@ impl Shape<'_> {
         for (i, id) in self.rows.iter().enumerate() {
             let line = &mut rows.lines[self.head + i];
             if *line == (Line { old: None, from: None }) {
-                line.from = self.adopted.iter().find(|a| a.1 == *id).map(|a| a.0);
+                line.from = self.adopted.iter().rev().find(|a| a.1 == *id).map(|a| a.0);
             }
         }
 
@@ -484,9 +482,19 @@ impl Tab {
         let get = |from: &Paints, r: Option<usize>, c: Option<usize>| -> Paint {
             r.zip(c).and_then(|(r, c)| from.get(r)?.get(c)).unwrap_or(&none).clone()
         };
+        // 書かれた場所に残したままの、読めなかった行。理由は、はじめに書いたもののまま（元の値が書いてあることがある）
+        let stays = |r: usize, row: &Line| row.old.is_some_and(|k| self.places.get(&k) == Some(&r));
         let cell = |r: usize, row: &Line, left: bool, (c, col): (usize, Line)| {
             let was = if left { none.clone() } else { get(&self.paints, row.source(), col.source()) };
-            let want = if c < self.n_cols { was.by_people().over(&get(app, Some(r), Some(c))) } else { was };
+            let want = if c < self.n_cols {
+                let mut app = get(app, Some(r), Some(c));
+                if stays(r, row) {
+                    app.keep_note(&was);
+                }
+                was.by_people().over(&app)
+            } else {
+                was
+            };
             // 挿入した行・列は、隣の行・列の色を引き継いでいるので、いつも書く
             let have = row.old.zip(col.old).map(|(r, c)| get(&self.paints, Some(r), Some(c)));
             (have.as_ref() != Some(&want)).then(|| want.cell())

@@ -10,6 +10,8 @@ mod align;
 mod fake;
 mod paint;
 #[cfg(test)]
+mod people_tests;
+#[cfg(test)]
 mod race_tests;
 mod request;
 mod tabs;

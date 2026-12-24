@@ -155,6 +155,10 @@ impl Tab {
         self.paints.get(r).and_then(|x| x.get(c)).cloned().unwrap_or_default()
     }
 
+    pub(super) fn set_paint(&mut self, r: usize, c: usize, p: Paint) {
+        put(&mut self.paints, r, c, p);
+    }
+
     /// 人が色やメモを付ける（書いた項目だけが変わる）
     pub(super) fn dress(&mut self, r: usize, c: usize, change: Value) {
         let mut cell = self.paint(r, c).cell();
