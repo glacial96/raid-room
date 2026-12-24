@@ -6,11 +6,14 @@
 //! 表示用のタブは作り直さず、変わった行・列・セルだけを書く。同期の最中にブラウザで書かれたものを消さないため（[`align`]）。
 
 mod align;
+mod duties;
 #[cfg(test)]
 mod fake;
 mod guide;
 #[cfg(test)]
 mod lost_tests;
+#[cfg(test)]
+mod notice_tests;
 mod paint;
 #[cfg(test)]
 mod people_tests;
@@ -30,13 +33,13 @@ use crate::canon::{self, Canon, PlanSummary, RawTab};
 use crate::layout::{
     COL_ID, COL_MITIGATION, COL_NAME, COL_SNAP, COL_TYPE_ICON, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, FIXED_KEYS, Grid, HEADER_ROWS,
     IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEY_ROW, Kept, SheetEdits, VISIBLE_HEADER_ROWS, apply_comment_edits,
-    apply_grid_edits, build_table, rescue_cells,
+    apply_grid_edits, build_table, deleted_rows, rescue_cells,
 };
 use crate::member_view::{M_ID, M_SNAP, MEMBER_HEADERS, apply_member_edits};
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
-use guide::{ARRANGED_SINCE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, arrange_tabs, duty_col, place_new_tabs};
+use guide::{ARRANGED_SINCE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, arrange_tabs, duty_col, frame_duties, place_new_tabs};
 use paint::{DutyPaints, Paint, Paints};
 use request::*;
 use tabs::*;
@@ -114,6 +117,8 @@ pub struct SyncRequest<'a> {
     pub client: &'a str,
     /// 今の時刻（UNIX 秒）。同期中の印の期限に使う
     pub now: f64,
+    /// 使う人の今日の日付（"2027-01-08"）。シートに年なしで書かれた日付を読むのに使う
+    pub today: &'a str,
     /// アプリの今の、部屋の日程（docs/specs/schedule.md）
     pub schedule: &'a Schedule,
     /// 前回の同期の、部屋の日程の控え（この部屋をこの PC で同期したことがなければ None）
@@ -244,6 +249,11 @@ fn mark_value(s: &Value) -> Option<(&str, i64)> {
     Some((m["metadataValue"].as_str()?, m["metadataId"].as_i64()?))
 }
 
+/// 表示用のタブの印の、書いたときの要約
+fn mark_look(s: &Value) -> Option<&str> {
+    mark_value(s)?.0.split('|').nth(3)
+}
+
 /// 表示用のタブの印（プランID, 種類, 版）とメタデータの ID
 fn view_mark(s: &Value) -> Option<(String, String, u32, i64)> {
     let (v, id) = mark_value(s)?;
@@ -291,6 +301,9 @@ fn apply_views(
     for kind in [ViewKind::Mitigation, ViewKind::Comments, ViewKind::Members] {
         let Some(id) = find_view(&f.info, plan_id, kind).map(sheet_id_of) else { continue };
         let Some(grid) = f.views.get(&id) else { continue };
+        if kind == ViewKind::Mitigation {
+            edits.deleted_rows.extend(deleted_rows(plan, book, grid));
+        }
         let result = match kind {
             ViewKind::Mitigation => apply_grid_edits(plan, grid),
             ViewKind::Comments => apply_comment_edits(plan, grid),
@@ -521,7 +534,7 @@ struct Remote {
 
 /// シートの今を読む。人が足したものの ID の末尾は `salt` ＋「s」にする
 /// （アプリで足した、まだ同期していないものと同じ ID になって、混ざらないように）
-fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, salt: &str) -> Result<Remote, Error> {
+fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, salt: &str, today: &str) -> Result<Remote, Error> {
     let salt = format!("{salt}s");
     let (mut edits, mut broken, mut unread) = (SheetEdits::default(), Vec::new(), Vec::new());
     let mut plan = f.canon.read_plan(plan_id, &mut unread);
@@ -534,7 +547,7 @@ fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, salt: &str) ->
         && let Some(grid) = f.views.get(&sheet_id_of(sheet))
     {
         let id = sheet_id_of(sheet);
-        match apply_schedule_edits(&mut schedule, grid, &salt) {
+        match apply_schedule_edits(&mut schedule, grid, &salt, today) {
             Ok(e) => edits.merge(e),
             Err(reason) => broken.push((id, reason)),
         }
@@ -553,7 +566,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         PlanChoice::Unknown(_) => return Ok(Planned::Outcome(SyncOutcome::ChoosePlan(plans))),
     };
     let Remote { plan: remote, schedule: remote_schedule, mut edits, broken, unread: mut notes } =
-        read_remote(f, skills, &plan_id, &req.local.id_salt)?;
+        read_remote(f, skills, &plan_id, &req.local.id_salt, req.today)?;
     notes.append(&mut edits.notes);
     // ぶつかり（プランと日程の両方。どちらかにあれば何も書かずに選んでもらう）
     let mut conflicts_all: Vec<Conflict> = Vec::new();
@@ -581,7 +594,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     };
     let book = book_for(skills, &merged)?;
     // 部屋の日程（プランとは別に、部屋に1つ）
-    let schedule = sync_schedule(remote_schedule, req, &mut conflicts_all, &mut notes);
+    let before = f.canon.read_plan(&plan_id, &mut Vec::new());
+    let schedule = sync_schedule(remote_schedule, before.as_ref(), &merged, req, &mut conflicts_all, &mut notes);
     if !conflicts_all.is_empty() {
         return Ok(Planned::Outcome(SyncOutcome::Conflicts(conflicts_all)));
     }
@@ -679,7 +693,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     marks: vec![COL_ID, COL_SNAP],
                 };
                 let mut tab = open_tab(existing, now(existing), &title, &shape, &mut next_id, &mut reqs);
-                main_tab_requests(&merged, &mut tab, &table, &edits.kept, &mut reqs);
+                main_tab_requests(&merged, &mut tab, &table, &edits, &mut reqs);
+                notes.extend(deleted_row_notes(&merged, &table, &edits));
                 (tab.id, finish_view(existing, tab, title, start, &mut reqs, &mut taken, &mut tabs))
             }
             ViewKind::Comments => {
@@ -701,21 +716,35 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                 (tab.id, finish_view(existing, tab, title, start, &mut reqs, &mut taken, &mut tabs))
             }
             ViewKind::Duties => {
-                let n = merged.members.iter().map(|m| merged.placements.iter().filter(|p| p.member_id == m.id).count()).max().unwrap_or(0);
+                let table = duty_cells(&merged, book);
                 // 見出しの行を固定するので、最低でも1行は余分に持つ（全部の行を固定すると API が拒否する）
                 let spec = TabSpec {
                     title: &title,
-                    rows: DUTY_HEAD_ROWS + n.max(merged.members.len()) + 1,
+                    rows: DUTY_HEAD_ROWS + table.len().max(merged.members.len()) + 1,
                     cols: duty_col(merged.members.len().max(1)),
                     frozen_rows: DUTY_HEAD_ROWS,
                     frozen_cols: DUTY_INDEX_COLS,
                     hidden: false,
                 };
                 let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
-                let paints =
-                    now(existing).map(|(g, p)| DutyPaints::read(g, p, version(existing).unwrap_or(VIEW_VERSION))).unwrap_or_default();
-                duty_tab_requests(&merged, book, id, &paints, &mut reqs);
-                (id, String::new())
+                let mut paints = DutyPaints::default();
+                if let (Some((grid, p)), Some(before)) = (now(existing), &before) {
+                    // 人が書いたもの（取り込めないので、セルのメモに移して知らせる）
+                    let wrote = existing.and_then(mark_look).unwrap_or_default();
+                    let table = duty_cells(before, book_for(skills, before)?);
+                    let frame = duties::frame_text(&frame_duties(before, id, table.clone()));
+                    let table = duties::text_of(&table);
+                    let read = duties::read(&table, &frame, grid, wrote, version(existing).unwrap_or(VIEW_VERSION));
+                    paints = DutyPaints::read(&read.clean, p, read.corner);
+                    for w in read.written {
+                        paints.add_written(&table, w.at, &w.text);
+                        edits.warnings.push(format!("「{title}」の {}: 「{}」は取り込めないので、セルのメモに移しました", w.cell, w.text));
+                    }
+                }
+                let cells = frame_duties(&merged, id, table);
+                let look = duties::digest(&duties::text_of(&cells));
+                duty_tab_requests(&merged, cells, id, &paints, &mut reqs);
+                (id, look)
             }
             ViewKind::Members => {
                 let shape = Shape {
@@ -731,7 +760,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     marks: vec![M_ID, M_SNAP],
                 };
                 let mut tab = open_tab(existing, now(existing), &title, &shape, &mut next_id, &mut reqs);
-                member_tab_requests(&merged, &mut tab, &edits.kept, &mut reqs);
+                member_tab_requests(&merged, &mut tab, &edits, &mut reqs);
                 (tab.id, finish_view(existing, tab, title, start, &mut reqs, &mut taken, &mut tabs))
             }
             ViewKind::Schedule => continue,
@@ -815,8 +844,8 @@ fn finish_view(
     tabs: &mut Vec<View>,
 ) -> String {
     let look = tab.look(reqs);
-    let before = existing.and_then(|s| mark_value(s)?.0.split('|').nth(3).map(str::to_string));
-    if tab.unchanged() && before.as_ref() == Some(&look) && existing.is_some_and(|s| sheet_title(s) == title) {
+    let before = existing.and_then(mark_look);
+    if tab.unchanged() && before == Some(look.as_str()) && existing.is_some_and(|s| sheet_title(s) == title) {
         reqs.truncate(start);
     } else {
         let aside = unique_title(&format!("{title}（読めなかった分）"), taken);
@@ -843,11 +872,25 @@ fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: Vi
 }
 
 /// 部屋の日程を合わせる（docs/specs/schedule.md）。シートの今（「日程」タブの人の編集を当てたもの）と、アプリの変更を3者で合わせる。
-/// 控えがなければ（この部屋をこの PC で初めて同期する）、シートに日程があればシートの、なければアプリの日程を取る
-fn sync_schedule(remote: Schedule, req: &SyncRequest<'_>, conflicts: &mut Vec<Conflict>, notes: &mut Vec<String>) -> Schedule {
+/// 控えがなければ（この部屋をこの PC で初めて同期する）、シートに日程があればシートの、なければアプリの日程を取る。
+/// 出欠はメンバーの名前で結んでいるので、名前が変わった枠（`before` は同期の前の正本、`merged` は合わせたあと）は、
+/// 3者とも新しい名前にそろえてから合わせる
+fn sync_schedule(
+    mut remote: Schedule,
+    before: Option<&Plan>,
+    merged: &Plan,
+    req: &SyncRequest<'_>,
+    conflicts: &mut Vec<Conflict>,
+    notes: &mut Vec<String>,
+) -> Schedule {
+    let renamed = |s: &mut Schedule, from: Option<&Plan>| s.rename_members(&from.map(|p| p.renames_to(merged)).unwrap_or_default());
+    renamed(&mut remote, before);
     match req.schedule_base {
         Some(base) => {
-            let (s, c, n) = merge_schedule(base, req.schedule, &remote, req.choices);
+            let (mut base, mut local) = (base.clone(), req.schedule.clone());
+            renamed(&mut base, req.base);
+            renamed(&mut local, req.base.is_some().then_some(req.local));
+            let (s, c, n) = merge_schedule(&base, &local, &remote, req.choices);
             conflicts.extend(c);
             notes.extend(n.texts("アプリ", "シート"));
             s
@@ -894,7 +937,17 @@ mod tests {
     }
 
     fn req<'a>(local: &'a Plan, base: Option<&'a Plan>, plan: PlanChoice, choices: &'a HashMap<String, Choice>) -> SyncRequest<'a> {
-        SyncRequest { local, base, plan, choices, client: "me", now: 1000.0, schedule: Box::leak(Box::default()), schedule_base: None }
+        SyncRequest {
+            local,
+            base,
+            plan,
+            choices,
+            client: "me",
+            now: 1000.0,
+            today: "2026-12-24",
+            schedule: Box::leak(Box::default()),
+            schedule_base: None,
+        }
     }
 
     #[test]
@@ -1104,7 +1157,7 @@ mod tests {
             },
         ];
         let mut reqs = Vec::new();
-        main_tab_requests(&p, &mut blank_tab(1, table.rows.len(), &[0]), &table, &kept, &mut reqs);
+        main_tab_requests(&p, &mut blank_tab(1, table.rows.len(), &[0]), &table, &SheetEdits { kept, ..Default::default() }, &mut reqs);
         let rows = reqs[0]["updateCells"]["rows"].as_array().unwrap();
         let ev_row = &rows[HEADER_ROWS + 1]["values"][FIXED_COLS]; // 先頭は戦闘前の行
         assert_eq!(ev_row["userEnteredValue"]["stringValue"], "-2");
@@ -1141,13 +1194,13 @@ mod tests {
         };
         let table = build_table(&p, &SkillBook::bundled());
         let mut reqs = Vec::new();
-        main_tab_requests(&p, &mut blank_tab(7, table.rows.len(), &[]), &table, &[], &mut reqs);
+        main_tab_requests(&p, &mut blank_tab(7, table.rows.len(), &[]), &table, &SheetEdits::default(), &mut reqs);
         let mut grid = values(&reqs);
         let cover = table.columns.iter().position(|c| c.member_id == "m1" && c.targeted()).unwrap();
         grid[HEADER_ROWS + 1][FIXED_COLS + cover] = json!("ST");
         f.views.insert(7, grid);
         let mut reqs = Vec::new();
-        member_tab_requests(&p, &mut blank_tab(8, 2, &[]), &[], &mut reqs);
+        member_tab_requests(&p, &mut blank_tab(8, 2, &[]), &SheetEdits::default(), &mut reqs);
         let mut grid = values(&reqs);
         grid[2][M_NAME] = json!("サブ");
         grid[2][M_JOB] = json!("戦士");

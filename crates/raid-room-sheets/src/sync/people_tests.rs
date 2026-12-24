@@ -508,12 +508,17 @@ fn tabs_from_the_previous_version_are_brought_up_to_date() {
         for t in &mut b.tabs {
             for m in &mut t.metadata {
                 m.2 = m.2.replace("|2|", "|1|");
+                if t.title == "担当" {
+                    // 前の版は、書いたときの要約を残していない
+                    m.2 = format!("{}|", m.2.rsplit_once('|').unwrap().0);
+                }
             }
         }
         b.tabs.sort_by_key(|t| ["軽減表", "コメント", "担当", "メンバー", "日程"].iter().position(|x| *x == t.title));
     });
     let r = a.sync(&s);
     assert_eq!((r.sheet_edits.added, r.sheet_edits.changed, r.sheet_edits.removed), (0, 0, 0));
+    assert!(r.sheet_edits.warnings.is_empty(), "形が変わっただけなら、人が書いたと知らせない: {:?}", r.sheet_edits.warnings);
     let mut b = s.book();
     assert_eq!(visible_tabs(&b), ["軽減表", "担当", "日程", "コメント", "メンバー"]);
     let r = row_of(&mut b, "担当", "リプライザル");

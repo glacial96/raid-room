@@ -100,6 +100,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let client = format!("cli{}", std::process::id());
             let mut choices = HashMap::new();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs_f64();
+            let (y, m, d) = raid_room_core::schedule::civil_from_days(now as i64 / 86_400);
+            let today = raid_room_core::schedule::format_date(y, m, d);
             loop {
                 let req = SyncRequest {
                     local: &local,
@@ -108,6 +110,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     choices: &choices,
                     client: &client,
                     now,
+                    today: &today,
                     schedule: &schedule,
                     schedule_base: schedule_base.as_ref(),
                 };

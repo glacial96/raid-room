@@ -192,6 +192,7 @@ impl PlannerView {
                         choices: &choices,
                         client: &client,
                         now: platform::now_secs(),
+                        today: &platform::today(),
                         schedule: &schedule,
                         schedule_base: schedule_base.as_ref(),
                     };
@@ -284,7 +285,6 @@ impl PlannerView {
         if self.meta.synced.as_ref().is_none_or(|s| s.spreadsheet_id != sent.sheet) {
             msg.push("メンバーにはスプレッドシートのリンクを送ってください（右のボタンでコピー）。".into());
         }
-        self.sheet_msg = Some(msg.join(""));
 
         // 控えは、プランを保存できたときだけ進める。控えだけが新しいと、ファイルの古いプランを読み直したときに、
         // シートで足されたものを「アプリで消した」と取り違えて、次の同期で消してしまう
@@ -293,6 +293,7 @@ impl PlannerView {
             self.set_synced(sent.sheet.clone(), r.plan.to_json());
         }
         // 部屋（シート）の日程と名前
+        let before = (self.room_id == raid_room_store::LOCAL_ROOM).then(|| self.room.schedule.clone());
         let (base, mine) = if self.room_id == sent.sheet {
             (sent.schedule, self.room.schedule.clone())
         } else {
@@ -303,6 +304,11 @@ impl PlannerView {
                 None => (sent.schedule, now),
             }
         };
+        // シートで名前が変わった人は、同期を待つあいだに答えた出欠と「自分」も、新しい名前にする
+        let renames = if sent.had_base { sent.plan.renames_to(&r.plan) } else { Vec::new() };
+        let (mut base, mut mine) = (base, mine);
+        base.rename_members(&renames);
+        mine.rename_members(&renames);
         let (schedule, more) = raid_room_sheets::rebase_schedule(&base, &mine, &r.schedule);
         notes.extend(more);
         if self.room_id != sent.sheet {
@@ -310,6 +316,14 @@ impl PlannerView {
         }
         self.room = raid_room_store::Room { title: r.sheet_title, schedule, synced_schedule: Some(r.schedule) };
         self.save_room();
+        let me = self.my_name().and_then(|me| renames.iter().find(|r| r.0 == me)).cloned();
+        if let Some((old, new)) = me {
+            self.rename_me(&old, &new);
+        }
+        if let Some(n) = before.map(|b| self.offer_left_behind(&b)).filter(|n| *n > 0) {
+            msg.push(format!("つなぐ前の練習日 {n}件を、「日程」で足せます。"));
+        }
+        self.sheet_msg = Some(msg.join(""));
         self.sheet_warnings = r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes).collect();
     }
 
