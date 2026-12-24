@@ -1007,6 +1007,40 @@ fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(!v.history.can_redo() && v.plan.title == "ほかで直した"));
 }
 
+/// 書きかけがあるときに別のコメントを書き直しても、終われば書きかけが戻る。
+/// 書き直していたコメントが消えたら、残った文はそのまま新しいコメントとして送れる
+#[gpui_kit::test]
+fn editing_a_comment_keeps_the_unsent_one(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let c = plan.add_comment(raid_room_core::CommentTarget::Plan, "MT", "散開は南");
+    let (window, view) = open(cx, plan);
+    click(cx, window, "open-notes");
+    frame(cx, window);
+    let edit = || ElementId::Name(format!("edit-{c}").into());
+    let set = |cx: &mut TestAppContext, text: &str| {
+        cx.update_window(window.into(), |_, w, cx| {
+            view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value(text.to_string(), w, cx)))
+        })
+        .unwrap()
+    };
+    let submit = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
+        frame(cx, window);
+    };
+    let text = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.comments.input.read(cx).value().to_string());
+    set(cx, "書きかけ");
+    click(cx, window, edit());
+    assert_eq!(text(cx), "散開は南");
+    set(cx, "散開は北");
+    submit(cx);
+    assert_eq!(text(cx), "書きかけ");
+    click(cx, window, edit());
+    set(cx, "残った文");
+    view.update(cx, |v, cx| v.delete_comment(&c, cx));
+    submit(cx);
+    view.read_with(cx, |v, _| assert_eq!(v.plan.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), ["残った文"]));
+}
+
 /// 書きかけのコメントは、書いていた攻撃のもの。別の攻撃を選ぶと空になり、戻ると続きから書ける
 #[gpui_kit::test]
 fn a_comment_draft_stays_with_its_target(cx: &mut TestAppContext) {

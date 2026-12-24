@@ -57,11 +57,32 @@ impl PlannerView {
         }
     }
 
+    /// 今の対象に取っておいた、書きかけを取り出す
+    fn take_comment_draft(&mut self) -> Option<(CommentMode, String)> {
+        let i = self.comments.drafts.iter().rposition(|d| d.0 == self.comments.owner)?;
+        let (_, mode, body) = self.comments.drafts.remove(i);
+        Some((mode, body))
+    }
+
     fn set_comment_mode(&mut self, mode: CommentMode, window: &mut Window, cx: &mut Context<Self>) {
+        let editing = matches!(self.effective_comment_mode(), CommentMode::Edit(_));
+        let typed = self.comments.input.read(cx).value().to_string();
+        let mut mode = mode;
+        // 書きかけがあるところで書き直しを始めたら、終わるまで取っておく
+        if matches!(mode, CommentMode::Edit(_)) && !editing && !typed.trim().is_empty() {
+            self.comments.drafts.push((self.comments.owner.clone(), self.comments.mode.clone(), typed.clone()));
+        }
         let text = match &mode {
             CommentMode::Edit(id) => self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default(),
-            _ if matches!(self.effective_comment_mode(), CommentMode::Edit(_)) => String::new(),
-            _ => self.comments.input.read(cx).value().to_string(),
+            CommentMode::New if editing => match self.take_comment_draft() {
+                Some((m, body)) => {
+                    mode = m;
+                    body
+                }
+                None => String::new(),
+            },
+            _ if editing => String::new(),
+            _ => typed,
         };
         let placeholder = mode.placeholder();
         self.comments.mode = mode;
@@ -86,8 +107,7 @@ impl PlannerView {
         if !body.trim().is_empty() {
             self.comments.drafts.push((left, mode, body));
         }
-        let draft = self.comments.drafts.iter().position(|d| d.0 == now).map(|i| self.comments.drafts.remove(i));
-        let (mode, body) = draft.map_or((CommentMode::New, String::new()), |(_, m, b)| (m, b));
+        let (mode, body) = self.take_comment_draft().unwrap_or((CommentMode::New, String::new()));
         let placeholder = mode.placeholder();
         self.comments.mode = mode;
         self.comments.input.update(cx, |s, cx| {
@@ -100,11 +120,6 @@ impl PlannerView {
         self.sync_comment_draft(window, cx);
         let body = self.comments.input.read(cx).value().trim().to_string();
         let mode = self.effective_comment_mode();
-        // 書き直していたコメントから選び直した: 入力欄に残った古い本文を新しいコメントにしない
-        if matches!(self.comments.mode, CommentMode::Edit(_)) && mode == CommentMode::New {
-            self.set_comment_mode(CommentMode::New, window, cx);
-            return;
-        }
         if body.is_empty() && !matches!(mode, CommentMode::Edit(_)) {
             return;
         }
@@ -127,11 +142,14 @@ impl PlannerView {
             }
         }
         self.set_comment_mode(CommentMode::New, window, cx);
-        self.comments.input.update(cx, |s, cx| s.set_value("", window, cx));
+        // 書き直しを終えたときは、その前の書きかけが戻っている
+        if !matches!(mode, CommentMode::Edit(_)) {
+            self.comments.input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
         self.changed(cx);
     }
 
-    fn delete_comment(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn delete_comment(&mut self, id: &str, cx: &mut Context<Self>) {
         self.plan.remove_comment(id);
         self.changed(cx);
     }
