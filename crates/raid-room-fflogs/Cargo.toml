@@ -20,6 +20,10 @@ required-features = ["desktop"]
 name = "practice-check"
 required-features = ["desktop"]
 
+[[bin]]
+name = "live-check"
+required-features = ["desktop"]
+
 [dependencies]
 base64.workspace = true
 futures-lite = { workspace = true, optional = true }

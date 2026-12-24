@@ -30,6 +30,7 @@ mod edit;
 mod fflogs_login;
 mod header;
 mod import;
+mod live;
 mod patch;
 mod plans;
 mod review;
@@ -91,6 +92,8 @@ enum Mode {
     Plan,
     /// 部屋の日程と出欠
     Schedule,
+    /// ライブログの直前の回（docs/specs/live-review.md）
+    Live,
 }
 
 /// FF Logs から取り込んだプランの反映のしかた
@@ -247,6 +250,8 @@ pub struct PlannerView {
     import_mode: ImportMode,
     /// 今のプランを照合したログ（別のプランを開くと消す）
     review_log: Option<ReviewLog>,
+    /// ライブログの直前の回（保存しない）
+    live: live::LiveLog,
     importing: bool,
     import_msg: Option<String>,
     /// FF Logs の接続設定（Client ID / Secret の入力）
@@ -445,6 +450,7 @@ impl PlannerView {
             import_casts: true,
             import_mode: ImportMode::NewPlan,
             review_log: None,
+            live: live::LiveLog::new(window, cx),
             importing: false,
             import_msg: None,
             ff_id_input,
@@ -571,11 +577,12 @@ impl Render for PlannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_name_inputs(window, cx);
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
-        let input_focused = [&self.comment_input, &self.url_input, &self.sheet_input].iter().any(|i| i.focus_handle(cx).is_focused(window))
-            || [&self.event_name, &self.member_name, &self.plan_title]
-                .into_iter()
-                .chain(self.session_inputs.iter())
-                .any(|b| b.is_focused(window, cx));
+        let input_focused =
+            [&self.comment_input, &self.url_input, &self.sheet_input, &self.live.url].iter().any(|i| i.focus_handle(cx).is_focused(window))
+                || [&self.event_name, &self.member_name, &self.plan_title]
+                    .into_iter()
+                    .chain(self.session_inputs.iter())
+                    .any(|b| b.is_focused(window, cx));
         // ウィンドウのタイトルに部屋の名前
         let title = format!("{} — レイドルーム", self.room_title());
         if title != self.window_title {
@@ -655,6 +662,7 @@ impl Render for PlannerView {
                             .children(self.render_hbar(cx))
                             .into_any_element(),
                         Mode::Schedule => self.render_schedule(cx).into_any_element(),
+                        Mode::Live => self.render_live(cx).into_any_element(),
                     })
                     .when(self.side_visible(), |d| d.child(self.render_side(cx))),
             )
