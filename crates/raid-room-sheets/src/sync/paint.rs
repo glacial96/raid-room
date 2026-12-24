@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use super::guide::{DUTY_HEAD_ROWS, DUTY_INDEX_COLS};
+use super::guide::{ARRANGED_SINCE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, DUTY_WIDTH, duty_corner};
 use super::request::{WHITE, is_app_color, rgb};
 use crate::layout::{Grid, cell_str};
 
@@ -131,15 +131,16 @@ fn join_notes(people: &str, app: &str) -> String {
     if people.is_empty() || app.contains(people) { marked } else { format!("{people}\n{marked}") }
 }
 
-/// 「担当」タブの列の名前
-pub(super) const DUTY_COLUMNS: [&str; 3] = ["時刻", "スキル", "攻撃"];
-
 /// 「担当」タブに人が付けた見た目。行に ID がないので、メンバー・スキル・受ける攻撃（同じものは上から何番目か）で覚える
 #[derive(Default)]
-pub(super) struct DutyPaints(HashMap<(String, String, String, usize), [Paint; 3]>);
+pub(super) struct DutyPaints {
+    cells: HashMap<(String, String, String, usize), [Paint; DUTY_WIDTH]>,
+    /// 表の外（左の名前の列と、上の案内）。名前か、空いているセルなら場所で覚える
+    margin: HashMap<(String, usize), Paint>,
+}
 
-/// 「担当」タブの、1人ぶん（3列）の行の見分け方: 見出しはそのまま、あとはスキルと攻撃
-fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<(String, String, String, usize)> {
+/// 「担当」タブの、1人ぶんの行の見分け方: 見出しはそのまま、あとはスキルと攻撃
+fn duty_keys(rows: impl Iterator<Item = [String; DUTY_WIDTH]>) -> Vec<(String, String, String, usize)> {
     let mut seen: HashMap<(String, String), usize> = HashMap::new();
     let mut member = String::new();
     rows.enumerate()
@@ -155,28 +156,44 @@ fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<(String, String, St
         .collect()
 }
 
-/// 「担当」タブの表の始まり（メンバーの見出しの行, 左の列）。最初の「時刻」の1つ上。
-/// 前の版の表には、その上の案内の行と、左の名前の列がない
-fn duty_corner<R>(rows: &[R], text: impl Fn(&R, usize) -> String) -> (usize, usize) {
-    let found = |(r, row): (usize, &R)| (0..=DUTY_INDEX_COLS).find(|c| text(row, *c) == DUTY_COLUMNS[0]).map(|c| (r.saturating_sub(1), c));
-    rows.iter().enumerate().take(DUTY_HEAD_ROWS).find_map(found).unwrap_or_default()
+/// 表の外で、人が見た目を付けることのあるセル（行, 列）と、その見分け方。
+/// メンバーの名前は並べ替えると行が変わるので、名前で見分ける
+fn margin_keys(rows: usize, name: impl Fn(usize) -> String) -> Vec<((usize, usize), (String, usize))> {
+    let names = (0..rows).map(|r| {
+        let name = if r < DUTY_HEAD_ROWS { String::new() } else { name(r) };
+        let at = if name.is_empty() { r } else { 0 };
+        ((r, 0), (name, at))
+    });
+    names.chain([((0, DUTY_INDEX_COLS), ("案内".to_string(), usize::MAX))]).collect()
 }
 
 impl DutyPaints {
-    pub(super) fn read(now: &Grid, paints: &Paints) -> Self {
-        let mut out = HashMap::new();
+    /// `version` は、このタブを書いた版
+    pub(super) fn read(now: &Grid, paints: &Paints, version: u32) -> Self {
+        let mut out = Self::default();
         let text = |r: &Vec<Value>, c: usize| r.get(c).map(cell_str).unwrap_or_default();
-        let (top, left) = duty_corner(now, text);
-        for c in (left..now.get(top).map_or(0, Vec::len)).step_by(3) {
-            let keys = duty_keys(now[top..].iter().map(|r| [text(r, c), text(r, c + 1), text(r, c + 2)]));
+        let (top, left) = duty_corner(version);
+        let body = now.get(top..).unwrap_or_default();
+        for c in (left..body.first().map_or(0, Vec::len)).step_by(DUTY_WIDTH) {
+            let keys = duty_keys(body.iter().map(|r| std::array::from_fn(|i| text(r, c + i))));
             for (key, row) in keys.into_iter().zip(paints.iter().skip(top)) {
-                let of = [0, 1, 2].map(|i| row.get(c + i).map(Paint::by_people).unwrap_or_default());
+                let of = std::array::from_fn(|i| row.get(c + i).map(Paint::by_people).unwrap_or_default());
                 if of.iter().any(|p| *p != Paint::default()) {
-                    out.insert(key, of);
+                    out.cells.insert(key, of);
                 }
             }
         }
-        Self(out)
+        if version >= ARRANGED_SINCE {
+            for ((r, c), key) in margin_keys(paints.len(), |r| now.get(r).map(|x| text(x, 0)).unwrap_or_default()) {
+                let Some(p) = paints.get(r).and_then(|x| x.get(c)).map(Paint::by_people) else { continue };
+                // リンクの文字の色と下線は Sheets が付けるので、人のものと見分けられない。地の色とメモだけを残す
+                let p = Paint { bg: p.bg, note: p.note, ..Default::default() };
+                if p != Paint::default() {
+                    out.margin.insert(key, p);
+                }
+            }
+        }
+        out
     }
 
     /// 書く表に重ねる
@@ -185,12 +202,17 @@ impl DutyPaints {
             Some(x) => x["userEnteredValue"]["stringValue"].as_str().unwrap_or_default().to_string(),
             None => String::new(),
         };
-        let (top, left) = duty_corner(rows, text);
+        for ((r, c), key) in margin_keys(rows.len(), |r| text(&rows[r], 0)) {
+            if let (Some(p), Some(cell)) = (self.margin.get(&key), rows[r].get_mut(c)) {
+                p.put_on(cell);
+            }
+        }
+        let (top, left) = duty_corner(ARRANGED_SINCE);
         let rows = &mut rows[top..];
-        for c in (left..rows.first().map_or(0, Vec::len)).step_by(3) {
-            let keys = duty_keys(rows.iter().map(|r| [text(r, c), text(r, c + 1), text(r, c + 2)]));
+        for c in (left..rows.first().map_or(0, Vec::len)).step_by(DUTY_WIDTH) {
+            let keys = duty_keys(rows.iter().map(|r| std::array::from_fn(|i| text(r, c + i))));
             for (key, row) in keys.iter().zip(rows.iter_mut()) {
-                for (i, p) in self.0.get(key).into_iter().flatten().enumerate() {
+                for (i, p) in self.cells.get(key).into_iter().flatten().enumerate() {
                     p.put_on(&mut row[c + i]);
                 }
             }

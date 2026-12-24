@@ -11,6 +11,10 @@ pub(super) const ARRANGED_SINCE: u32 = 2;
 pub(super) const DUTY_HEAD_ROWS: usize = 3;
 /// 「担当」タブの左の、メンバーの名前の列。右へ送っても見えるように固定する
 pub(super) const DUTY_INDEX_COLS: usize = 1;
+/// 「担当」タブの、1人ぶんの列の名前。列を足すときは、前の版の幅で読む分けも要る
+pub(super) const DUTY_COLUMNS: [&str; 3] = ["時刻", "スキル", "攻撃"];
+/// 「担当」タブの、1人ぶんの列の数
+pub(super) const DUTY_WIDTH: usize = DUTY_COLUMNS.len();
 /// 「担当」タブのいちばん上の案内。自分の担当を最初に見るタブなので、ここで直すものだと思われやすい
 pub(super) const DUTY_GUIDE: &str = "見るだけの一覧です。直すのは「軽減表」タブで。";
 
@@ -30,9 +34,16 @@ pub(super) fn attack_head_style(sheet: i64, row: usize, col: usize) -> Value {
     text_runs(sheet, row, col, vec![json!({ "startIndex": 0, "format": {} }), small])
 }
 
-/// 「担当」タブの、`i` 番目のメンバーの列（1人3列）
+/// `version` の版（タブの印にある）が書いた「担当」タブの、表の始まり（メンバーの見出しの行, 左の列）。
+/// 見出しの文字は人が書き換えられるので、文字では探さない
+pub(super) fn duty_corner(version: u32) -> (usize, usize) {
+    // 前の版の表には、上の案内の行と、左の名前の列がない
+    if version < ARRANGED_SINCE { (0, 0) } else { (1, DUTY_INDEX_COLS) }
+}
+
+/// 「担当」タブの、`i` 番目のメンバーの列
 pub(super) fn duty_col(i: usize) -> usize {
-    DUTY_INDEX_COLS + i * 3
+    DUTY_INDEX_COLS + i * DUTY_WIDTH
 }
 
 /// 「担当」タブの左の列の、名前のリンク（押すと、その人の列へ移る）。
@@ -58,10 +69,27 @@ fn text_runs(sheet: i64, row: usize, col: usize, runs: Vec<Value>) -> Value {
         "fields": "textFormatRuns" } })
 }
 
+/// 新しく作ったタブ（`true`）を、`tabs` の順で1つ前にあるタブのすぐ右へ動かす。`now` は今のタブの並びで、
+/// 新しいタブはその後ろにある。前からあるタブは動かさない（人が並べ替えた順を戻さない）
+pub(super) fn place_new_tabs(tabs: &[(i64, bool)], mut now: Vec<i64>) -> Vec<Value> {
+    let mut reqs = Vec::new();
+    let mut at = 0;
+    for (id, is_new) in tabs {
+        if *is_new {
+            now.insert(at, *id);
+            reqs.push(tab_index(*id, at));
+        }
+        at = now.iter().position(|x| x == id).map_or(at, |i| i + 1);
+    }
+    reqs
+}
+
 /// タブを左からこの順に並べる
 pub(super) fn arrange_tabs(ids: &[i64]) -> impl Iterator<Item = Value> {
     // 前から順に置くので、動くのは左向きだけ（右へ動かすときの番号の数え方の違いを避ける）
-    ids.iter()
-        .enumerate()
-        .map(|(i, id)| json!({ "updateSheetProperties": { "properties": { "sheetId": id, "index": i }, "fields": "index" } }))
+    ids.iter().enumerate().map(|(i, id)| tab_index(*id, i))
+}
+
+fn tab_index(id: i64, index: usize) -> Value {
+    json!({ "updateSheetProperties": { "properties": { "sheetId": id, "index": index }, "fields": "index" } })
 }

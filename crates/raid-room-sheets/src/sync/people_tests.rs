@@ -521,3 +521,41 @@ fn tabs_from_the_previous_version_are_brought_up_to_date() {
     assert_eq!(mine(&mut b, "担当", r, 2), json!({ "userEnteredFormat": bg(YELLOW) }));
     assert_settled(&s, &mut a);
 }
+
+/// 1つのタブを消して作り直しても、ほかのタブの並びは人が決めたまま
+#[test]
+fn a_rebuilt_tab_does_not_move_the_others() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let from = b.tabs.iter().position(|t| t.title == "日程").unwrap();
+        let tab = b.tabs.remove(from);
+        b.tabs.insert(0, tab);
+        b.tabs.retain(|t| t.title != "担当");
+    });
+    a.sync(&s);
+    assert_eq!(visible_tabs(&s.book()), ["日程", "軽減表", "担当", "コメント", "メンバー"]);
+}
+
+/// 「担当」の名前の列に付けた色とメモも残る。見出しの文字を書き換えても、ほかの色は消えない
+#[test]
+fn paint_on_the_duty_tab_survives_edited_headers_and_reordered_members() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let r = row_of(b, "担当", "リプライザル");
+        let t = b.tab("担当");
+        t.dress(r, 2, bg(YELLOW));
+        t.dress(DUTY_HEAD_ROWS, 0, json!({ "note": "わたし", "backgroundColor": rgb(YELLOW) }));
+        t.dress(0, DUTY_INDEX_COLS, json!({ "note": "読んだ" }));
+        t.put(DUTY_HEAD_ROWS - 1, DUTY_INDEX_COLS, json!("時間"));
+    });
+    a.plan.members.swap(0, 1);
+    a.sync(&s);
+    let mut b = s.book();
+    let r = row_of(&mut b, "担当", "リプライザル");
+    let c = b.tab("担当").cells[r].iter().position(|v| v == "リプライザル").unwrap();
+    assert_eq!(mine(&mut b, "担当", r, c), json!({ "userEnteredFormat": bg(YELLOW) }));
+    let me = mine(&mut b, "担当", DUTY_HEAD_ROWS + 1, 0);
+    assert_eq!(me["note"], "わたし", "並べ替えた先の行");
+    assert!(me["userEnteredFormat"]["backgroundColor"].is_object());
+    assert_eq!(mine(&mut b, "担当", 0, DUTY_INDEX_COLS)["note"], "読んだ");
+}

@@ -5,8 +5,10 @@ use raid_room_core::{Plan, Schedule, SkillBook, format_time};
 use serde_json::{Value, json};
 
 use super::align::Tab;
-use super::guide::{DUTY_GUIDE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, attack_head, attack_head_style, duty_col, duty_link};
-use super::paint::{DUTY_COLUMNS, DutyPaints};
+use super::guide::{
+    DUTY_COLUMNS, DUTY_GUIDE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, DUTY_WIDTH, attack_head, attack_head_style, duty_col, duty_link,
+};
+use super::paint::DutyPaints;
 use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
@@ -569,13 +571,13 @@ pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, paint
     reqs.push(col_width(sheet, 0, DUTY_INDEX_COLS, 88));
     for (i, _) in duties.iter().enumerate() {
         let c = duty_col(i);
-        reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 1, 2, c, c + 3), "mergeType": "MERGE_ALL" } }));
+        reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 1, 2, c, c + DUTY_WIDTH), "mergeType": "MERGE_ALL" } }));
         reqs.push(col_width(sheet, c, c + 1, 52));
         // 最長のスキル名（「エウクラシア・プログノシスII」など）が切れない幅
         reqs.push(col_width(sheet, c + 1, c + 2, 200));
         reqs.push(col_width(sheet, c + 2, c + 3, 170));
         reqs.push(json!({ "updateBorders": {
-            "range": grid_range(sheet, 1, DUTY_HEAD_ROWS + n_rows, c, c + 3),
+            "range": grid_range(sheet, 1, DUTY_HEAD_ROWS + n_rows, c, c + DUTY_WIDTH),
             "left": { "style": "SOLID_MEDIUM", "color": rgb(0x9aa3b2) } } }));
     }
     reqs.push(text_format(grid_range(sheet, DUTY_HEAD_ROWS, DUTY_HEAD_ROWS + n_rows, 0, n_cols)));

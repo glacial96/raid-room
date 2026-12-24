@@ -36,7 +36,7 @@ use crate::member_view::{M_ID, M_SNAP, MEMBER_HEADERS, apply_member_edits};
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
-use guide::{ARRANGED_SINCE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, arrange_tabs, duty_col};
+use guide::{ARRANGED_SINCE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, arrange_tabs, duty_col, place_new_tabs};
 use paint::{DutyPaints, Paint, Paints};
 use request::*;
 use tabs::*;
@@ -648,9 +648,10 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         Some((f.raw.get(&id).or(f.views.get(&id))?, f.paints.get(&id).unwrap_or(&no_paints)))
     };
     let mut tabs: Vec<View> = Vec::new();
-    // 表示用のタブの ID と、新しく作った（前の版が作ったものも）か
+    // 表示用のタブの ID と、新しく作ったか
     let mut placed: Vec<(ViewKind, i64, bool)> = Vec::new();
-    let is_new = |s: Option<&Value>| s.and_then(view_mark).is_none_or(|m| m.2 < ARRANGED_SINCE);
+    let version = |s: Option<&Value>| s.and_then(view_mark).map(|m| m.2);
+    let mut from_old = false;
     for kind in &ViewKind::ALL {
         let title = if single { kind.label().to_string() } else { format!("{short} {}", kind.label()) };
         let existing = find_view(&f.info, &plan_id, *kind).filter(|s| !is_broken(s));
@@ -711,7 +712,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     hidden: false,
                 };
                 let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
-                let paints = now(existing).map(|(g, p)| DutyPaints::read(g, p)).unwrap_or_default();
+                let paints =
+                    now(existing).map(|(g, p)| DutyPaints::read(g, p, version(existing).unwrap_or(VIEW_VERSION))).unwrap_or_default();
                 duty_tab_requests(&merged, book, id, &paints, &mut reqs);
                 (id, String::new())
             }
@@ -735,7 +737,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
             ViewKind::Schedule => continue,
         };
         view_mark_requests(existing, id, &plan_id, *kind, &look, &mut reqs);
-        placed.push((*kind, id, is_new(existing)));
+        placed.push((*kind, id, existing.is_none()));
+        from_old |= version(existing).is_some_and(|v| v < ARRANGED_SINCE);
     }
     // 部屋の「日程」タブ（部屋に1つ。プランの名前は付けない）
     {
@@ -770,12 +773,19 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         let id = tab.id;
         let look = finish_view(existing, tab, title.to_string(), start, &mut reqs, &mut taken, &mut tabs);
         view_mark_requests(existing, id, ROOM, kind, &look, &mut reqs);
-        placed.push((kind, id, is_new(existing)));
+        placed.push((kind, id, existing.is_none()));
+        from_old |= version(existing).is_some_and(|v| v < ARRANGED_SINCE);
     }
-    // メンバーがよく見る順に左から並べる。人が並べ替えたら戻さないよう、タブを作ったときだけ。
+    // メンバーがよく見る順に左から並べる。人が並べ替えた順を戻さないよう、動かすのは作ったタブだけ（前の版から上がったときは1度だけ全部）。
     // プランが2つ以上なら、新しいタブは右に足すだけで動かさない
-    if single && placed.iter().any(|p| p.2) {
-        reqs.extend(arrange_tabs(&ViewKind::ORDER.iter().filter_map(|k| Some(placed.iter().find(|p| p.0 == *k)?.1)).collect::<Vec<_>>()));
+    if single {
+        let order: Vec<(i64, bool)> =
+            ViewKind::ORDER.iter().filter_map(|k| placed.iter().find(|p| p.0 == *k)).map(|p| (p.1, p.2)).collect();
+        if from_old {
+            reqs.extend(arrange_tabs(&order.iter().map(|p| p.0).collect::<Vec<_>>()));
+        } else {
+            reqs.extend(place_new_tabs(&order, sheets_of(&f.info).map(sheet_id_of).collect()));
+        }
     }
     let mut plan = merged;
     plan.id_salt = req.local.id_salt.clone();
