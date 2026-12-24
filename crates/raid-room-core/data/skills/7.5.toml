@@ -24,9 +24,11 @@
 #   gcd       : GCDスキルなら true（リキャスト判定の対象外）
 #   replaces  : 前のパッチでの ID（名前が変わった・まとめられたスキル）。パッチを変えるとき、古い ID の配置をこのスキルに移す
 #   max_hp_pct: 最大HPが増える割合（%）。HP の判定で使う
-#   limit_break: リミットブレイクなら true（リキャストの判定と「足せる軽減」の候補から外す）
+#   limit_break: リミットブレイクなら true（リキャストの判定と「この攻撃に使える軽減」から外す）
 #   barrier_names: バリアを張る別の名前（続けて押す技など）。FF Logs でバリアの量を測るときの照合用
 #   barrier_pct: バリアの量の目安（対象の最大HPに対する%）。FF Logs から取り込んだプランでは、ログで実際に張られた量を優先する
+#   after     : 別のスキルを使ったあとだけ使えるもの。{ skill = "そのスキルの ID", within = 使える秒数 }。「この攻撃に使える軽減」に出す条件
+#   others_only: 自分には使えない単体スキルなら true（インターベンションなど）
 #   note      : 補足（条件付きの効果など）
 #
 # 注意: 数値は 7.x 系を想定した初期値です。name は FF Logs 取り込み時の照合に使うため、
@@ -208,6 +210,7 @@ note = "オウスゲージ50消費"
 
 [[skill]]
 id = "pld_intervention"
+others_only = true
 icon = 2512
 job = "PLD"
 name = "インターベンション"
@@ -283,6 +286,7 @@ note = "最初の4秒は追加で10%軽減"
 
 [[skill]]
 id = "war_nascent_flash"
+others_only = true
 icon = 2567
 job = "WAR"
 name = "原初の猛り"
@@ -482,6 +486,7 @@ magic = 10
 
 [[skill]]
 id = "whm_divine_caress"
+after = { skill = "whm_temperance", within = 30 }
 icon = 2128
 job = "WHM"
 name = "ディヴァインカレス"
@@ -627,6 +632,7 @@ kind = "heal"
 
 [[skill]]
 id = "sch_consolation"
+after = { skill = "sch_seraph", within = 22 }
 icon = 2851
 job = "SCH"
 name = "コンソレイション"
@@ -711,6 +717,7 @@ kind = "heal"
 
 [[skill]]
 id = "sch_accession"
+after = { skill = "sch_seraphism", within = 20 }
 icon = 2883
 job = "SCH"
 name = "アクセッション"
@@ -734,6 +741,7 @@ kind = "buff"
 
 [[skill]]
 id = "ast_sun_sign"
+after = { skill = "ast_neutral_sect", within = 30 }
 icon = 3109
 job = "AST"
 name = "サンサイン"
@@ -1216,6 +1224,7 @@ note = "バリアを使い切るとリキャストが60秒短縮（使い切ら�
 
 [[skill]]
 id = "pct_tempera_grassa"
+after = { skill = "pct_tempera_coat", within = 10 }
 barrier_pct = 10
 icon = 3836
 job = "PCT"

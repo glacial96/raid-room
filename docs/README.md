@@ -26,6 +26,7 @@
 | [specs/schedule.md](specs/schedule.md) | 部屋・日程・出欠を変える、部屋に1つのデータを足す |
 | [specs/party-slots.md](specs/party-slots.md) | 枠（ジョブ未定・空き・人数）を変える |
 | [specs/hp-check.md](specs/hp-check.md) | HP・バリアの判定を変える |
+| [specs/usable-skills.md](specs/usable-skills.md) | 攻撃のパネルの「この攻撃に使える軽減」の中身・見せ方を変える |
 | [specs/practice-review.md](specs/practice-review.md) | ログとの照合・まとめて照合を変える |
 | [specs/web.md](specs/web.md) | Web 版を始める |
 

@@ -144,7 +144,7 @@ pub fn type_color(t: DamageType) -> Hsla {
 pub fn coverage_color(v: f32) -> Hsla {
     if v >= 0.3 {
         good()
-    } else if v >= raid_room_core::LOW_COVERAGE {
+    } else if !raid_room_core::is_low(v) {
         warn()
     } else {
         danger()

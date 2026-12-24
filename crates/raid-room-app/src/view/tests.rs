@@ -486,7 +486,8 @@ fn short_attack_offers_skills_to_add_on_the_spot(cx: &mut TestAppContext) {
     assert_eq!(sel, Selection::Event("e1".into()), "選択は攻撃のまま（続けて足せる）");
     assert!(short.is_empty());
     frame(cx, window);
-    assert!(!has(cx, window, "cand-m1-reprisal"), "足りたら候補は出さない");
+    assert!(!has(cx, window, "cand-m1-reprisal"), "置いたものは候補から消える");
+    assert!(has(cx, window, "cand-m1-drk_missionary"), "足りていても、ほかに何が使えるかは見える");
 }
 
 #[gpui_kit::test]
@@ -1046,4 +1047,26 @@ fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
         let r = &v.room.schedule.get(&day).unwrap().replies;
         assert_eq!((r["MT"].status, r["ST"].status), (Attend::Maybe, Attend::Maybe));
     });
+}
+
+#[gpui_kit::test]
+fn shortfall_badge_continues_after_the_attack_just_fixed(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    for (id, t) in [("e3", 100.0), ("e4", 140.0)] {
+        plan.events.push(BossEvent { id: id.into(), time: t, ..plan.events[0].clone() });
+    }
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    // e1 は飛ばして、e3 を足りるようにする
+    click(cx, window, "shortfalls");
+    click(cx, window, "shortfalls");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("e3".into()));
+    view.update(cx, |v, cx| {
+        v.plan.add_placement("m1", "reprisal", 99.0);
+        v.plan.add_placement("m2", "whm_temperance", 99.0);
+        v.changed(cx);
+    });
+    frame(cx, window);
+    click(cx, window, "shortfalls");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("e4".into()), "飛ばした e1 に戻らず、続きへ");
 }
