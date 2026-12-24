@@ -10,9 +10,9 @@ use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
     COL_DAMAGE, COL_ID, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TYPE, COL_TYPE_ICON, COMMENT_HEADERS,
-    COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS, FIXED_KEYS, HEADER_ROWS, IN_COMMENTS, IN_MEMBERS, IN_SCHEDULE, KEPT_ROW_LABEL,
-    KEY_ROW, Kept, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES,
-    Table, VISIBLE_HEADER_ROWS, comment_row, damage_type_key, duty_rows, free_label, member_label, tag_text,
+    COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS, FIXED_KEYS, HEADER_ROWS, IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE,
+    KEPT_ROW_LABEL, KEY_ROW, Kept, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
+    TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row, damage_type_key, duty_rows, free_label, member_label, tag_text,
 };
 use crate::member_view::{M_ID, M_JOB, M_NAME, M_SNAP, MEMBER_HEADERS, job_choices, snapshot as member_snapshot};
 use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
@@ -238,11 +238,8 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
             None => out[COL_NAME] = cell(free_label(row.time), &Fmt { fg: Some(DIM_TEXT), ..Default::default() }),
         }
         // 行ごと消されて戻した行に、消すときのやり方を書く（次に書くときには消える）
-        if edits.deleted_rows.contains(&row.id) {
-            let note =
-                [out[COL_NAME]["note"].as_str(), Some(how_to_delete(&row.kind))].into_iter().flatten().collect::<Vec<_>>().join("\n");
-            out[COL_NAME]["note"] = json!(note);
-            out[COL_NAME]["userEnteredFormat"]["backgroundColor"] = rgb(KEPT_BG);
+        if was_deleted(edits, IN_MITIGATION, &row.id) {
+            mark_returned(&mut out[COL_NAME], if event.is_some() { DELETE_ATTACK } else { DELETE_FREE_ROW });
         }
         out.extend(t.cells[ri].iter().zip(&t.columns).map(|(v, c)| match v {
             Cell::Checked => boolean(true),
@@ -392,30 +389,39 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     reqs.push(protect(grid_range(sheet, HEADER_ROWS, n_rows, COL_DAMAGE, FIXED_COLS), "ダメージと軽減率（アプリが管理します）"));
 }
 
-fn how_to_delete(kind: &RowKind) -> &'static str {
-    match kind {
-        RowKind::Event(_) => "行を消しても、攻撃は消えません（行を戻しました）。攻撃を消すときは、名前を消してください",
-        RowKind::Free => "行を消しても、スキルは消えません（行を戻しました）。スキルを消すときは、チェックを外してください",
-    }
+// 行ごと消されて戻した行に書く、消すときのやり方
+const DELETE_ATTACK: &str = "行を消しても、攻撃は消えません（行を戻しました）。攻撃を消すときは、名前を消してください";
+const DELETE_FREE_ROW: &str = "行を消しても、スキルは消えません（行を戻しました）。スキルを消すときは、チェックを外してください";
+const DELETE_MEMBER: &str = "行を消しても、枠は消えません（行を戻しました）。枠を消すときは、名前を消してください";
+
+fn was_deleted(edits: &SheetEdits, tab: &str, id: &str) -> bool {
+    edits.deleted_rows.iter().any(|(t, r)| *t == tab && r == id)
 }
 
-/// 行ごと消されて戻した行を、アプリで知らせる文（書く表にある行だけ。アプリでも消した攻撃は戻らない）
-pub(super) fn deleted_row_notes(plan: &Plan, t: &Table, deleted: &[String]) -> Vec<String> {
-    let back = |event: bool| -> Vec<(&RowKind, String)> {
-        let rows = t.rows.iter().filter(|r| deleted.contains(&r.id) && matches!(r.kind, RowKind::Event(_)) == event);
-        let name = |r: &crate::layout::Row| match &r.kind {
-            RowKind::Event(id) => format!("「{}」（{}）", plan.event(id).map_or("", |e| &e.name), format_time(r.time)),
-            RowKind::Free => format_time(r.time),
-        };
-        rows.map(|r| (&r.kind, name(r))).collect()
+/// 戻した行に、消すときのやり方を書く（メモと色は、次に書くときに消える）
+fn mark_returned(cell: &mut Value, how: &str) {
+    let note = [cell["note"].as_str(), Some(how)].into_iter().flatten().collect::<Vec<_>>().join("\n");
+    cell["note"] = json!(note);
+    cell["userEnteredFormat"]["backgroundColor"] = rgb(KEPT_BG);
+}
+
+/// 行ごと消されて戻した行を、アプリで知らせる文（書く表にある行だけ。アプリでも消したものは戻らない）
+pub(super) fn deleted_row_notes(plan: &Plan, t: &Table, edits: &SheetEdits) -> Vec<String> {
+    let (mut attacks, mut free) = (Vec::new(), Vec::new());
+    for r in t.rows.iter().filter(|r| was_deleted(edits, IN_MITIGATION, &r.id)) {
+        match &r.kind {
+            RowKind::Event(id) => attacks.push(format!("「{}」（{}）", plan.event(id).map_or("", |e| &e.name), format_time(r.time))),
+            RowKind::Free => free.push(format_time(r.time)),
+        }
+    }
+    let members = plan.members.iter().filter(|m| was_deleted(edits, IN_MEMBERS, &m.id)).map(|m| format!("「{}」", m.name)).collect();
+    let note = |(tab, names, how): (&str, Vec<String>, &str)| {
+        let more = if names.len() > 3 { format!(" ほか {}件", names.len() - 3) } else { String::new() };
+        let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join("、");
+        (!names.is_empty()).then(|| format!("{tab}の {shown}{more}: {how}"))
     };
-    let note = |rows: Vec<(&RowKind, String)>| {
-        let how = how_to_delete(rows.first()?.0);
-        let names: Vec<&str> = rows.iter().take(3).map(|r| r.1.as_str()).collect();
-        let more = if rows.len() > names.len() { format!(" ほか {}件", rows.len() - names.len()) } else { String::new() };
-        Some(format!("軽減表の {}{more}: {how}", names.join("、")))
-    };
-    [back(true), back(false)].into_iter().filter_map(note).collect()
+    let all = [("軽減表", attacks, DELETE_ATTACK), ("軽減表", free, DELETE_FREE_ROW), ("メンバー", members, DELETE_MEMBER)];
+    all.into_iter().filter_map(note).collect()
 }
 
 fn put_row(rows: &mut Vec<Vec<Value>>, at: usize, row: Vec<Value>) {
@@ -513,7 +519,8 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
 }
 
 /// メンバーのタブ: 1行 = 1つの枠（名前とジョブ）
-pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
+pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, edits: &SheetEdits, reqs: &mut Vec<Value>) {
+    let kept = &edits.kept;
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = MEMBER_HEADERS.iter().map(|h| cell(h, &head)).collect();
@@ -533,6 +540,9 @@ pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, kept: &[Kept], req
             cell(&m.name, &Fmt { bg: Some(role_color(m.role())), fg: Some(WHITE), bold: true, center: true, ..Default::default() });
         out[M_JOB] = cell(&m.job_label(), &Fmt { bg: Some(role_pastel(m.role())), center: true, ..Default::default() });
         put_kept_cells(&mut out, kept, &m.id, &MEMBER_HEADERS);
+        if was_deleted(edits, IN_MEMBERS, &m.id) {
+            mark_returned(&mut out[M_NAME], DELETE_MEMBER);
+        }
         rows.push(out);
     }
     for (at, row) in kept_lines(kept, tab, IN_MEMBERS, &MEMBER_HEADERS) {

@@ -15,11 +15,13 @@ pub(super) struct BoundInput {
     bound: String,
     /// 次の描画で入れ直す（プラン側が変わった）
     stale: bool,
+    /// 読めなかった内容と理由
+    refused: Option<(String, &'static str)>,
 }
 
 impl BoundInput {
     pub fn new(input: Entity<InputState>) -> Self {
-        Self { input, for_id: None, bound: String::new(), stale: false }
+        Self { input, for_id: None, bound: String::new(), stale: false, refused: None }
     }
 
     /// 打ち直した内容（対象の ID と新しい値）。打っていない・空なら None
@@ -34,6 +36,16 @@ impl BoundInput {
         let id = self.for_id.clone()?;
         let value = self.input.read(cx).value().trim().to_string();
         (value != self.bound).then_some((id, value))
+    }
+
+    /// 読めなかったので、確定しなかった
+    pub fn refuse(&mut self, value: String, why: &'static str) {
+        self.refused = Some((value, why));
+    }
+
+    /// 欄に残っている内容が読めない理由（書き直すと消える）
+    pub fn refusal(&self, cx: &App) -> Option<&'static str> {
+        self.refused.as_ref().filter(|(v, _)| *v == self.input.read(cx).value().trim()).map(|r| r.1)
     }
 
     /// 確定したことを覚える
@@ -56,6 +68,7 @@ impl BoundInput {
         self.for_id = Some(id);
         self.bound = value;
         self.stale = false;
+        self.refused = None;
     }
 
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {

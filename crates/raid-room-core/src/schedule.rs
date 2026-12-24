@@ -169,6 +169,28 @@ impl Schedule {
         added
     }
 
+    /// メンバーの名前が変わったので、出欠の名前も変える（(前の名前, 新しい名前)。入れ替えもできるように、まとめて変える）。
+    /// 新しい名前の答えがもうあれば、変えない。変わったら true
+    pub fn rename_members(&mut self, renames: &[(String, String)]) -> bool {
+        let mut changed = false;
+        for s in &mut self.sessions {
+            let mut moves: Vec<&(String, String)> = renames.iter().filter(|(old, _)| s.replies.contains_key(old)).collect();
+            // 行き先に、ここで動かない答えがあるものは外す（外すと、そこへ動くはずだったものも外れる）
+            loop {
+                let leaving: Vec<&String> = moves.iter().map(|r| &r.0).collect();
+                let n = moves.len();
+                moves.retain(|(_, new)| !s.replies.contains_key(new) || leaving.contains(&new));
+                if moves.len() == n {
+                    break;
+                }
+            }
+            let answers: Vec<_> = moves.iter().filter_map(|(old, new)| Some((new.clone(), s.replies.remove(old)?))).collect();
+            changed |= !answers.is_empty();
+            s.replies.extend(answers);
+        }
+        changed
+    }
+
     /// `today` からの練習日のうち、`other` に同じ日付・開始のものがないもの
     pub fn upcoming_not_in(&self, other: &Schedule, today: &str) -> Vec<Session> {
         let there = |s: &Session| other.sessions.iter().any(|o| (&o.date, &o.start) == (&s.date, &s.start));
@@ -442,5 +464,21 @@ mod tests {
         assert_eq!(sa.label(), "1/8（金） 21:00〜");
         assert_eq!(Attend::cycle(Some(Attend::No)), None);
         assert_eq!(Attend::from_mark("◯"), Some(Attend::Yes));
+    }
+    /// 名前の入れ替え・玉突きは取り違えず、行き先にほかの人の答えがあれば、どちらも変えない
+    #[test]
+    fn renaming_keeps_every_answer() {
+        let mut s = Schedule::default();
+        let day = s.add("2027-01-08", "21:00", "", "");
+        s.set_reply(&day, "a", Some(Attend::Yes));
+        s.set_reply(&day, "b", Some(Attend::No));
+        s.set_reply(&day, "c", Some(Attend::Maybe));
+        let pairs = |p: &[(&str, &str)]| p.iter().map(|(x, y)| (x.to_string(), y.to_string())).collect::<Vec<_>>();
+        let was = s.clone();
+        assert!(!s.rename_members(&pairs(&[("a", "b"), ("b", "c"), ("いない", "d")])));
+        assert_eq!(s, was);
+        assert!(s.rename_members(&pairs(&[("a", "b"), ("b", "d")])));
+        let got: Vec<_> = s.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
+        assert_eq!(got, [("b", Attend::Yes), ("c", Attend::Maybe), ("d", Attend::No)]);
     }
 }

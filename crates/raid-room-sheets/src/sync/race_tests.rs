@@ -162,8 +162,10 @@ fn edits_made_while_writing_survive() {
         bodies.sort();
         assert_eq!(bodies, ["アプリのメモ", "散開は北"], "{at}");
         assert_eq!(a.plan.member("m2").unwrap().name, "サブ", "{at}");
+        // 出欠は、直した名前に付いてくる
         let day = &a.schedule.sessions[0];
-        assert_eq!((day.memo.as_str(), day.replies["ST"].status, day.replies["ST"].note.as_str()), ("2層から", Attend::Maybe, "30分遅れ"));
+        let answer = day.replies.get("サブ").unwrap_or_else(|| panic!("{at}: {:?}", day.replies));
+        assert_eq!((day.memo.as_str(), answer.status, answer.note.as_str()), ("2層から", Attend::Maybe, "30分遅れ"));
         let names: Vec<&str> = a.plan.events.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["足す攻撃", "全体攻撃", "強攻撃", "動かす攻撃"], "{at}: アプリでの変更");
         assert_settled(&s, &mut a);
