@@ -381,7 +381,7 @@ const MIN_BARRIER: u64 = 2000;
 
 /// 戦闘名から、FF Logs の仮名（`_rsv_…`、未公開の名前）と省略記号を取り除く。
 /// 例: 「闇の巫女 / _rsv_12809_… / ...」→「闇の巫女」
-fn clean_fight_name(name: &str) -> String {
+pub(crate) fn clean_fight_name(name: &str) -> String {
     let parts: Vec<&str> =
         name.split(" / ").map(str::trim).filter(|p| !p.is_empty() && !p.starts_with("_rsv_") && *p != "..." && *p != "…").collect();
     if parts.is_empty() { name.trim().to_string() } else { parts.join(" / ") }

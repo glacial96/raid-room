@@ -333,6 +333,10 @@ pub struct UiSettings {
     pub show_hp: bool,
     /// 自分の名前（部屋の ID ごと）。自分の列を目立たせる。その PC だけのもの
     pub me: std::collections::BTreeMap<String, String>,
+    /// ログのキャラクター名の代わりに、役割名（MT・ST・H1…）を使う
+    pub import_anonymize: bool,
+    /// ログの取り込みで、被弾のない詠唱（ギミックの名前）も攻撃の行にする
+    pub import_casts: bool,
 }
 
 impl Default for UiSettings {
@@ -347,6 +351,8 @@ impl Default for UiSettings {
             show_notes: true,
             show_hp: false,
             me: Default::default(),
+            import_anonymize: false,
+            import_casts: true,
         }
     }
 }

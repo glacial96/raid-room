@@ -4,7 +4,7 @@
 //! 認証情報は環境変数 FFLOGS_CLIENT_ID / FFLOGS_CLIENT_SECRET から読む。
 
 use raid_room_core::SkillLibrary;
-use raid_room_fflogs::{Options, import};
+use raid_room_fflogs::{Fetched, Options, import};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,8 +18,9 @@ fn main() {
     let secret = std::env::var("FFLOGS_CLIENT_SECRET").unwrap_or_default();
     let opts = Options { anonymize: flags.contains(&"--anonymize"), include_casts: flags.contains(&"--casts") };
     let http = raid_room_net::NativeHttp::shared();
-    match futures_lite::future::block_on(import(http, url, &id, &secret, &SkillLibrary::bundled(), &opts)) {
-        Ok(r) => {
+    match futures_lite::future::block_on(import(http, url, &id, &secret, &SkillLibrary::bundled(), &opts)).and_then(Fetched::done) {
+        Ok((fight, r)) => {
+            eprintln!("{}", fight.label());
             let json = r.plan.to_json();
             match pos.get(1) {
                 Some(path) => std::fs::write(path, json).expect("書き込みに失敗"),

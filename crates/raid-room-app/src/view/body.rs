@@ -281,6 +281,8 @@ impl PlannerView {
 
         let selected = match &self.selection {
             Selection::Placement(id) => Some(id.clone()),
+            // 照合の一覧で押した行の軽減
+            Selection::Import => self.review_log.as_ref().and_then(|l| l.pointed.as_ref()?.1.clone()),
             _ => None,
         };
 
