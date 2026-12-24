@@ -105,7 +105,8 @@ impl PlannerView {
         }
     }
 
-    pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+    /// 変更を元に戻す記録に積んで、保存する。保存できたら true
+    pub(super) fn changed(&mut self, cx: &mut Context<Self>) -> bool {
         // 変更前の状態を履歴に積む
         let prev = std::mem::replace(&mut self.committed, self.plan.clone());
         if prev.to_json() != self.plan.to_json() {
@@ -115,10 +116,11 @@ impl PlannerView {
             }
             self.redo_stack.clear();
         }
-        self.persist(cx);
+        self.persist(cx)
     }
 
-    pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
+    /// 画面の計算をやり直して保存する。保存できたら true
+    pub(super) fn persist(&mut self, cx: &mut Context<Self>) -> bool {
         // 消えた配置・攻撃・メンバーを選択したままにしない（存在しないものへのコメントを作らないように）
         let gone = match &self.selection {
             Selection::Placement(id) => self.plan.placement(id).is_none(),
@@ -130,27 +132,44 @@ impl PlannerView {
             self.selection = Selection::None;
         }
         self.refresh();
+        let mut saved = false;
         // ほかのウィンドウが同じプランを直していたら、読み直すまで保存しない（黙って上書きしない）
         if !self.disk_changed {
             match self.storage.save_plan_checked(&self.plan_id, &self.plan, self.disk_text.as_deref()) {
                 Ok(text) => {
                     self.disk_text = Some(text);
                     self.status = SharedString::default();
+                    saved = true;
                 }
                 Err(raid_room_store::SaveError::ChangedElsewhere) => self.disk_changed = true,
                 Err(raid_room_store::SaveError::Io(e)) => self.status = format!("保存に失敗: {e}").into(),
             }
         }
         cx.notify();
+        saved
     }
 
-    /// ほかのウィンドウで直されたプランを読み直す（このウィンドウでの、保存していない編集は捨てる）
+    /// ファイルがほかのウィンドウで直されていないかを見る。直されていたら知らせを出す
+    pub(super) fn check_disk(&mut self) -> bool {
+        self.disk_changed |=
+            raid_room_store::changed_elsewhere(self.disk_text.as_deref(), self.storage.plan_file_text(&self.plan_id).as_deref());
+        self.disk_changed
+    }
+
+    /// ほかのウィンドウで直されたプランを読み直す。このウィンドウの、保存していない編集は、読んだものに足す
     pub(super) fn reload_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_event_name(cx);
+        self.commit_member_name(cx);
+        self.commit_plan_title(cx);
         match self.storage.load_plan(&self.plan_id) {
-            Ok(plan) => {
+            Ok(disk) => {
+                let base = self.disk_text.as_deref().and_then(|t| Plan::from_json(t).ok());
+                let (plan, notes) = base
+                    .and_then(|b| raid_room_sheets::rebase_plan(&self.skills, &b, &self.plan, &disk).ok())
+                    .unwrap_or((disk, Vec::new()));
                 let id = self.plan_id.clone();
                 self.open_plan(id, plan, window, cx);
-                self.status = "ほかのウィンドウで直された内容を読み直しました".into();
+                self.status = [vec!["ほかのウィンドウで直された内容を読み直しました".to_string()], notes].concat().join("。").into();
             }
             Err(e) => {
                 self.status = format!("プランを読み込めませんでした: {e}").into();

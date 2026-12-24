@@ -1,0 +1,520 @@
+//! 表示用のタブを、作り直さずに直す（docs/specs/sheet-sync.md の 5.4）。
+//!
+//! Sheets は、まとめた書き込み（`batchUpdate`）の処理中に人が書いたものを、待たせずに受け付ける。
+//! そのセルや行を同じ書き込みで消したり書いたり動かしたりしていると、人の書いたものは残らない。
+//! そこで、表を消して書き直すのではなく、今の行・列と書きたい行・列を ID と見出しで対応づけて、
+//! なくなった行・列だけを消し、足りない行・列だけを挿入し、値が違うセルだけを書く。
+//! 触らなかったところに書かれたものはそのまま残り、次の同期で取り込まれる。
+//! （行・列を動かす命令 `moveDimension` は、動かした行への同時の書き込みを失うので使わない。どれも本物の API で確かめた）
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use super::request::*;
+use crate::layout::{Grid, cell_str};
+
+/// 今の行（列）の1つが、何か
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Now {
+    /// 書きたいものの何番目か
+    Item(usize),
+    /// アプリが前に書いて、もういらないもの。空の行（列）と、中身を取り込み終えた行も
+    Drop,
+    /// 人が足した列。消さずに表の右に移す
+    Foreign,
+}
+
+/// 直したあとの行（列）の1つ
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Line {
+    /// もとからある行（列）なら、その番号
+    old: Option<usize>,
+    /// 新しく挿入した行（列）で、もとの行（列）から移してきたなら、その番号
+    from: Option<usize>,
+}
+
+/// 挿入と削除の手順
+#[derive(Debug, Default, PartialEq)]
+struct Steps {
+    lines: Vec<Line>,
+    /// 先に行う挿入（位置, 数）。前から順に
+    inserts: Vec<(usize, usize)>,
+    /// 次に行う削除（始まり, 終わり）。後ろから順に
+    deletes: Vec<(usize, usize)>,
+}
+
+/// いちばん長い、順番の合っている並び（動かさずに残せるもの）。`pos` の中の番号を返す
+fn longest_in_order(pos: &[(usize, usize)]) -> Vec<usize> {
+    let mut best: Vec<(usize, Option<usize>)> = Vec::new();
+    for i in 0..pos.len() {
+        let prev = (0..i).filter(|j| pos[*j].1 < pos[i].1).max_by_key(|j| best[*j].0);
+        best.push((prev.map_or(1, |j| best[j].0 + 1), prev));
+    }
+    let mut at = (0..best.len()).max_by_key(|i| best[*i].0);
+    let mut out = Vec::new();
+    while let Some(i) = at {
+        out.push(i);
+        at = best[i].1;
+    }
+    out.reverse();
+    out
+}
+
+/// 表の部分（`now`）を、`n` 個の書きたいものがこの順に並ぶように直す手順。
+/// 表の前に `head` 個、後ろに `tail` 個の、触らない行（列）がある
+fn arrange(head: usize, now: &[Now], n: usize, tail: usize) -> Steps {
+    let mut pos: Vec<(usize, usize)> = Vec::new();
+    for (i, x) in now.iter().enumerate() {
+        if let Now::Item(j) = x
+            && pos.iter().all(|p| p.1 != *j)
+        {
+            pos.push((i, *j));
+        }
+    }
+    let stay: HashMap<usize, usize> = longest_in_order(&pos).into_iter().map(|k| (pos[k].1, pos[k].0)).collect();
+    // 残す行・挿入する行・消す行を、1つの並びにする
+    enum Step {
+        Keep(usize),
+        New(Option<usize>),
+        Drop,
+    }
+    let mut steps: Vec<Step> = (0..head).map(Step::Keep).collect();
+    let mut next = 0;
+    for j in 0..n {
+        match stay.get(&j) {
+            Some(i) => {
+                steps.extend((next..*i).map(|_| Step::Drop));
+                steps.push(Step::Keep(head + i));
+                next = i + 1;
+            }
+            None => steps.push(Step::New(pos.iter().find(|p| p.1 == j).map(|p| head + p.0))),
+        }
+    }
+    steps.extend((next..now.len()).map(|_| Step::Drop));
+    steps.extend(now.iter().enumerate().filter(|(_, x)| **x == Now::Foreign).map(|(i, _)| Step::New(Some(head + i))));
+    steps.extend((0..tail).map(|k| Step::Keep(head + now.len() + k)));
+
+    let mut out = Steps::default();
+    for (at, s) in steps.iter().enumerate() {
+        match s {
+            Step::Keep(i) => out.lines.push(Line { old: Some(*i), from: None }),
+            Step::New(from) => {
+                out.lines.push(Line { old: None, from: *from });
+                match out.inserts.last_mut() {
+                    Some((p, k)) if *p + *k == at => *k += 1,
+                    _ => out.inserts.push((at, 1)),
+                }
+            }
+            Step::Drop => match out.deletes.last_mut() {
+                Some((_, e)) if *e == at => *e += 1,
+                _ => out.deletes.push((at, at + 1)),
+            },
+        }
+    }
+    out.deletes.reverse();
+    out
+}
+
+/// 表示用のタブの、書きたい形
+pub(super) struct Shape<'a> {
+    /// 見出しの行の数
+    pub(super) head: usize,
+    /// スクロールしても残す行と列の数
+    pub(super) frozen: (usize, usize),
+    /// 列の見出し（印）がある行
+    pub(super) key_row: usize,
+    /// 列の見出し（印）。先頭は ID の列
+    pub(super) cols: Vec<String>,
+    /// 行の ID（見出しの下から順に）
+    pub(super) rows: Vec<String>,
+    /// 前にアプリが書いた列の見出しか（今の `cols` になければ消す。それ以外は人が足した列なので残す）
+    pub(super) ours: &'a dyn Fn(&str) -> bool,
+    /// 人が足した行で、取り込んで ID が付いたもの（今の行, ID）
+    pub(super) adopted: Vec<(usize, String)>,
+    /// 読み取れなかった書き込みのある行（今の行）
+    pub(super) kept: Vec<usize>,
+    /// 表の下に残しておく空行の数
+    pub(super) spare: usize,
+    /// 書いたあとに確かめる列（ID と、書き出したときの値）
+    pub(super) marks: Vec<usize>,
+}
+
+/// 表示用のタブの行と列の行き先
+pub(super) struct Tab {
+    pub(super) id: i64,
+    /// 今の中身（書く直前に読んだもの）。新しいタブなら None
+    now: Option<Grid>,
+    rows: Vec<Line>,
+    cols: Vec<Line>,
+    /// 行か列を挿入・削除した（式の中の番地が変わる）
+    moved: bool,
+    /// アプリが書く列の数
+    n_cols: usize,
+    places: HashMap<usize, usize>,
+    /// 行の数（空行も含む）
+    pub(super) end: usize,
+    /// 書いたあとに確かめるセル（行, 列）と、書いた中身
+    marks: Vec<(usize, usize)>,
+    expect: Vec<(usize, usize, Value)>,
+    /// `write` の要求の位置（値を書くもの。そのあとが見た目）
+    values: std::ops::Range<usize>,
+}
+
+/// 表示用のタブを開く（`index` は並び位置。None なら動かさない）。今あるタブなら（`now` はその中身）、行と列をそろえ、書式・保護・入力規則を消す（値と、人が足した列はそのまま）。
+/// なければ作る。シートIDは変えないので、タブへのリンクは切れない
+pub(super) fn open_tab(
+    existing: Option<&Value>,
+    now: Option<&Grid>,
+    (title, index): (&str, Option<usize>),
+    shape: &Shape,
+    next_id: &mut i64,
+    reqs: &mut Vec<Value>,
+) -> Tab {
+    let (cols, frozen) = (shape.cols.len(), shape.frozen);
+    let spec = TabSpec { title, index, rows: shape.size(), cols, frozen_rows: frozen.0, frozen_cols: frozen.1, hidden: false };
+    let (Some(sheet), Some(now)) = (existing, now.filter(|g| !g.is_empty())) else {
+        return shape.fresh(prepare_tab(existing, &spec, next_id, reqs));
+    };
+    let props = &sheet["properties"];
+    let id = props["sheetId"].as_i64().unwrap_or(0);
+    let count = |k: &str| props["gridProperties"][k].as_u64().unwrap_or(0) as usize;
+    delete_rules(sheet, id, reqs);
+    let mut new = json!({ "sheetId": id, "title": title, "hidden": false,
+        "gridProperties": { "frozenRowCount": frozen.0, "frozenColumnCount": frozen.1 } });
+    let mut fields = "title,hidden,gridProperties(frozenRowCount,frozenColumnCount)".to_string();
+    if let Some(i) = index {
+        new["index"] = json!(i);
+        fields.push_str(",index");
+    }
+    reqs.push(json!({ "updateSheetProperties": { "properties": new, "fields": fields } }));
+    let tab = shape.align(id, now, (count("rowCount"), count("columnCount")), reqs);
+    let table = grid_range(id, 0, tab.end, 0, cols);
+    reqs.push(json!({ "setDataValidation": { "range": table } }));
+    reqs.push(json!({ "updateCells": { "range": table, "fields": "userEnteredFormat,note" } }));
+    reset_sizes(id, Some(cols), reqs);
+    tab
+}
+
+/// 何も書かれていない（チェックを外したセルと、アプリの式も）
+fn blank(v: &Value) -> bool {
+    match v {
+        Value::Null | Value::Bool(false) => true,
+        Value::String(s) => s.is_empty() || s.starts_with('='),
+        _ => false,
+    }
+}
+
+static NOTHING: Value = Value::Null;
+
+fn at(grid: &Grid, r: usize, c: usize) -> &Value {
+    grid.get(r).and_then(|x| x.get(c)).unwrap_or(&NOTHING)
+}
+
+impl Shape<'_> {
+    /// 新しく作るタブの行の数
+    pub(super) fn size(&self) -> usize {
+        self.head + self.rows.len() + self.kept.len() + self.spare
+    }
+
+    fn cells_to_check(&self) -> Vec<(usize, usize)> {
+        let rows = self.head..self.head + self.rows.len();
+        rows.flat_map(|r| self.marks.iter().map(move |c| (r, *c))).chain((0..self.cols.len()).map(|c| (self.key_row, c))).collect()
+    }
+
+    /// 新しいタブ
+    pub(super) fn fresh(&self, id: i64) -> Tab {
+        let end = self.size();
+        let places = self.kept.iter().enumerate().map(|(i, r)| (*r, self.head + self.rows.len() + i)).collect();
+        Tab {
+            id,
+            now: None,
+            rows: Vec::new(),
+            cols: Vec::new(),
+            moved: false,
+            n_cols: self.cols.len(),
+            places,
+            end,
+            marks: self.cells_to_check(),
+            expect: Vec::new(),
+            values: 0..0,
+        }
+    }
+
+    /// 今あるタブの行と列を、書きたい形にそろえる。`size` は今の行と列の数
+    pub(super) fn align(&self, id: i64, now: &Grid, size: (usize, usize), reqs: &mut Vec<Value>) -> Tab {
+        let width = now.iter().map(Vec::len).max().unwrap_or(0);
+        let height = now.len();
+        // 列
+        let keys: Vec<String> = (0..width).map(|c| cell_str(at(now, self.key_row, c))).collect();
+        let col = |c: usize| match self.cols.iter().position(|k| *k == keys[c]) {
+            Some(j) if keys[..c].iter().all(|k| *k != keys[c]) => Now::Item(j),
+            _ if !keys[c].is_empty() && (self.ours)(&keys[c]) => Now::Drop,
+            _ if (0..height).all(|r| blank(at(now, r, c))) => Now::Drop,
+            _ => Now::Foreign,
+        };
+        let mut cols: Vec<Now> = (0..width).map(col).collect();
+        let table = keys.iter().rposition(|k| !k.is_empty() && (self.cols.contains(k) || (self.ours)(k))).map_or(0, |i| i + 1);
+        cols.truncate(table);
+        let cols = arrange(0, &cols, self.cols.len(), size.1.max(width) - table);
+        // 行
+        let c_id = keys.iter().position(|k| *k == self.cols[0]).unwrap_or(0);
+        let ids: Vec<String> = (0..height).map(|r| cell_str(at(now, r, c_id))).collect();
+        let mut table = ids.iter().rposition(|x| !x.is_empty()).map_or(self.head, |i| (i + 1).max(self.head));
+        let adopted = |r: usize| self.adopted.iter().find(|a| a.0 == r).map(|a| &a.1);
+        let item = |id: &String| self.rows.iter().position(|x| x == id);
+        // 表のすぐ下に人が足した行は、その場所で表の行にする
+        while adopted(table).is_some_and(|id| item(id).is_some()) {
+            table += 1;
+        }
+        let row = |r: usize| {
+            let id = if ids[r].is_empty() { adopted(r) } else { Some(&ids[r]) };
+            id.and_then(item).map_or(Now::Drop, Now::Item)
+        };
+        let rows: Vec<Now> = (self.head..table).map(row).collect();
+        let mut rows = arrange(self.head, &rows, self.rows.len(), size.0.max(height) - table);
+        // 離れた空行に足された行は、表の中に新しい行を挿入して移す
+        for (i, id) in self.rows.iter().enumerate() {
+            let line = &mut rows.lines[self.head + i];
+            if *line == (Line { old: None, from: None }) {
+                line.from = self.adopted.iter().find(|a| a.1 == *id).map(|a| a.0);
+            }
+        }
+
+        reqs.push(json!({ "unmergeCells": { "range": { "sheetId": id } } }));
+        for (dim, steps) in [("ROWS", &rows), ("COLUMNS", &cols)] {
+            let range = |a: usize, b: usize| json!({ "sheetId": id, "dimension": dim, "startIndex": a, "endIndex": b });
+            for (p, k) in &steps.inserts {
+                reqs.push(json!({ "insertDimension": { "range": range(*p, p + k), "inheritFromBefore": *p > 0 } }));
+            }
+            for (a, b) in &steps.deletes {
+                reqs.push(json!({ "deleteDimension": { "range": range(*a, *b) } }));
+            }
+        }
+        // 読み取れなかった行は、書かれていた場所に残す。表の中にあったものは、下の空いている行に
+        let bottom = self.head + self.rows.len();
+        let mut places: HashMap<usize, usize> = HashMap::new();
+        for k in &self.kept {
+            if let Some(p) = rows.lines.iter().position(|l| l.old == Some(*k)).filter(|p| *p >= bottom) {
+                places.insert(*k, p);
+            }
+        }
+        for k in &self.kept {
+            if !places.contains_key(k) {
+                let empty = |p: &usize| {
+                    let old = rows.lines.get(*p).and_then(|l| l.old);
+                    !places.values().any(|x| x == p) && old.is_none_or(|r| (0..width).all(|c| blank(at(now, r, c))))
+                };
+                let p = (bottom..).find(empty).unwrap_or(bottom);
+                places.insert(*k, p);
+            }
+        }
+        let used = places.values().map(|p| p + 1).max().unwrap_or(0).max(bottom);
+        let end = rows.lines.len().max(used + self.spare);
+        for (dim, have, want) in [("ROWS", rows.lines.len(), end), ("COLUMNS", cols.lines.len(), self.cols.len())] {
+            if want > have {
+                reqs.push(json!({ "appendDimension": { "sheetId": id, "dimension": dim, "length": want - have } }));
+            }
+        }
+        let moved = [&rows, &cols].iter().any(|s| !s.inserts.is_empty() || !s.deletes.is_empty());
+        Tab {
+            id,
+            now: Some(now.clone()),
+            rows: rows.lines,
+            cols: cols.lines,
+            moved,
+            n_cols: self.cols.len(),
+            places,
+            end,
+            marks: self.cells_to_check(),
+            expect: Vec::new(),
+            values: 0..0,
+        }
+    }
+}
+
+/// 書きたい値（`userEnteredValue`）と、今の値（式は式のまま）が同じか
+fn same(want: Option<&Value>, have: &Value) -> bool {
+    let Some((kind, v)) = want.and_then(Value::as_object).and_then(|w| w.iter().next()) else {
+        return matches!(have, Value::Null | Value::Bool(false)) || have == "";
+    };
+    match kind.as_str() {
+        "boolValue" if *v == false => matches!(have, Value::Null | Value::Bool(false)) || have == "",
+        "numberValue" => match (v.as_f64(), have.as_f64()) {
+            (Some(a), Some(b)) => (a - b).abs() < 1e-7,
+            _ => false,
+        },
+        "stringValue" => v.as_str().is_some_and(|s| s == cell_str(have)),
+        _ => v == have,
+    }
+}
+
+/// 読んだ値（式は式のまま）を、書く形に
+fn as_written(v: &Value) -> Value {
+    match v {
+        Value::Bool(_) => json!({ "boolValue": v }),
+        Value::Number(_) => json!({ "numberValue": v }),
+        Value::String(s) if s.starts_with('=') => json!({ "formulaValue": s }),
+        Value::String(s) if !s.is_empty() => json!({ "stringValue": s }),
+        _ => Value::Null,
+    }
+}
+
+impl Tab {
+    /// 値も、行と列の並びも、今のまま
+    pub(super) fn unchanged(&self) -> bool {
+        self.now.is_some() && !self.moved && self.values.is_empty()
+    }
+
+    /// 見た目（書式・メモ・入力規則・幅など、値のあとに書くもの）の要約（FNV-1a）
+    pub(super) fn look(&self, reqs: &[Value]) -> String {
+        let text: String = reqs[self.values.end..].iter().map(Value::to_string).collect();
+        format!("{:016x}", text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)))
+    }
+
+    /// 書いたあとのタブ（`after`）の、行の ID・書き出したときの値・列の見出しが、書いたとおりか。
+    /// 違えば、書いている最中に人が行や列を挿入・削除して、別の行に書いてしまったおそれがある
+    pub(super) fn landed(&self, after: &Grid) -> bool {
+        self.expect.iter().all(|(r, c, v)| same(Some(v), at(after, *r, *c)))
+    }
+
+    /// 読み取れなかった行（もとの行）を書く場所
+    pub(super) fn place(&self, row: usize) -> usize {
+        self.places.get(&row).copied().unwrap_or(self.end - 1)
+    }
+
+    /// 表の中身を書く。今あるタブなら、値が違うセルだけを書き、書式とメモは値に触れずに書き直す
+    pub(super) fn write(&mut self, rows: Vec<Vec<Value>>, reqs: &mut Vec<Value>) {
+        self.values = reqs.len()..reqs.len();
+        let Some(now) = &self.now else {
+            reqs.push(write_rows(self.id, rows));
+            return;
+        };
+        let expect = |(r, c): &(usize, usize)| (*r, *c, rows[*r].get(*c).map_or(Value::Null, |x| x["userEnteredValue"].clone()));
+        self.expect = self.marks.iter().map(expect).collect();
+        let source = |l: &Line| l.old.or(l.from);
+        let width = now.iter().map(Vec::len).max().unwrap_or(0);
+        let gone: Vec<usize> = self.rows.iter().filter_map(|l| l.from).collect();
+        let none = Line { old: None, from: None };
+        let mut runs: Vec<(usize, usize, usize, Vec<Value>)> = Vec::new();
+        for r in 0..self.rows.len().max(rows.len()) {
+            let row = self.rows.get(r).unwrap_or(&none);
+            let wants: Vec<Option<Value>> = (0..self.cols.len().max(self.n_cols))
+                .map(|c| {
+                    let col = self.cols.get(c).unwrap_or(&none);
+                    let have = match (row.old, col.old) {
+                        (Some(r), Some(c)) => Some(at(now, r, c)),
+                        _ => None,
+                    };
+                    let want = if c < self.n_cols {
+                        rows.get(r).and_then(|x| x.get(c)).and_then(|x| x.get("userEnteredValue")).cloned()
+                    } else {
+                        // 人が足した列: その行の中身を、行と一緒に移す
+                        let (Some(sr), Some(sc)) = (source(row), source(col).filter(|c| *c < width)) else { return None };
+                        let left = row.old.is_some_and(|r| gone.contains(&r));
+                        Some(if left { Value::Null } else { as_written(at(now, sr, sc)) }).filter(|v| !v.is_null())
+                    };
+                    let is_formula = want.as_ref().is_some_and(|w| w.get("formulaValue").is_some());
+                    let write = match have {
+                        // 挿入した行・列には、まだだれも書いていない
+                        None => c < self.n_cols || want.is_some(),
+                        // 行や列が動くと、式の中の番地も変わるので書き直す
+                        Some(h) => !same(want.as_ref(), h) || (is_formula && self.moved && c < self.n_cols),
+                    };
+                    write.then(|| want.map_or(json!({}), |w| json!({ "userEnteredValue": w })))
+                })
+                .collect();
+            let mut c = 0;
+            while c < wants.len() {
+                let c0 = c;
+                while c < wants.len() && wants[c].is_some() {
+                    c += 1;
+                }
+                if c > c0 {
+                    let values = json!({ "values": wants[c0..c].iter().flatten().collect::<Vec<_>>() });
+                    // すぐ上の行の、同じ幅のものとまとめる
+                    match runs.iter_mut().rev().take(wants.len()).find(|x| x.0 + x.3.len() == r && (x.1, x.2) == (c0, c)) {
+                        Some(x) => x.3.push(values),
+                        None => runs.push((r, c0, c, vec![values])),
+                    }
+                }
+                c += 1;
+            }
+        }
+        for (r, c, _, rows) in runs {
+            reqs.push(json!({ "updateCells": {
+                "start": { "sheetId": self.id, "rowIndex": r, "columnIndex": c }, "rows": rows, "fields": "userEnteredValue" } }));
+        }
+        self.values.end = reqs.len();
+        let looks: Vec<Value> = rows
+            .into_iter()
+            .map(|r| {
+                let cells = r.into_iter().map(|mut c| {
+                    c.as_object_mut().map(|c| c.remove("userEnteredValue"));
+                    c
+                });
+                json!({ "values": cells.collect::<Vec<_>>() })
+            })
+            .collect();
+        reqs.push(json!({ "updateCells": {
+            "start": { "sheetId": self.id, "rowIndex": 0, "columnIndex": 0 }, "rows": looks, "fields": "userEnteredFormat,note" } }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 手順のとおりに挿入・削除した結果（もとの番号。新しいものは None）
+    fn follow(s: &Steps, size: usize) -> Vec<Option<usize>> {
+        let mut v: Vec<Option<usize>> = (0..size).map(Some).collect();
+        for (p, k) in &s.inserts {
+            v.splice(p..p, vec![None; *k]);
+        }
+        for (a, b) in &s.deletes {
+            v.drain(a..b);
+        }
+        v
+    }
+
+    #[test]
+    fn rows_are_inserted_and_deleted_but_never_moved() {
+        use Now::*;
+        let all = [
+            (vec![Item(0), Item(1), Item(2)], 3),
+            (vec![Item(0), Item(2)], 3),
+            (vec![Item(1), Drop, Item(0), Item(2), Drop], 4),
+            (vec![Item(3), Item(0), Item(1), Item(0)], 5),
+            (vec![], 2),
+            (vec![Item(0), Foreign, Item(1)], 2),
+        ];
+        for (now, n) in all {
+            let s = arrange(1, &now, n, 2);
+            let lines: Vec<Option<usize>> = s.lines.iter().map(|l| l.old).collect();
+            assert_eq!(follow(&s, 1 + now.len() + 2), lines, "{now:?}");
+            for j in 0..n {
+                let l = s.lines[1 + j];
+                let was = now.iter().position(|x| *x == Item(j)).map(|i| i + 1);
+                assert_eq!(l.old.or(l.from), was, "{now:?} の {j}");
+            }
+        }
+        // 変わらなければ何もしない
+        let s = arrange(1, &[Item(0), Item(1)], 2, 5);
+        assert!(s.inserts.is_empty() && s.deletes.is_empty());
+        // 1つが動いただけなら、その1つだけを挿入し直す
+        let s = arrange(0, &[Item(4), Item(0), Item(1), Item(2), Item(3)], 5, 0);
+        assert_eq!((s.inserts, s.deletes), (vec![(5, 1)], vec![(0, 1)]));
+    }
+
+    #[test]
+    fn values_are_compared_as_people_see_them() {
+        let w = |v: Value| Some(v);
+        assert!(same(None, &json!(false)) && same(None, &json!("")) && !same(None, &json!(true)));
+        assert!(same(w(json!({ "boolValue": false })).as_ref(), &Value::Null));
+        assert!(!same(w(json!({ "boolValue": true })).as_ref(), &json!("TRUE")));
+        assert!(same(w(json!({ "numberValue": 83.0 / 1440.0 })).as_ref(), &json!(0.0576388889)));
+        assert!(same(w(json!({ "stringValue": "-2" })).as_ref(), &json!(-2)));
+        assert!(!same(w(json!({ "stringValue": "" })).as_ref(), &json!("x")));
+        assert!(same(w(json!({ "formulaValue": "=A1" })).as_ref(), &json!("=A1")));
+    }
+}

@@ -1,4 +1,4 @@
-//! 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.5・5.6）。
+//! 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.6・5.7）。
 
 use super::*;
 
@@ -10,10 +10,12 @@ pub struct SheetEdits {
     pub changed: usize,
     /// 読み取れなかった編集（場所と理由）。正本には当てない
     pub warnings: Vec<String>,
-    /// 読み取れなかった書き込み。表示を作り直すときに、消さずに書き戻す
+    /// 読み取れなかった書き込み。書かれた場所に、消さずに残す
     pub kept: Vec<Kept>,
     /// 取り込んだ編集について知らせること（ジョブを変えたので外れたスキル、など）
     pub notes: Vec<String>,
+    /// 人が足した行で、取り込んだもの（どのタブか（`IN_…`）, 何行目か（0始まり）, 付けた ID）
+    pub adopted: Vec<(&'static str, usize, String)>,
 }
 
 impl SheetEdits {
@@ -25,10 +27,11 @@ impl SheetEdits {
         self.warnings.extend(e.warnings);
         self.kept.extend(e.kept);
         self.notes.extend(e.notes);
+        self.adopted.extend(e.adopted);
     }
 }
 
-/// 読み取れなかった書き込み（docs/specs/sheet-sync.md の 5.5）。表示を作り直すときに書き戻し、セルのメモに理由を書く。
+/// 読み取れなかった書き込み（docs/specs/sheet-sync.md の 5.6）。書かれた場所に残し、セルのメモに理由を書く。
 /// 書き戻したものは次の同期でも読み取れないので、人が直すか消すまで残る
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kept {
@@ -36,8 +39,35 @@ pub enum Kept {
     Cell { row_id: String, key: String, value: String, reason: String },
     /// 行の写し。表の下に足す。時間の欄は `time_text`（読めない値か空。読める時刻は入れない。
     /// 入れると次の同期で、写しのチェックが足されてしまう）。`name` は「ボスの攻撃」の欄、`phase` はフェーズの欄。
-    /// `cells` は列キーと値（チェックは "TRUE"、対象を選ぶ列はメンバーの名前）
-    Row { time_text: String, name: String, phase: String, cells: Vec<(String, String)>, reason: String },
+    /// `cells` は列キーと値（チェックは "TRUE"、対象を選ぶ列はメンバーの名前）。`row` は書かれていた行（0始まり）
+    Row { row: usize, time_text: String, name: String, phase: String, cells: Vec<(String, String)>, reason: String },
+    /// 1行目が見出しのタブ（コメント・メンバー・日程）の行の写し。表の下に、ID のない行として足す。
+    /// `row` は書かれていた行（0始まり）、`tab` はどのタブか（`IN_…`）、`cells` は見出しと値
+    Line { row: usize, tab: &'static str, cells: Vec<(String, String)>, reason: String },
+}
+
+pub const IN_MITIGATION: &str = "mitigation";
+pub const IN_COMMENTS: &str = "comments";
+pub const IN_MEMBERS: &str = "members";
+pub const IN_SCHEDULE: &str = "schedule";
+
+/// 1行目が見出しのタブの行を写す（`skip` は写さない見出し。ID や、アプリが計算する列）。書かれたものがなければ None
+pub(crate) fn kept_line(
+    tab: &'static str,
+    head: &[String],
+    at: usize,
+    row: &[serde_json::Value],
+    skip: &[&str],
+    reason: impl Into<String>,
+) -> Option<Kept> {
+    let cells: Vec<(String, String)> = head
+        .iter()
+        .zip(row)
+        .filter(|(h, _)| !h.is_empty() && !skip.contains(&h.as_str()))
+        .map(|(h, v)| (h.clone(), cell_str(v)))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    (!cells.is_empty()).then(|| Kept::Line { row: at, tab, cells, reason: reason.into() })
 }
 
 pub(super) fn a1_col(mut c: usize) -> String {
@@ -86,10 +116,13 @@ fn read_cell(plan: &Plan, col: &ReadCol, v: Option<&serde_json::Value>) -> Resul
     }
 }
 
+/// 足す攻撃（書かれていた行, 名前, 時刻, 区分, 種類）
+type NewEvent = (usize, String, f32, (bool, bool), DamageType);
+
 /// 足す配置（メンバー, スキル, 時刻, 対象）
 type Add = (String, String, f32, Option<String>);
 
-/// 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.6）。
+/// 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.7）。
 ///
 /// 各行の今の値と「書き出したときの値」（隠し列）を比べる。
 /// - スキルの列: 増えたチェックは配置を足し、消えたチェックは配置を消し、変えた対象は付け直す
@@ -130,7 +163,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     let mut retargets: Vec<(String, Option<String>)> = Vec::new();
     // 攻撃の直し（行の ID → 当てる中身）と、足す攻撃
     let mut event_edits: Vec<(String, EventEdit, Vec<String>)> = Vec::new();
-    let mut new_events: Vec<(String, f32, (bool, bool), DamageType)> = Vec::new();
+    let mut new_events: Vec<NewEvent> = Vec::new();
     let mut phase_edits = PhaseEdits::default();
     for (ri, row) in grid.iter().enumerate().skip(HEADER_ROWS) {
         let at = |c: usize| format!("{}{}", a1_col(c), ri + 1);
@@ -191,7 +224,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                             out.warnings.push(format!("{}: 種類が読めないので、種類なしで足しました", at(c_type.unwrap_or(0))));
                             DamageType::Unknown
                         });
-                        new_events.push((name.clone(), t, tag, ty));
+                        new_events.push((ri, name.clone(), t, tag, ty));
                     }
                     let use_at = if name.is_empty() { t } else { t - CHECK_LEAD };
                     adds.extend(
@@ -200,6 +233,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                     // 読めた分は取り込み、読めない値だけを写しに残す
                     if !odd.is_empty() {
                         out.kept.push(Kept::Row {
+                            row: ri,
                             time_text: String::new(),
                             name: String::new(),
                             phase: String::new(),
@@ -211,6 +245,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                 None if on(&checks) || !odd.is_empty() || !name.is_empty() || !(phase.is_empty() || phase == KEPT_ROW_LABEL) => {
                     out.warnings.push(format!("{}: 時間が読めないので、この行は読みませんでした", at(c_time)));
                     out.kept.push(Kept::Row {
+                        row: ri,
                         time_text,
                         name: name.clone(),
                         phase: if phase == KEPT_ROW_LABEL { String::new() } else { phase.clone() },
@@ -225,6 +260,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         if !seen_ids.insert(id.clone()) {
             out.warnings.push(format!("{}行目: 同じ行が2つあります（行ごとコピーした？）。この行は読みませんでした", ri + 1));
             out.kept.push(Kept::Row {
+                row: ri,
                 time_text: String::new(),
                 name: String::new(),
                 phase: String::new(),
@@ -236,6 +272,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         let Some(snap) = row.get(c_snap).map(cell_str).as_deref().and_then(parse_snapshot) else {
             out.warnings.push(format!("{}: 隠し列の値が読めないので、この行は読みませんでした", at(c_snap)));
             out.kept.push(Kept::Row {
+                row: ri,
                 time_text: String::new(),
                 name: String::new(),
                 phase: String::new(),
@@ -342,6 +379,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             && let Some(t) = id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok())
         {
             new_events.push((
+                ri,
                 name.clone(),
                 t,
                 parse_tag(&text(row, c_tag)).unwrap_or_default(),
@@ -411,7 +449,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             out.changed += 1;
         }
     }
-    for (name, t, (rw, tb), ty) in new_events {
+    for (ri, name, t, (rw, tb), ty) in new_events {
         if plan.events.iter().any(|e| e.name == name && (e.time - t).abs() < 0.05) {
             continue;
         }
@@ -419,6 +457,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         if let Some(e) = plan.event_mut(&id) {
             (e.raidwide, e.tankbuster) = (rw, tb);
         }
+        out.adopted.push((IN_MITIGATION, ri, id));
         out.added += 1;
     }
     apply_phase_edits(plan, phase_edits, &mut out);

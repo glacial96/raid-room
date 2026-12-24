@@ -175,14 +175,7 @@ pub(super) fn prepare_tab(existing: Option<&Value>, spec: &TabSpec, next_id: &mu
     };
     let id = sheet["properties"]["sheetId"].as_i64().unwrap_or(0);
     let whole = json!({ "sheetId": id });
-    for pr in sheet["protectedRanges"].as_array().into_iter().flatten() {
-        if let Some(pid) = pr["protectedRangeId"].as_i64() {
-            reqs.push(json!({ "deleteProtectedRange": { "protectedRangeId": pid } }));
-        }
-    }
-    for _ in sheet["conditionalFormats"].as_array().into_iter().flatten() {
-        reqs.push(json!({ "deleteConditionalFormatRule": { "sheetId": id, "index": 0 } }));
-    }
+    delete_rules(sheet, id, reqs);
     // 先に広げてから消す（書き込み範囲が収まるように）
     let mut props = json!({ "sheetId": id, "title": spec.title, "hidden": spec.hidden, "gridProperties": grid });
     let mut fields = "title,hidden,gridProperties(rowCount,columnCount,frozenRowCount,frozenColumnCount)".to_string();
@@ -194,11 +187,31 @@ pub(super) fn prepare_tab(existing: Option<&Value>, spec: &TabSpec, next_id: &mu
     reqs.push(json!({ "unmergeCells": { "range": whole } }));
     reqs.push(json!({ "setDataValidation": { "range": whole } }));
     reqs.push(json!({ "updateCells": { "range": whole, "fields": "*" } }));
-    reqs.push(json!({ "updateDimensionProperties": {
-        "range": { "sheetId": id, "dimension": "COLUMNS" },
-        "properties": { "hiddenByUser": false, "pixelSize": 100 }, "fields": "hiddenByUser,pixelSize" } }));
-    reqs.push(json!({ "updateDimensionProperties": {
-        "range": { "sheetId": id, "dimension": "ROWS" },
-        "properties": { "hiddenByUser": false, "pixelSize": 21 }, "fields": "hiddenByUser,pixelSize" } }));
+    reset_sizes(id, None, reqs);
     id
+}
+
+/// タブの保護と条件付き書式を消す
+pub(super) fn delete_rules(sheet: &Value, id: i64, reqs: &mut Vec<Value>) {
+    for pr in sheet["protectedRanges"].as_array().into_iter().flatten() {
+        if let Some(pid) = pr["protectedRangeId"].as_i64() {
+            reqs.push(json!({ "deleteProtectedRange": { "protectedRangeId": pid } }));
+        }
+    }
+    for _ in sheet["conditionalFormats"].as_array().into_iter().flatten() {
+        reqs.push(json!({ "deleteConditionalFormatRule": { "sheetId": id, "index": 0 } }));
+    }
+}
+
+/// 行の高さ・列の幅（`cols` があれば左からその数だけ）・非表示を、もとに戻す
+pub(super) fn reset_sizes(id: i64, cols: Option<usize>, reqs: &mut Vec<Value>) {
+    let mut columns = json!({ "sheetId": id, "dimension": "COLUMNS" });
+    if let Some(n) = cols {
+        columns["startIndex"] = json!(0);
+        columns["endIndex"] = json!(n);
+    }
+    for (range, px) in [(columns, 100), (json!({ "sheetId": id, "dimension": "ROWS" }), 21)] {
+        reqs.push(json!({ "updateDimensionProperties": {
+            "range": range, "properties": { "hiddenByUser": false, "pixelSize": px }, "fields": "hiddenByUser,pixelSize" } }));
+    }
 }

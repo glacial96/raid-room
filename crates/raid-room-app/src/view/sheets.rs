@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// 同期に出したもの。終わったときに、そのあいだに直したものを見分ける
+pub(super) struct Sent {
+    /// スプレッドシートの ID
+    pub(super) sheet: String,
+    pub(super) plan: Plan,
+    pub(super) schedule: raid_room_core::Schedule,
+    /// 前回の同期の控えがあったか
+    pub(super) had_base: bool,
+}
+
 impl PlannerView {
     // ─── Google スプレッドシート ───
 
@@ -132,8 +142,8 @@ impl PlannerView {
     }
 
     pub(super) fn sheet_sync_with(&mut self, choice: raid_room_sheets::PlanChoice, cx: &mut Context<Self>) {
-        // ほかのウィンドウで直された古い中身を、シートに書かない
-        if self.disk_changed {
+        // ほかのウィンドウで直される前の古い中身を、シートに書かない
+        if self.check_disk() {
             self.status = "ほかのウィンドウでこのプランが直されています。読み直してから同期してください".into();
             cx.notify();
             return;
@@ -152,6 +162,8 @@ impl PlannerView {
             _ => None,
         };
         let had_base = base.is_some();
+        // ほかのウィンドウで直された日程も、一緒に同期する
+        self.save_room();
         // 部屋の日程と、その控え（このシートの部屋と同期したことがあるときだけ）
         let schedule = self.room.schedule.clone();
         let schedule_base = if self.room_id == sheets.id() { self.room.synced_schedule.clone() } else { None };
@@ -175,59 +187,22 @@ impl PlannerView {
                         schedule: &schedule,
                         schedule_base: schedule_base.as_ref(),
                     };
-                    raid_room_sheets::sync(&sheets, &book, &req).await.map(|o| (o, sheets.id().to_string(), local))
+                    raid_room_sheets::sync(&sheets, &book, &req)
+                        .await
+                        .map(|o| (o, Sent { sheet: sheets.id().to_string(), plan: local, schedule, had_base }))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.sheet_busy = None;
                 match result {
-                    Ok((raid_room_sheets::SyncOutcome::Done(r), id, local)) => {
-                        this.sheet_confirm = None;
-                        this.sheet_choices.clear();
-                        // 控えのないとき（この PC で初めてこのシートのプランと同期した）は、シートの内容を取り込む
-                        let replaced = !had_base && r.plan.to_json() != local.to_json();
-                        let e = &r.sheet_edits;
-                        let mut msg = vec!["同期しました。".to_string()];
-                        let parts: Vec<String> = [(e.added, "足された"), (e.changed, "直された"), (e.removed, "消された")]
-                            .iter()
-                            .filter(|(n, _)| *n > 0)
-                            .map(|(n, w)| format!("{w}もの {n}件"))
-                            .collect();
-                        if !parts.is_empty() {
-                            msg.push(format!("シートで{}を取り込みました。", parts.join("・")));
-                        }
-                        if replaced {
-                            msg.push(
-                                "このパソコンで初めての同期なので、シートの内容にしました（前の内容は「元に戻す」で戻せます）。".into(),
-                            );
-                        }
-                        if this.meta.synced.as_ref().is_none_or(|s| s.spreadsheet_id != id) {
-                            msg.push("メンバーにはスプレッドシートのリンクを送ってください（右のボタンでコピー）。".into());
-                        }
-                        this.sheet_msg = Some(msg.join(""));
-                        this.sheet_warnings = e.warnings.iter().chain(&r.notes).cloned().collect();
-                        if r.plan.to_json() != this.plan.to_json() {
-                            this.plan = r.plan;
-                            this.names_stale();
-                            this.lanes.clear();
-                            this.changed(cx);
-                        }
-                        this.meta.sheet_plan = Some(r.plan_id);
-                        this.set_synced(id.clone(), this.plan.to_json());
-                        // 部屋（シート）の日程と名前
-                        this.room_id = id;
-                        this.room.title = r.sheet_title.clone();
-                        this.room.schedule = r.schedule.clone();
-                        this.room.synced_schedule = Some(r.schedule);
-                        this.save_room();
-                    }
-                    Ok((raid_room_sheets::SyncOutcome::Conflicts(cs), _, _)) => {
+                    Ok((raid_room_sheets::SyncOutcome::Done(r), sent)) => this.sheet_synced(*r, sent, cx),
+                    Ok((raid_room_sheets::SyncOutcome::Conflicts(cs), _)) => {
                         this.sheet_confirm = Some(SheetConfirm::Conflicts(cs));
                     }
-                    Ok((raid_room_sheets::SyncOutcome::ChoosePlan(ps), _, _)) => {
+                    Ok((raid_room_sheets::SyncOutcome::ChoosePlan(ps), _)) => {
                         this.sheet_confirm = Some(SheetConfirm::ChoosePlan(ps));
                     }
-                    Ok((raid_room_sheets::SyncOutcome::Busy(who), _, _)) => {
+                    Ok((raid_room_sheets::SyncOutcome::Busy(who), _)) => {
                         this.sheet_msg = Some(format!("ほかの人（{who}）が同期しています。少し待ってから、もう一度同期してください。"));
                     }
                     Err(e) => this.sheet_msg = Some(this.explain_sheet_error(&e)),
@@ -237,6 +212,93 @@ impl PlannerView {
             .ok();
         })
         .detach();
+    }
+
+    /// 同期が終わった: 結果を取り込み、保存する
+    pub(super) fn sheet_synced(&mut self, r: raid_room_sheets::SyncReport, sent: Sent, cx: &mut Context<Self>) {
+        self.sheet_confirm = None;
+        self.sheet_choices.clear();
+        // 打ちかけの名前などを、取り込みで入れ直して消さないように
+        self.commit_event_name(cx);
+        self.commit_member_name(cx);
+        self.commit_plan_title(cx);
+        self.commit_session_inputs(cx);
+        // 同期の最中にこのウィンドウで直したものは、同期の結果に足す（次の同期で書く）
+        let (plan, mut notes) = match raid_room_sheets::rebase_plan(&self.skills, &sent.plan, &self.plan, &r.plan) {
+            Ok(x) => x,
+            Err(e) => {
+                // 控えを変えていないので、もう一度同期すればそろう
+                self.sheet_msg = Some(self.explain_sheet_error(&e));
+                return;
+            }
+        };
+        let changed = plan.to_json() != self.plan.to_json();
+        let saved = if !changed {
+            self.persist(cx)
+        } else if sent.had_base {
+            // 「元に戻す」の記録にも、シートで直されたものを足す。
+            // 同期の前の内容をそのまま戻すと、次の同期で、ほかの人の書いたものを消してしまう
+            for old in self.undo_stack.iter_mut().chain(self.redo_stack.iter_mut()) {
+                if let Ok((p, _)) = raid_room_sheets::rebase_plan(&self.skills, &sent.plan, old, &r.plan) {
+                    *old = p;
+                }
+            }
+            self.committed = plan.clone();
+            self.plan = plan;
+            self.names_stale();
+            self.lanes.clear();
+            self.persist(cx)
+        } else {
+            self.plan = plan;
+            self.names_stale();
+            self.lanes.clear();
+            self.changed(cx)
+        };
+
+        let e = &r.sheet_edits;
+        let mut msg = vec!["同期しました。".to_string()];
+        let parts: Vec<String> = [(e.added, "足された"), (e.changed, "直された"), (e.removed, "消された")]
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, w)| format!("{w}もの {n}件"))
+            .collect();
+        if !parts.is_empty() {
+            msg.push(format!("シートで{}を取り込みました。", parts.join("・")));
+        }
+        // 控えのないとき（この PC で初めてこのシートのプランと同期した）は、シートの内容を取り込む
+        if !sent.had_base && r.plan.to_json() != sent.plan.to_json() {
+            msg.push("このパソコンで初めての同期なので、シートの内容にしました（前の内容は「元に戻す」で戻せます）。".into());
+        }
+        if self.meta.synced.as_ref().is_none_or(|s| s.spreadsheet_id != sent.sheet) {
+            msg.push("メンバーにはスプレッドシートのリンクを送ってください（右のボタンでコピー）。".into());
+        }
+        self.sheet_msg = Some(msg.join(""));
+
+        // 控えは、プランを保存できたときだけ進める。控えだけが新しいと、ファイルの古いプランを読み直したときに、
+        // シートで足されたものを「アプリで消した」と取り違えて、次の同期で消してしまう
+        if saved {
+            self.meta.sheet_plan = Some(r.plan_id);
+            self.set_synced(sent.sheet.clone(), r.plan.to_json());
+        }
+        // 部屋（シート）の日程と名前
+        let (base, mine) = if self.room_id == sent.sheet {
+            (sent.schedule, self.room.schedule.clone())
+        } else {
+            // この PC にもうある部屋なら、そのファイルの、まだ同期していない変更に足す。初めての部屋なら、今の日程を持っていく
+            let now = std::mem::take(&mut self.room.schedule);
+            match self.storage.read_room(&sent.sheet) {
+                Some(room) => (room.synced_schedule.clone().unwrap_or_default(), room.schedule.clone()),
+                None => (sent.schedule, now),
+            }
+        };
+        let (schedule, more) = raid_room_sheets::rebase_schedule(&base, &mine, &r.schedule);
+        notes.extend(more);
+        if self.room_id != sent.sheet {
+            self.open_room(sent.sheet);
+        }
+        self.room = raid_room_store::Room { title: r.sheet_title, schedule, synced_schedule: Some(r.schedule) };
+        self.save_room();
+        self.sheet_warnings = r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes).collect();
     }
 
     pub(super) fn set_synced(&mut self, spreadsheet_id: String, plan_json: String) {

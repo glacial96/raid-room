@@ -3,7 +3,13 @@
 //! スプレッドシートの正本タブ（`_meta`・`_plans`・`_members`…。非表示）が正しいデータ。
 //! 人が直すのは表示用のタブ（軽減表・コメント・メンバー。担当は読むだけ）。
 //! 同期は1回で: 正本を読む → 表示用のタブの人の編集を当てる → アプリの変更と3者で合わせる → 正本と表示を書く。
+//! 表示用のタブは作り直さず、変わった行・列・セルだけを書く。同期の最中にブラウザで書かれたものを消さないため（[`align`]）。
 
+mod align;
+#[cfg(test)]
+mod fake;
+#[cfg(test)]
+mod race_tests;
 mod request;
 mod tabs;
 
@@ -16,16 +22,18 @@ use crate::Error;
 use crate::api::{Sheets, quote_sheet};
 use crate::canon::{self, Canon, PlanSummary, RawTab};
 use crate::layout::{
-    COL_NAME, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, FIXED_COLS, Grid, HEADER_ROWS, Kept, SheetEdits, VISIBLE_HEADER_ROWS,
-    apply_comment_edits, apply_grid_edits, build_table,
+    COL_ID, COL_MITIGATION, COL_NAME, COL_SNAP, COL_TYPE_ICON, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, FIXED_KEYS, Grid, HEADER_ROWS,
+    IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEY_ROW, Kept, SheetEdits, VISIBLE_HEADER_ROWS, apply_comment_edits,
+    apply_grid_edits, build_table,
 };
-use crate::member_view::{MEMBER_HEADERS, apply_member_edits};
+use crate::member_view::{M_ID, M_SNAP, MEMBER_HEADERS, apply_member_edits};
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
-use crate::schedule_view::{ROOM, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
+use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
+use align::{Shape, Tab, open_tab};
 use request::*;
 use tabs::*;
 
-/// 表示用のタブに付ける印（Sheets の開発者用メタデータ）の鍵。値は「プランID|種類|作り方の版」
+/// 表示用のタブに付ける印（Sheets の開発者用メタデータ）の鍵。値は「プランID|種類|作り方の版|見た目の要約」
 const VIEW_META_KEY: &str = "raid-room-view";
 /// 表示の作り方の版（表示の形を変えたら上げる。正本の版とは別）。
 /// 上げたら、1つ前の版の表からも人の編集を読めるようにしておく（docs/specs/sheet-sync.md の 6）
@@ -33,6 +41,8 @@ const VIEW_META_KEY: &str = "raid-room-view";
 const VIEW_VERSION: u32 = 1;
 /// 同期中の印の有効な長さ（秒）
 const LOCK_SECS: f64 = 30.0;
+/// 読んでから書くまでのあいだに、ほかの人の同期が入ったとき、読み直す回数
+const RETRIES: usize = 3;
 // ─── 同期 ───
 
 /// 表示用のタブの種類
@@ -130,6 +140,66 @@ struct Fetched {
     canon: Canon,
     /// 表示用のタブ（sheetId → グリッド）
     views: HashMap<i64, Grid>,
+    /// 表示用のタブの、式は式のままの中身（書くときに、今の値と比べる）
+    raw: HashMap<i64, Grid>,
+}
+
+impl Fetched {
+    /// ほかの人の同期が入ったかを見分ける値: 正本の版と、`_meta` の保護の ID（書くたびに作り直すので、新しい ID になる）
+    fn stamp(&self) -> (u64, Vec<i64>) {
+        let meta = sheets_of(&self.info).find(|s| sheet_title(s) == canon::META);
+        let locks = meta.and_then(|s| s["protectedRanges"].as_array()).into_iter().flatten();
+        (self.canon.revision(), locks.filter_map(|p| p["protectedRangeId"].as_i64()).collect())
+    }
+
+    fn put_views(&mut self, views: &[(i64, String, String)], tabs: Vec<(Grid, Grid)>) {
+        for ((id, ..), (raw, values)) in views.iter().zip(tabs) {
+            self.raw.insert(*id, raw);
+            self.views.insert(*id, values);
+        }
+    }
+
+    /// 表示用のタブ（sheetId, 名前, 種類）
+    fn view_tabs(info: &Value) -> Vec<(i64, String, String)> {
+        let view = |s: &Value| view_mark(s).map(|(_, kind, _, _)| (sheet_id_of(s), quote_sheet(sheet_title(s)), kind));
+        sheets_of(info).filter_map(view).filter(|v| v.2 != ViewKind::Duties.key()).collect()
+    }
+}
+
+/// 表示用のタブに、人が打った式があるか（アプリが式を書くのは、見出しと決まった列だけ）
+fn has_typed_formula(kind: &str, grid: &Grid) -> bool {
+    let (head, key_row, ours): (_, _, [&str; 2]) = if kind == ViewKind::Mitigation.key() {
+        (HEADER_ROWS, KEY_ROW, [FIXED_KEYS[COL_TYPE_ICON], FIXED_KEYS[COL_MITIGATION]])
+    } else if kind == ViewKind::Schedule.key() {
+        (1, 0, [SCHEDULE_HEADERS[S_WEEKDAY], SCHEDULE_HEADERS[S_COUNT]])
+    } else {
+        (1, 0, [""; 2])
+    };
+    let key = |c: usize| grid.get(key_row).and_then(|r| r.get(c)).and_then(Value::as_str).unwrap_or_default();
+    let typed = |c: usize, v: &Value| v.as_str().is_some_and(|s| s.starts_with('=')) && !ours.contains(&key(c));
+    grid.iter().skip(head).any(|r| r.iter().enumerate().any(|(c, v)| typed(c, v)))
+}
+
+/// タブを読む。`plain` は値だけのタブ（正本）、`views` は表示用のタブ。
+/// 返すのは、正本の中身と、表示用のタブごとの（式のままの中身, 値にした中身）。
+/// 計算した値は、人が式を打ったタブだけで読む（軽減表を書いた直後は、計算が終わるまで10秒ほど待たされるため）
+async fn read_tabs(sheets: &Sheets, plain: &[String], views: &[(i64, String, String)]) -> Result<(Vec<Grid>, Vec<(Grid, Grid)>), Error> {
+    let titles: Vec<String> = plain.iter().chain(views.iter().map(|v| &v.1)).cloned().collect();
+    let mut plain_grids = sheets.raw_batch(&titles).await?;
+    let raw = plain_grids.split_off(plain.len().min(plain_grids.len()));
+    let typed: Vec<String> = views.iter().zip(&raw).filter(|(v, g)| has_typed_formula(&v.2, g)).map(|(v, _)| v.1.clone()).collect();
+    let computed: HashMap<String, Grid> = typed.iter().cloned().zip(sheets.values_batch(&typed).await?).collect();
+    let pair = |(v, raw): (&(i64, String, String), Grid)| {
+        let done = computed.get(&v.1);
+        let value = |r: usize, c: usize, v: &Value| match v.as_str() {
+            Some(s) if s.starts_with('=') => done.and_then(|g| g.get(r)).and_then(|x| x.get(c)).cloned().unwrap_or(json!("")),
+            _ => v.clone(),
+        };
+        let row = |(r, x): (usize, &Vec<Value>)| x.iter().enumerate().map(|(c, v)| value(r, c, v)).collect();
+        let values = raw.iter().enumerate().map(row).collect();
+        (raw, values)
+    };
+    Ok((plain_grids, views.iter().zip(raw).map(pair).collect()))
 }
 
 fn sheets_of(info: &Value) -> impl Iterator<Item = &Value> {
@@ -144,17 +214,17 @@ fn sheet_id_of(s: &Value) -> i64 {
     s["properties"]["sheetId"].as_i64().unwrap_or(0)
 }
 
+/// 表示用のタブの印の値と、メタデータの ID
+fn mark_value(s: &Value) -> Option<(&str, i64)> {
+    let m = s["developerMetadata"].as_array()?.iter().find(|m| m["metadataKey"].as_str() == Some(VIEW_META_KEY))?;
+    Some((m["metadataValue"].as_str()?, m["metadataId"].as_i64()?))
+}
+
 /// 表示用のタブの印（プランID, 種類, 版）とメタデータの ID
 fn view_mark(s: &Value) -> Option<(String, String, u32, i64)> {
-    s["developerMetadata"].as_array().into_iter().flatten().find_map(|m| {
-        if m["metadataKey"].as_str() != Some(VIEW_META_KEY) {
-            return None;
-        }
-        let v = m["metadataValue"].as_str()?;
-        let mut it = v.split('|');
-        let (plan, kind, ver) = (it.next()?.to_string(), it.next()?.to_string(), it.next()?.parse().ok()?);
-        Some((plan, kind, ver, m["metadataId"].as_i64()?))
-    })
+    let (v, id) = mark_value(s)?;
+    let mut it = v.split('|');
+    Some((it.next()?.to_string(), it.next()?.to_string(), it.next()?.parse().ok()?, id))
 }
 
 /// プランの、その種類の表示用のタブ
@@ -164,22 +234,18 @@ fn find_view<'a>(info: &'a Value, plan_id: &str, kind: ViewKind) -> Option<&'a V
 
 async fn fetch(sheets: &Sheets) -> Result<Fetched, Error> {
     let info = sheets
-        .get("properties(title),sheets(properties(sheetId,title,index,hidden),developerMetadata(metadataId,metadataKey,metadataValue),conditionalFormats(ranges),protectedRanges(protectedRangeId))")
+        .get("properties(title),sheets(properties(sheetId,title,index,hidden,gridProperties(rowCount,columnCount)),developerMetadata(metadataId,metadataKey,metadataValue),conditionalFormats(ranges),protectedRanges(protectedRangeId))")
         .await?;
     let titles: Vec<&str> = sheets_of(&info).map(sheet_title).collect();
     let canon_names: Vec<&str> = canon::TABS.iter().map(|(n, _)| *n).filter(|n| titles.contains(n)).collect();
-    let view_sheets: Vec<(i64, String)> = sheets_of(&info)
-        .filter(|s| view_mark(s).is_some_and(|(_, k, _, _)| k != ViewKind::Duties.key()))
-        .map(|s| (sheet_id_of(s), sheet_title(s).to_string()))
-        .collect();
-    let ranges: Vec<String> = canon_names.iter().map(|n| quote_sheet(n)).chain(view_sheets.iter().map(|(_, t)| quote_sheet(t))).collect();
-    let grids = sheets.values_batch(&ranges).await?;
-    let mut canon = Canon::default();
+    let views = Fetched::view_tabs(&info);
+    let (grids, tabs) = read_tabs(sheets, &canon_names.iter().map(|n| quote_sheet(n)).collect::<Vec<_>>(), &views).await?;
+    let mut f = Fetched { info, canon: Canon::default(), views: HashMap::new(), raw: HashMap::new() };
     for (name, g) in canon_names.iter().zip(grids.iter()) {
-        canon.tabs.insert(name.to_string(), RawTab::from_grid(g));
+        f.canon.tabs.insert(name.to_string(), RawTab::from_grid(g));
     }
-    let views = view_sheets.iter().map(|(id, _)| *id).zip(grids.into_iter().skip(canon_names.len())).collect();
-    Ok(Fetched { info, canon, views })
+    f.put_views(&views, tabs);
+    Ok(f)
 }
 
 /// シートにあるプランの一覧（どれと同期するか選んでもらうとき用）
@@ -226,47 +292,136 @@ pub async fn preview(sheets: &Sheets, skills: &SkillLibrary, plan_id: &str) -> R
     Ok((plan, edits))
 }
 
-/// 同期する（docs/specs/sheet-sync.md の 5.1）。ぶつかりがあれば何も書かずに返す
-/// 同期する。スキル定義はプランのパッチ（`Plan::game_version`）の版を `skills` から選ぶ
+/// 同期する（docs/specs/sheet-sync.md の 5.1）。ぶつかりがあれば何も書かずに返す。
+/// スキル定義はプランのパッチ（`Plan::game_version`）の版を `skills` から選ぶ
 pub async fn sync(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Result<SyncOutcome, Error> {
-    for _attempt in 0..3 {
-        let f = fetch(sheets).await?;
+    let (mut report, tabs) = match write_once(sheets, skills, req).await? {
+        Step::Written(r, t) => (r, t),
+        Step::Outcome(o) => return Ok(o),
+    };
+    let damaged = misplaced(sheets, &tabs).await;
+    if damaged.is_empty() {
+        return Ok(SyncOutcome::Done(report));
+    }
+    // 書いている最中に行や列が挿入・削除され、別の行に書いたおそれがある。だれかがそれを人の編集として読む前に、表示用のタブから外す
+    // （人が書いたものが入っているかもしれないので残す）
+    let mut reqs = Vec::new();
+    for v in damaged {
+        reqs.push(rename(v.tab.id, &v.aside));
+        reqs.extend(v.mark.map(delete_mark));
+        report.notes.push(format!(
+            "同期の最中に「{}」の行か列が挿入・削除されたので、「{}」として残し、新しく作り直しました。そこで直したものがあれば、新しいタブに移してください",
+            v.title, v.aside
+        ));
+    }
+    sheets.batch_update(reqs).await?;
+    // 正本は正しいので、もう一度同期すれば新しいタブができる。できなくても、次の同期で（だれのでも）できる
+    let next = SyncRequest {
+        local: &report.plan,
+        base: Some(&report.plan),
+        plan: PlanChoice::Existing(report.plan_id.clone()),
+        schedule: &report.schedule,
+        schedule_base: Some(&report.schedule),
+        ..*req
+    };
+    if let Ok(Step::Written(mut again, _)) = write_once(sheets, skills, &next).await {
+        let mut edits = std::mem::take(&mut report.sheet_edits);
+        edits.merge(std::mem::take(&mut again.sheet_edits));
+        again.sheet_edits = edits;
+        again.notes.splice(0..0, std::mem::take(&mut report.notes));
+        report = again;
+    }
+    Ok(SyncOutcome::Done(report))
+}
+
+/// 1回の読み書きの結果
+enum Step {
+    Written(Box<SyncReport>, Vec<View>),
+    Outcome(SyncOutcome),
+}
+
+/// 書いた表示用のタブ
+struct View {
+    title: String,
+    tab: Tab,
+    /// 印の ID
+    mark: Option<i64>,
+    /// 別の行に書いてしまったとき、残しておく名前
+    aside: String,
+}
+
+/// 書いたとおりになっていない表示用のタブ
+async fn misplaced<'a>(sheets: &Sheets, views: &'a [View]) -> Vec<&'a View> {
+    let titles: Vec<String> = views.iter().map(|v| quote_sheet(&v.title)).collect();
+    // 読めなくても、書き込みは済んでいる
+    let after = sheets.raw_batch(&titles).await.unwrap_or_default();
+    views.iter().zip(&after).filter(|(v, g)| !v.tab.landed(g)).map(|(v, _)| v).collect()
+}
+
+/// 読んで、合わせて、書く。あいだにほかの人の同期が入ったら、読むところからやり直す。
+async fn write_once(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Result<Step, Error> {
+    let lock = format!("{}|{}", req.client, req.now + LOCK_SECS);
+    for _attempt in 0..RETRIES {
+        let mut f = fetch(sheets).await?;
         if f.canon.schema() > canon::SCHEMA {
             return Err(Error::Format("新しい版のアプリで作られたシートです。アプリを新しい版にしてから同期してください".into()));
         }
-        // 同期中の印（ほかの人が同期していれば待ってもらう）
-        if let Some(lock) = f.canon.meta("lock").filter(|l| !l.is_empty()) {
-            let (holder, until) = lock.rsplit_once('|').unwrap_or((lock.as_str(), "0"));
-            if holder != req.client && until.parse::<f64>().unwrap_or(0.0) > req.now {
-                return Ok(SyncOutcome::Busy(holder.to_string()));
-            }
+        if let Some(who) = locked_by(&f.canon, req) {
+            return Ok(Step::Outcome(SyncOutcome::Busy(who)));
         }
-        let planned = match plan_sync(&f, skills, req)? {
-            Planned::Write(w) => w,
-            Planned::Outcome(o) => return Ok(o),
-        };
-        if f.canon.exists() {
-            let mut lock = f.canon.clone();
-            lock.set_meta("lock", &format!("{}|{}", req.client, req.now + LOCK_SECS));
-            sheets.update_values(&format!("{}!A1", quote_sheet(canon::META)), lock.tab(canon::META).to_grid()).await?;
-            // 印を書くあいだに、ほかの人が書き込んでいたら、読み直す
-            let now_rev = Canon {
-                tabs: HashMap::from([(canon::META.to_string(), RawTab::from_grid(&sheets.values(&quote_sheet(canon::META)).await?))]),
+        let mut planned = plan_sync(&f, skills, req)?;
+        if f.canon.exists() && matches!(planned, Planned::Write(_)) {
+            // 同期中の印を足してから、読み直す。印は足した順に並ぶので、いちばん上の人だけが書く
+            sheets.append_row(&quote_sheet(canon::META), &["lock", &lock]).await?;
+            let views = Fetched::view_tabs(&f.info);
+            let (meta, tabs) = read_tabs(sheets, &[quote_sheet(canon::META)], &views).await?;
+            let meta = meta.first().map(RawTab::from_grid).unwrap_or_default();
+            let now = Canon { tabs: HashMap::from([(canon::META.to_string(), meta)]) };
+            if let Some(who) = locked_by(&now, req) {
+                return Ok(Step::Outcome(SyncOutcome::Busy(who)));
             }
-            .revision();
-            if now_rev != f.canon.revision() {
+            // 読んだあとに、ほかの人が書き終えていた（その人が `_meta` を書き直すと、こちらの印も消える）
+            if now.revision() != f.canon.revision() || !now.locks().contains(&lock) {
                 continue;
             }
+            // 読んだあとに人が書いたものも入れて、もう一度合わせる。ここから書き終わるまでは1秒ほど
+            f.put_views(&views, tabs);
+            planned = plan_sync(&f, skills, req)?;
         }
-        sheets.batch_update(planned.requests).await?;
-        return Ok(SyncOutcome::Done(planned.report));
+        let w = match planned {
+            Planned::Write(w) => w,
+            Planned::Outcome(o) => return Ok(Step::Outcome(o)),
+        };
+        // ほかの人の同期が入ると、読んだときの保護の ID がもうないので、全体が失敗する
+        // （batchUpdate は全部当たるか、全部当たらないか）。そのときも読み直す
+        match sheets.batch_update(w.requests).await {
+            Ok(_) => return Ok(Step::Written(w.report, w.tabs)),
+            Err(Error::Api(e)) => {
+                if fetch(sheets).await?.stamp() == f.stamp() {
+                    return Err(Error::Api(e));
+                }
+            }
+            Err(e) => return Err(e),
+        }
     }
-    Ok(SyncOutcome::Busy("ほかの人".into()))
+    Ok(Step::Outcome(SyncOutcome::Busy("ほかの人".into())))
+}
+
+/// 自分より先に同期を始めた人がいれば、その名前（期限の切れた印は数えない）
+fn locked_by(canon: &Canon, req: &SyncRequest<'_>) -> Option<String> {
+    let locks = canon.locks();
+    let valid = locks.iter().filter_map(|l| {
+        let (holder, until) = l.rsplit_once('|')?;
+        (until.parse::<f64>().ok()? > req.now).then_some(holder)
+    });
+    valid.take_while(|h| *h != req.client).next().map(str::to_string)
 }
 
 struct Write {
     requests: Vec<Value>,
     report: Box<SyncReport>,
+    /// 書いた表示用のタブ
+    tabs: Vec<View>,
 }
 
 enum Planned {
@@ -274,9 +429,8 @@ enum Planned {
     Outcome(SyncOutcome),
 }
 
-/// 読んだ状態から、書くもの（または、書かずに返す結果）を決める。通信しない
 /// 知らないパッチ（このアプリより新しい）のプランは書かない
-fn book_for<'a>(skills: &'a SkillLibrary, plan: &Plan) -> Result<&'a SkillBook, Error> {
+pub(crate) fn book_for<'a>(skills: &'a SkillLibrary, plan: &Plan) -> Result<&'a SkillBook, Error> {
     skills.for_plan(plan).ok_or_else(|| {
         Error::Format(format!(
             "このプランは新しいパッチ（{}）のスキル定義で作られています。アプリを新しい版にしてから同期してください",
@@ -288,7 +442,7 @@ fn book_for<'a>(skills: &'a SkillLibrary, plan: &Plan) -> Result<&'a SkillBook, 
 /// 3者のパッチをそろえる（docs/runbooks/skills-update.md）。片方がパッチを変えていたら、ほかの2つも同じように移してから合わせる。
 /// 移し方は決まっているので、控えとシートの同じ配置は同じように移り、本当の編集だけが違いとして残る。
 /// 両方が別のパッチに変えていたら、アプリの側にそろえて知らせる
-fn align_versions(
+pub(crate) fn align_versions(
     skills: &SkillLibrary,
     base: &mut Plan,
     local: &mut Plan,
@@ -310,6 +464,42 @@ fn align_versions(
     Ok(())
 }
 
+/// シートの今（正本に、表示用のタブの人の編集を当てたもの）
+struct Remote {
+    /// 正本にないプランなら None
+    plan: Option<Plan>,
+    schedule: Schedule,
+    edits: SheetEdits,
+    /// 読めなかった表示用のタブ（sheetId と理由）
+    broken: Vec<(i64, String)>,
+    /// 正本の、読めなかった行
+    unread: Vec<String>,
+}
+
+/// シートの今を読む。人が足したものの ID の末尾は `salt` ＋「s」にする
+/// （アプリで足した、まだ同期していないものと同じ ID になって、混ざらないように）
+fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, salt: &str) -> Result<Remote, Error> {
+    let salt = format!("{salt}s");
+    let (mut edits, mut broken, mut unread) = (SheetEdits::default(), Vec::new(), Vec::new());
+    let mut plan = f.canon.read_plan(plan_id, &mut unread);
+    if let Some(p) = &mut plan {
+        p.id_salt = salt.clone();
+        broken.extend(apply_views(f, plan_id, skills, p, &mut edits)?.into_iter().map(|(id, _, reason)| (id, reason)));
+    }
+    let mut schedule = f.canon.read_schedule(&mut unread);
+    if let Some(sheet) = find_view(&f.info, ROOM, ViewKind::Schedule)
+        && let Some(grid) = f.views.get(&sheet_id_of(sheet))
+    {
+        let id = sheet_id_of(sheet);
+        match apply_schedule_edits(&mut schedule, grid, &salt) {
+            Ok(e) => edits.merge(e),
+            Err(reason) => broken.push((id, reason)),
+        }
+    }
+    Ok(Remote { plan, schedule, edits, broken, unread })
+}
+
+/// 読んだ状態から、書くもの（または、書かずに返す結果）を決める。通信しない
 fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Result<Planned, Error> {
     let plans = f.canon.plans();
     let (plan_id, is_new) = match &req.plan {
@@ -319,10 +509,9 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         PlanChoice::Unknown(id) if plans.is_empty() => (id.clone(), true),
         PlanChoice::Unknown(_) => return Ok(Planned::Outcome(SyncOutcome::ChoosePlan(plans))),
     };
-    let mut notes = Vec::new();
-    let mut edits = SheetEdits::default();
-    // 読めなかった表示用のタブ（sheetId と理由）
-    let mut broken: Vec<(i64, String)> = Vec::new();
+    let Remote { plan: remote, schedule: remote_schedule, mut edits, broken, unread: mut notes } =
+        read_remote(f, skills, &plan_id, &req.local.id_salt)?;
+    notes.append(&mut edits.notes);
     // ぶつかり（プランと日程の両方。どちらかにあれば何も書かずに選んでもらう）
     let mut conflicts_all: Vec<Conflict> = Vec::new();
     let merged = if is_new {
@@ -331,12 +520,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         p.sort();
         p
     } else {
-        let mut warnings = Vec::new();
-        let mut remote = f.canon.read_plan(&plan_id, &mut warnings).unwrap_or_default();
-        remote.id_salt = req.local.id_salt.clone();
-        notes.extend(warnings);
-        broken.extend(apply_views(f, &plan_id, skills, &mut remote, &mut edits)?.into_iter().map(|(id, _, reason)| (id, reason)));
-        notes.append(&mut edits.notes);
+        let mut remote = remote.unwrap_or_default();
         match req.base {
             None => {
                 book_for(skills, &remote)?;
@@ -354,7 +538,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     };
     let book = book_for(skills, &merged)?;
     // 部屋の日程（プランとは別に、部屋に1つ）
-    let schedule = sync_schedule(f, req, &mut edits, &mut broken, &mut conflicts_all, &mut notes);
+    let schedule = sync_schedule(remote_schedule, req, &mut conflicts_all, &mut notes);
     if !conflicts_all.is_empty() {
         return Ok(Planned::Outcome(SyncOutcome::Conflicts(conflicts_all)));
     }
@@ -374,10 +558,12 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         taken.push(new_title.clone());
         reqs.push(rename(*id, &new_title));
         if let Some((_, _, _, mid)) = view_mark(s) {
-            reqs.push(json!({ "deleteDeveloperMetadata": { "dataFilter": { "developerMetadataLookup": { "metadataId": mid } } } }));
+            reqs.push(delete_mark(mid));
         }
         notes.push(format!("「{}」が読めなかったので（{reason}）、「{new_title}」として残し、新しく作り直しました。そこで直したものがあれば、新しいタブに移してください", sheet_title(s)));
     }
+
+    let is_broken = |s: &Value| broken.iter().any(|(id, _)| *id == sheet_id_of(s));
 
     // 正本
     let mut canon = f.canon.clone();
@@ -387,59 +573,79 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     canon.write_schedule(&schedule);
     canon.set_meta("schema", &canon::SCHEMA.to_string());
     canon.set_meta("revision", &(f.canon.revision() + 1).to_string());
-    canon.set_meta("lock", "");
+    canon.clear_locks();
     for (name, _) in canon::TABS {
         let existing = sheets_of(&f.info).find(|s| sheet_title(s) == name);
         if existing.is_none() {
             taken.push(name.to_string());
+        } else if name != canon::META && canon.tab(name).same_as(&f.canon.tab(name)) {
+            continue;
         }
         canon_tab_requests(existing, name, &canon.tab(name), &mut next_id, &mut reqs);
     }
 
     // 表示用のタブ（プランが1つならタブ名に短い名前を付けない）
     let single = canon.plans().len() <= 1;
+    let kept = |tab: &str| -> Vec<usize> {
+        let row = |k: &Kept| match k {
+            Kept::Row { row, .. } if tab == IN_MITIGATION => Some(*row),
+            Kept::Line { row, tab: t, .. } if *t == tab => Some(*row),
+            _ => None,
+        };
+        edits.kept.iter().filter_map(row).collect()
+    };
+    let adopted = |tab: &str| -> Vec<(usize, String)> { edits.adopted.iter().filter(|a| a.0 == tab).map(|a| (a.1, a.2.clone())).collect() };
+    let now = |existing: Option<&Value>| existing.map(sheet_id_of).and_then(|id| f.raw.get(&id).or(f.views.get(&id)));
+    let mut tabs: Vec<View> = Vec::new();
     for (i, kind) in ViewKind::ALL.iter().enumerate() {
         let title = if single { kind.label().to_string() } else { format!("{short} {}", kind.label()) };
-        let existing = find_view(&f.info, &plan_id, *kind).filter(|s| !broken.iter().any(|(id, _)| *id == sheet_id_of(s)));
+        let existing = find_view(&f.info, &plan_id, *kind).filter(|s| !is_broken(s));
         // 同じ名前のタブがほかにあれば（人が作ったもの）、そちらの名前を変えて残す
-        if let Some(other) =
-            sheets_of(&f.info).find(|s| sheet_title(s) == title && existing.is_none_or(|e| sheet_id_of(e) != sheet_id_of(s)))
+        if let Some(other) = sheets_of(&f.info)
+            .find(|s| sheet_title(s) == title && existing.is_none_or(|e| sheet_id_of(e) != sheet_id_of(s)) && !is_broken(s))
         {
             let new_title = unique_title(&format!("{title}（前のもの）"), &taken);
             taken.push(new_title.clone());
             reqs.push(rename(sheet_id_of(other), &new_title));
         }
         let index = single.then_some(i);
-        let id = match kind {
+        let start = reqs.len();
+        let (id, look) = match kind {
             ViewKind::Mitigation => {
                 let table = build_table(&merged, book);
-                let kept_rows = edits.kept.iter().filter(|k| matches!(k, Kept::Row { .. })).count();
-                let spec = TabSpec {
-                    title: &title,
-                    index,
-                    rows: HEADER_ROWS + table.rows.len() + kept_rows + SPARE_ROWS,
-                    cols: FIXED_COLS + table.columns.len(),
-                    frozen_rows: VISIBLE_HEADER_ROWS,
-                    frozen_cols: COL_NAME + 1,
-                    hidden: false,
+                let shape = Shape {
+                    head: HEADER_ROWS,
+                    frozen: (VISIBLE_HEADER_ROWS, COL_NAME + 1),
+                    key_row: KEY_ROW,
+                    cols: FIXED_KEYS.iter().map(|k| k.to_string()).chain(table.columns.iter().map(|c| c.key.clone())).collect(),
+                    rows: table.rows.iter().map(|r| r.id.clone()).collect(),
+                    ours: &|_| true,
+                    adopted: adopted(IN_MITIGATION),
+                    kept: kept(IN_MITIGATION),
+                    spare: SPARE_ROWS,
+                    marks: vec![COL_ID, COL_SNAP],
                 };
-                let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
-                main_tab_requests(&merged, id, &table, &edits.kept, &mut reqs);
-                id
+                let mut tab = open_tab(existing, now(existing), (&title, index), &shape, &mut next_id, &mut reqs);
+                main_tab_requests(&merged, &mut tab, &table, &edits.kept, &mut reqs);
+                (tab.id, finish_view(existing, tab, (title, index), start, &mut reqs, &mut taken, &mut tabs))
             }
             ViewKind::Comments => {
-                let spec = TabSpec {
-                    title: &title,
-                    index,
-                    rows: merged.comments.len() + 1 + SPARE_ROWS,
-                    cols: COMMENT_HEADERS.len() + COMMENT_SNAP_HEADERS.len(),
-                    frozen_rows: 1,
-                    frozen_cols: 0,
-                    hidden: false,
+                let n = COMMENT_HEADERS.len();
+                let shape = Shape {
+                    head: 1,
+                    frozen: (1, 0),
+                    key_row: 0,
+                    cols: COMMENT_HEADERS.iter().chain(&COMMENT_SNAP_HEADERS).map(|h| h.to_string()).collect(),
+                    rows: comments_in_order(&merged, book).iter().map(|c| c.id.clone()).collect(),
+                    ours: &|_| false,
+                    adopted: adopted(IN_COMMENTS),
+                    kept: kept(IN_COMMENTS),
+                    spare: SPARE_ROWS,
+                    marks: std::iter::once(0).chain(n..n + COMMENT_SNAP_HEADERS.len()).collect(),
                 };
-                let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
-                comment_tab_requests(&merged, book, id, &mut reqs);
-                id
+                let mut tab = open_tab(existing, now(existing), (&title, index), &shape, &mut next_id, &mut reqs);
+                comment_tab_requests(&merged, book, &mut tab, &edits.kept, &mut reqs);
+                (tab.id, finish_view(existing, tab, (title, index), start, &mut reqs, &mut taken, &mut tabs))
             }
             ViewKind::Duties => {
                 let n = merged.members.iter().map(|m| merged.placements.iter().filter(|p| p.member_id == m.id).count()).max().unwrap_or(0);
@@ -455,56 +661,68 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                 };
                 let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
                 duty_tab_requests(&merged, book, id, &mut reqs);
-                id
+                (id, String::new())
             }
             ViewKind::Members => {
-                let spec = TabSpec {
-                    title: &title,
-                    index,
-                    rows: merged.members.len() + 1 + MEMBER_SPARE_ROWS,
-                    cols: MEMBER_HEADERS.len(),
-                    frozen_rows: 1,
-                    frozen_cols: 0,
-                    hidden: false,
+                let shape = Shape {
+                    head: 1,
+                    frozen: (1, 0),
+                    key_row: 0,
+                    cols: MEMBER_HEADERS.iter().map(|h| h.to_string()).collect(),
+                    rows: merged.members.iter().map(|m| m.id.clone()).collect(),
+                    ours: &|_| false,
+                    adopted: adopted(IN_MEMBERS),
+                    kept: kept(IN_MEMBERS),
+                    spare: MEMBER_SPARE_ROWS,
+                    marks: vec![M_ID, M_SNAP],
                 };
-                let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
-                member_tab_requests(&merged, id, &edits.kept, &mut reqs);
-                id
+                let mut tab = open_tab(existing, now(existing), (&title, index), &shape, &mut next_id, &mut reqs);
+                member_tab_requests(&merged, &mut tab, &edits.kept, &mut reqs);
+                (tab.id, finish_view(existing, tab, (title, index), start, &mut reqs, &mut taken, &mut tabs))
             }
             ViewKind::Schedule => continue,
         };
-        view_mark_requests(existing, id, &plan_id, *kind, &mut reqs);
+        view_mark_requests(existing, id, &plan_id, *kind, &look, &mut reqs);
     }
     // 部屋の「日程」タブ（部屋に1つ。プランの名前は付けない）
     {
         let kind = ViewKind::Schedule;
         let title = kind.label();
-        let existing = find_view(&f.info, ROOM, kind).filter(|s| !broken.iter().any(|(id, _)| *id == sheet_id_of(s)));
-        if let Some(other) =
-            sheets_of(&f.info).find(|s| sheet_title(s) == title && existing.is_none_or(|e| sheet_id_of(e) != sheet_id_of(s)))
+        let existing = find_view(&f.info, ROOM, kind).filter(|s| !is_broken(s));
+        if let Some(other) = sheets_of(&f.info)
+            .find(|s| sheet_title(s) == title && existing.is_none_or(|e| sheet_id_of(e) != sheet_id_of(s)) && !is_broken(s))
         {
             let new_title = unique_title(&format!("{title}（前のもの）"), &taken);
             taken.push(new_title.clone());
             reqs.push(rename(sheet_id_of(other), &new_title));
         }
         let members = columns(&schedule, &canon.member_names());
-        let spec = TabSpec {
-            title,
-            index: None,
-            rows: schedule.sessions.len() + 1 + SPARE_ROWS,
-            cols: SCHEDULE_HEADERS.len() + members.len(),
-            frozen_rows: 1,
-            frozen_cols: S_WEEKDAY + 1,
-            hidden: false,
+        // 前に書いたメンバーの列（名前を変えた・枠を消したなど、もういらなければ消す）
+        let before = columns(&f.canon.read_schedule(&mut Vec::new()), &f.canon.member_names());
+        let shape = Shape {
+            head: 1,
+            frozen: (1, S_WEEKDAY + 1),
+            key_row: 0,
+            cols: SCHEDULE_HEADERS.iter().map(|h| h.to_string()).chain(members.iter().cloned()).collect(),
+            rows: schedule.sessions.iter().map(|s| s.id.clone()).collect(),
+            ours: &|name| before.iter().any(|b| b == name),
+            adopted: adopted(IN_SCHEDULE),
+            kept: kept(IN_SCHEDULE),
+            spare: SPARE_ROWS,
+            marks: vec![S_ID, S_SNAP],
         };
-        let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
-        schedule_tab_requests(&schedule, &members, id, &mut reqs);
-        view_mark_requests(existing, id, ROOM, kind, &mut reqs);
+        let start = reqs.len();
+        let mut tab = open_tab(existing, now(existing), (title, None), &shape, &mut next_id, &mut reqs);
+        schedule_tab_requests(&schedule, &members, &mut tab, &edits.kept, &mut reqs);
+        let id = tab.id;
+        let look = finish_view(existing, tab, (title.to_string(), None), start, &mut reqs, &mut taken, &mut tabs);
+        view_mark_requests(existing, id, ROOM, kind, &look, &mut reqs);
     }
     let mut plan = merged;
     plan.id_salt = req.local.id_salt.clone();
     Ok(Planned::Write(Write {
         requests: reqs,
+        tabs,
         report: Box::new(SyncReport {
             plan_id,
             plan,
@@ -516,11 +734,38 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     }))
 }
 
-/// 表示用のタブの印（なければ作り、版が違えば直す）
-fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: ViewKind, reqs: &mut Vec<Value>) {
-    let value = format!("{plan_id}|{}|{VIEW_VERSION}", kind.key());
-    match existing.and_then(view_mark) {
-        Some((_, _, ver, mid)) if ver != VIEW_VERSION => {
+/// 表示用のタブの要求（`reqs` の `start` から後ろ）を仕上げる。前に書いたときから値も見た目も変わっていなければ、何も書かない
+/// （書かなければ、同時に書かれたものとぶつかることもない）。見た目の要約を返す
+fn finish_view(
+    existing: Option<&Value>,
+    tab: Tab,
+    (title, index): (String, Option<usize>),
+    start: usize,
+    reqs: &mut Vec<Value>,
+    taken: &mut Vec<String>,
+    tabs: &mut Vec<View>,
+) -> String {
+    let look = tab.look(reqs);
+    let before = existing.and_then(|s| mark_value(s)?.0.split('|').nth(3).map(str::to_string));
+    if tab.unchanged() && before.as_ref() == Some(&look) && existing.is_some_and(|s| sheet_title(s) == title) {
+        reqs.truncate(start);
+        // 並びだけは、いつもの順にする
+        if let Some(i) = index {
+            reqs.push(json!({ "updateSheetProperties": { "properties": { "sheetId": tab.id, "index": i }, "fields": "index" } }));
+        }
+    } else {
+        let aside = unique_title(&format!("{title}（読めなかった分）"), taken);
+        taken.push(aside.clone());
+        tabs.push(View { title, tab, mark: existing.and_then(mark_value).map(|m| m.1), aside });
+    }
+    look
+}
+
+/// 表示用のタブの印（なければ作り、版か見た目が違えば直す）
+fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: ViewKind, look: &str, reqs: &mut Vec<Value>) {
+    let value = format!("{plan_id}|{}|{VIEW_VERSION}|{look}", kind.key());
+    match existing.and_then(mark_value) {
+        Some((v, mid)) if v != value => {
             reqs.push(json!({ "updateDeveloperMetadata": {
                 "dataFilters": [{ "developerMetadataLookup": { "metadataId": mid } }],
                 "developerMetadata": { "metadataValue": value }, "fields": "metadataValue" } }));
@@ -532,26 +777,9 @@ fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: Vi
     }
 }
 
-/// 部屋の日程を合わせる（docs/specs/schedule.md）。シートの正本に「日程」タブの人の編集を当て、アプリの変更と3者で合わせる。
+/// 部屋の日程を合わせる（docs/specs/schedule.md）。シートの今（「日程」タブの人の編集を当てたもの）と、アプリの変更を3者で合わせる。
 /// 控えがなければ（この部屋をこの PC で初めて同期する）、シートに日程があればシートの、なければアプリの日程を取る
-fn sync_schedule(
-    f: &Fetched,
-    req: &SyncRequest<'_>,
-    edits: &mut SheetEdits,
-    broken: &mut Vec<(i64, String)>,
-    conflicts: &mut Vec<Conflict>,
-    notes: &mut Vec<String>,
-) -> Schedule {
-    let mut remote = f.canon.read_schedule(notes);
-    if let Some(sheet) = find_view(&f.info, ROOM, ViewKind::Schedule) {
-        let id = sheet_id_of(sheet);
-        if let Some(grid) = f.views.get(&id) {
-            match apply_schedule_edits(&mut remote, grid, &req.local.id_salt) {
-                Ok(e) => edits.merge(e),
-                Err(reason) => broken.push((id, reason)),
-            }
-        }
-    }
+fn sync_schedule(remote: Schedule, req: &SyncRequest<'_>, conflicts: &mut Vec<Conflict>, notes: &mut Vec<String>) -> Schedule {
     match req.schedule_base {
         Some(base) => {
             let (s, c, n) = merge_schedule(base, req.schedule, &remote, req.choices);
@@ -568,6 +796,11 @@ fn rename(sheet: i64, title: &str) -> Value {
     json!({ "updateSheetProperties": { "properties": { "sheetId": sheet, "title": title }, "fields": "title" } })
 }
 
+/// 表示用のタブの印を消す（表示用のタブとして読まれなくなる）
+fn delete_mark(id: i64) -> Value {
+    json!({ "deleteDeveloperMetadata": { "dataFilter": { "developerMetadataLookup": { "metadataId": id } } } })
+}
+
 /// ほかのタブとぶつからない名前
 fn unique_title(want: &str, taken: &[String]) -> String {
     if !taken.iter().any(|t| t == want) {
@@ -579,7 +812,7 @@ fn unique_title(want: &str, taken: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{COL_PHASE, COL_TIME};
+    use crate::layout::{COL_PHASE, COL_TIME, FIXED_COLS};
     use crate::member_view::{M_JOB, M_NAME};
     use raid_room_core::{DamageType, Member};
 
@@ -592,7 +825,7 @@ mod tests {
     }
 
     fn fetched(info: Value, canon: Canon) -> Fetched {
-        Fetched { info, canon, views: HashMap::new() }
+        Fetched { info, canon, views: HashMap::new(), raw: HashMap::new() }
     }
 
     fn req<'a>(local: &'a Plan, base: Option<&'a Plan>, plan: PlanChoice, choices: &'a HashMap<String, Choice>) -> SyncRequest<'a> {
@@ -698,7 +931,9 @@ mod tests {
         let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &r).unwrap() else { panic!() };
         assert_eq!(w.report.schedule, mine);
         assert!(w.requests.iter().any(|r| r["addSheet"]["properties"]["title"] == "日程"));
-        assert!(w.requests.iter().any(|r| r["createDeveloperMetadata"]["developerMetadata"]["metadataValue"] == "_room|schedule|1"));
+        assert!(w.requests.iter().any(|r| {
+            r["createDeveloperMetadata"]["developerMetadata"]["metadataValue"].as_str().is_some_and(|v| v.starts_with("_room|schedule|1|"))
+        }));
         // シートの正本では ST が不参加、アプリでは MT が参加: 両方取る
         let mut canon = Canon::default();
         canon.write_plan("pa", &p, "1層");
@@ -766,6 +1001,23 @@ mod tests {
         assert!(plan_sync(&f, &skills, &req(&mine, Some(&p), PlanChoice::Existing("pa".into()), &c)).is_err());
     }
 
+    /// 新しいタブ（軽減表の見出しと、`rows` 行。`kept` は読み取れなかった行）
+    fn blank_tab(id: i64, rows: usize, kept: &[usize]) -> Tab {
+        let shape = Shape {
+            head: HEADER_ROWS,
+            frozen: (1, 0),
+            key_row: KEY_ROW,
+            cols: Vec::new(),
+            rows: vec![String::new(); rows],
+            ours: &|_| true,
+            adopted: Vec::new(),
+            kept: kept.to_vec(),
+            spare: SPARE_ROWS,
+            marks: Vec::new(),
+        };
+        shape.fresh(id)
+    }
+
     /// 読み取れなかった書き込みは、作り直した表にメモつきで書き戻す
     #[test]
     fn unreadable_cells_are_written_back() {
@@ -776,6 +1028,7 @@ mod tests {
         let kept = vec![
             Kept::Cell { row_id: p.events[0].id.clone(), key: key.clone(), value: "-2".into(), reason: "理由".into() },
             Kept::Row {
+                row: 0,
                 time_text: "あとで".into(),
                 name: String::new(),
                 phase: String::new(),
@@ -784,7 +1037,7 @@ mod tests {
             },
         ];
         let mut reqs = Vec::new();
-        main_tab_requests(&p, 1, &table, &kept, &mut reqs);
+        main_tab_requests(&p, &mut blank_tab(1, table.rows.len(), &[0]), &table, &kept, &mut reqs);
         let rows = reqs[0]["updateCells"]["rows"].as_array().unwrap();
         let ev_row = &rows[HEADER_ROWS + 1]["values"][FIXED_COLS]; // 先頭は戦闘前の行
         assert_eq!(ev_row["userEnteredValue"]["stringValue"], "-2");
@@ -821,13 +1074,13 @@ mod tests {
         };
         let table = build_table(&p, &SkillBook::bundled());
         let mut reqs = Vec::new();
-        main_tab_requests(&p, 7, &table, &[], &mut reqs);
+        main_tab_requests(&p, &mut blank_tab(7, table.rows.len(), &[]), &table, &[], &mut reqs);
         let mut grid = values(&reqs);
         let cover = table.columns.iter().position(|c| c.member_id == "m1" && c.targeted()).unwrap();
         grid[HEADER_ROWS + 1][FIXED_COLS + cover] = json!("ST");
         f.views.insert(7, grid);
         let mut reqs = Vec::new();
-        member_tab_requests(&p, 8, &[], &mut reqs);
+        member_tab_requests(&p, &mut blank_tab(8, 2, &[]), &[], &mut reqs);
         let mut grid = values(&reqs);
         grid[2][M_NAME] = json!("サブ");
         grid[2][M_JOB] = json!("戦士");
@@ -863,5 +1116,7 @@ mod tests {
         assert!(w.requests.iter().any(|r| r["deleteDeveloperMetadata"].is_object()));
         assert!(w.requests.iter().any(|r| r["addSheet"]["properties"]["title"] == "軽減表"), "新しく作り直す");
         assert_eq!(w.report.notes.len(), 1);
+        let renamed = w.requests.iter().filter(|r| r["updateSheetProperties"]["properties"]["sheetId"] == 7).count();
+        assert_eq!(renamed, 1, "「前のもの」に付け直さない");
     }
 }

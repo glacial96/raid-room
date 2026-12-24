@@ -87,6 +87,15 @@ impl RawTab {
             .collect()
     }
 
+    /// 書かれている内容が同じか（API は行の末尾の空のセルを返さないので、その違いは見ない）
+    pub fn same_as(&self, other: &RawTab) -> bool {
+        let grid = |t: &RawTab| -> Vec<Vec<String>> {
+            let trim = |r: Vec<String>| r[..r.iter().rposition(|c| !c.is_empty()).map_or(0, |i| i + 1)].to_vec();
+            t.to_grid().into_iter().map(trim).collect()
+        };
+        grid(self) == grid(other)
+    }
+
     /// 1行目（列の名前）と中身を、書く形にする
     pub fn to_grid(&self) -> Vec<Vec<String>> {
         std::iter::once(self.headers.clone()).chain(self.rows.iter().cloned()).collect()
@@ -384,6 +393,20 @@ impl Canon {
         }
         let tab = self.tab(META);
         self.tabs.insert(META.into(), rebuild(META, &tab, recs));
+    }
+
+    /// 同期中の印（`_meta` の `lock` の行）を、書かれた順に。同期する人ごとに1行ある（docs/specs/sheet-sync.md の 5.5）
+    pub fn locks(&self) -> Vec<String> {
+        let lock = |r: Record| (r.get("key").map(String::as_str) == Some("lock")).then(|| r.get("value").cloned()).flatten();
+        self.tab(META).records().into_iter().filter_map(lock).filter(|v| !v.is_empty()).collect()
+    }
+
+    /// 同期中の印をすべて外す
+    pub fn clear_locks(&mut self) {
+        let mut tab = self.tab(META);
+        let key = tab.headers.iter().position(|h| h == "key");
+        tab.rows.retain(|r| key.and_then(|c| r.get(c)).map(String::as_str) != Some("lock"));
+        self.tabs.insert(META.into(), tab);
     }
 
     /// タブの、そのプランの行（`plan_col` が None なら `id` が `plan_id` の行）を `new` に入れ替える。

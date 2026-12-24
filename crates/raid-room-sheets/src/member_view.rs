@@ -9,7 +9,7 @@ use raid_room_core::job::{all_jobs, job_name};
 use raid_room_core::{Member, Plan, SkillBook, SlotRole};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, Kept, SheetEdits, cell_str};
+use crate::layout::{Grid, IN_MEMBERS, Kept, SheetEdits, cell_str, kept_line};
 
 /// 見出し。左の2列（枠の ID と書き出したときの値）は非表示
 pub const MEMBER_HEADERS: [&str; 4] = ["ID", "書き出し", "名前", "ジョブ"];
@@ -97,6 +97,9 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
         return Err("メンバーのタブの見出しが見つかりません".into());
     };
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
+    let keep = |ri: usize, row: &Vec<serde_json::Value>, reason: &str| {
+        kept_line(IN_MEMBERS, &head, ri, row, &[MEMBER_HEADERS[M_ID], MEMBER_HEADERS[M_SNAP]], reason)
+    };
     let mut seen = HashSet::new();
     // タブの行の順（枠の ID と、書き出したときの並び順。足した枠は None）
     let mut order: Vec<(String, Option<usize>)> = Vec::new();
@@ -107,11 +110,13 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
             if name.is_empty() {
                 if !job.is_empty() {
                     out.warnings.push(format!("メンバーの {line}行目: 名前がないので、「{job}」の枠は足しませんでした"));
+                    out.kept.extend(keep(ri, row, "名前がないので、枠を足していません。名前を書いてください"));
                 }
                 continue;
             }
             if plan.members.iter().any(|m| m.name == name) {
                 out.warnings.push(format!("メンバーの {line}行目: 「{name}」はもういるので、足しませんでした"));
+                out.kept.extend(keep(ri, row, "同じ名前の枠がもうあるので、足していません。名前を変えるか、この行を消してください"));
                 continue;
             }
             let new = plan.add_member(&name, None);
@@ -122,12 +127,17 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                 None if job.is_empty() => {}
                 None => unreadable_job(&mut out, line, &new, job),
             }
+            out.adopted.push((IN_MEMBERS, ri, new.clone()));
             order.push((new, None));
             out.added += 1;
             continue;
         }
         if !seen.insert(id.clone()) {
             out.warnings.push(format!("メンバーの {line}行目: 同じ枠が2行あります（行ごとコピーした？）。この行は読みませんでした。枠を足すときは、空いている行に名前を書いてください"));
+            // 名前を書き換えてあれば、枠を足すつもりの行なので残す（ID のない行になるので、次の同期で足す）
+            if plan.members.iter().all(|m| m.name != name) {
+                out.kept.extend(keep(ri, row, "コピーされた行に書かれていた枠です。次の同期で新しい枠として足します"));
+            }
             continue;
         }
         let Some(m) = plan.member(&id) else { continue }; // ほかで消された枠

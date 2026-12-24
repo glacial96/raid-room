@@ -201,7 +201,20 @@ impl Storage {
     }
 
     pub fn load_room(&self, id: &str) -> Room {
-        self.store.read_text(Area::Data, &room_key(id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        self.read_room(id).unwrap_or_default()
+    }
+
+    /// 部屋を読む。ファイルがなければ None。
+    /// 読めない中身（壊れた・新しい版のアプリが書いた）は、次の保存で消えないよう、別の名前に写しておく
+    pub fn read_room(&self, id: &str) -> Option<Room> {
+        let text = self.store.read_text(Area::Data, &room_key(id))?;
+        match serde_json::from_str(&text) {
+            Ok(room) => Some(room),
+            Err(_) => {
+                let _ = self.store.write(Area::Data, &format!("{}.unreadable", room_key(id)), text.as_bytes());
+                None
+            }
+        }
     }
 
     pub fn save_room(&self, id: &str, room: &Room) {
@@ -397,6 +410,15 @@ mod tests {
         s.save_plan_file("p", &plan).unwrap();
         assert_eq!(s.save_plan_checked("p", &Plan::default(), Some(&mine)), Err(SaveError::ChangedElsewhere));
         assert_eq!(s.load_plan("p").unwrap().title, "ほかのウィンドウ");
+    }
+
+    #[test]
+    fn an_unreadable_room_is_set_aside() {
+        let s = Storage::memory();
+        assert!(s.read_room("r").is_none());
+        s.store.write(Area::Data, &room_key("r"), b"{ broken").unwrap();
+        s.save_room("r", &s.load_room("r"));
+        assert_eq!(s.store.read_text(Area::Data, "rooms/r.json.unreadable").as_deref(), Some("{ broken"));
     }
 
     #[test]

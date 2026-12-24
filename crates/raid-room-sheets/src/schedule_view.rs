@@ -8,7 +8,7 @@ use raid_room_core::schedule::{clock_from_fraction, date_from_serial, parse_cloc
 use raid_room_core::{Attend, Reply, Schedule};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, SheetEdits, cell_str};
+use crate::layout::{Grid, IN_SCHEDULE, Kept, SheetEdits, cell_str, kept_line};
 
 /// 固定の列（1行目の見出し）。メンバーの列はこのあと
 pub const SCHEDULE_HEADERS: [&str; 8] = ["ID", "書き出し", "日付", "曜日", "開始", "終了", "メモ", "参加"];
@@ -121,6 +121,20 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
         .map(|(i, h)| (i, h.clone()))
         .collect();
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
+    // 読み取れなかった書き込みは、消さずに残す（docs/specs/sheet-sync.md の 5.6）。曜日と人数はアプリが計算する列
+    let app_cols = [S_ID, S_SNAP, S_WEEKDAY, S_COUNT].map(|i| SCHEDULE_HEADERS[i]);
+    let keep = |ri: usize, row: &Vec<serde_json::Value>, reason: &str| kept_line(IN_SCHEDULE, &head, ri, row, &app_cols, reason);
+    // 日付も写すと、次の同期で同じ練習日が増えてしまう
+    let keep_undated = |ri: usize, row: &Vec<serde_json::Value>, reason: &str| {
+        let skip: Vec<&str> = app_cols.into_iter().chain([SCHEDULE_HEADERS[S_DATE]]).collect();
+        kept_line(IN_SCHEDULE, &head, ri, row, &skip, reason)
+    };
+    let keep_cell = |id: &str, header: &str, value: String, reason: &str| Kept::Cell {
+        row_id: id.to_string(),
+        key: header.to_string(),
+        value,
+        reason: reason.to_string(),
+    };
     let mut seen = std::collections::HashSet::new();
     let mut adds = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
@@ -130,20 +144,32 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
         let date_text = get(row, c_date);
         if id.is_empty() {
             if date_text.is_empty() {
+                // 書きかけの行（日付がまだない）。消さずに残す
+                out.kept.extend(keep(ri, row, "日付がないので、足していません。2027/1/8 のように書いてください"));
                 continue;
             }
             match date {
-                Some(d) => adds.push((d, row.clone())),
-                None => out.warnings.push(format!("{at}: 日付が読めないので、足しませんでした（2027/1/8 のように書いてください）")),
+                Some(d) => adds.push((ri, d, row.clone())),
+                None => {
+                    out.warnings.push(format!("{at}: 日付が読めないので、足しませんでした（2027/1/8 のように書いてください）"));
+                    out.kept.extend(keep(ri, row, "日付が読めないので、足していません。2027/1/8 のように書いてください"));
+                }
             }
             continue;
         }
         if !seen.insert(id.clone()) {
             out.warnings.push(format!("{at}: 同じ練習日が2行あります。この行は読みませんでした"));
+            let was = date.clone().unwrap_or(date_text);
+            out.kept.extend(keep_undated(ri, row, &format!("同じ練習日が2行あったので、こちらは読みませんでした（日付は {was} でした）。別の練習日なら、日付を書いてください。いらなければ、この行を消してください")));
             continue;
         }
         let Some(snap) = serde_json::from_str::<SessionSnap>(&get(row, c_snap)).ok() else {
             out.warnings.push(format!("{at}: 隠し列の値が読めないので、この行は読みませんでした"));
+            out.kept.extend(keep_undated(
+                ri,
+                row,
+                "隠し列が壊れていて読めなかった行の写しです。直したところがあれば元の行に移して、この行を消してください",
+            ));
             continue;
         };
         if schedule.get(&id).is_none() {
@@ -162,7 +188,15 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
                 changed = true;
             }
             Some(_) => {}
-            None => out.warnings.push(format!("{at}: 日付が読めないので、日付は変えませんでした")),
+            None => {
+                out.warnings.push(format!("{at}: 日付が読めないので、日付は変えませんでした"));
+                out.kept.push(keep_cell(
+                    &id,
+                    SCHEDULE_HEADERS[S_DATE],
+                    date_text,
+                    "日付が読めないので、変えませんでした。2027/1/8 のように書いてください",
+                ));
+            }
         }
         for (col, was, field) in [(c_start, &snap.start, 0), (c_end, &snap.end, 1)] {
             match clock_value(row.get(col)) {
@@ -174,7 +208,16 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
                     }
                 }
                 Some(_) => {}
-                None => out.warnings.push(format!("{at}: 時刻が読めないので変えませんでした（21:00 のように書いてください）")),
+                None => {
+                    out.warnings.push(format!("{at}: 時刻が読めないので変えませんでした（21:00 のように書いてください）"));
+                    let header = SCHEDULE_HEADERS[if field == 0 { S_START } else { S_END }];
+                    out.kept.push(keep_cell(
+                        &id,
+                        header,
+                        get(row, col),
+                        "時刻が読めないので、変えませんでした。21:00 のように書いてください",
+                    ));
+                }
             }
         }
         let memo = get(row, c_memo);
@@ -198,9 +241,16 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
                         changed = true;
                     }
                 }
-                None => out
-                    .warnings
-                    .push(format!("{at}: {name} の出欠「{now}」が読めないので変えませんでした（○・△・× のどれかで始めてください）")),
+                None => {
+                    out.warnings
+                        .push(format!("{at}: {name} の出欠「{now}」が読めないので変えませんでした（○・△・× のどれかで始めてください）"));
+                    out.kept.push(keep_cell(
+                        &id,
+                        name,
+                        now,
+                        "出欠が読めないので、取り込んでいません。○・△・× のどれかで始めてください（例: △ 30分遅れ）",
+                    ));
+                }
             }
         }
         if changed {
@@ -213,18 +263,47 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
         schedule.remove(&id);
         out.removed += 1;
     }
-    for (date, row) in adds {
+    for (ri, date, row) in adds {
         let start = clock_value(row.get(c_start)).unwrap_or_default();
         if schedule.sessions.iter().any(|s| s.date == date && s.start == start) {
+            out.warnings.push(format!("日程の {date}: 同じ日付・開始の練習日がもうあるので、足しませんでした"));
+            out.kept.extend(keep_undated(ri, &row, &format!("{date} の同じ時刻の練習日がもうあるので、足していません。出欠はその行に書いてください。いらなければ、この行を消してください")));
             continue;
         }
         let end = clock_value(row.get(c_end)).unwrap_or_default();
         let id = schedule.add(&date, &start, &end, id_salt);
+        out.adopted.push((IN_SCHEDULE, ri, id.clone()));
+        for (col, header) in [(c_start, S_START), (c_end, S_END)] {
+            if clock_value(row.get(col)).is_none() {
+                out.warnings.push(format!("日程の {date}: 時刻が読めないので、時刻なしで足しました（21:00 のように書いてください）"));
+                out.kept.push(keep_cell(
+                    &id,
+                    SCHEDULE_HEADERS[header],
+                    get(&row, col),
+                    "時刻が読めませんでした。21:00 のように書いてください",
+                ));
+            }
+        }
         if let Some(s) = schedule.get_mut(&id) {
             s.memo = get(&row, c_memo);
             for (col, name) in &member_cols {
-                if let Some(Some(r)) = parse_reply(&get(&row, *col)) {
-                    s.replies.insert(name.clone(), r);
+                let answer = get(&row, *col);
+                match parse_reply(&answer) {
+                    Some(Some(r)) => {
+                        s.replies.insert(name.clone(), r);
+                    }
+                    Some(None) => {}
+                    None => {
+                        out.warnings.push(format!(
+                            "日程の {date}: {name} の出欠「{answer}」が読めませんでした（○・△・× のどれかで始めてください）"
+                        ));
+                        out.kept.push(keep_cell(
+                            &id,
+                            name,
+                            answer,
+                            "出欠が読めないので、取り込んでいません。○・△・× のどれかで始めてください（例: △ 30分遅れ）",
+                        ));
+                    }
                 }
             }
         }

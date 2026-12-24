@@ -214,6 +214,8 @@ pub struct PlannerView {
     /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `raid_room_store::LOCAL_ROOM`）と、その控え
     room_id: String,
     room: raid_room_store::Room,
+    /// 最後に読んだ・保存した部屋のファイルの中身（ほかのウィンドウが書いたかを見分ける）
+    room_seen: raid_room_store::Room,
     /// 日程で、過ぎた練習日をすべて出すか
     show_past: bool,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
@@ -423,6 +425,7 @@ impl PlannerView {
             mode: Mode::Plan,
             room_id: room_id.clone(),
             room: storage.load_room(&room_id),
+            room_seen: storage.load_room(&room_id),
             show_past: false,
             window_title: String::new(),
             event_move_group: None,

@@ -70,18 +70,40 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let tenth = |v: Option<f32>| v.map(|t| (t * 10.0).round() as i64);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut adds = Vec::new();
+    let skip: Vec<&str> = [COMMENT_HEADERS[0], COMMENT_HEADERS[3], COMMENT_HEADERS[6]].into_iter().chain(COMMENT_SNAP_HEADERS).collect();
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let id = get(row, c_id);
         let body = get(row, c_body);
         if id.is_empty() {
             if !body.is_empty() {
                 let reply = Some(get(row, c_reply)).filter(|r| !r.is_empty());
-                adds.push((row.get(c_time).and_then(time_value), get(row, c_member), body, get(row, c_author), reply));
+                adds.push((ri, row.get(c_time).and_then(time_value), get(row, c_member), body, get(row, c_author), reply));
+            } else {
+                // 書きかけの行（時刻やメンバーだけ）。消さずに残し、内容が書かれたら取り込む
+                out.kept.extend(kept_line(
+                    IN_COMMENTS,
+                    &head,
+                    ri,
+                    row,
+                    &skip,
+                    "内容がまだないので、取り込んでいません。内容を書いてください",
+                ));
             }
             continue;
         }
         if !seen.insert(id.clone()) {
             out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。この行は読みませんでした", ri + 1));
+            // 元の行と違う内容が書かれていれば残す（ID のない行になるので、次の同期で新しいコメントになる）
+            if body != get(row, s_body) {
+                out.kept.extend(kept_line(
+                    IN_COMMENTS,
+                    &head,
+                    ri,
+                    row,
+                    &skip,
+                    "コピーされた行に書かれていた内容です。次の同期で新しいコメントとして足します",
+                ));
+            }
             continue;
         }
         if plan.comments.iter().all(|x| x.id != id) {
@@ -118,7 +140,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         plan.comments.retain(|x| x.id != id);
         out.removed += 1;
     }
-    for (time, member, body, author, reply) in adds {
+    for (ri, time, member, body, author, reply) in adds {
         let target = comment_target(plan, time, &member);
         let author = if author.is_empty() { SHEET_AUTHOR.to_string() } else { author };
         let id = plan.add_comment(target, &author, &body);
@@ -127,6 +149,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         {
             cm.reply_to = Some(r);
         }
+        out.adopted.push((IN_COMMENTS, ri, id));
         out.added += 1;
     }
     plan.fix_replies();

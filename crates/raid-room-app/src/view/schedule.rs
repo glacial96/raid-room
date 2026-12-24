@@ -17,8 +17,31 @@ impl PlannerView {
         raid_room_store::room_display_title(&self.room_id, &self.room.title)
     }
 
-    pub(super) fn save_room(&self) {
+    /// 部屋を保存する。ほかのウィンドウが先に書いていたら、その変更も足してから書く
+    pub(super) fn save_room(&mut self) {
+        if let Some(disk) = self.storage.read_room(&self.room_id)
+            && disk != self.room_seen
+        {
+            let (schedule, notes) = raid_room_sheets::rebase_schedule(&self.room_seen.schedule, &self.room.schedule, &disk.schedule);
+            self.room.schedule = schedule;
+            // 控えと名前は、このウィンドウで同期したばかりならこちら、そうでなければファイルのほうが新しい
+            if self.room.synced_schedule == self.room_seen.synced_schedule {
+                self.room.synced_schedule = disk.synced_schedule;
+                self.room.title = disk.title;
+            }
+            if !notes.is_empty() {
+                self.status = notes.join(" / ").into();
+            }
+        }
         self.storage.save_room(&self.room_id, &self.room);
+        self.room_seen = self.room.clone();
+    }
+
+    /// 部屋を開く（ファイルから読む）
+    pub(super) fn open_room(&mut self, id: String) {
+        self.room = self.storage.load_room(&id);
+        self.room_seen = self.room.clone();
+        self.room_id = id;
     }
 
     /// 出欠の列に出すメンバー: 開いているプランのメンバーと、答えにだけ出てくる名前（野良・助っ人）
