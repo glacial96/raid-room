@@ -211,7 +211,7 @@ impl PlannerView {
         let past: Vec<&Session> = sessions.iter().filter(|s| s.date < today).collect();
         let hidden_past = if self.show_past { 0 } else { past.len().saturating_sub(RECENT_PAST) };
         let col_w = 52.0;
-        let date_w = 170.0;
+        let date_w = 196.0;
         let count_w = 64.0;
         // 見出し: 日付 / メンバーの名前 / 人数
         let header = div()
@@ -226,9 +226,16 @@ impl PlannerView {
             .border_color(line())
             .child(div().w(px(date_w)).flex_none())
             .child(div().flex_1().min_w_0())
-            .children(
-                members.iter().map(|m| div().w(px(col_w)).flex_none().text_center().overflow_hidden().whitespace_nowrap().child(m.clone())),
-            )
+            .children(members.iter().map(|m| {
+                div()
+                    .w(px(col_w))
+                    .flex_none()
+                    .text_center()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .when(self.my_name() == Some(m.as_str()), |d| d.text_color(accent()).font_weight(FontWeight::BOLD))
+                    .child(m.clone())
+            }))
             .child(div().w(px(count_w)).flex_none().flex().justify_center().child(Icon::new(Ic::Users).size(px(13.0))));
         let mut list = div().flex().flex_col();
         if hidden_past > 0 {
@@ -377,6 +384,7 @@ impl PlannerView {
                 Some(r) => format!("{m}: {}。押すと次の答えに", r.status.label()).into(),
                 None => format!("{m}: まだ答えていません。押すと ○ 参加").into(),
             };
+            let me = self.my_name() == Some(m.as_str());
             let (sid, name) = (s.id.clone(), m.clone());
             row = row.child(
                 div()
@@ -390,6 +398,9 @@ impl PlannerView {
                     .justify_center()
                     .gap_0p5()
                     .rounded_md()
+                    // 自分の列。これからの練習日にまだ答えていなければ、枠を付けて気づけるように
+                    .when(me, |d| d.bg(accent().opacity(0.10)))
+                    .when(me && reply.is_none() && !is_past, |d| d.border_1().border_color(warn()))
                     .hover(|d| d.bg(surface_hover()))
                     .text_color(color)
                     .font_weight(FontWeight::BOLD)

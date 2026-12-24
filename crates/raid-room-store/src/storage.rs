@@ -315,6 +315,8 @@ pub struct UiSettings {
     pub show_notes: bool,
     /// HP の判定（倒れる見込み）を出す。見たい場面・人が限られるので、初めは出さない
     pub show_hp: bool,
+    /// 自分の名前（部屋の ID ごと）。自分の列を目立たせる。その PC だけのもの
+    pub me: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for UiSettings {
@@ -328,6 +330,7 @@ impl Default for UiSettings {
             fit_all: false,
             show_notes: true,
             show_hp: false,
+            me: Default::default(),
         }
     }
 }

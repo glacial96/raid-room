@@ -238,7 +238,11 @@ impl PlannerView {
             .w(px(w))
             .h(px(h))
             .cursor_crosshair()
-            .child(div().absolute().left(px(2.0)).top_0().w(px(w - 4.0)).h_full().bg(column()))
+            .child(div().absolute().left(px(2.0)).top_0().w(px(w - 4.0)).h_full().bg(if self.is_me(&member) {
+                my_column(color)
+            } else {
+                column()
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {

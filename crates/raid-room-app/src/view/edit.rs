@@ -336,6 +336,7 @@ impl PlannerView {
             | Selection::Import
             | Selection::Sheets
             | Selection::Patch
+            | Selection::Mine
             | Selection::Session(_) => CommentTarget::Plan,
         }
     }
@@ -509,6 +510,7 @@ impl PlannerView {
             // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）
             let old = std::mem::replace(&mut m.name, name.clone());
             self.rename_in_schedule(&old, &name);
+            self.rename_me(&old, &name);
             self.changed(cx);
         }
     }

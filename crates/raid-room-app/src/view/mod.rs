@@ -30,6 +30,7 @@ mod edit;
 mod fflogs_login;
 mod header;
 mod import;
+mod mine;
 mod patch;
 mod plans;
 mod review;
@@ -82,6 +83,8 @@ enum Selection {
     Patch,
     /// 日程の練習日（ID）
     Session(String),
+    /// 自分の担当（選んでいなければ、だれが自分かを選ぶ）
+    Mine,
 }
 
 /// 左端の列で選ぶ機能（docs/specs/schedule.md の 3）
@@ -214,6 +217,8 @@ pub struct PlannerView {
     /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `raid_room_store::LOCAL_ROOM`）と、その控え
     room_id: String,
     room: raid_room_store::Room,
+    /// 「自分」を選び直しているところ
+    picking_me: bool,
     /// 日程で、過ぎた練習日をすべて出すか
     show_past: bool,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
@@ -423,6 +428,7 @@ impl PlannerView {
             mode: Mode::Plan,
             room_id: room_id.clone(),
             room: storage.load_room(&room_id),
+            picking_me: false,
             show_past: false,
             window_title: String::new(),
             event_move_group: None,

@@ -937,3 +937,42 @@ fn shortfall_badge_continues_after_the_attack_just_fixed(cx: &mut TestAppContext
     click(cx, window, "shortfalls");
     assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("e4".into()), "飛ばした e1 に戻らず、続きへ");
 }
+
+#[gpui_kit::test]
+fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members.extend((3..=8).map(|i| Member::with_job(format!("m{i}"), format!("D{i}"), "SAM")));
+    let mine = plan.add_placement("m8", "feint", 19.0);
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    click(cx, window, "open-mine");
+    frame(cx, window);
+    click(cx, window, "me-m8");
+    frame(cx, window);
+    assert_eq!(view.read_with(cx, |v, _| v.my_member().map(|m| m.id.clone())), Some("m8".to_string()));
+    assert!(has(cx, window, format!("duty-{mine}")), "担当が並ぶ");
+    assert!(!has(cx, window, "duty-p1"), "ほかの人の担当は出ない");
+    assert!(view.read_with(cx, |v, _| v.h_off > 0.0), "右の端にある自分の列まで動く");
+    click(cx, window, format!("duty-{mine}"));
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Mine, "押しても一覧は残る");
+    // 名前を変えても自分のまま。選んだことは設定に残り、プランは変わらない
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.selection = Selection::Member("m8".into());
+            v.sync_name_inputs(window, cx);
+            v.member_name.input.update(cx, |s, cx| s.set_value("D4", window, cx));
+            v.commit_member_name(cx);
+        })
+    })
+    .unwrap();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.my_member().map(|m| m.name.as_str()), Some("D4"));
+        assert_eq!(v.storage.load_ui_settings().me.values().next().map(String::as_str), Some("D4"));
+    });
+    // 日程の画面からは、選び直しだけ
+    click(cx, window, "mode-schedule");
+    click(cx, window, "open-mine");
+    frame(cx, window);
+    click(cx, window, "me-m1");
+    assert_eq!(view.read_with(cx, |v, _| v.my_name().map(str::to_string)), Some("MT".to_string()));
+}
