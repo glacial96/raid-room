@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Linux の開発環境を用意する（Rust の最新の stable と、画面のコンパイルに要るライブラリ）。何度実行してもよい。
+# Linux の開発環境を用意する（rust-toolchain.toml の版の Rust と、画面のコンパイルに要るライブラリ）。何度実行してもよい。
 set -euo pipefail
 
-rustup update stable --no-self-update
-rustup component add clippy rustfmt
-rustup target add wasm32-unknown-unknown
+# 版・部品（clippy など）・Web 向けの対象は、どれも rust-toolchain.toml に書いてある
+cd "$(dirname "$0")/.."
+rustup toolchain install --no-self-update
 
 packages=(libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-dev libxcb1-dev libxcb-xkb-dev
   libfontconfig-dev libfreetype-dev libssl-dev)

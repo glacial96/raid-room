@@ -1,0 +1,10 @@
+# CI の「確認（Linux）」だけで使う cargo の設定（ci.yml が ~/.cargo/config.toml に写す）。
+# 確かめる中身は手元の `cargo xtask check` と同じで、コンパイルの重さだけを変える。
+# 手元で依存クレートを最適化するのは画面の動きを軽くするためで、テストには要らない。
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 0
+debug = false

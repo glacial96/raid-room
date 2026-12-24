@@ -11,13 +11,13 @@ FINAL FANTASY XIV の高難度レイドを、固定パーティ・野良のメ�
 ## 開発の始め方
 
 ```bash
-tools/setup.sh                 # Linux: Rust の最新の stable と、画面に要るライブラリを入れる
+tools/setup.sh                 # Linux: Rust と、画面に要るライブラリを入れる
 cargo run -p raid-room-app     # 起動
 cargo xtask check --fast       # 構成の決まりと、画面以外のテスト（直しながら）
 cargo xtask check              # すべての確認（PR の前。CI と同じ）
 ```
 
-Windows では、Rust（stable の最新）と Visual Studio Build Tools の「C++ によるデスクトップ開発」があれば `cargo run` で動きます。
+Windows では、Rust（rustup。版は `rust-toolchain.toml` のものが自動で入る）と Visual Studio Build Tools の「C++ によるデスクトップ開発」があれば `cargo run` で動きます。
 
 ## 著作権・ライセンス
 
