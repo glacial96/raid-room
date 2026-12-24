@@ -227,6 +227,8 @@ pub struct PlannerView {
     /// 最後に消した練習日（部屋の ID と中身）。戻せるように覚えておく
     deleted_session: Option<(String, raid_room_core::Session)>,
     mine: mine::Mine,
+    /// シートにつなぐ前の部屋に残っている練習日
+    left_behind: schedule::LeftBehind,
     /// 日程で、過ぎた練習日をすべて出すか
     show_past: bool,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
@@ -438,6 +440,7 @@ impl PlannerView {
             update_available: None,
             comments: side_comments::CommentBox::new(window, cx),
             deleted_session: None,
+            left_behind: schedule::LeftBehind::default(),
             event_name: bound::BoundInput::new(event_name_input),
             time_input: time_input::TimeInput::new(window, cx),
             session_inputs: session_inputs.map(bound::BoundInput::new),

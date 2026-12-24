@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use super::request::{WHITE, is_app_color, rgb};
-use crate::layout::{Grid, cell_str};
 
 /// アプリの書いたメモの始まりと終わりの印（幅のない文字の、ふつうは現れない並び）
 const NOTE_START: &str = "\u{200b}\u{200c}\u{200b}";
@@ -132,10 +131,17 @@ fn join_notes(people: &str, app: &str) -> String {
 
 /// 「担当」タブに人が付けた見た目。行に ID がないので、メンバー・スキル・受ける攻撃（同じものは上から何番目か）で覚える
 #[derive(Default)]
-pub(super) struct DutyPaints(HashMap<(String, String, String, usize), [Paint; 3]>);
+pub(super) struct DutyPaints {
+    paints: HashMap<DutyKey, [Paint; 3]>,
+    /// 人が表に書いたもの（行, 列の番号, 文）。セルのメモに移す
+    written: Vec<(DutyKey, usize, String)>,
+}
+
+/// メンバー・スキル・攻撃・上から何番目か
+type DutyKey = (String, String, String, usize);
 
 /// 「担当」タブの、1人ぶん（3列）の行の見分け方: 見出しの2行はそのまま、あとはスキルと攻撃
-fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<(String, String, String, usize)> {
+fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<DutyKey> {
     let mut seen: HashMap<(String, String), usize> = HashMap::new();
     let mut member = String::new();
     rows.enumerate()
@@ -152,33 +158,60 @@ fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<(String, String, St
 }
 
 impl DutyPaints {
-    pub(super) fn read(now: &Grid, paints: &Paints) -> Self {
-        let mut out = HashMap::new();
-        for c in (0..now.first().map_or(0, Vec::len)).step_by(3) {
-            let text = |r: &Vec<Value>, i: usize| r.get(c + i).map(cell_str).unwrap_or_default();
-            let keys = duty_keys(now.iter().map(|r| [text(r, 0), text(r, 1), text(r, 2)]));
-            for (key, row) in keys.into_iter().zip(paints) {
+    /// `now` は今の表の文字（人が書いたものは除いて、アプリの書いた中身に戻したもの）
+    pub(super) fn read(now: &[Vec<String>], paints: &Paints) -> Self {
+        let mut out = Self::default();
+        for c in (0..now.iter().map(Vec::len).max().unwrap_or(0)).step_by(3) {
+            for (key, row) in keys_at(now, c).into_iter().zip(paints) {
                 let of = [0, 1, 2].map(|i| row.get(c + i).map(Paint::by_people).unwrap_or_default());
                 if of.iter().any(|p| *p != Paint::default()) {
-                    out.insert(key, of);
+                    out.paints.insert(key, of);
                 }
             }
         }
-        Self(out)
+        out
+    }
+
+    /// 人が書いたものを、書かれたセル（`table` の行・列）のメモに移す
+    pub(super) fn add_written(&mut self, table: &[Vec<String>], (r, c): (usize, usize), text: &str) {
+        if let Some(key) = keys_at(table, c - c % 3).into_iter().nth(r) {
+            self.written.push((key, c % 3, format!("{text}\n\nここは読むだけの一覧です。「軽減表」か「コメント」へ")));
+        }
     }
 
     /// 書く表に重ねる
     pub(super) fn put_on(&self, rows: &mut [Vec<Value>]) {
-        for c in (0..rows.first().map_or(0, Vec::len)).step_by(3) {
-            let text = |r: &Vec<Value>, i: usize| r[c + i]["userEnteredValue"]["stringValue"].as_str().unwrap_or_default().to_string();
-            let keys = duty_keys(rows.iter().map(|r| [text(r, 0), text(r, 1), text(r, 2)]));
-            for (key, row) in keys.iter().zip(rows.iter_mut()) {
-                for (i, p) in self.0.get(key).into_iter().flatten().enumerate() {
-                    p.put_on(&mut row[c + i]);
-                }
+        let table = super::duties::text_of(rows);
+        let mut places: HashMap<DutyKey, (usize, usize)> = HashMap::new();
+        for c in (0..table.first().map_or(0, Vec::len)).step_by(3) {
+            places.extend(keys_at(&table, c).into_iter().enumerate().map(|(r, key)| (key, (r, c))));
+        }
+        let mut dress: HashMap<(usize, usize), Paint> = HashMap::new();
+        for (key, three) in &self.paints {
+            if let Some((r, c)) = places.get(key) {
+                dress.extend(three.iter().enumerate().map(|(i, p)| ((*r, c + i), p.clone())));
+            }
+        }
+        for (key, i, text) in &self.written {
+            // 行がなくなっていれば、その人の見出しに。人もいなければ、いちばん左の見出しに
+            let head = (key.0.clone(), String::new(), String::new(), 0);
+            let at = places.get(key).map(|(r, c)| (*r, c + i)).or(places.get(&head).copied()).unwrap_or_default();
+            let note = &mut dress.entry(at).or_default().note;
+            if !note.contains(text.as_str()) {
+                *note = if note.is_empty() { text.clone() } else { format!("{note}\n{text}") };
+            }
+        }
+        for ((r, c), p) in dress {
+            if let Some(cell) = rows.get_mut(r).and_then(|x| x.get_mut(c)) {
+                p.put_on(cell);
             }
         }
     }
+}
+
+/// 1人ぶんの列（`c` から3列）の、行ごとの見分け方
+fn keys_at(table: &[Vec<String>], c: usize) -> Vec<DutyKey> {
+    duty_keys(table.iter().map(|r| [0, 1, 2].map(|i| r.get(c + i).cloned().unwrap_or_default())))
 }
 
 #[cfg(test)]
