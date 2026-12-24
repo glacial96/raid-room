@@ -116,12 +116,20 @@ enum ImportMode {
 
 /// 照合に使った練習のログと、その結果。プランを直すたびに結果を計算し直すので、一覧もその場で変わる
 struct ReviewLog {
+    /// どのログと照合したか（ボスの名前と何回目か）
+    label: String,
     pulls: Vec<raid_room_core::Pull>,
     result: ReviewResult,
     /// 前の練習日の控え（1晩ぶんの照合で、残っているとき）
     before: Option<raid_room_core::PracticeDay>,
     /// 予定のほうを動かす案（いつも同じだけずれている軽減）
     retimes: Vec<raid_room_core::Retime>,
+    /// ログの攻撃が、プランの攻撃と合っている（違うボスのログではない）
+    same_boss: bool,
+    /// 攻撃が合わなくても、結果を見る（攻撃の名前を自分で付けたプラン）
+    anyway: bool,
+    /// 一覧で押した行と、その軽減（予定にない使用なら None）。軽減表で枠を付ける
+    pointed: Option<(String, Option<String>)>,
 }
 
 enum ReviewResult {
@@ -247,9 +255,9 @@ pub struct PlannerView {
     /// 開いているプランの ID と、その付属情報（スプレッドシートの URL・同期の記録）
     plan_id: String,
     meta: raid_room_store::PlanMeta,
-    import_anonymize: bool,
-    import_casts: bool,
     import_mode: ImportMode,
+    /// URL だけではどの戦闘か決まらず、選んでもらっているところ
+    import_ask: Option<import::Ask>,
     /// 今のプランを照合したログ（別のプランを開くと消す）
     review_log: Option<ReviewLog>,
     /// 前の練習日から直った軽減の一覧を開いている
@@ -257,7 +265,7 @@ pub struct PlannerView {
     /// ライブログの直前の回（保存しない）
     live: live::LiveLog,
     importing: bool,
-    import_msg: Option<String>,
+    import_msg: Option<import::Note>,
     /// FF Logs の接続設定（Client ID / Secret の入力）
     ff_id_input: Entity<InputState>,
     ff_secret_input: Entity<InputState>,
@@ -456,9 +464,8 @@ impl PlannerView {
             id_salt: if offline { String::new() } else { platform::random_token(3) },
             plan_id,
             meta,
-            import_anonymize: false,
-            import_casts: true,
             import_mode: ImportMode::NewPlan,
+            import_ask: None,
             review_log: None,
             show_fixed: false,
             live: live::LiveLog::new(window, cx),

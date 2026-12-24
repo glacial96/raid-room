@@ -48,7 +48,13 @@ impl PlannerView {
 
     /// 自分の列が見えるところまで、横にスクロールする
     fn scroll_to_me(&mut self) {
-        let Some(id) = self.my_member().map(|m| m.id.clone()) else { return };
+        if let Some(id) = self.my_member().map(|m| m.id.clone()) {
+            self.scroll_to_member(&id);
+        }
+    }
+
+    /// メンバーの列が見えるところまで、横にスクロールする
+    pub(super) fn scroll_to_member(&mut self, id: &str) {
         let mut x = 0.0;
         for m in self.visible_members() {
             if m.id == id {
@@ -56,7 +62,7 @@ impl PlannerView {
             }
             x += self.column_width(&m.id);
         }
-        let w = self.column_width(&id);
+        let w = self.column_width(id);
         // 右のパネルがこれから開くなら、その分だけ狭くなる
         let view = self.viewport_members_width() - if self.side_visible() { 0.0 } else { SIDE_W };
         if x < self.h_off || x + w > self.h_off + view {
