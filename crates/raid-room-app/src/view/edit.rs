@@ -161,6 +161,23 @@ impl PlannerView {
         }
     }
 
+    /// Ctrl+Z: 見えている画面のものだけを戻す（日程の画面で、見えない軽減表を変えないように）
+    pub(super) fn undo_here(&mut self, cx: &mut Context<Self>) {
+        match self.mode {
+            Mode::Plan => self.undo(cx),
+            Mode::Schedule => self.undo_schedule(cx),
+            Mode::Live => {}
+        }
+    }
+
+    pub(super) fn redo_here(&mut self, cx: &mut Context<Self>) {
+        match self.mode {
+            Mode::Plan => self.redo(cx),
+            Mode::Schedule => self.redo_schedule(cx),
+            Mode::Live => {}
+        }
+    }
+
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
         let step = self.history.undo(&self.plan, &self.sheet_link());
         if step.is_some() {
@@ -572,8 +589,6 @@ impl PlannerView {
         self.time_input.mark_stale();
         self.member_name.mark_stale();
         self.plan_title.mark_stale();
-        for b in self.session_inputs.iter_mut() {
-            b.mark_stale();
-        }
+        self.days.inputs_stale();
     }
 }

@@ -169,6 +169,66 @@ impl Schedule {
         added
     }
 
+    /// メンバーの名前が変わったので、出欠の名前も変える（(前の名前, 新しい名前)。入れ替えもできるように、まとめて変える）。
+    /// 新しい名前の答えがもうある・2人が同じ名前になるなら、答えが1つに重なってしまうので、変えない。変わったら true
+    pub fn rename_members(&mut self, renames: &[(String, String)]) -> bool {
+        let mut changed = false;
+        for s in &mut self.sessions {
+            let mut moves: Vec<&(String, String)> = renames.iter().filter(|(old, _)| s.replies.contains_key(old)).collect();
+            let twice = |(_, new): &(String, String)| moves.iter().filter(|r| r.1 == *new).count() > 1;
+            let clash: Vec<bool> = moves.iter().map(|r| twice(r)).collect();
+            let mut clash = clash.into_iter();
+            moves.retain(|_| !clash.next().unwrap_or(false));
+            // 行き先に、ここで動かない答えがあるものは外す（外すと、そこへ動くはずだったものも外れる）
+            loop {
+                let leaving: Vec<&String> = moves.iter().map(|r| &r.0).collect();
+                let n = moves.len();
+                moves.retain(|(_, new)| !s.replies.contains_key(new) || leaving.contains(&new));
+                if moves.len() == n {
+                    break;
+                }
+            }
+            let answers: Vec<_> = moves.iter().filter_map(|(old, new)| Some((new.clone(), s.replies.remove(old)?))).collect();
+            changed |= !answers.is_empty();
+            s.replies.extend(answers);
+        }
+        changed
+    }
+
+    /// `today` からの練習日のうち、`other` にないもの。同じ日付・開始の日があっても、メモや答えが違えば入れる
+    pub fn upcoming_not_in(&self, other: &Schedule, today: &str) -> Vec<Session> {
+        let there = |s: &Session| {
+            other.sessions.iter().any(|o| {
+                (&o.date, &o.start) == (&s.date, &s.start)
+                    && o.memo.contains(&s.memo)
+                    && s.replies.iter().all(|(n, r)| o.replies.get(n) == Some(r))
+            })
+        };
+        self.sessions.iter().filter(|s| *s.date >= *today && !there(s)).cloned().collect()
+    }
+
+    /// 別の日程の練習日を、メモと出欠ごと写す。同じ日付・開始の日がもうあれば、そこにないメモと答えだけを足す。
+    /// 違う答えがもうある人は変えずに、その名前を返す
+    pub fn add_copy(&mut self, s: &Session, id_salt: &str) -> Vec<String> {
+        if let Some(o) = self.sessions.iter_mut().find(|o| (&o.date, &o.start) == (&s.date, &s.start)) {
+            if !o.memo.contains(&s.memo) {
+                o.memo = if o.memo.is_empty() { s.memo.clone() } else { format!("{} / {}", o.memo, s.memo) };
+            }
+            let mut kept = Vec::new();
+            for (name, r) in &s.replies {
+                if o.replies.entry(name.clone()).or_insert_with(|| r.clone()) != r {
+                    kept.push(name.clone());
+                }
+            }
+            return kept;
+        }
+        let id = self.add(&s.date, &s.start, &s.end, id_salt);
+        if let Some(new) = self.get_mut(&id) {
+            (new.memo, new.replies) = (s.memo.clone(), s.replies.clone());
+        }
+        Vec::new()
+    }
+
     pub fn get(&self, id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.id == id)
     }
@@ -214,6 +274,41 @@ pub fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
     let (y, m, d) = (y.parse::<i32>().ok()?, m.parse::<u32>().ok()?, d.parse::<u32>().ok()?);
     let (y2, m2, d2) = civil_from_days(days_from_civil(y, m, d));
     ((y2, m2, d2) == (y, m, d) && (1..=12).contains(&m)).then_some((y, m, d))
+}
+
+/// 人の書いた日付を "2027-01-08" に。「2027/1/8」「1/8」「１／８」「1月8日」。読めなければ None。
+/// 年がなければ、`today` 以降で最も近い日にする（過ぎて30日以内なら、その過ぎた日。終わった練習を直しているとみる）
+pub fn read_date(s: &str, today: &str) -> Option<String> {
+    let s: String = s.trim().chars().map(half_width).collect();
+    // 画面に出している「1/22（金）」も読む
+    let s = s.split(['（', '(']).next().unwrap_or_default().trim_end();
+    let s = s.trim_end_matches('日').replace(['年', '月'], "/");
+    if let Some((y, m, d)) = parse_date(&s) {
+        return (y >= 1000).then(|| format_date(y, m, d));
+    }
+    let (year, ..) = parse_date(today)?;
+    let from = add_days(today, -30)?;
+    // 2/29 は、次のうるう年まで見る
+    (year - 1..=year + 8).filter_map(|y| parse_date(&format!("{y}/{s}"))).map(|(y, m, d)| format_date(y, m, d)).find(|d| *d >= from)
+}
+
+/// スプレッドシートに「1/15」と書くと、シートがその年の 1/15 にする。12月に書いたのなら次の年のこと。
+/// 半年より前で、次の年にすると最近か先の日になるなら、次の年の同じ日を返す（年末に書いて、年明けに同期したときも）
+pub fn next_year_if_long_past(date: &str, today: &str) -> Option<String> {
+    let (y, m, d) = parse_date(date)?;
+    let next = format_date(y + 1, m, d);
+    (*date < *add_days(today, -183)? && next >= add_days(today, -30)? && parse_date(&next).is_some()).then_some(next)
+}
+
+/// 全角の数字と記号を半角に
+fn half_width(c: char) -> char {
+    match c {
+        '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+        '／' => '/',
+        '－' | '−' => '-',
+        '：' => ':',
+        _ => c,
+    }
 }
 
 /// (年, 月, 日) を "2027-01-08" に
@@ -273,20 +368,8 @@ pub fn serial_from_date(date: &str) -> Option<f64> {
 
 /// 「21:00」「21時」「2100」を "21:00" に。読めなければ None。24時以降（「25:00」）も書ける
 pub fn parse_clock(s: &str) -> Option<String> {
-    let s: String = s
-        .trim()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_digit() {
-                c
-            } else if ('０'..='９').contains(&c) {
-                char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c)
-            } else {
-                c
-            }
-        })
-        .collect();
-    let s = s.trim_end_matches('分').replace(['時', '：'], ":");
+    let s: String = s.trim().chars().map(half_width).collect();
+    let s = s.trim_end_matches('分').replace('時', ":");
     let (h, m) = match s.split_once(':') {
         Some((h, m)) => (h.parse::<u32>().ok()?, if m.is_empty() { 0 } else { m.parse::<u32>().ok()? }),
         None if s.len() >= 3 && s.is_ascii() => (s[..s.len() - 2].parse().ok()?, s[s.len() - 2..].parse().ok()?),
@@ -341,6 +424,34 @@ mod tests {
     }
 
     #[test]
+    fn dates_people_write() {
+        let read = |s: &str, today: &str| read_date(s, today).unwrap_or_default();
+        // 年がなければ、今日以降で最も近い日
+        assert_eq!(read("1/15", "2026-12-24"), "2027-01-15");
+        assert_eq!(read("１／１６", "2026-12-24"), "2027-01-16");
+        assert_eq!(read("1/22（金）", "2026-12-24"), "2027-01-22");
+        assert_eq!(read("8/1", "2027-01-10"), "2027-08-01");
+        assert_eq!(read("12/24", "2026-12-24"), "2026-12-24");
+        // 過ぎたばかりの日は、その日
+        assert_eq!(read("12/19", "2026-12-24"), "2026-12-19");
+        assert_eq!(read("12/28", "2027-01-05"), "2026-12-28");
+        // 年を書けば、そのまま
+        assert_eq!(read("2026/1/15", "2026-12-24"), "2026-01-15");
+        assert_eq!(read("2027年1月8日", "2026-12-24"), "2027-01-08");
+        assert_eq!(read("1月8日", "2026-12-24"), "2027-01-08");
+        assert_eq!(read("2/29", "2026-12-24"), "2028-02-29");
+        for odd in ["あした", "13/1", "2/30", "1/8/", "26/1/8", "", "1/8、1/9"] {
+            assert_eq!(read_date(odd, "2026-12-24"), None, "{odd}");
+        }
+        // シートが今年にした日付
+        assert_eq!(next_year_if_long_past("2026-01-15", "2026-12-24").as_deref(), Some("2027-01-15"));
+        assert_eq!(next_year_if_long_past("2026-01-15", "2027-01-02").as_deref(), Some("2027-01-15"));
+        for keep in ["2026-10-01", "2025-01-15", "2027-01-15"] {
+            assert_eq!(next_year_if_long_past(keep, "2026-12-24"), None, "{keep}");
+        }
+    }
+
+    #[test]
     fn dates() {
         assert_eq!(parse_date("2027/1/8"), Some((2027, 1, 8)));
         assert_eq!(parse_date("2027-02-30"), None);
@@ -378,5 +489,24 @@ mod tests {
         assert_eq!(sa.label(), "1/8（金） 21:00〜");
         assert_eq!(Attend::cycle(Some(Attend::No)), None);
         assert_eq!(Attend::from_mark("◯"), Some(Attend::Yes));
+    }
+    /// 名前の入れ替え・玉突きは取り違えず、行き先にほかの人の答えがあれば、どちらも変えない
+    #[test]
+    fn renaming_keeps_every_answer() {
+        let mut s = Schedule::default();
+        let day = s.add("2027-01-08", "21:00", "", "");
+        s.set_reply(&day, "a", Some(Attend::Yes));
+        s.set_reply(&day, "b", Some(Attend::No));
+        s.set_reply(&day, "c", Some(Attend::Maybe));
+        let pairs = |p: &[(&str, &str)]| p.iter().map(|(x, y)| (x.to_string(), y.to_string())).collect::<Vec<_>>();
+        let was = s.clone();
+        assert!(!s.rename_members(&pairs(&[("a", "b"), ("b", "c"), ("いない", "d")])));
+        assert_eq!(s, was);
+        assert!(s.rename_members(&pairs(&[("a", "b"), ("b", "d")])));
+        let was_two = s.clone();
+        assert!(!s.rename_members(&pairs(&[("b", "同じ"), ("d", "同じ")])));
+        assert_eq!(s, was_two);
+        let got: Vec<_> = s.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
+        assert_eq!(got, [("b", Attend::Yes), ("c", Attend::Maybe), ("d", Attend::No)]);
     }
 }

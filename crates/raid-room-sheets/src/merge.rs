@@ -88,8 +88,7 @@ fn field_label(field: &str) -> &str {
         "game_version" => "パッチ",
         "date" => "日付",
         "end" => "終了",
-        "status" => "答え",
-        "note" => "一言",
+        "answer" => "答え",
         f => f,
     }
 }
@@ -104,9 +103,9 @@ fn show(field: &str, v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) => "（なし）".into(),
         Some(Value::Number(n)) if field == "time" || field == "start" => n.as_f64().map(|t| format_time(t as f32)).unwrap_or_default(),
-        Some(Value::String(s)) if field == "status" => serde_json::from_value::<raid_room_core::Attend>(Value::String(s.clone()))
-            .map(|a| a.mark().to_string())
-            .unwrap_or_else(|_| s.clone()),
+        Some(v) if field == "answer" => {
+            serde_json::from_value::<raid_room_core::Reply>(v.clone()).map(|r| crate::schedule_view::reply_text(&r)).unwrap_or_default()
+        }
         Some(Value::String(s)) => s.clone(),
         Some(Value::Bool(b)) => (if *b { "はい" } else { "いいえ" }).into(),
         Some(v) => v.to_string(),
@@ -302,21 +301,24 @@ fn schedule_items(s: &raid_room_core::Schedule) -> (Items, Items) {
     let mut sessions = Vec::new();
     let mut replies = Vec::new();
     for x in &s.sessions {
-        let m: Map<String, Value> = [("date", &x.date), ("start", &x.start), ("end", &x.end), ("memo", &x.memo)]
+        // 項目を足したら、ここでコンパイルが止まる（書き忘れると、合わせるたびにその項目が消える）
+        let raid_room_core::Session { id, date, start, end, memo, replies: answers } = x;
+        let m: Map<String, Value> = [("date", date), ("start", start), ("end", end), ("memo", memo)]
             .iter()
             .map(|(k, v)| (k.to_string(), Value::from(v.as_str())))
             .collect();
-        sessions.push((x.id.clone(), m));
-        for (name, r) in &x.replies {
-            let v = serde_json::to_value(r).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
-            replies.push((format!("{}|{name}", x.id), v));
+        sessions.push((id.clone(), m));
+        for (name, r) in answers {
+            // 印と一言はひと組。別々に合わせると、アプリの △ にシートの「行けます」が付く
+            let v = serde_json::to_value(r).unwrap_or_default();
+            replies.push((format!("{id}|{name}"), Map::from_iter([("answer".to_string(), v)])));
         }
     }
     (sessions, replies)
 }
 
 /// 日程を3者で合わせる（`merge3` と同じ決まり。練習日は項目ごと、答えは1人ずつ）。
-/// ぶつかりの鍵は「schedule:練習日ID:項目:値」「replies:練習日ID|名前:項目:値」
+/// ぶつかりの鍵は「schedule:練習日ID:項目:値」「replies:練習日ID|名前:answer:値」（印と一言はひと組）
 pub fn merge_schedule(
     base: &raid_room_core::Schedule,
     local: &raid_room_core::Schedule,
@@ -402,7 +404,7 @@ pub fn merge_schedule(
         for (key, rm) in &replies {
             if let Some((sid, name)) = key.split_once('|')
                 && sid == id
-                && let Ok(r) = serde_json::from_value::<Reply>(Value::Object(rm.clone()))
+                && let Some(Ok(r)) = rm.get("answer").map(|v| serde_json::from_value::<Reply>(v.clone()))
             {
                 s.replies.insert(name.to_string(), r);
             }
@@ -549,7 +551,7 @@ mod tests {
         r2.set_reply(&a, "MT", Some(Attend::No));
         let (_, c, _) = merge_schedule(&base, &l2, &r2, &HashMap::new());
         assert_eq!(c.len(), 1);
-        assert!(c[0].key.starts_with(&format!("replies:{a}|MT:status:")), "{}", c[0].key);
+        assert!(c[0].key.starts_with(&format!("replies:{a}|MT:answer:")), "{}", c[0].key);
         assert!(c[0].label.contains("MT の出欠"), "{}", c[0].label);
     }
 }

@@ -1087,8 +1087,8 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     // 日付とメモを打って確定
     cx.update_window(window.into(), |_, window, cx| {
         view.update(cx, |v, cx| {
-            v.session_inputs[0].input.update(cx, |s, cx| s.set_value("2030/1/15", window, cx));
-            v.session_inputs[3].input.update(cx, |s, cx| s.set_value("零式4層", window, cx));
+            v.days.inputs[0].input.update(cx, |s, cx| s.set_value("2030/1/15", window, cx));
+            v.days.inputs[3].input.update(cx, |s, cx| s.set_value("零式4層", window, cx));
             v.commit_session_inputs(cx);
         })
     })
@@ -1110,29 +1110,200 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
         assert!(v.room.schedule.sessions.len() == 1 && v.room.schedule.get(&sid).is_none() && v.selection == Selection::None)
     });
     // 消した練習日は、出欠ごと戻せる
-    let gone = "session-restore";
-    click(cx, window, gone);
+    click(cx, window, "undo");
     frame(cx, window);
     view.read_with(cx, |v, _| {
         let s = v.room.schedule.get(&sid).expect("戻る");
         assert_eq!((s.date.as_str(), s.memo.as_str()), ("2030-01-15", "零式4層"));
         assert_eq!(v.room.schedule.sessions[0].id, sid, "日付の順に入る");
     });
-    assert!(!has(cx, window, gone));
-    // 消したあとに足した練習日が同じ ID になっても、両方残る
-    view.update(cx, |v, cx| {
-        let id = v.room.schedule.sessions[1].id.clone();
-        v.delete_session(&id, cx);
-        v.add_session(cx);
-        v.restore_session(cx);
-        let mut ids: Vec<_> = v.room.schedule.sessions.iter().map(|s| s.id.clone()).collect();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), 3);
-    });
     // 軽減表に戻る
     click(cx, window, "mode-plan");
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));
+}
+
+/// Ctrl+Z は、見えている画面のものだけを戻す。日程は、消した練習日も答えも1つずつ戻り、見えない軽減表は変わらない
+#[gpui_kit::test]
+fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let press = |cx: &mut TestAppContext, key: &'static str| {
+        cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse(key).unwrap());
+        frame(cx, window);
+    };
+    view.update(cx, |v, cx| {
+        v.plan.placements.clear();
+        v.changed(cx);
+    });
+    click(cx, window, "mode-schedule");
+    frame(cx, window);
+    press(cx, "ctrl-z"); // 日程では、まだ何もしていない
+    view.update(cx, |v, cx| {
+        v.add_session(cx);
+        v.add_session(cx);
+        let ids: Vec<_> = v.room.schedule.sessions.iter().map(|s| s.id.clone()).collect();
+        v.cycle_reply(&ids[0], "MT", cx);
+        v.delete_session(&ids[0], cx);
+        v.delete_session(&ids[1], cx);
+    });
+    frame(cx, window);
+    press(cx, "ctrl-z");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.room.schedule.sessions.len(), 1);
+        assert_eq!(v.selection, Selection::Session(v.room.schedule.sessions[0].id.clone()), "戻った日を選ぶ");
+    });
+    press(cx, "ctrl-z");
+    let answered = |cx: &mut TestAppContext| {
+        view.read_with(cx, |v, _| (v.room.schedule.sessions.len(), v.room.schedule.sessions[0].replies.contains_key("MT")))
+    };
+    assert_eq!(answered(cx), (2, true));
+    press(cx, "ctrl-z");
+    assert_eq!(answered(cx), (2, false));
+    press(cx, "ctrl-y");
+    assert_eq!(answered(cx), (2, true));
+    // 欄で直して Enter を押したら、続けて押した Ctrl+Z は日程に効く
+    click(cx, window, format!("session-{}", view.read_with(cx, |v, _| v.room.schedule.sessions[0].id.clone())));
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.days.inputs[3].input.update(cx, |s, cx| {
+                s.focus(window, cx);
+                s.set_value("零式4層", window, cx)
+            })
+        })
+    })
+    .unwrap();
+    let memo = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.room.schedule.sessions[0].memo.clone());
+    press(cx, "enter");
+    assert_eq!(memo(cx), "零式4層");
+    press(cx, "ctrl-z");
+    assert_eq!((memo(cx).as_str(), answered(cx)), ("", (2, true)));
+    // 直前の回の画面には、戻すものがない
+    click(cx, window, "mode-live");
+    frame(cx, window);
+    press(cx, "ctrl-z");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.storage.load_room(&v.room_id).schedule, v.room.schedule, "保存もされる");
+        assert!(v.plan.placements.is_empty(), "見えない軽減表は変わらない");
+    });
+    // コメントを書きかけて日程を見てきても、軽減表の Ctrl+Z が効く
+    click(cx, window, "mode-plan");
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.focus(window, cx))))
+        .unwrap();
+    click(cx, window, "mode-schedule");
+    click(cx, window, "mode-plan");
+    frame(cx, window);
+    press(cx, "ctrl-z");
+    view.read_with(cx, |v, _| assert!(!v.plan.placements.is_empty()));
+}
+
+/// 消した練習日を足し直して、そこにほかの人が答えても、消した日の答えとは混ざらず、両方残せる
+#[gpui_kit::test]
+fn a_deleted_day_and_its_replacement_stay_apart(cx: &mut TestAppContext) {
+    let (_window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.add_session(cx);
+        let old = v.room.schedule.sessions[0].id.clone();
+        v.cycle_reply(&old, "MT", cx);
+        v.delete_session(&old, cx);
+        v.add_session(cx);
+        let new = v.room.schedule.sessions[0].id.clone();
+        assert_ne!(old, new);
+        // 同期で、足し直した日に ST が答えた
+        v.room.schedule.set_reply(&new, "ST", Some(raid_room_core::Attend::Yes));
+        v.save_room();
+        v.undo_schedule(cx); // 足した日は、答えがあるので残る
+        assert!(v.room.schedule.get(&new).is_some() && v.status.contains("ほかの人"), "{}", v.status);
+        v.undo_schedule(cx);
+        let names = |id: &str| v.room.schedule.get(id).unwrap().replies.keys().cloned().collect::<Vec<_>>();
+        assert_eq!((names(&old), names(&new)), (vec!["MT".to_string()], vec!["ST".to_string()]));
+    });
+}
+
+/// 年のない日付は、今日以降で最も近い日になり、どの年にしたかが欄に出る。Enter を押していないメモも、同期の前に入る
+#[gpui_kit::test]
+fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-schedule");
+    click(cx, window, "schedule-add");
+    frame(cx, window);
+    // 60日前の日を、年なしで書く
+    let today = crate::platform::today();
+    let past = raid_room_core::schedule::add_days(&today, -60).unwrap();
+    let (y, m, d) = raid_room_core::schedule::parse_date(&past).unwrap();
+    let write = |cx: &mut TestAppContext, i: usize, text: String| {
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |v, cx| v.days.inputs[i].input.update(cx, |s, cx| s.set_value(text, window, cx)))
+        })
+        .unwrap();
+    };
+    write(cx, 0, format!("{m}/{d}"));
+    write(cx, 3, "零式4層".into());
+    view.update(cx, |v, cx| v.sheet_sync(cx));
+    view.read_with(cx, |v, _| {
+        let s = &v.room.schedule.sessions[0];
+        assert_eq!((s.date.as_str(), s.memo.as_str()), (format!("{}-{m:02}-{d:02}", y + 1).as_str(), "零式4層"));
+    });
+    // 欄に年が出る。書きかけのほかの欄はそのまま
+    write(cx, 3, "零式4層 後半".into());
+    frame(cx, window);
+    view.read_with(cx, |v, cx| {
+        let shown = |i: usize| v.days.inputs[i].input.read(cx).value().to_string();
+        assert_eq!((shown(0), shown(3)), (format!("{}/{m}/{d}", y + 1), "零式4層 後半".to_string()));
+    });
+    // 読めない日付は変えず、書き直すまで理由を欄の下に出す
+    let refusal = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.days.inputs[0].refusal(cx));
+    write(cx, 0, "来週の金".into());
+    view.update(cx, |v, cx| v.commit_session_inputs(cx));
+    frame(cx, window);
+    assert!(refusal(cx).is_some());
+    assert!(has(cx, window, "session-refused"));
+    view.read_with(cx, |v, _| assert_eq!(v.room.schedule.sessions[0].date, format!("{}-{m:02}-{d:02}", y + 1)));
+    write(cx, 0, "2030/1/15".into());
+    view.update(cx, |v, cx| v.commit_session_inputs(cx));
+    frame(cx, window);
+    assert!(refusal(cx).is_none() && !has(cx, window, "session-refused"));
+    view.read_with(cx, |v, _| assert_eq!(v.room.schedule.sessions[0].date, "2030-01-15"));
+}
+
+/// シートとつなぐ前に出した練習日が、つないだ部屋にないとき、足すか聞く。足せば出欠も付いてくる
+#[gpui_kit::test]
+fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let mut in_sheet = raid_room_core::Schedule::default();
+    let there = in_sheet.add("2090-01-08", "21:00", "", "s");
+    in_sheet.set_reply(&there, "MT", Some(raid_room_core::Attend::Yes));
+    view.update(cx, |v, cx| {
+        let id = v.room.schedule.add("2090-01-15", "22:00", "24:00", "t");
+        v.room.schedule.set_reply(&id, "MT", Some(raid_room_core::Attend::Yes));
+        // シートにもある日。メモと、シートにない人の答えだけを足す
+        let same = v.room.schedule.add("2090-01-08", "21:00", "", "t");
+        v.room.schedule.set_reply(&same, "ST", Some(raid_room_core::Attend::No));
+        v.room.schedule.set_reply(&same, "MT", Some(raid_room_core::Attend::No));
+        v.room.schedule.get_mut(&same).unwrap().memo = "新年会".into();
+        v.room.schedule.add("2020-01-08", "21:00", "", "t"); // 過ぎた
+        v.save_room();
+        let sent = v.plan.clone();
+        finish_sync(v, &sent, None, &sent, &in_sheet, cx);
+        assert_eq!(v.room.schedule, in_sheet, "聞くまでは足さない");
+        assert!(v.sheet_msg.as_ref().is_some_and(|m| m.contains("練習日 2件")), "{:?}", v.sheet_msg);
+    });
+    click(cx, window, "mode-schedule");
+    frame(cx, window);
+    assert!(has(cx, window, "left-behind"));
+    click(cx, window, "left-behind-add");
+    frame(cx, window);
+    assert!(!has(cx, window, "left-behind"));
+    view.read_with(cx, |v, _| {
+        let s = &v.room.schedule.sessions;
+        assert_eq!((s.len(), s[1].date.as_str(), s[1].end.as_str()), (2, "2090-01-15", "24:00"));
+        assert!(s[1].replies.contains_key("MT"));
+        assert!(s[0].memo == "新年会" && s[0].replies.contains_key("ST"), "{:?}", s[0]);
+        assert_eq!(s[0].replies["MT"].status, raid_room_core::Attend::Yes);
+        assert!(v.status.contains("MT") && !v.status.contains("ST") && v.sheet_msg.is_none(), "{}", v.status);
+        assert_eq!(v.storage.load_room(raid_room_store::LOCAL_ROOM).schedule.sessions.len(), 3, "元の部屋には残す");
+        assert_eq!(v.storage.load_room("sheet").schedule, v.room.schedule);
+    });
 }
 
 /// 別のプランを見て戻ってきても、元に戻せる。ほかで直されていたら、古い履歴で上書きしない
@@ -1454,6 +1625,40 @@ fn undo_after_a_sync_keeps_what_others_wrote(cx: &mut TestAppContext) {
         assert_eq!(v.plan.title, "シートのプラン");
         v.undo(cx);
         assert_eq!(v.plan.to_json(), sent.to_json());
+    });
+}
+
+/// シートで自分の名前が直されても、「自分」は付いてきて、同期を待つあいだに答えた出欠も1人分のまま
+#[gpui_kit::test]
+fn being_renamed_on_the_sheet_keeps_me_and_my_answers(cx: &mut TestAppContext) {
+    use raid_room_core::Attend;
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        let sent = v.plan.clone();
+        finish_sync(v, &sent, Some(&sent), &sent, &Default::default(), cx);
+        let (old, day) = (sent.members[0].name.clone(), v.room.schedule.add("2090-01-08", "21:00", "", "t"));
+        v.room.schedule.set_reply(&day, &old, Some(Attend::Yes));
+        v.ui.me.insert(v.room_id.clone(), old.clone());
+        let before = v.room.schedule.clone();
+        // 待つあいだに、答えを変えた
+        v.room.schedule.set_reply(&day, &old, Some(Attend::Maybe));
+        let (mut synced, mut schedule) = (sent.clone(), before.clone());
+        synced.members[0].name = "新しい名前".into();
+        schedule.rename_members(&[(old, "新しい名前".into())]);
+        let report = raid_room_sheets::SyncReport {
+            plan_id: "pa".into(),
+            plan: synced,
+            sheet_edits: Default::default(),
+            notes: Vec::new(),
+            schedule,
+            sheet_title: String::new(),
+        };
+        let link = v.history.link();
+        let sent = super::sheets::Sent { sheet: "sheet".into(), plan: sent, schedule: before, had_base: true, joined: false, link };
+        v.sheet_synced(report, sent, cx);
+        assert_eq!(v.my_name(), Some("新しい名前"));
+        let replies: Vec<_> = v.room.schedule.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
+        assert_eq!(replies, [("新しい名前", Attend::Maybe)]);
     });
 }
 

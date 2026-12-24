@@ -190,9 +190,9 @@ impl PlannerView {
     }
 
     /// 表の行の攻撃を、軽減表で開く
-    fn open_live_attack(&mut self, event: &str, cx: &mut Context<Self>) {
+    fn open_live_attack(&mut self, event: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.plan.event(event).map(|e| e.time) else { return };
-        self.set_mode(Mode::Plan, cx);
+        self.set_mode(Mode::Plan, window, cx);
         self.selection = Selection::Event(event.to_string());
         self.scroll_to_time(t);
         cx.notify();
@@ -385,7 +385,7 @@ impl PlannerView {
             .when_some(target, |d, id| {
                 d.cursor_pointer()
                     .hover(|d| d.bg(surface_hover()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_live_attack(&id, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_live_attack(&id, window, cx)))
             })
     }
 

@@ -1,14 +1,19 @@
 //! シートを初めて開いた人が、説明を探さずに使えるようにする部品（docs/specs/sheet-layout.md の「初めて開いた人に」）。
 //! 見えるところに書く短い案内、タブの並び、「担当」タブの自分の列へのリンク。
 
+use raid_room_core::Plan;
 use serde_json::{Value, json};
 
 use super::request::*;
 
 /// タブの並びを今の形にした、表示の作り方の版。これより前の版が作ったタブは、1度だけ並べ直す
 pub(super) const ARRANGED_SINCE: u32 = 2;
-/// 「担当」タブの見出しの行数: 見るだけのタブだという案内 / メンバー / 列の名前
-pub(super) const DUTY_HEAD_ROWS: usize = 3;
+/// 「担当」タブの表の見出しの行数: メンバー / 列の名前
+pub(super) const DUTY_TABLE_HEAD: usize = 2;
+/// 「担当」タブの表の上の、見るだけのタブだという案内の行数
+const DUTY_GUIDE_ROWS: usize = 1;
+/// 「担当」タブの、固定する行数
+pub(super) const DUTY_HEAD_ROWS: usize = DUTY_GUIDE_ROWS + DUTY_TABLE_HEAD;
 /// 「担当」タブの左の、メンバーの名前の列。右へ送っても見えるように固定する
 pub(super) const DUTY_INDEX_COLS: usize = 1;
 /// 「担当」タブの、1人ぶんの列の名前。列を足すときは、前の版の幅で読む分けも要る
@@ -16,7 +21,7 @@ pub(super) const DUTY_COLUMNS: [&str; 3] = ["時刻", "スキル", "攻撃"];
 /// 「担当」タブの、1人ぶんの列の数
 pub(super) const DUTY_WIDTH: usize = DUTY_COLUMNS.len();
 /// 「担当」タブのいちばん上の案内。自分の担当を最初に見るタブなので、ここで直すものだと思われやすい
-pub(super) const DUTY_GUIDE: &str = "見るだけの一覧です。直すのは「軽減表」タブで。";
+const DUTY_GUIDE: &str = "直すのは「軽減表」タブで。";
 
 /// 軽減表の「ボスの攻撃」の見出し。見出しは3行ぶんの高さがあるので、空いているところに書き方を出す
 /// （列は隠し行の印で見つけるので、見出しの文は自由に変えてよい）
@@ -34,11 +39,27 @@ pub(super) fn attack_head_style(sheet: i64, row: usize, col: usize) -> Value {
     text_runs(sheet, row, col, vec![json!({ "startIndex": 0, "format": {} }), small])
 }
 
-/// `version` の版（タブの印にある）が書いた「担当」タブの、表の始まり（メンバーの見出しの行, 左の列）。
+/// `version` の版（タブの印にある）が書いた「担当」タブの、表の始まり（メンバーの見出しの行, 左の列）。その上と左が、[`frame_duties`] の付けたもの。
 /// 見出しの文字は人が書き換えられるので、文字では探さない
 pub(super) fn duty_corner(version: u32) -> (usize, usize) {
     // 前の版の表には、上の案内の行と、左の名前の列がない
-    if version < ARRANGED_SINCE { (0, 0) } else { (1, DUTY_INDEX_COLS) }
+    if version < ARRANGED_SINCE { (0, 0) } else { (DUTY_GUIDE_ROWS, DUTY_INDEX_COLS) }
+}
+
+/// 「担当」の表（`table`）に、上の案内の行と、左の名前の列を付ける
+pub(super) fn frame_duties(plan: &Plan, sheet: i64, table: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
+    let blank = || cell("", &Fmt::default());
+    let n_cols = duty_col(plan.members.len());
+    let mut rows = vec![vec![blank(); n_cols]];
+    rows.extend(table.into_iter().map(|r| std::iter::once(blank()).chain(r).collect()));
+    rows.resize(rows.len().max(DUTY_HEAD_ROWS + plan.members.len()), vec![blank(); n_cols]);
+    if let Some(guide) = rows[0].get_mut(DUTY_INDEX_COLS) {
+        *guide = cell(DUTY_GUIDE, &Fmt { fg: Some(DIM_TEXT), size: Some(9), ..Default::default() });
+    }
+    for (i, m) in plan.members.iter().enumerate().filter(|(_, m)| !m.name.is_empty()) {
+        rows[DUTY_HEAD_ROWS + i][0] = duty_link(sheet, i, &m.name);
+    }
+    rows
 }
 
 /// 「担当」タブの、`i` 番目のメンバーの列
@@ -49,8 +70,8 @@ pub(super) fn duty_col(i: usize) -> usize {
 /// 「担当」タブの左の列の、名前のリンク（押すと、その人の列へ移る）。
 /// 1人3列で横に長く、開いたときに見えるのは2、3人ぶんなので。
 /// 1つのセルに全員のリンクを入れると、押したときに番地だけの一覧が出て、だれのものか分からない
-pub(super) fn duty_link(sheet: i64, i: usize, name: &str) -> Value {
-    let mut c = cell(name, &Fmt { center: true, bold: true, ..Default::default() });
+fn duty_link(sheet: i64, i: usize, name: &str) -> Value {
+    let mut c = cell(name, &Fmt { bold: true, ..Default::default() });
     let uri = format!("#gid={sheet}&range={}{}", col_name(duty_col(i)), DUTY_HEAD_ROWS - 1);
     c["userEnteredFormat"]["textFormat"]["link"] = json!({ "uri": uri });
     c

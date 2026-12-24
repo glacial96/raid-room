@@ -4,6 +4,7 @@
 use raid_room_core::{Attend, DamageType};
 
 use super::fake::{Book, FakeSheets};
+use super::guide::DUTY_TABLE_HEAD;
 use super::race_tests::{assert_settled, attack_row, rename_attack, start};
 use super::*;
 use crate::layout::{COL_TAG, COL_TIME};
@@ -508,12 +509,17 @@ fn tabs_from_the_previous_version_are_brought_up_to_date() {
         for t in &mut b.tabs {
             for m in &mut t.metadata {
                 m.2 = m.2.replace("|3|", "|1|");
+                if t.title == "担当" {
+                    // 前の版は、書いたときの要約を残していない
+                    m.2 = format!("{}|", m.2.rsplit_once('|').unwrap().0);
+                }
             }
         }
         b.tabs.sort_by_key(|t| ["軽減表", "コメント", "担当", "メンバー", "日程"].iter().position(|x| *x == t.title));
     });
     let r = a.sync(&s);
     assert_eq!((r.sheet_edits.added, r.sheet_edits.changed, r.sheet_edits.removed), (0, 0, 0));
+    assert!(r.sheet_edits.warnings.is_empty(), "形が変わっただけなら、人が書いたと知らせない: {:?}", r.sheet_edits.warnings);
     let mut b = s.book();
     assert_eq!(visible_tabs(&b), ["軽減表", "担当", "日程", "コメント", "メンバー"]);
     let r = row_of(&mut b, "担当", "リプライザル");
@@ -632,5 +638,49 @@ fn comments_from_the_previous_version_get_the_answer_column() {
     assert_eq!(a.plan.comments[0].body, "散開は南");
     let head: Vec<Value> = COMMENT_HEADERS.iter().chain(&COMMENT_SNAP_HEADERS).map(|h| json!(h)).collect();
     assert_eq!(s.book().tab("コメント").cells[0], head);
+    assert_settled(&s, &mut a);
+}
+
+/// メンバーの名前とジョブを直しても、「担当」のその人の列に付けた色と、書かれたもののメモは、その人に付いていく
+#[test]
+fn paint_on_the_duty_tab_follows_a_renamed_member() {
+    let (s, mut a, _) = start();
+    let mut at = (0, 0);
+    s.edit(|b| {
+        let r = row_of(b, "担当", "リプライザル");
+        let t = b.tab("担当");
+        at = (r, t.cells[r].iter().position(|v| v == "リプライザル").unwrap());
+        t.dress(at.0, at.1, bg(YELLOW));
+        t.dress(DUTY_HEAD_ROWS, 0, json!({ "note": "わたし" }));
+        t.put(at.0, at.1 + 1, json!("ここは交代"));
+        t.put(at.0 + 1, at.1, json!("忘れやすい"));
+        b.tab("メンバー").put(1, M_NAME, json!("MT さん"));
+    });
+    let r = a.sync(&s);
+    assert_eq!(r.sheet_edits.warnings.len(), 2, "{:?}", r.sheet_edits.warnings);
+    for _ in 0..2 {
+        let mut b = s.book();
+        assert_eq!(mine(&mut b, "担当", at.0, at.1), json!({ "userEnteredFormat": bg(YELLOW) }));
+        assert_eq!(mine(&mut b, "担当", DUTY_HEAD_ROWS, 0)["note"], "わたし");
+        assert!(mine(&mut b, "担当", at.0, at.1 + 1)["note"].as_str().unwrap().starts_with("ここは交代"));
+        let head = mine(&mut b, "担当", DUTY_HEAD_ROWS - DUTY_TABLE_HEAD, DUTY_INDEX_COLS);
+        assert!(head["note"].as_str().unwrap().starts_with("忘れやすい"), "どの行でもなければ、その人の見出し: {head}");
+        a.sync(&s);
+    }
+}
+
+/// 新しい行に、内容と返信を一緒に書いても、どちらも残る。読めない行なら、返信も書かれたまま残す
+#[test]
+fn an_answer_on_a_new_line_is_not_lost() {
+    use crate::layout::{C_BODY, C_REPLY, C_TIME};
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        b.tab("コメント").type_row(1, &[(C_BODY, "散開は北"), (C_REPLY, "了解")]);
+        b.tab("コメント").type_row(2, &[(C_TIME, "あとで"), (C_BODY, "集合"), (C_REPLY, "はい")]);
+    });
+    a.sync(&s);
+    let bodies: Vec<_> = a.plan.comments.iter().map(|c| (c.body.as_str(), c.reply_to.is_some())).collect();
+    assert_eq!(bodies, [("散開は北", false), ("了解", true)]);
+    assert!(s.book().tab("コメント").cells.iter().any(|r| r.iter().any(|v| v == "集合") && r.iter().any(|v| v == "はい")));
     assert_settled(&s, &mut a);
 }

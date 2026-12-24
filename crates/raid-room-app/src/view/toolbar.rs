@@ -23,7 +23,7 @@ impl PlannerView {
                 .child(self.render_help())
                 .into_any_element();
         }
-        // 日程の画面: 部屋の名前と、同期・ヘルプだけ（軽減表の道具は出さない）
+        // 日程の画面: 部屋の名前と、元に戻す・同期・ヘルプだけ（軽減表の道具は出さない）
         if self.mode == Mode::Schedule {
             return div()
                 .flex()
@@ -35,6 +35,8 @@ impl PlannerView {
                 .bg(panel())
                 .child(div().min_w_0().mr_1().child(self.render_plan_menu(cx)))
                 .child(div().flex_1())
+                .children(self.schedule_undo_buttons(cx))
+                .child(sep())
                 .child(self.mine_button(cx))
                 .child(
                     icon_btn("open-sheets", Ic::Sheet, "Google スプレッドシート（日程も、開いているプランと一緒に同期します）")

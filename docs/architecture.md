@@ -38,7 +38,7 @@
 4. store: 手元に保存するものがあれば
 5. app: `view/<機能>.rs` に画面、`view/tests.rs` に操作のテスト、左端の列にアイコン
 
-画面の状態は、機能のファイルに構造体を置き、`PlannerView` には1項目だけ足す（見本: `live.rs` の `LiveLog`、`side_comments.rs` の `CommentBox`）。入力欄と購読もその構造体の `new` で作り、ほかのファイルから触るものだけ `pub(super)` にする。`PlannerView` に直接置くのは、開いているプランと部屋、選択、スクロールのような、どの機能も使うものだけ。
+画面の状態は、機能のファイルに構造体を置き、`PlannerView` には1項目だけ足す（見本: `live.rs` の `LiveLog`、`side_comments.rs` の `CommentBox`、`schedule.rs` の `Days`）。入力欄と購読もその構造体の `new` で作り、ほかのファイルから触るものだけ `pub(super)` にする。`PlannerView` に直接置くのは、開いているプランと部屋、選択、スクロールのような、どの機能も使うものだけ。
 入力欄を足したら、`view/mod.rs` の `input_focused`（入力中の Delete や矢印が、選んでいる攻撃や軽減に効かないように）、`bound.rs` の `commit_inputs`（閉じる・同期の前に確定する）、`edit.rs` の `names_stale` にも足す。
 
 シートに出さない機能（分析など）は 2 と 5 だけでよい。
@@ -143,6 +143,7 @@
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
 | `sheets.rs`・`plans.rs` | スプレッドシート、プランの一覧 |
 | `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |
+| `schedule_history.rs` | 日程の元に戻す / やり直し（部屋ごと。画面に依存しない） |
 | `live.rs` | ライブログの「直前の回」（保存しない） |
 | `patch.rs` | スキル定義のパッチを見る・変える |
 | `bound.rs` | 入力欄と、選んでいるものの名前の結び付け。書いて確定する欄は `bound_field` で出し、`commit_inputs` で確定する |
