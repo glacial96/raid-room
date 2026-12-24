@@ -1190,13 +1190,16 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
     view.update(cx, |v, cx| {
         let id = v.room.schedule.add("2090-01-15", "22:00", "24:00", "t");
         v.room.schedule.set_reply(&id, "MT", Some(raid_room_core::Attend::Yes));
-        v.room.schedule.add("2090-01-08", "21:00", "", "t"); // シートにもある
+        // シートにもある日。メモと、シートにない人の答えだけを足す
+        let same = v.room.schedule.add("2090-01-08", "21:00", "", "t");
+        v.room.schedule.set_reply(&same, "ST", Some(raid_room_core::Attend::No));
+        v.room.schedule.get_mut(&same).unwrap().memo = "新年会".into();
         v.room.schedule.add("2020-01-08", "21:00", "", "t"); // 過ぎた
         v.save_room();
         let sent = v.plan.clone();
         finish_sync(v, &sent, None, &sent, &in_sheet, cx);
         assert_eq!(v.room.schedule, in_sheet, "聞くまでは足さない");
-        assert!(v.sheet_warnings.iter().any(|w| w.contains("練習日 1件")), "{:?}", v.sheet_warnings);
+        assert!(v.sheet_msg.as_ref().is_some_and(|m| m.contains("練習日 2件")), "{:?}", v.sheet_msg);
     });
     click(cx, window, "mode-schedule");
     frame(cx, window);
@@ -1208,6 +1211,7 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         let s = &v.room.schedule.sessions;
         assert_eq!((s.len(), s[1].date.as_str(), s[1].end.as_str()), (2, "2090-01-15", "24:00"));
         assert!(s[1].replies.contains_key("MT"));
+        assert!(s[0].memo == "新年会" && s[0].replies.contains_key("ST"), "{:?}", s[0]);
         assert_eq!(v.storage.load_room(raid_room_store::LOCAL_ROOM).schedule.sessions.len(), 3, "元の部屋には残す");
         assert_eq!(v.storage.load_room("sheet").schedule, v.room.schedule);
     });

@@ -195,15 +195,27 @@ impl Schedule {
         changed
     }
 
-    /// `today` からの練習日のうち、`other` に同じ日付・開始のものがないもの
+    /// `today` からの練習日のうち、`other` にないもの。同じ日付・開始の日があっても、そこにないメモや答えがあれば入れる
     pub fn upcoming_not_in(&self, other: &Schedule, today: &str) -> Vec<Session> {
-        let there = |s: &Session| other.sessions.iter().any(|o| (&o.date, &o.start) == (&s.date, &s.start));
+        let there = |s: &Session| {
+            other.sessions.iter().any(|o| {
+                (&o.date, &o.start) == (&s.date, &s.start)
+                    && o.memo.contains(&s.memo)
+                    && s.replies.keys().all(|n| o.replies.contains_key(n))
+            })
+        };
         self.sessions.iter().filter(|s| *s.date >= *today && !there(s)).cloned().collect()
     }
 
-    /// 別の日程の練習日を、メモと出欠ごと写す。同じ日付・開始のものがもうあれば足さない
+    /// 別の日程の練習日を、メモと出欠ごと写す。同じ日付・開始の日がもうあれば、そこにないメモと答えだけを足す（ある答えは変えない）
     pub fn add_copy(&mut self, s: &Session, id_salt: &str) {
-        if self.sessions.iter().any(|o| (&o.date, &o.start) == (&s.date, &s.start)) {
+        if let Some(o) = self.sessions.iter_mut().find(|o| (&o.date, &o.start) == (&s.date, &s.start)) {
+            if !o.memo.contains(&s.memo) {
+                o.memo = if o.memo.is_empty() { s.memo.clone() } else { format!("{} / {}", o.memo, s.memo) };
+            }
+            for (name, r) in &s.replies {
+                o.replies.entry(name.clone()).or_insert_with(|| r.clone());
+            }
             return;
         }
         let id = self.add(&s.date, &s.start, &s.end, id_salt);

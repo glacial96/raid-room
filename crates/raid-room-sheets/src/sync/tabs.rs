@@ -421,11 +421,10 @@ fn was_deleted(edits: &SheetEdits, tab: &str, id: &str) -> bool {
     edits.deleted_rows.iter().any(|(t, r)| *t == tab && r == id)
 }
 
-/// 戻した行に、消すときのやり方を書く（メモと色は、次に書くときに消える）
+/// 戻した行に、消すときのやり方を書く（次に書くときに消える。色は付けない: 白い字のロールの色や、攻撃の色とまぎれる）
 fn mark_returned(cell: &mut Value, how: &str) {
     let note = [cell["note"].as_str(), Some(how)].into_iter().flatten().collect::<Vec<_>>().join("\n");
     cell["note"] = json!(note);
-    cell["userEnteredFormat"]["backgroundColor"] = rgb(KEPT_BG);
 }
 
 /// 行ごと消されて戻した行を、アプリで知らせる文（書く表にある行だけ。アプリでも消したものは戻らない）
@@ -434,14 +433,14 @@ pub(super) fn deleted_row_notes(plan: &Plan, t: &Table, edits: &SheetEdits) -> V
     for r in t.rows.iter().filter(|r| was_deleted(edits, IN_MITIGATION, &r.id)) {
         match &r.kind {
             RowKind::Event(id) => attacks.push(format!("「{}」（{}）", plan.event(id).map_or("", |e| &e.name), format_time(r.time))),
-            RowKind::Free => free.push(format_time(r.time)),
+            RowKind::Free => free.push(format!(" {}", format_time(r.time))),
         }
     }
     let members = plan.members.iter().filter(|m| was_deleted(edits, IN_MEMBERS, &m.id)).map(|m| format!("「{}」", m.name)).collect();
     let note = |(tab, names, how): (&str, Vec<String>, &str)| {
         let more = if names.len() > 3 { format!(" ほか {}件", names.len() - 3) } else { String::new() };
         let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join("、");
-        (!names.is_empty()).then(|| format!("{tab}の {shown}{more}: {how}"))
+        (!names.is_empty()).then(|| format!("{tab}の{shown}{more}: {how}"))
     };
     let all = [("軽減表", attacks, DELETE_ATTACK), ("軽減表", free, DELETE_FREE_ROW), ("メンバー", members, DELETE_MEMBER)];
     all.into_iter().filter_map(note).collect()

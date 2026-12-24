@@ -285,7 +285,6 @@ impl PlannerView {
         if self.meta.synced.as_ref().is_none_or(|s| s.spreadsheet_id != sent.sheet) {
             msg.push("メンバーにはスプレッドシートのリンクを送ってください（右のボタンでコピー）。".into());
         }
-        self.sheet_msg = Some(msg.join(""));
 
         // 控えは、プランを保存できたときだけ進める。控えだけが新しいと、ファイルの古いプランを読み直したときに、
         // シートで足されたものを「アプリで消した」と取り違えて、次の同期で消してしまう
@@ -322,8 +321,9 @@ impl PlannerView {
             self.rename_me(&old, &new);
         }
         if let Some(n) = before.map(|b| self.offer_left_behind(&b)).filter(|n| *n > 0) {
-            notes.push(format!("つなぐ前の練習日 {n}件を、「日程」で足せます"));
+            msg.push(format!("つなぐ前の練習日 {n}件を、「日程」で足せます。"));
         }
+        self.sheet_msg = Some(msg.join(""));
         self.sheet_warnings = r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes).collect();
     }
 

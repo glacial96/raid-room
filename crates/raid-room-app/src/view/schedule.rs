@@ -13,34 +13,36 @@ const RECENT_PAST: usize = 2;
 
 /// シートとつなぐ前に「この PC」の部屋に出していた練習日で、つないだ部屋にはないもの。足すかどうかを聞く
 /// （「この PC」の部屋からは消さない。まだつないでいない、ほかのプランの予定かもしれない）
+#[derive(Default)]
 pub(super) struct LeftBehind {
     /// つないだ部屋
     room: String,
-    pub(super) sessions: Vec<Session>,
+    sessions: Vec<Session>,
+    /// いま答えたところ。帯が消えて表が上にずれるので、素早い2回目が出欠に当たっても数えない
+    answered: bool,
 }
 
 impl PlannerView {
     /// シートとつないで、部屋が「この PC」から変わった: 前の部屋の、これからの練習日が新しい部屋になければ、足すか聞く。その件数を返す
     pub(super) fn offer_left_behind(&mut self, before: &raid_room_core::Schedule) -> usize {
         let sessions = before.upcoming_not_in(&self.room.schedule, &platform::today());
-        let n = sessions.len();
-        self.left_behind = (n > 0).then(|| LeftBehind { room: self.room_id.clone(), sessions });
-        n
+        self.left_behind = LeftBehind { room: self.room_id.clone(), sessions, answered: false };
+        self.left_behind.sessions.len()
     }
 
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
-        if let Some(left) = self.left_behind.take_if(|l| l.room == self.room_id)
-            && add
-        {
-            left.sessions.iter().for_each(|s| self.room.schedule.add_copy(s, &self.id_salt));
+        self.left_behind.answered = true;
+        let sessions = std::mem::take(&mut self.left_behind.sessions);
+        if add {
+            sessions.iter().for_each(|s| self.room.schedule.add_copy(s, &self.id_salt));
             self.save_room();
         }
         cx.notify();
     }
 
     fn render_left_behind(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let left = self.left_behind.as_ref().filter(|l| l.room == self.room_id)?;
+        let left = Some(&self.left_behind).filter(|l| l.room == self.room_id && !l.sessions.is_empty())?;
         let days: Vec<String> = left.sessions.iter().map(Session::label).collect();
         Some(
             div()
@@ -263,6 +265,10 @@ impl PlannerView {
         }
         self.commit_session_inputs(cx);
         let Some(s) = self.room.schedule.get(&id).cloned() else { return };
+        // ほかの練習日に移ると、読めなかった知らせが欄ごと見えなくなるので、下の帯に出す
+        if let Some(b) = self.session_inputs.iter().find(|b| !b.is_bound_to(&id) && b.refusal(cx).is_some()) {
+            self.status = format!("「{}」は読めないので、変えていません", b.input.read(cx).value().trim()).into();
+        }
         let date = parse_date(&s.date).map(|(y, m, d)| format!("{y}/{m}/{d}")).unwrap_or(s.date.clone());
         for (b, v) in self.session_inputs.iter_mut().zip([date, s.start, s.end, s.memo]) {
             // 書いている途中の、ほかの欄は触らない
@@ -286,9 +292,7 @@ impl PlannerView {
                 0 => match read_date(&value, &today) {
                     Some(d) => s.date = d,
                     None => {
-                        // ほかの練習日に移ると欄の下の理由は見えなくなるので、下の帯にも出す
-                        self.status = format!("日付「{value}」が読めないので、変えていません").into();
-                        self.session_inputs[i].refuse(value, "1/8 の形で");
+                        self.session_inputs[i].refuse(value, "1/8 の形で書いてください");
                         continue;
                     }
                 },
@@ -298,8 +302,7 @@ impl PlannerView {
                         Some(t) if i == 1 => s.start = t,
                         Some(t) => s.end = t,
                         None => {
-                            self.status = format!("時刻「{value}」が読めないので、変えていません").into();
-                            self.session_inputs[i].refuse(value, "21:00 の形で");
+                            self.session_inputs[i].refuse(value, "21:00 の形で書いてください");
                             continue;
                         }
                     }
@@ -536,8 +539,11 @@ impl PlannerView {
                         d.child(Icon::new(Ic::MessageCircle).size(px(10.0)).text_color(text_dim()))
                     })
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         cx.stop_propagation();
+                        if std::mem::take(&mut this.left_behind.answered) && ev.click_count() > 1 {
+                            return;
+                        }
                         this.cycle_reply(&sid, &name, cx);
                     })),
             );
@@ -597,7 +603,11 @@ impl PlannerView {
             .map(|(m, r)| (m.clone(), format!("{} {}", r.status.mark(), r.note)))
             .collect();
         // 読めなかった欄は、書き直すまで理由を出す
-        let refused: Vec<String> = self.session_inputs.iter().filter_map(|b| b.refusal(cx)).collect();
+        let refused = |fields: std::ops::Range<usize>| {
+            let why: Vec<String> = self.session_inputs[fields].iter().filter_map(|b| b.refusal(cx)).collect();
+            (!why.is_empty())
+                .then(|| div().id("session-refused").test_support().flex().flex_col().text_xs().text_color(danger()).children(why))
+        };
         let del = id.to_string();
         Some(
             div()
@@ -615,16 +625,13 @@ impl PlannerView {
                         .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child(s.label())),
                 )
                 .child(field(Ic::CalendarDays, "日付", 0))
+                .children(refused(0..1))
                 .child(div().flex().gap_2().child(div().flex_1().child(field(Ic::Clock, "開始", 1))).child(div().flex_1().child(field(
                     Ic::Timer,
                     "終了",
                     2,
                 ))))
-                .children(
-                    (!refused.is_empty()).then(|| {
-                        div().id("session-refused").test_support().flex().flex_col().text_xs().text_color(danger()).children(refused)
-                    }),
-                )
+                .children(refused(1..3))
                 .child(field(Ic::StickyNote, "メモ", 3))
                 .when(!notes.is_empty(), |d| {
                     d.child(div().h(px(1.0)).bg(line())).children(notes.into_iter().map(|(m, n)| {
