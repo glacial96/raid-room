@@ -11,6 +11,8 @@ use super::*;
 
 /// 過ぎた練習日を、畳まずに出す数
 const RECENT_PAST: usize = 2;
+/// 行がずれてから、この秒数のうちに押したものは、続けて押した分とみる
+const REPEAT: f64 = 0.7;
 
 /// シートとつなぐ前に「この PC」の部屋に出していた練習日で、つないだ部屋にはないもの。足すかどうかを聞く
 /// （「この PC」の部屋からは消さない。まだつないでいない、ほかのプランの予定かもしれない）
@@ -30,8 +32,8 @@ pub(super) struct Days {
     /// これまでに直した回数（足す練習日の ID に付ける）
     edits: u32,
     left_behind: LeftBehind,
-    /// 押したら表の行がずれたところ（練習日を消した、帯に答えた）。続けて押した分が、下に来た別の行に当たっても数えない
-    shifted: bool,
+    /// 押したら表の行がずれたところ（練習日を消した、帯に答えた）時刻。続けて押した分が、下に来た別の行に当たっても数えない
+    shifted: Option<f64>,
     /// 過ぎた練習日をすべて出すか
     show_past: bool,
     _subs: [Subscription; 4],
@@ -40,12 +42,17 @@ pub(super) struct Days {
 impl Days {
     pub(super) fn new(window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
         let inputs = ["2027/1/8", "21:00", "24:00", "メモ"].map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
-        // Enter か、ほかを押したら確定
+        // Enter か、ほかを押したら確定。Enter で確定できたら欄から離れる（続けて押した Ctrl+Z が、欄の中ではなく日程に効くように）
         let _subs = inputs.each_ref().map(|i| {
-            cx.subscribe_in(i, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+            cx.subscribe_in(i, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => {
                     this.commit_session_inputs(cx);
+                    if !this.days.inputs.iter().any(|b| b.is_focused(window, cx) && b.refusal(cx).is_some()) {
+                        this.focus.focus(window, cx);
+                    }
                 }
+                InputEvent::Blur => this.commit_session_inputs(cx),
+                _ => {}
             })
         });
         Self {
@@ -53,7 +60,7 @@ impl Days {
             history: ScheduleHistory::default(),
             edits: 0,
             left_behind: LeftBehind::default(),
-            shifted: false,
+            shifted: None,
             show_past: false,
             _subs,
         }
@@ -65,8 +72,9 @@ impl Days {
 
     /// 行がずれる前から続けて押している分か
     fn is_leftover_click(&mut self, ev: &ClickEvent) -> bool {
-        self.shifted &= ev.click_count() > 1;
-        self.shifted
+        let leftover = self.shifted.is_some_and(|t| ev.click_count() > 1 || (platform::now_secs() - t).abs() < REPEAT);
+        self.shifted = leftover.then(platform::now_secs);
+        leftover
     }
 
     /// 日程が入れ替わったので、入力欄を入れ直す
@@ -85,7 +93,7 @@ impl PlannerView {
 
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
-        self.days.shifted = true;
+        self.days.shifted = Some(platform::now_secs());
         self.sheet_msg = None; // 「足せます」の案内が残らないように
         let sessions = std::mem::take(&mut self.days.left_behind.sessions);
         if add {
@@ -195,10 +203,12 @@ impl PlannerView {
         }
     }
 
-    pub(super) fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+    pub(super) fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.commit_session_inputs(cx);
             self.mode = mode;
+            // 前の画面の欄を選んだままだと、欄が見えないのに Ctrl+Z などがそちらに取られる
+            self.focus.focus(window, cx);
             // 選んでいたものは、それぞれの機能のもの
             self.selection = Selection::None;
         }
@@ -216,7 +226,7 @@ impl PlannerView {
                 .icon(Icon::new(icon).size(px(18.0)))
                 .tooltip(tip)
                 .selected(self.mode == mode)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)))
         };
         // 次の練習日に答えていない人がいれば、日程のアイコンに人数を出す
         let today = platform::today();
@@ -343,7 +353,7 @@ impl PlannerView {
     pub(super) fn delete_session(&mut self, id: &str, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
         self.edit_schedule(cx, |s, _| s.remove(id));
-        self.days.shifted = true;
+        self.days.shifted = Some(platform::now_secs());
         self.selection = Selection::None;
     }
 

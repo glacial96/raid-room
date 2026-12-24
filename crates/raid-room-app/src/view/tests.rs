@@ -1160,13 +1160,37 @@ fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
     assert_eq!(answered(cx), (2, false));
     press(cx, "ctrl-y");
     assert_eq!(answered(cx), (2, true));
+    // 欄で直して Enter を押したら、続けて押した Ctrl+Z は日程に効く
+    click(cx, window, format!("session-{}", view.read_with(cx, |v, _| v.room.schedule.sessions[0].id.clone())));
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.days.inputs[3].input.update(cx, |s, cx| {
+                s.focus(window, cx);
+                s.set_value("零式4層", window, cx)
+            })
+        })
+    })
+    .unwrap();
+    let memo = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.room.schedule.sessions[0].memo.clone());
+    press(cx, "enter");
+    assert_eq!(memo(cx), "零式4層");
+    press(cx, "ctrl-z");
+    assert_eq!((memo(cx).as_str(), answered(cx)), ("", (2, true)));
     // 直前の回の画面には、戻すものがない
-    view.update(cx, |v, cx| v.set_mode(super::Mode::Live, cx));
+    click(cx, window, "mode-live");
+    frame(cx, window);
     press(cx, "ctrl-z");
     view.read_with(cx, |v, _| {
         assert_eq!(v.storage.load_room(&v.room_id).schedule, v.room.schedule, "保存もされる");
         assert!(v.plan.placements.is_empty(), "見えない軽減表は変わらない");
     });
+    // コメントを書きかけて日程を見てきても、軽減表の Ctrl+Z が効く
+    click(cx, window, "mode-plan");
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.focus(window, cx))))
+        .unwrap();
+    click(cx, window, "mode-schedule");
     click(cx, window, "mode-plan");
     frame(cx, window);
     press(cx, "ctrl-z");
@@ -1178,7 +1202,6 @@ fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
 fn a_deleted_day_and_its_replacement_stay_apart(cx: &mut TestAppContext) {
     let (_window, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
-        v.set_mode(super::Mode::Schedule, cx);
         v.add_session(cx);
         let old = v.room.schedule.sessions[0].id.clone();
         v.cycle_reply(&old, "MT", cx);

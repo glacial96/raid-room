@@ -575,10 +575,8 @@ impl Render for PlannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drop_stale_selection();
         self.sync_name_inputs(window, cx);
-        // 日程では、画面を切り替えた直後や、書いていた練習日の欄がなくなったあとも、Ctrl+Z が届くように
-        // （軽減表では、わざとどこも選ばないことがある: `submit_comment`）
-        let lost = window.focused(cx).is_none() || (self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_)));
-        if self.mode == Mode::Schedule && lost {
+        // 練習日のパネルが閉じて、書いていた欄がなくなったあとも、Ctrl+Z が届くように
+        if self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_)) {
             self.focus.focus(window, cx);
         }
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
