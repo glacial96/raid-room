@@ -15,10 +15,7 @@ impl PlannerView {
     }
 
     pub(super) fn open_plan(&mut self, id: String, plan: Plan, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_event_name(cx);
-        self.commit_member_name(cx);
-        self.commit_plan_title(cx);
-        self.commit_session_inputs(cx);
+        self.commit_inputs(cx);
         self.history.switch((&self.plan_id, &self.plan), (&id, &plan));
         self.plan_id = id;
         self.meta = self.storage.load_meta(&self.plan_id);
@@ -95,6 +92,8 @@ impl PlannerView {
         if self.busy_with_plan(cx) {
             return;
         }
+        // 打ちかけの名前を確定してから写す（コピーに古い名前が付かないように）
+        self.commit_inputs(cx);
         let mut plan = self.plan.clone();
         plan.title = format!("{}（コピー）", plan.title);
         self.open_plan(self.storage.new_plan_id(platform::now_secs()), plan, window, cx);
@@ -107,9 +106,7 @@ impl PlannerView {
             return;
         }
         // 打ちかけの名前は、ファイルを消す前に確定しておく（消した後に保存されて、プランが復活しないように）
-        self.commit_event_name(cx);
-        self.commit_member_name(cx);
-        self.commit_plan_title(cx);
+        self.commit_inputs(cx);
         self.storage.delete_plan_file(&id);
         self.history.forget(&id);
         if id != self.plan_id {
@@ -272,7 +269,11 @@ impl PlannerView {
                     .gap_2()
                     .p_1()
                     .w(px(320.0))
-                    .child(Input::new(&title_input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())))
+                    .child(bound::commit_on_click_out(
+                        view.clone(),
+                        &title_input,
+                        Input::new(&title_input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())),
+                    ))
                     // スキル定義のパッチ（変えるのは右パネルで、一覧を見てから）
                     .child(
                         div()

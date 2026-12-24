@@ -42,6 +42,7 @@ mod side;
 mod side_comments;
 mod side_event;
 mod side_member;
+mod time_input;
 mod timeline;
 mod toolbar;
 
@@ -204,6 +205,8 @@ pub struct PlannerView {
     comments: side_comments::CommentBox,
     /// 選んでいる攻撃の名前
     event_name: bound::BoundInput,
+    /// 選んでいる攻撃・スキルの時刻の欄
+    time_input: time_input::TimeInput,
     /// 選んでいる練習日の日付・開始・終了・メモ
     session_inputs: [bound::BoundInput; 4],
     /// 左端の列で選んでいる機能
@@ -358,6 +361,18 @@ impl PlannerView {
                 })
             })
             .collect();
+        // 書きかけのまま閉じても、書いたものを残す
+        let closing = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            closing
+                .update(cx, |this, cx| {
+                    let known = this.disk_changed;
+                    this.commit_inputs(cx);
+                    // ほかのウィンドウの編集とぶつかって保存できなかったら、1度は閉じずに知らせを見せる
+                    known || !this.disk_changed
+                })
+                .unwrap_or(true)
+        });
         let room_id = meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
         let event_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("攻撃の名前"));
         let sub_ev = cx.subscribe_in(&event_name_input, window, |this, _, ev: &InputEvent, _, cx| {
@@ -416,6 +431,7 @@ impl PlannerView {
             comments: side_comments::CommentBox::new(window, cx),
             deleted_session: None,
             event_name: bound::BoundInput::new(event_name_input),
+            time_input: time_input::TimeInput::new(window, cx),
             session_inputs: session_inputs.map(bound::BoundInput::new),
             mode: Mode::Plan,
             room_id: room_id.clone(),
@@ -579,7 +595,8 @@ impl Render for PlannerView {
             || [&self.event_name, &self.member_name, &self.plan_title]
                 .into_iter()
                 .chain(self.session_inputs.iter())
-                .any(|b| b.is_focused(window, cx));
+                .any(|b| b.is_focused(window, cx))
+            || self.time_input.is_focused(window, cx);
         // ウィンドウのタイトルに部屋の名前
         let title = format!("{} — レイドルーム", self.room_title());
         if title != self.window_title {

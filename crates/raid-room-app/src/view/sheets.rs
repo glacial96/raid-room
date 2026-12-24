@@ -146,6 +146,8 @@ impl PlannerView {
     }
 
     pub(super) fn sheet_sync_with(&mut self, choice: raid_room_sheets::PlanChoice, cx: &mut Context<Self>) {
+        // 書きかけの名前やメモも、この同期で書く
+        self.commit_inputs(cx);
         // ほかのウィンドウで直される前の古い中身を、シートに書かない
         if self.check_disk() {
             self.status = "ほかのウィンドウでこのプランが直されています。読み直してから同期してください".into();
@@ -229,11 +231,8 @@ impl PlannerView {
             self.sheet_msg = Some("同期のあいだに「元に戻す」で別の内容になったので、同期の結果はアプリに取り込みませんでした。".into());
             return;
         }
-        // 打ちかけの名前などを、取り込みで入れ直して消さないように
-        self.commit_event_name(cx);
-        self.commit_member_name(cx);
-        self.commit_plan_title(cx);
-        self.commit_session_inputs(cx);
+        // 打ちかけの名前や時刻などを、取り込みで入れ直して消さないように
+        self.commit_inputs(cx);
         // 同期の最中にこのウィンドウで直したものは、同期の結果に足す（次の同期で書く）
         let (plan, mut notes) = match raid_room_sheets::rebase_plan(&self.skills, &sent.plan, &self.plan, &r.plan) {
             Ok(x) => x,

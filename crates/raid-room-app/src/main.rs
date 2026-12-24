@@ -81,7 +81,8 @@ icon_assets!(
         Repeat,
         UserX,
         ChevronDown,
-        ChevronRight
+        ChevronRight,
+        X
     ]
 );
 
