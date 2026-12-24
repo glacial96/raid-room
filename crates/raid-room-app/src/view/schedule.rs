@@ -145,9 +145,28 @@ impl PlannerView {
     }
 
     pub(super) fn delete_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.commit_session_inputs(cx);
+        if let Some(s) = self.room.schedule.get(id) {
+            self.deleted_session = Some((self.room_id.clone(), s.clone()));
+        }
         self.room.schedule.remove(id);
         self.save_room();
         self.selection = Selection::None;
+        cx.notify();
+    }
+
+    /// 最後に消した練習日を、出欠も一緒に戻す
+    pub(super) fn restore_session(&mut self, cx: &mut Context<Self>) {
+        let Some((_, mut s)) = self.deleted_session.take_if(|(room, _)| *room == self.room_id) else { return };
+        // 消したあとに足した練習日が、同じ ID を使っていることがある
+        if self.room.schedule.get(&s.id).is_some() {
+            s.id = self.room.schedule.add(&s.date, &s.start, &s.end, &self.id_salt);
+            self.room.schedule.remove(&s.id);
+        }
+        self.selection = Selection::Session(s.id.clone());
+        self.room.schedule.sessions.push(s);
+        self.room.schedule.sort();
+        self.save_room();
         cx.notify();
     }
 
@@ -295,6 +314,17 @@ impl PlannerView {
                                 .icon(Ic::Repeat)
                                 .tooltip("最後の1週間の練習日を、次の週にも同じ曜日・時刻で足す")
                                 .on_click(cx.listener(|this, _, _, cx| this.repeat_week(cx))),
+                        )
+                    })
+                    .when_some(self.deleted_session.as_ref().filter(|(room, _)| *room == self.room_id), |d, (_, s)| {
+                        d.child(
+                            Button::new("session-restore")
+                                .small()
+                                .ghost()
+                                .icon(Ic::Undo2)
+                                .label(s.label())
+                                .tooltip("消した練習日を、出欠も一緒に戻す")
+                                .on_click(cx.listener(|this, _, _, cx| this.restore_session(cx))),
                         )
                     })
                     .child(
@@ -483,15 +513,7 @@ impl PlannerView {
                         .items_center()
                         .gap_2()
                         .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
-                        .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child(s.label()))
-                        .child(
-                            Button::new("session-delete")
-                                .xsmall()
-                                .ghost()
-                                .icon(Ic::Trash)
-                                .tooltip("この練習日を消す")
-                                .on_click(cx.listener(move |this, _, _, cx| this.delete_session(&del, cx))),
-                        ),
+                        .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child(s.label())),
                 )
                 .child(field(Ic::CalendarDays, "日付", 0))
                 .child(div().flex().gap_2().child(div().flex_1().child(field(Ic::Clock, "開始", 1))).child(div().flex_1().child(field(
@@ -516,6 +538,17 @@ impl PlannerView {
                         .text_xs()
                         .text_color(text_faint())
                         .child("一言（「△ 30分遅れ」など）は、スプレッドシートの「日程」タブで、印のあとに書けます"),
+                )
+                // 上に置くと、「練習日を足す」を2度押ししたときに当たって消える
+                .child(
+                    div().flex().justify_end().child(
+                        Button::new("session-delete")
+                            .xsmall()
+                            .ghost()
+                            .icon(Ic::Trash)
+                            .tooltip("この練習日を消す")
+                            .on_click(cx.listener(move |this, _, _, cx| this.delete_session(&del, cx))),
+                    ),
                 ),
         )
     }

@@ -940,9 +940,99 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert!(v.room.schedule.sessions.len() == 1 && v.room.schedule.get(&sid).is_none() && v.selection == Selection::None)
     });
+    // 消した練習日は、出欠ごと戻せる
+    let gone = "session-restore";
+    click(cx, window, gone);
+    frame(cx, window);
+    view.read_with(cx, |v, _| {
+        let s = v.room.schedule.get(&sid).expect("戻る");
+        assert_eq!((s.date.as_str(), s.memo.as_str()), ("2030-01-15", "零式4層"));
+        assert_eq!(v.room.schedule.sessions[0].id, sid, "日付の順に入る");
+    });
+    assert!(!has(cx, window, gone));
+    // 消したあとに足した練習日が同じ ID になっても、両方残る
+    view.update(cx, |v, cx| {
+        let id = v.room.schedule.sessions[1].id.clone();
+        v.delete_session(&id, cx);
+        v.add_session(cx);
+        v.restore_session(cx);
+        let mut ids: Vec<_> = v.room.schedule.sessions.iter().map(|s| s.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 3);
+    });
     // 軽減表に戻る
     click(cx, window, "mode-plan");
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));
+}
+
+/// 別のプランを見て戻ってきても、元に戻せる。ほかで直されていたら、古い履歴で上書きしない
+#[gpui_kit::test]
+fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let reopen = |cx: &mut TestAppContext, id: &str| {
+        cx.update_window(window.into(), |_, w, cx| {
+            view.update(cx, |v, cx| {
+                let plan = v.storage.load_plan(id).unwrap();
+                v.open_plan(id.to_string(), plan, w, cx)
+            })
+        })
+        .unwrap()
+    };
+    let first = view.read_with(cx, |v, _| v.plan_id.clone());
+    let before = view.read_with(cx, |v, _| v.plan.placements.len());
+    view.update(cx, |v, cx| {
+        v.plan.placements.clear();
+        v.changed(cx);
+    });
+    // サンプルは新しいプランとして開く
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.open_sample(w, cx))).unwrap();
+    let sample = view.read_with(cx, |v, _| {
+        assert!(v.plan_id != first && v.undo_stack.is_empty());
+        v.plan_id.clone()
+    });
+    reopen(cx, &first);
+    view.update(cx, |v, cx| {
+        assert!(v.plan.placements.is_empty());
+        v.undo(cx);
+        assert_eq!(v.plan.placements.len(), before);
+    });
+    reopen(cx, &sample);
+    view.update(cx, |v, _| {
+        let mut p = v.storage.load_plan(&first).unwrap();
+        p.title = "ほかで直した".into();
+        v.storage.save_plan_file(&first, &p).unwrap();
+    });
+    reopen(cx, &first);
+    view.read_with(cx, |v, _| assert!(v.redo_stack.is_empty() && v.plan.title == "ほかで直した"));
+}
+
+/// 書きかけのコメントは、書いていた攻撃のもの。別の攻撃を選ぶと空になり、戻ると続きから書ける
+#[gpui_kit::test]
+fn a_comment_draft_stays_with_its_target(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let a = plan.add_event("攻撃A", 40.0, raid_room_core::DamageType::Magic);
+    let b = plan.add_event("攻撃B", 50.0, raid_room_core::DamageType::Magic);
+    let (window, view) = open(cx, plan);
+    let select = |cx: &mut TestAppContext, id: &str| {
+        view.update(cx, |v, cx| {
+            v.selection = Selection::Event(id.to_string());
+            cx.notify();
+        });
+        frame(cx, window);
+    };
+    let text = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.comment_input.read(cx).value().to_string());
+    select(cx, &a);
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.comment_input.update(cx, |s, cx| s.set_value("書きかけ", w, cx))))
+        .unwrap();
+    select(cx, &b);
+    assert_eq!(text(cx), "");
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
+    view.read_with(cx, |v, _| assert!(v.plan.comments.is_empty()));
+    select(cx, &a);
+    assert_eq!(text(cx), "書きかけ");
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
+    view.read_with(cx, |v, _| assert_eq!(v.plan.comments[0].target, raid_room_core::CommentTarget::Event(a.clone())));
 }
 
 /// 部屋の名前: シートとつないでいなければ「この PC」。メンバーの名前を変えると、出欠の名前も変わる

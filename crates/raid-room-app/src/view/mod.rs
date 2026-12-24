@@ -126,6 +126,14 @@ enum ReviewResult {
     Night(raid_room_core::PracticeSummary),
 }
 
+/// 1つのプランの、元に戻す / やり直しの履歴
+struct History {
+    undo: Vec<Plan>,
+    redo: Vec<Plan>,
+    /// 離れたときのプラン（保存した形）。開き直したときに同じでなければ（ほかのウィンドウで直されたなど）履歴は使わない
+    left: String,
+}
+
 /// コメント欄の入力の使い道
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum CommentMode {
@@ -134,6 +142,17 @@ pub(crate) enum CommentMode {
     Reply(String),
     /// このコメントを書き直す
     Edit(String),
+}
+
+impl CommentMode {
+    /// 空の入力欄に出す文字
+    fn placeholder(&self) -> &'static str {
+        match self {
+            CommentMode::New => "コメント",
+            CommentMode::Reply(_) => "返信",
+            CommentMode::Edit(_) => "コメントを書き直す",
+        }
+    }
 }
 
 /// スプレッドシートの処理中の操作
@@ -189,6 +208,8 @@ pub struct PlannerView {
     /// 元に戻す / やり直し（変更前のプランを積む）
     undo_stack: Vec<Plan>,
     redo_stack: Vec<Plan>,
+    /// 開いていないプランの履歴（アプリを閉じるまで）。戻ってきたときに、続きから元に戻せる
+    histories: HashMap<String, History>,
     /// 最後に確定した状態（次の変更で undo_stack に積む）
     committed: Plan,
     pps: f32,
@@ -212,6 +233,10 @@ pub struct PlannerView {
     comment_input: Entity<InputState>,
     /// コメント欄の入力が、新しいコメント・返信・編集のどれか
     comment_mode: CommentMode,
+    /// コメント欄の入力がどれのものか（プランの ID と対象）。選び直したら入れ替える
+    comment_for: (String, CommentTarget),
+    /// ほかの対象に書きかけたコメント
+    comment_drafts: Vec<((String, CommentTarget), CommentMode, String)>,
     /// 選んでいる攻撃の名前
     event_name: bound::BoundInput,
     /// 選んでいる練習日の日付・開始・終了・メモ
@@ -221,6 +246,8 @@ pub struct PlannerView {
     /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `raid_room_store::LOCAL_ROOM`）と、その控え
     room_id: String,
     room: raid_room_store::Room,
+    /// 最後に消した練習日（部屋の ID と中身）。戻せるように覚えておく
+    deleted_session: Option<(String, raid_room_core::Session)>,
     /// 「自分」を選び直しているところ
     picking_me: bool,
     /// 日程で、過ぎた練習日をすべて出すか
@@ -413,6 +440,7 @@ impl PlannerView {
             packed: HashMap::new(),
             packed_lanes: HashMap::new(),
             undo_stack: Vec::new(),
+            histories: HashMap::new(),
             redo_stack: Vec::new(),
             committed,
             pps: 7.0,
@@ -429,6 +457,9 @@ impl PlannerView {
             update_available: None,
             comment_input,
             comment_mode: CommentMode::New,
+            comment_for: (String::new(), CommentTarget::Plan),
+            comment_drafts: Vec::new(),
+            deleted_session: None,
             event_name: bound::BoundInput::new(event_name_input),
             session_inputs: session_inputs.map(bound::BoundInput::new),
             mode: Mode::Plan,
