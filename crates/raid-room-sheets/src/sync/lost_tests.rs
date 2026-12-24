@@ -354,3 +354,31 @@ fn reasons_show_times_people_can_read() {
         assert!(notes.contains("3:30 の行"), "{notes}");
     }
 }
+
+/// 同じ理由の知らせは1つにまとめ、1つの行のことを2回知らせない。直し方はセルのメモに書く
+#[test]
+fn warnings_are_short_and_grouped() {
+    let (s, mut a, _) = start();
+    let mut first = 0;
+    s.edit(|b| {
+        let t = b.tab("軽減表");
+        let c = t.cells[KEY_ROW].iter().position(|v| v == "m1|rampart").unwrap();
+        first = t.below();
+        t.put(first, COL_TIME, json!(105.0 / 1440.0));
+        t.put(first + 1, COL_TIME, json!(110.0 / 1440.0));
+        t.put(first + 2, COL_TIME, json!("あとで"));
+        t.put(first + 2, c, json!("たぶん"));
+    });
+    let r = a.sync(&s);
+    assert_eq!(
+        r.sheet_edits.warnings,
+        [
+            format!("D{}・D{}: 時間だけの行なので、取り込んでいません", first + 1, first + 2),
+            format!("D{}: 時間が読めないので、この行は読みませんでした", first + 3),
+        ]
+    );
+    let mut b = s.book();
+    let r = row_of(&mut b, "軽減表", "1:45");
+    let note = b.tab("軽減表").paints[r].iter().filter_map(|p| p.cell()["note"].as_str().map(String::from)).collect::<String>();
+    assert!(note.contains("使うスキルにチェックを入れるか"), "{note}");
+}

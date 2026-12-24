@@ -232,6 +232,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         let mut checks: Vec<(&ReadCol, Option<Option<String>>)> = Vec::new();
         // 読めない値（列キー, 値）
         let mut odd: Vec<(String, String)> = Vec::new();
+        let told = out.warnings.len();
         for col in &cols {
             match read_cell(plan, col, row.get(col.index)) {
                 Ok(v) => checks.push((col, v)),
@@ -335,7 +336,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                             reason: format!("{} の行に書かれていた値です。{ODD}", format_time(t)),
                         });
                     } else if name.is_empty() && !on(&checks) && (phase.is_empty() || phase == KEPT_ROW_LABEL) {
-                        out.warnings.push(format!("{}: {ONLY_TIME}", at(c_time)));
+                        out.warnings.push(format!("{}: 時間だけの行なので、取り込んでいません", at(c_time)));
                         out.kept.push(only_time(ri, t, marks().collect()));
                     }
                 }
@@ -346,6 +347,8 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                     || marks().next().is_some()
                     || !(phase.is_empty() || phase == KEPT_ROW_LABEL) =>
                 {
+                    // 行ごと読まないので、読めないチェックのことは重ねて知らせない（セルのメモには残る）
+                    out.warnings.truncate(told);
                     out.warnings.push(format!("{}: 時間が読めないので、この行は読みませんでした", at(c_time)));
                     out.kept.push(Kept::Row {
                         row: ri,
@@ -385,7 +388,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                     free_time = Some(t);
                     if !on(&checks) && (name.is_empty() || name == FREE_LABEL || name == PREPULL_LABEL) {
                         // スキルのない時刻は表に出せないので、書いた時間と人の列に書いたものを、読み取れなかった行にする
-                        out.warnings.push(format!("{}: {ONLY_TIME}", at(c_time)));
+                        out.warnings.push(format!("{}: 時間だけの行なので、取り込んでいません", at(c_time)));
                         out.kept.push(only_time(ri, t, std::mem::take(&mut odd)));
                         out.adopted.push((IN_MITIGATION, ri, String::new()));
                     } else {
@@ -631,9 +634,11 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     }
     plan.sort();
     merge_rows(&mut out.kept);
+    out.warnings = group_warnings(std::mem::take(&mut out.warnings));
     Ok(out)
 }
 
+/// 時間だけの行のセルのメモ（アプリの画面には短く出し、直し方はここにだけ書く）
 const ONLY_TIME: &str = "時間だけで、スキルも攻撃の名前もないので、取り込んでいません。使うスキルにチェックを入れるか、攻撃の名前を書いてください。いらなければ、この行を消してください";
 
 /// 時間だけが書かれた行（スキルも名前もないので、時間を入れたまま残しても、次の同期で二重に足されない）
@@ -718,4 +723,24 @@ impl EventEdit {
     fn is_empty(&self) -> bool {
         self.name.is_none() && self.time.is_none() && self.tag.is_none() && self.damage_type.is_none()
     }
+}
+
+/// 同じ理由の知らせを、「D118・D119: 理由」のように1つにまとめる（セルの番地で始まるものだけ）
+fn group_warnings(warnings: Vec<String>) -> Vec<String> {
+    let is_cell = |s: &str| {
+        let row = s.trim_start_matches(|c: char| c.is_ascii_uppercase());
+        row.len() < s.len() && !row.is_empty() && row.bytes().all(|b| b.is_ascii_digit())
+    };
+    let mut groups: Vec<(Vec<String>, String)> = Vec::new();
+    for w in warnings {
+        let (cells, why) = match w.split_once(": ") {
+            Some((cell, why)) if is_cell(cell) => (vec![cell.to_string()], why.to_string()),
+            _ => (Vec::new(), w),
+        };
+        match groups.iter_mut().find(|g| !cells.is_empty() && !g.0.is_empty() && g.1 == why) {
+            Some(g) => g.0.extend(cells),
+            None => groups.push((cells, why)),
+        }
+    }
+    groups.into_iter().map(|(cells, why)| if cells.is_empty() { why } else { format!("{}: {why}", cells.join("・")) }).collect()
 }

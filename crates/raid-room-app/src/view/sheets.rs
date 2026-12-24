@@ -279,7 +279,7 @@ impl PlannerView {
         }
         // 控えのないとき（この PC で初めてこのシートのプランと同期した）は、シートの内容を取り込む
         if !sent.had_base && r.plan.to_json() != sent.plan.to_json() {
-            msg.push("このパソコンで初めての同期なので、シートの内容にしました（前の内容は「元に戻す」で戻せます）。".into());
+            msg.push("シートの内容にしました（前の内容は「元に戻す」で戻せます）。".into());
         }
         if self.meta.synced.as_ref().is_none_or(|s| s.spreadsheet_id != sent.sheet) {
             msg.push("メンバーにはスプレッドシートのリンクを送ってください（右のボタンでコピー）。".into());
