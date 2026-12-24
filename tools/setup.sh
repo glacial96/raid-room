@@ -9,7 +9,7 @@ rustup target add wasm32-unknown-unknown
 packages=(libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-dev libxcb1-dev libxcb-xkb-dev
   libfontconfig-dev libfreetype-dev libssl-dev)
 # 画面を確かめる道具（CI では入れない）
-[ -n "${CI:-}" ] || packages+=(xvfb xdotool imagemagick mesa-vulkan-drivers fonts-noto-cjk)
+[ -n "${CI:-}" ] || packages+=(xvfb xdotool xclip imagemagick mesa-vulkan-drivers fonts-noto-cjk)
 
 missing=()
 for p in "${packages[@]}"; do
