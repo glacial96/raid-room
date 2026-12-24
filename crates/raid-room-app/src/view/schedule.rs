@@ -4,8 +4,9 @@
 //! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
 
 use raid_room_core::schedule::{add_days, parse_clock, parse_date, read_date};
-use raid_room_core::{Attend, Session};
+use raid_room_core::{Attend, Schedule, Session};
 
+use super::schedule_history::{Moved, ScheduleHistory};
 use super::*;
 
 /// 過ぎた練習日を、畳まずに出す数
@@ -14,7 +15,7 @@ const RECENT_PAST: usize = 2;
 /// シートとつなぐ前に「この PC」の部屋に出していた練習日で、つないだ部屋にはないもの。足すかどうかを聞く
 /// （「この PC」の部屋からは消さない。まだつないでいない、ほかのプランの予定かもしれない）
 #[derive(Default)]
-pub(super) struct LeftBehind {
+struct LeftBehind {
     /// つないだ部屋
     room: String,
     sessions: Vec<Session>,
@@ -22,37 +23,75 @@ pub(super) struct LeftBehind {
     answered: bool,
 }
 
+/// 日程の画面の状態（日程そのものは部屋のデータなので、`PlannerView::room` にある）
+pub(super) struct Days {
+    /// 選んでいる練習日の日付・開始・終了・メモ
+    pub(super) inputs: [bound::BoundInput; 4],
+    /// 元に戻す・やり直し
+    pub(super) history: ScheduleHistory,
+    left_behind: LeftBehind,
+    /// 過ぎた練習日をすべて出すか
+    show_past: bool,
+    _subs: [Subscription; 4],
+}
+
+impl Days {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
+        let inputs = ["2027/1/8", "21:00", "24:00", "メモ"].map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
+        // Enter か、ほかを押したら確定
+        let _subs = inputs.each_ref().map(|i| {
+            cx.subscribe_in(i, window, |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.commit_session_inputs(cx);
+                }
+            })
+        });
+        Self {
+            inputs: inputs.map(bound::BoundInput::new),
+            history: ScheduleHistory::default(),
+            left_behind: LeftBehind::default(),
+            show_past: false,
+            _subs,
+        }
+    }
+
+    pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.inputs.iter().any(|b| b.is_focused(window, cx))
+    }
+
+    /// 日程が入れ替わったので、入力欄を入れ直す
+    pub(super) fn inputs_stale(&mut self) {
+        self.inputs.iter_mut().for_each(bound::BoundInput::mark_stale);
+    }
+}
+
 impl PlannerView {
     /// シートとつないで、部屋が「この PC」から変わった: 前の部屋の、これからの練習日が新しい部屋になければ、足すか聞く。その件数を返す
     pub(super) fn offer_left_behind(&mut self, before: &raid_room_core::Schedule) -> usize {
         let sessions = before.upcoming_not_in(&self.room.schedule, &platform::today());
-        self.left_behind = LeftBehind { room: self.room_id.clone(), sessions, answered: false };
-        self.left_behind.sessions.len()
+        self.days.left_behind = LeftBehind { room: self.room_id.clone(), sessions, answered: false };
+        self.days.left_behind.sessions.len()
     }
 
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
-        self.left_behind.answered = true;
+        self.days.left_behind.answered = true;
         self.sheet_msg = None; // 「足せます」の案内が残らないように
-        let sessions = std::mem::take(&mut self.left_behind.sessions);
+        let sessions = std::mem::take(&mut self.days.left_behind.sessions);
         if add {
-            let mut kept = Vec::new();
-            for s in &sessions {
-                let names = self.room.schedule.add_copy(s, &self.id_salt);
-                if !names.is_empty() {
-                    kept.push(format!("{} {}", s.label(), names.join("・")));
-                }
-            }
+            let kept: Vec<String> = self.edit_schedule(cx, |schedule, salt| {
+                let copied = sessions.iter().map(|s| (s, schedule.add_copy(s, salt)));
+                copied.filter(|(_, names)| !names.is_empty()).map(|(s, names)| format!("{} {}", s.label(), names.join("・"))).collect()
+            });
             if !kept.is_empty() {
                 self.status = format!("この部屋でもう答えているので、変えていません: {}", kept.join("、")).into();
             }
-            self.save_room();
         }
         cx.notify();
     }
 
     fn render_left_behind(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let left = Some(&self.left_behind).filter(|l| l.room == self.room_id && !l.sessions.is_empty())?;
+        let left = Some(&self.days.left_behind).filter(|l| l.room == self.room_id && !l.sessions.is_empty())?;
         let days: Vec<String> = left.sessions.iter().map(Session::label).collect();
         Some(
             div()
@@ -107,6 +146,7 @@ impl PlannerView {
         }
         self.storage.save_room(&self.room_id, &self.room);
         self.room_seen = self.room.clone();
+        self.days.history.drop_done(&self.room_id, &self.room.schedule);
     }
 
     /// 部屋を開く（ファイルから読む）
@@ -138,7 +178,9 @@ impl PlannerView {
 
     /// メンバーの名前を変えたら、部屋の出欠の名前も変える
     pub(super) fn rename_in_schedule(&mut self, old: &str, new: &str) {
-        if self.room.schedule.rename_members(&[(old.to_string(), new.to_string())]) {
+        let renames = [(old.to_string(), new.to_string())];
+        self.days.history.rename_members(&self.room_id, &renames);
+        if self.room.schedule.rename_members(&renames) {
             self.save_room();
         }
     }
@@ -207,6 +249,58 @@ impl PlannerView {
             }))
     }
 
+    /// 日程を直して保存し、元に戻せるように覚える。人の操作で日程を変えるときは、必ずこれを通す
+    fn edit_schedule<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Schedule, &str) -> R) -> R {
+        let before = self.room.schedule.clone();
+        let out = edit(&mut self.room.schedule, &self.id_salt);
+        self.days.history.record(&self.room_id, before, &self.room.schedule);
+        self.save_room();
+        cx.notify();
+        out
+    }
+
+    /// 日程の画面での「元に戻す」
+    pub(super) fn undo_schedule(&mut self, cx: &mut Context<Self>) {
+        self.commit_session_inputs(cx);
+        let moved = self.days.history.undo(&self.room_id, &self.room.schedule);
+        self.go_to_schedule(moved, cx);
+    }
+
+    pub(super) fn redo_schedule(&mut self, cx: &mut Context<Self>) {
+        self.commit_session_inputs(cx);
+        let moved = self.days.history.redo(&self.room_id, &self.room.schedule);
+        self.go_to_schedule(moved, cx);
+    }
+
+    fn go_to_schedule(&mut self, moved: Option<Moved>, cx: &mut Context<Self>) {
+        let Some(Moved { schedule, blocked }) = moved else { return };
+        let before = std::mem::replace(&mut self.room.schedule, schedule);
+        self.status =
+            if blocked { "ほかの人が変えたところは、そのままにしました".into() } else { SharedString::default() };
+        self.save_room();
+        self.days.inputs_stale();
+        // 戻ってきた練習日が1つなら選ぶ
+        let mut back = self.room.schedule.sessions.iter().filter(|s| before.get(&s.id).is_none());
+        if let (Some(s), None) = (back.next(), back.next()) {
+            self.selection = Selection::Session(s.id.clone());
+        }
+        cx.notify();
+    }
+
+    /// 日程の画面のツールバーに出す、元に戻す・やり直し。消した練習日が戻るときは、その日付も出す
+    pub(super) fn schedule_undo_buttons(&self, cx: &mut Context<Self>) -> [Button; 2] {
+        let (history, room) = (&self.days.history, &self.room_id);
+        [
+            icon_btn("undo", Ic::Undo2, "元に戻す（Ctrl+Z）")
+                .disabled(!history.can_undo(room))
+                .when_some(history.returning(room), |b, s| b.label(s.label()).tooltip("消した練習日を、出欠も一緒に戻す（Ctrl+Z）"))
+                .on_click(cx.listener(|this, _, _, cx| this.undo_schedule(cx))),
+            icon_btn("redo", Ic::Redo2, "やり直し（Ctrl+Shift+Z / Ctrl+Y）")
+                .disabled(!history.can_redo(room))
+                .on_click(cx.listener(|this, _, _, cx| this.redo_schedule(cx))),
+        ]
+    }
+
     /// 練習日を足す（前の練習日の1週間後。なければ今日の1週間後）。足した練習日を選ぶ
     pub(super) fn add_session(&mut self, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
@@ -215,72 +309,45 @@ impl PlannerView {
         let date =
             last.as_ref().and_then(|s| add_days(&s.date, 7)).filter(|d| *d >= today).or_else(|| add_days(&today, 7)).unwrap_or(today);
         let (start, end) = last.map(|s| (s.start, s.end)).unwrap_or_else(|| ("21:00".into(), String::new()));
-        let id = self.room.schedule.add(&date, &start, &end, &self.id_salt);
-        self.save_room();
+        let id = self.edit_schedule(cx, |s, salt| s.add(&date, &start, &end, salt));
         self.selection = Selection::Session(id);
-        cx.notify();
     }
 
     /// 最後の1週間の練習日を、次の週に同じ曜日・時刻で足す（S6）
     pub(super) fn repeat_week(&mut self, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
-        let added = self.room.schedule.repeat_week(&platform::today(), &self.id_salt);
-        if added.is_empty() {
-            return;
+        let added = self.edit_schedule(cx, |s, salt| s.repeat_week(&platform::today(), salt));
+        if !added.is_empty() {
+            self.selection = Selection::None;
         }
-        self.save_room();
-        self.selection = Selection::None;
-        cx.notify();
     }
 
     /// 出欠を次の答えにする（なし → ○ → △ → × → なし）
     pub(super) fn cycle_reply(&mut self, session: &str, member: &str, cx: &mut Context<Self>) {
         let cur = self.room.schedule.get(session).and_then(|s| s.replies.get(member)).map(|r| r.status);
-        self.room.schedule.set_reply(session, member, Attend::cycle(cur));
-        self.save_room();
-        cx.notify();
+        self.edit_schedule(cx, |s, _| s.set_reply(session, member, Attend::cycle(cur)));
     }
 
     pub(super) fn delete_session(&mut self, id: &str, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
-        if let Some(s) = self.room.schedule.get(id) {
-            self.deleted_session = Some((self.room_id.clone(), s.clone()));
-        }
-        self.room.schedule.remove(id);
-        self.save_room();
+        self.edit_schedule(cx, |s, _| s.remove(id));
         self.selection = Selection::None;
-        cx.notify();
-    }
-
-    /// 最後に消した練習日を、出欠も一緒に戻す
-    pub(super) fn restore_session(&mut self, cx: &mut Context<Self>) {
-        let Some((_, mut s)) = self.deleted_session.take_if(|(room, _)| *room == self.room_id) else { return };
-        // 消したあとに足した練習日が、同じ ID を使っていることがある
-        if self.room.schedule.get(&s.id).is_some() {
-            s.id = self.room.schedule.add(&s.date, &s.start, &s.end, &self.id_salt);
-            self.room.schedule.remove(&s.id);
-        }
-        self.selection = Selection::Session(s.id.clone());
-        self.room.schedule.sessions.push(s);
-        self.room.schedule.sort();
-        self.save_room();
-        cx.notify();
     }
 
     /// 練習日の入力欄を、選んでいる練習日に合わせる（描画の最初に呼ぶ）
     pub(super) fn sync_session_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Selection::Session(id) = self.selection.clone() else { return };
-        if self.session_inputs.iter().all(|b| b.is_bound_to(&id)) {
+        if self.days.inputs.iter().all(|b| b.is_bound_to(&id)) {
             return;
         }
         self.commit_session_inputs(cx);
         let Some(s) = self.room.schedule.get(&id).cloned() else { return };
         // ほかの練習日に移ると、読めなかった知らせが欄ごと見えなくなるので、下の帯に出す
-        if let Some(b) = self.session_inputs.iter().find(|b| !b.is_bound_to(&id) && b.refusal(cx).is_some()) {
+        if let Some(b) = self.days.inputs.iter().find(|b| !b.is_bound_to(&id) && b.refusal(cx).is_some()) {
             self.status = format!("「{}」は読めないので、変えていません", b.input.read(cx).value().trim()).into();
         }
         let date = parse_date(&s.date).map(|(y, m, d)| format!("{y}/{m}/{d}")).unwrap_or(s.date.clone());
-        for (b, v) in self.session_inputs.iter_mut().zip([date, s.start, s.end, s.memo]) {
+        for (b, v) in self.days.inputs.iter_mut().zip([date, s.start, s.end, s.memo]) {
             // 書いている途中の、ほかの欄は触らない
             if !b.is_bound_to(&id) {
                 b.bind(id.clone(), v, window, cx);
@@ -291,18 +358,19 @@ impl PlannerView {
     /// 練習日の入力欄で打ち直した内容を確定する。読めない日付・時刻は確定せずに知らせる
     pub(super) fn commit_session_inputs(&mut self, cx: &mut Context<Self>) {
         let edits: Vec<(usize, String, String)> =
-            self.session_inputs.iter().enumerate().filter_map(|(i, b)| b.edit_allow_empty(cx).map(|(id, v)| (i, id, v))).collect();
+            self.days.inputs.iter().enumerate().filter_map(|(i, b)| b.edit_allow_empty(cx).map(|(id, v)| (i, id, v))).collect();
         if edits.is_empty() {
             return;
         }
         let today = platform::today();
+        let before = self.room.schedule.clone();
         for (i, id, value) in edits {
             let Some(s) = self.room.schedule.get_mut(&id) else { continue };
             match i {
                 0 => match read_date(&value, &today) {
                     Some(d) => s.date = d,
                     None => {
-                        self.session_inputs[i].refuse(value, "1/8 の形で書いてください");
+                        self.days.inputs[i].refuse(value, "1/8 の形で書いてください");
                         continue;
                     }
                 },
@@ -312,20 +380,21 @@ impl PlannerView {
                         Some(t) if i == 1 => s.start = t,
                         Some(t) => s.end = t,
                         None => {
-                            self.session_inputs[i].refuse(value, "21:00 の形で書いてください");
+                            self.days.inputs[i].refuse(value, "21:00 の形で書いてください");
                             continue;
                         }
                     }
                 }
                 _ => s.memo = value.clone(),
             }
-            self.session_inputs[i].committed(value);
+            self.days.inputs[i].committed(value);
             if i == 0 {
                 // 「1/15」と書いたら、どの年にしたかが見えるように入れ直す
-                self.session_inputs[i].mark_stale();
+                self.days.inputs[i].mark_stale();
             }
         }
         self.room.schedule.sort();
+        self.days.history.record(&self.room_id, before, &self.room.schedule);
         self.save_room();
         cx.notify();
     }
@@ -337,7 +406,7 @@ impl PlannerView {
         let sessions = &self.room.schedule.sessions;
         let next_id = self.room.schedule.next(&today).map(|s| s.id.clone());
         let past: Vec<&Session> = sessions.iter().filter(|s| s.date < today).collect();
-        let hidden_past = if self.show_past { 0 } else { past.len().saturating_sub(RECENT_PAST) };
+        let hidden_past = if self.days.show_past { 0 } else { past.len().saturating_sub(RECENT_PAST) };
         let col_w = 52.0;
         let date_w = 196.0;
         let count_w = 64.0;
@@ -383,7 +452,7 @@ impl PlannerView {
                     .child(Icon::new(Ic::ChevronRight).size(px(12.0)))
                     .child(format!("過ぎた練習日 {hidden_past}件"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_past = true;
+                        this.days.show_past = true;
                         cx.notify();
                     })),
             );
@@ -423,17 +492,6 @@ impl PlannerView {
                                 .icon(Ic::Repeat)
                                 .tooltip("最後の1週間の練習日を、次の週にも同じ曜日・時刻で足す")
                                 .on_click(cx.listener(|this, _, _, cx| this.repeat_week(cx))),
-                        )
-                    })
-                    .when_some(self.deleted_session.as_ref().filter(|(room, _)| *room == self.room_id), |d, (_, s)| {
-                        d.child(
-                            Button::new("session-restore")
-                                .small()
-                                .ghost()
-                                .icon(Ic::Undo2)
-                                .label(s.label())
-                                .tooltip("消した練習日を、出欠も一緒に戻す")
-                                .on_click(cx.listener(|this, _, _, cx| this.restore_session(cx))),
                         )
                     })
                     .child(
@@ -551,7 +609,7 @@ impl PlannerView {
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        if std::mem::take(&mut this.left_behind.answered) && ev.click_count() > 1 {
+                        if std::mem::take(&mut this.days.left_behind.answered) && ev.click_count() > 1 {
                             return;
                         }
                         this.cycle_reply(&sid, &name, cx);
@@ -604,7 +662,7 @@ impl PlannerView {
                         .child(Icon::new(icon).size(px(14.0)).text_color(text_dim()))
                         .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)),
                 )
-                .child(self.bound_field(&self.session_inputs[i], cx).flex_1())
+                .child(self.bound_field(&self.days.inputs[i], cx).flex_1())
         };
         let notes: Vec<(String, String)> = s
             .replies
@@ -614,7 +672,7 @@ impl PlannerView {
             .collect();
         // 読めなかった欄は、書き直すまで理由を出す
         let refused = |fields: std::ops::Range<usize>| {
-            let why: Vec<String> = self.session_inputs[fields].iter().filter_map(|b| b.refusal(cx)).collect();
+            let why: Vec<String> = self.days.inputs[fields].iter().filter_map(|b| b.refusal(cx)).collect();
             (!why.is_empty())
                 .then(|| div().id("session-refused").test_support().flex().flex_col().text_xs().text_color(danger()).children(why))
         };

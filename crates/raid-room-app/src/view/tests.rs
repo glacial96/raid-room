@@ -1087,8 +1087,8 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     // 日付とメモを打って確定
     cx.update_window(window.into(), |_, window, cx| {
         view.update(cx, |v, cx| {
-            v.session_inputs[0].input.update(cx, |s, cx| s.set_value("2030/1/15", window, cx));
-            v.session_inputs[3].input.update(cx, |s, cx| s.set_value("零式4層", window, cx));
+            v.days.inputs[0].input.update(cx, |s, cx| s.set_value("2030/1/15", window, cx));
+            v.days.inputs[3].input.update(cx, |s, cx| s.set_value("零式4層", window, cx));
             v.commit_session_inputs(cx);
         })
     })
@@ -1110,29 +1110,67 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
         assert!(v.room.schedule.sessions.len() == 1 && v.room.schedule.get(&sid).is_none() && v.selection == Selection::None)
     });
     // 消した練習日は、出欠ごと戻せる
-    let gone = "session-restore";
-    click(cx, window, gone);
+    click(cx, window, "undo");
     frame(cx, window);
     view.read_with(cx, |v, _| {
         let s = v.room.schedule.get(&sid).expect("戻る");
         assert_eq!((s.date.as_str(), s.memo.as_str()), ("2030-01-15", "零式4層"));
         assert_eq!(v.room.schedule.sessions[0].id, sid, "日付の順に入る");
     });
-    assert!(!has(cx, window, gone));
-    // 消したあとに足した練習日が同じ ID になっても、両方残る
-    view.update(cx, |v, cx| {
-        let id = v.room.schedule.sessions[1].id.clone();
-        v.delete_session(&id, cx);
-        v.add_session(cx);
-        v.restore_session(cx);
-        let mut ids: Vec<_> = v.room.schedule.sessions.iter().map(|s| s.id.clone()).collect();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), 3);
-    });
     // 軽減表に戻る
     click(cx, window, "mode-plan");
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));
+}
+
+/// Ctrl+Z は、見えている画面のものだけを戻す。日程は、消した練習日も答えも1つずつ戻り、見えない軽減表は変わらない
+#[gpui_kit::test]
+fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let press = |cx: &mut TestAppContext, key: &'static str| {
+        cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse(key).unwrap());
+        frame(cx, window);
+    };
+    view.update(cx, |v, cx| {
+        v.plan.placements.clear();
+        v.changed(cx);
+    });
+    click(cx, window, "mode-schedule");
+    frame(cx, window);
+    press(cx, "ctrl-z"); // 日程では、まだ何もしていない
+    view.update(cx, |v, cx| {
+        v.add_session(cx);
+        v.add_session(cx);
+        let ids: Vec<_> = v.room.schedule.sessions.iter().map(|s| s.id.clone()).collect();
+        v.cycle_reply(&ids[0], "MT", cx);
+        v.delete_session(&ids[0], cx);
+        v.delete_session(&ids[1], cx);
+    });
+    frame(cx, window);
+    press(cx, "ctrl-z");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.room.schedule.sessions.len(), 1);
+        assert_eq!(v.selection, Selection::Session(v.room.schedule.sessions[0].id.clone()), "戻った日を選ぶ");
+    });
+    press(cx, "ctrl-z");
+    let answered = |cx: &mut TestAppContext| {
+        view.read_with(cx, |v, _| (v.room.schedule.sessions.len(), v.room.schedule.sessions[0].replies.contains_key("MT")))
+    };
+    assert_eq!(answered(cx), (2, true));
+    press(cx, "ctrl-z");
+    assert_eq!(answered(cx), (2, false));
+    press(cx, "ctrl-y");
+    assert_eq!(answered(cx), (2, true));
+    // 直前の回の画面には、戻すものがない
+    view.update(cx, |v, cx| v.set_mode(super::Mode::Live, cx));
+    press(cx, "ctrl-z");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.storage.load_room(&v.room_id).schedule, v.room.schedule, "保存もされる");
+        assert!(v.plan.placements.is_empty(), "見えない軽減表は変わらない");
+    });
+    click(cx, window, "mode-plan");
+    frame(cx, window);
+    press(cx, "ctrl-z");
+    view.read_with(cx, |v, _| assert!(!v.plan.placements.is_empty()));
 }
 
 /// 年のない日付は、今日以降で最も近い日になり、どの年にしたかが欄に出る。Enter を押していないメモも、同期の前に入る
@@ -1148,7 +1186,7 @@ fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
     let (y, m, d) = raid_room_core::schedule::parse_date(&past).unwrap();
     let write = |cx: &mut TestAppContext, i: usize, text: String| {
         cx.update_window(window.into(), |_, window, cx| {
-            view.update(cx, |v, cx| v.session_inputs[i].input.update(cx, |s, cx| s.set_value(text, window, cx)))
+            view.update(cx, |v, cx| v.days.inputs[i].input.update(cx, |s, cx| s.set_value(text, window, cx)))
         })
         .unwrap();
     };
@@ -1163,11 +1201,11 @@ fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
     write(cx, 3, "零式4層 後半".into());
     frame(cx, window);
     view.read_with(cx, |v, cx| {
-        let shown = |i: usize| v.session_inputs[i].input.read(cx).value().to_string();
+        let shown = |i: usize| v.days.inputs[i].input.read(cx).value().to_string();
         assert_eq!((shown(0), shown(3)), (format!("{}/{m}/{d}", y + 1), "零式4層 後半".to_string()));
     });
     // 読めない日付は変えず、書き直すまで理由を欄の下に出す
-    let refusal = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.session_inputs[0].refusal(cx));
+    let refusal = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.days.inputs[0].refusal(cx));
     write(cx, 0, "来週の金".into());
     view.update(cx, |v, cx| v.commit_session_inputs(cx));
     frame(cx, window);

@@ -37,6 +37,7 @@ mod patch;
 mod plans;
 mod review;
 mod schedule;
+mod schedule_history;
 mod sheets;
 mod side;
 mod side_comments;
@@ -215,8 +216,8 @@ pub struct PlannerView {
     event_name: bound::BoundInput,
     /// 選んでいる攻撃・スキルの時刻の欄
     time_input: time_input::TimeInput,
-    /// 選んでいる練習日の日付・開始・終了・メモ
-    session_inputs: [bound::BoundInput; 4],
+    /// 日程の画面
+    days: schedule::Days,
     /// 左端の列で選んでいる機能
     mode: Mode,
     /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `raid_room_store::LOCAL_ROOM`）と、その控え
@@ -224,13 +225,7 @@ pub struct PlannerView {
     room: raid_room_store::Room,
     /// 最後に読んだ・保存した部屋のファイルの中身（ほかのウィンドウが書いたかを見分ける）
     room_seen: raid_room_store::Room,
-    /// 最後に消した練習日（部屋の ID と中身）。戻せるように覚えておく
-    deleted_session: Option<(String, raid_room_core::Session)>,
     mine: mine::Mine,
-    /// シートにつなぐ前の部屋に残っている練習日
-    left_behind: schedule::LeftBehind,
-    /// 日程で、過ぎた練習日をすべて出すか
-    show_past: bool,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
     window_title: String,
     /// 攻撃を動かすときに一緒に動かすスキル（最初に動かしたときに決めて、選び直すまで変えない）
@@ -359,18 +354,7 @@ impl PlannerView {
     pub fn with_startup(start: Startup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Startup { plan, plan_id, meta, skills, ui, status, offline, storage } = start;
         let book = skills.for_plan(&plan).unwrap_or(skills.latest()).clone();
-        // 練習日の日付・開始・終了・メモの入力欄（Enter か、ほかを押したら確定）
-        let session_inputs = ["2027/1/8", "21:00", "24:00", "メモ"].map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
-        let session_subs: Vec<Subscription> = session_inputs
-            .iter()
-            .map(|i| {
-                cx.subscribe_in(i, window, |this, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                        this.commit_session_inputs(cx);
-                    }
-                })
-            })
-            .collect();
+        let days = schedule::Days::new(window, cx);
         // 書きかけのまま閉じても、書いたものを残す
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
@@ -439,17 +423,14 @@ impl PlannerView {
             icons_ready: HashSet::new(),
             update_available: None,
             comments: side_comments::CommentBox::new(window, cx),
-            deleted_session: None,
-            left_behind: schedule::LeftBehind::default(),
             event_name: bound::BoundInput::new(event_name_input),
             time_input: time_input::TimeInput::new(window, cx),
-            session_inputs: session_inputs.map(bound::BoundInput::new),
+            days,
             mode: Mode::Plan,
             room_id: room_id.clone(),
             room: storage.load_room(&room_id),
             room_seen: storage.load_room(&room_id),
             mine: mine::Mine::default(),
-            show_past: false,
             window_title: String::new(),
             event_move_group: None,
             member_name: bound::BoundInput::new(member_name_input),
@@ -487,11 +468,7 @@ impl PlannerView {
             offline,
             storage,
             focus: cx.focus_handle(),
-            _subs: {
-                let mut v = vec![sub_ev, sub_m, sub_t];
-                v.extend(session_subs);
-                v
-            },
+            _subs: vec![sub_ev, sub_m, sub_t],
         };
         this.refresh();
         if !this.offline {
@@ -598,14 +575,18 @@ impl Render for PlannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drop_stale_selection();
         self.sync_name_inputs(window, cx);
+        // 日程では、画面を切り替えた直後や、書いていた練習日の欄がなくなったあとも、Ctrl+Z が届くように
+        // （軽減表では、わざとどこも選ばないことがある: `submit_comment`）
+        let lost = window.focused(cx).is_none() || (self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_)));
+        if self.mode == Mode::Schedule && lost {
+            self.focus.focus(window, cx);
+        }
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
         let input_focused = [&self.comments.input, &self.url_input, &self.sheet_input, &self.live.url]
             .iter()
             .any(|i| i.focus_handle(cx).is_focused(window))
-            || [&self.event_name, &self.member_name, &self.plan_title]
-                .into_iter()
-                .chain(self.session_inputs.iter())
-                .any(|b| b.is_focused(window, cx))
+            || [&self.event_name, &self.member_name, &self.plan_title].into_iter().any(|b| b.is_focused(window, cx))
+            || self.days.is_focused(window, cx)
             || self.time_input.is_focused(window, cx);
         // ウィンドウのタイトルに部屋の名前
         let title = format!("{} — レイドルーム", self.room_title());
@@ -627,9 +608,9 @@ impl Render for PlannerView {
                 let m = &ev.keystroke.modifiers;
                 if m.control || m.platform {
                     match ev.keystroke.key.as_str() {
-                        "z" if m.shift => this.redo(cx),
-                        "z" => this.undo(cx),
-                        "y" => this.redo(cx),
+                        "z" if m.shift => this.redo_here(cx),
+                        "z" => this.undo_here(cx),
+                        "y" => this.redo_here(cx),
                         _ => {}
                     }
                     return;
