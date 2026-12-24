@@ -34,6 +34,10 @@ pub fn column() -> Hsla {
     // 半透明にして、下の目盛り線が透けるようにする
     if is_dark() { hsla(0.0, 0.0, 1.0, 0.03) } else { hsla(0.0, 0.0, 1.0, 0.28) }
 }
+/// 自分の列の地。ロールの色を薄く（目盛り線が透ける）
+pub fn my_column(role: Hsla) -> Hsla {
+    role.opacity(if is_dark() { 0.09 } else { 0.12 })
+}
 /// カード・リスト行
 pub fn surface() -> Hsla {
     pick(0x1c2028, 0xd6dae0)

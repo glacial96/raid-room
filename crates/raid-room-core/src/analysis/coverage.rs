@@ -101,6 +101,15 @@ pub(super) fn active_on_member<'a>(plan: &Plan, book: &'a SkillBook, member_id: 
     active.into_iter().filter(|(_, s)| seen.insert(s.id.as_str())).map(|(_, s)| s).collect()
 }
 
+/// その時刻にスキルを使うと、効果中に来る全体攻撃・T強（イベントの ID）
+pub(super) fn attacks_covered<'a>(plan: &'a Plan, skill: &crate::skill::Skill, time: f32) -> Vec<&'a str> {
+    plan.events
+        .iter()
+        .filter(|e| (e.raidwide || e.tankbuster) && time <= e.time + EPS && e.time < time + skill.duration + APPLY_DELAY)
+        .map(|e| e.id.as_str())
+        .collect()
+}
+
 /// 配置したスキルで受ける攻撃: スキルの効果中（短いものは3秒まで、置いた1秒前から）に来る最初の攻撃。
 /// 全体攻撃・T強を優先する
 pub fn attack_for<'a>(plan: &'a Plan, book: &SkillBook, p: &crate::plan::Placement) -> Option<&'a BossEvent> {

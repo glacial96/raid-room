@@ -77,7 +77,8 @@
 |---|---|---|
 | プラン | `%LOCALAPPDATA%\RaidRoom\plans\<ID>.json` と `.meta.json` | 編集のたびに自動保存 |
 | 部屋（日程） | `%LOCALAPPDATA%\RaidRoom\rooms\<シートの ID>.json`（つないでいなければ `local.json`） | 編集のたびに自動保存 |
-| 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後に開いたプラン |
+| 練習日の控え | `%LOCALAPPDATA%\RaidRoom\practice\<プランの ID>.json` | 「まとめて照合」のたびに保存。共有しない（`specs/practice-review.md`） |
+| 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後に開いたプラン、部屋ごとの「自分」の名前 |
 | FF Logs の認証情報 | `%APPDATA%\RaidRoom\fflogs.toml` | アプリの画面から保存 |
 | Google のトークン | `%APPDATA%\RaidRoom\google_token.json` | リフレッシュトークンとスコープ |
 | スキルアイコン | `%LOCALAPPDATA%\RaidRoom\icons\` | 初回に FF Logs の画像配信から取得 |
@@ -133,6 +134,7 @@
 | `edit.rs` | データの変更（refresh / changed / undo / redo / コメント）、列幅などの計算 |
 | `toolbar.rs`・`header.rs`・`body.rs`・`timeline.rs` | ツールバー、メンバーの見出し、時間軸（チップ・メモと横スクロールバーは body、背景の線・攻撃の行・目印は timeline） |
 | `side.rs`・`side_event.rs`・`side_member.rs`・`side_comments.rs` | 右パネル（概要と配置したスキル / ボスの攻撃と HP の判定 / スキルを置く一覧とメンバー / コメント） |
+| `mine.rs` | 「自分」を選ぶ、自分の担当 |
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
 | `sheets.rs`・`plans.rs` | スプレッドシート、プランの一覧 |
 | `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |

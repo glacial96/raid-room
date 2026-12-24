@@ -112,6 +112,14 @@ pub fn now_secs() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// UNIX ミリ秒の、この PC の地域での月日（"1/8"）。年は、いつの練習か分かるところでしか使わないので出さない
+pub fn month_day(ms: f64) -> String {
+    jiff::Timestamp::from_millisecond(ms as i64).map_or(String::new(), |t| {
+        let d = t.to_zoned_datetime(jiff::tz::TimeZone::system()).date();
+        format!("{}/{}", d.month(), d.day())
+    })
+}
+
 /// 今日の日付（この PC の地域の日付。"2027-01-08"）。日程の「次の練習日」に使う（core は時計を読まないので、ここで決めて渡す）
 pub fn today() -> String {
     let d = jiff::ZonedDateTime::now().date();
