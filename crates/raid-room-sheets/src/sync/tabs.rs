@@ -1,9 +1,11 @@
 //! 正本タブと、表示用のタブ（軽減表・コメント・メンバー・担当・日程）の中身を、書き込みの要求にする。通信はしない。
 
+use raid_room_core::job::Role;
 use raid_room_core::{Plan, Schedule, SkillBook, format_time};
 use serde_json::{Value, json};
 
 use super::align::Tab;
+use super::paint::DutyPaints;
 use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
@@ -63,7 +65,7 @@ pub(super) fn effect_delay() -> String {
 
 /// 読み取れなかった値のセル（値はそのまま、理由はメモ、目立つ色）
 pub(super) fn kept_cell(value: &str, reason: &str) -> Value {
-    json!({ "userEnteredValue": { "stringValue": value }, "note": reason, "userEnteredFormat": { "backgroundColor": rgb(0xfde8c8) } })
+    json!({ "userEnteredValue": { "stringValue": value }, "note": reason, "userEnteredFormat": { "backgroundColor": rgb(KEPT_BG) } })
 }
 
 // ─── 書き出し ───
@@ -73,7 +75,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, kept: &[K
     let n_cols = FIXED_COLS + t.columns.len();
     let n_rows = HEADER_ROWS + t.rows.len();
     let end = tab.end;
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
+    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let plain = Fmt::default();
     let mut fixed_heads = [""; FIXED_COLS];
     fixed_heads[COL_PHASE] = "フェーズ";
@@ -117,7 +119,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, kept: &[K
         prev_member = &c.member_id;
         let mut head_cell = cell(
             if first { c.member_label.as_str() } else { "" },
-            &Fmt { bg: Some(role_color(c.role)), fg: Some(0xffffff), bold: true, center: true, ..Default::default() },
+            &Fmt { bg: Some(role_color(c.role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() },
         );
         if first {
             head_cell["note"] = json!(HOW_TO_FILL);
@@ -258,7 +260,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, kept: &[K
         let mut out: Vec<Value> = (0..n_cols).map(|_| json!({})).collect();
         // 印はフェーズの欄に（ボスの攻撃の欄に書くと、時間を直したときに、その名前の攻撃として足されてしまう）
         out[COL_PHASE] = json!({ "userEnteredValue": { "stringValue": if phase.is_empty() { KEPT_ROW_LABEL } else { phase } }, "note": reason,
-            "userEnteredFormat": { "backgroundColor": rgb(0xfde8c8), "wrapStrategy": "CLIP" } });
+            "userEnteredFormat": { "backgroundColor": rgb(KEPT_BG), "wrapStrategy": "CLIP" } });
         out[COL_TIME] = json!({ "userEnteredValue": { "stringValue": time_text } });
         out[COL_NAME] = json!({ "userEnteredValue": { "stringValue": name } });
         for (key, value) in cells {
@@ -320,7 +322,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, kept: &[K
             "ranges": strong_rows.iter().map(|r| grid_range(sheet, *r, r + 1, COL_MITIGATION, COL_MITIGATION + 1)).collect::<Vec<_>>(),
             "booleanRule": {
                 "condition": { "type": "NUMBER_LESS", "values": [{ "userEnteredValue": raid_room_core::LOW_COVERAGE.to_string() }] },
-                "format": { "backgroundColor": rgb(0xf8d0d0), "textFormat": { "bold": true, "foregroundColor": rgb(0xb03030) } } } } } }));
+                "format": { "backgroundColor": rgb(LOW_BG), "textFormat": { "bold": true, "foregroundColor": rgb(LOW_TEXT) } } } } } }));
     }
     // フェーズの区切り線
     for r in phase_starts {
@@ -414,7 +416,7 @@ pub(super) fn comments_in_order<'a>(plan: &'a Plan, book: &SkillBook) -> Vec<&'a
 
 pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
     let (sheet, end) = (tab.id, tab.end);
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, ..Default::default() };
+    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, ..Default::default() };
     let mut rows = vec![COMMENT_HEADERS.iter().chain(COMMENT_SNAP_HEADERS.iter()).map(|h| cell(h, &head)).collect::<Vec<_>>()];
     rows[0][2]["note"] = json!("メンバー名か「全体」。新しい行を足すときは、時刻・メンバー・内容を書いてください。");
     rows[0][4]["note"] = json!(
@@ -462,7 +464,7 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
 /// メンバーのタブ: 1行 = 1つの枠（名前とジョブ）
 pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
     let (sheet, end) = (tab.id, tab.end);
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
+    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = MEMBER_HEADERS.iter().map(|h| cell(h, &head)).collect();
     header[M_NAME]["note"] = json!(
         "名前は直せます。空いている行に名前を書くと枠が増え、名前を消すと枠が消えます（その枠のスキルとメモも消えます）。\n行の順が、軽減表の並び順になります。"
@@ -477,7 +479,7 @@ pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, kept: &[Kept], req
         out[M_ID] = cell(&m.id, &dim);
         out[M_SNAP] = cell(&member_snapshot(i, m), &dim);
         out[M_NAME] =
-            cell(&m.name, &Fmt { bg: Some(role_color(m.role())), fg: Some(0xffffff), bold: true, center: true, ..Default::default() });
+            cell(&m.name, &Fmt { bg: Some(role_color(m.role())), fg: Some(WHITE), bold: true, center: true, ..Default::default() });
         out[M_JOB] = cell(&m.job_label(), &Fmt { bg: Some(role_pastel(m.role())), center: true, ..Default::default() });
         for k in kept {
             if let Kept::Cell { row_id, key, value, reason } = k
@@ -503,8 +505,9 @@ pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, kept: &[Kept], req
     reqs.push(protect(grid_range(sheet, 0, end, M_ID, M_SNAP + 1), "枠の ID と書き出したときの値（アプリが管理します）"));
 }
 
-/// 担当タブ: メンバーごとに「時刻・スキル・攻撃」の3列を横に並べる（読むだけ。読み込みでは使わない）
-pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, reqs: &mut Vec<Value>) -> usize {
+/// 担当タブ: メンバーごとに「時刻・スキル・攻撃」の3列を横に並べる（読むだけ。読み込みでは使わない）。
+/// 毎回作り直すので、人が付けた色やメモ（`paints`）は、同じ担当の行に付け直す
+pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, paints: &DutyPaints, reqs: &mut Vec<Value>) -> usize {
     let duties = duty_rows(plan, book);
     let n_rows = duties.iter().map(|(_, r)| r.len()).max().unwrap_or(0);
     let mut grid: Vec<Vec<Value>> = vec![Vec::new(), Vec::new()];
@@ -514,7 +517,7 @@ pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, reqs:
     let sub = Fmt { fg: Some(DIM_TEXT), size: Some(9), ..Default::default() };
     for (mid, rows) in &duties {
         let role = plan.member(mid).and_then(|m| m.role());
-        let head = Fmt { bg: Some(role_color(role)), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
+        let head = Fmt { bg: Some(role_color(role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
         grid[0].push(cell(&member_label(plan, mid), &head));
         grid[0].push(cell("", &head));
         grid[0].push(cell("", &head));
@@ -528,6 +531,7 @@ pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, reqs:
             grid[2 + i].push(cell(r.map(|r| r.attack.as_str()).unwrap_or(""), &Fmt { fg: Some(DIM_TEXT), ..Default::default() }));
         }
     }
+    paints.put_on(&mut grid);
     reqs.push(write_rows(sheet, grid));
     for (i, _) in duties.iter().enumerate() {
         let c = i * 3;
@@ -567,7 +571,7 @@ pub(super) fn canon_tab_requests(existing: Option<&Value>, title: &str, tab: &Ra
 /// 「日程」タブの中身（docs/specs/schedule.md の 4）
 pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
     let (sheet, end) = (tab.id, tab.end);
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
+    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = SCHEDULE_HEADERS.iter().map(|h| cell(h, &head)).chain(members.iter().map(|m| cell(m, &head))).collect();
     header[S_DATE]["note"] = json!(
         "空いている行に日付（例: 2027/1/8）を書くと、練習日が増えます。日付を消すと、その練習日は消えます。\n同期すると、日付の順に並べ直されます。"
@@ -637,7 +641,7 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab
         let marks: Vec<Value> = ["○", "△", "×"].iter().map(|m| json!({ "userEnteredValue": m })).collect();
         reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, SCHEDULE_HEADERS.len(), ncols),
             "rule": { "condition": { "type": "ONE_OF_LIST", "values": marks }, "strict": false, "showCustomUi": true } } }));
-        for (mark, color) in [("○", 0xd8f1e3), ("△", 0xfff4d6), ("×", 0xf8dddd)] {
+        for (mark, color) in [("○", role_pastel(Some(Role::Healer))), ("△", RAIDWIDE_BG), ("×", role_pastel(Some(Role::Melee)))] {
             reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
                 "ranges": [grid_range(sheet, 1, end, SCHEDULE_HEADERS.len(), ncols)],
                 "booleanRule": { "condition": { "type": "TEXT_STARTS_WITH", "values": [{ "userEnteredValue": mark }] },
@@ -650,7 +654,7 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab
         "ranges": [grid_range(sheet, 1, end, S_DATE, S_COUNT + 1)],
         "booleanRule": { "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue":
             format!("=AND({d}<>\"\",{d}>=TODAY(),{d}=MINIFS(${date_col}$2:${date_col}${end},${date_col}$2:${date_col}${end},\">=\"&TODAY()))") }] },
-            "format": { "backgroundColor": rgb(0xdde7fb), "textFormat": { "bold": true } } } } } }));
+            "format": { "backgroundColor": rgb(role_pastel(Some(Role::Tank))), "textFormat": { "bold": true } } } } } }));
     reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
         "ranges": [grid_range(sheet, 1, end, 0, ncols)],
         "booleanRule": { "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": format!("=AND({d}<>\"\",{d}<TODAY())") }] },

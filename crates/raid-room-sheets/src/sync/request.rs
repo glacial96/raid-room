@@ -3,6 +3,8 @@
 use raid_room_core::job::Role;
 use serde_json::{Value, json};
 
+use super::paint::Paint;
+
 // ─── 色と書式 ───
 
 pub(super) fn rgb(hex: u32) -> Value {
@@ -31,10 +33,25 @@ pub(super) fn role_pastel(role: Option<Role>) -> u32 {
     }
 }
 
+/// 見出しの文字
+pub(super) const WHITE: u32 = 0xffffff;
 pub(super) const HEAD_BG: u32 = 0x2b3240;
 pub(super) const TB_BG: u32 = 0xfde8e8;
 pub(super) const RAIDWIDE_BG: u32 = 0xfff4d6;
 pub(super) const DIM_TEXT: u32 = 0x8a91a0;
+/// 読み取れなかった書き込み
+pub(super) const KEPT_BG: u32 = 0xfde8c8;
+/// 軽減が足りない攻撃
+pub(super) const LOW_BG: u32 = 0xf8d0d0;
+pub(super) const LOW_TEXT: u32 = 0xb03030;
+
+/// アプリが塗る色か。これ以外の色は、人が付けたものとして残す（[`super::paint`]）。
+/// 塗る色を変えても前の色はここに残す（前の版が塗った色が、人の色として残り続けないように）
+pub(super) fn is_app_color(c: u32) -> bool {
+    let roles = [Some(Role::Tank), Some(Role::Healer), Some(Role::Melee), None];
+    [HEAD_BG, TB_BG, RAIDWIDE_BG, DIM_TEXT, KEPT_BG, LOW_BG, LOW_TEXT].contains(&c)
+        || roles.iter().any(|r| c == role_color(*r) || c == role_pastel(*r))
+}
 
 #[derive(Default, Clone)]
 pub(super) struct Fmt {
@@ -191,15 +208,22 @@ pub(super) fn prepare_tab(existing: Option<&Value>, spec: &TabSpec, next_id: &mu
     id
 }
 
-/// タブの保護と条件付き書式を消す
+/// アプリの作った条件付き書式か（アプリの色で塗るもの）。人が作ったものは残す
+fn is_app_rule(rule: &Value) -> bool {
+    let p = Paint::of(&json!({ "userEnteredFormat": rule["booleanRule"]["format"] }));
+    p != Paint::default() && p.by_people() == Paint::default()
+}
+
+/// タブの保護と、アプリの作った条件付き書式を消す
 pub(super) fn delete_rules(sheet: &Value, id: i64, reqs: &mut Vec<Value>) {
     for pr in sheet["protectedRanges"].as_array().into_iter().flatten() {
         if let Some(pid) = pr["protectedRangeId"].as_i64() {
             reqs.push(json!({ "deleteProtectedRange": { "protectedRangeId": pid } }));
         }
     }
-    for _ in sheet["conditionalFormats"].as_array().into_iter().flatten() {
-        reqs.push(json!({ "deleteConditionalFormatRule": { "sheetId": id, "index": 0 } }));
+    let rules = sheet["conditionalFormats"].as_array().into_iter().flatten().enumerate().collect::<Vec<_>>();
+    for (i, _) in rules.into_iter().rev().filter(|(_, r)| is_app_rule(r)) {
+        reqs.push(json!({ "deleteConditionalFormatRule": { "sheetId": id, "index": i } }));
     }
 }
 

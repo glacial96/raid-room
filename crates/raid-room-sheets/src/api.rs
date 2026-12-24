@@ -106,6 +106,17 @@ impl Sheets {
         self.call(Request::get(format!("{BASE}/{}?fields={}", self.id, enc_range(fields))), None).await
     }
 
+    /// 範囲のセルの、値以外（書式・メモなど。`fields` はセルの中の項目）。タブごとに、`sheets` の1つの形で返す
+    pub async fn cells(&self, ranges: &[String], fields: &str) -> Result<Vec<Value>, Error> {
+        if ranges.is_empty() {
+            return Ok(Vec::new());
+        }
+        let q: Vec<String> = ranges.iter().map(|r| format!("ranges={}&", enc_range(r))).collect();
+        let fields = enc_range(&format!("sheets(properties(sheetId),data(rowData(values({fields}))))"));
+        let mut v = self.call(Request::get(format!("{BASE}/{}?{}fields={fields}", self.id, q.concat())), None).await?;
+        Ok(v["sheets"].as_array_mut().map(std::mem::take).unwrap_or_default())
+    }
+
     pub async fn batch_update(&self, requests: Vec<Value>) -> Result<Value, Error> {
         if requests.is_empty() {
             return Ok(Value::Null);

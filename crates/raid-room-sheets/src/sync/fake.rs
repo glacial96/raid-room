@@ -12,6 +12,7 @@ use std::task::{Context, Poll, Waker};
 use raid_room_net::{BoxFuture, Http, Method, NetError, Request, Response};
 use serde_json::{Value, json};
 
+use super::paint::{Paint, Paints};
 use crate::StaticToken;
 use crate::api::Sheets;
 use crate::layout::Grid;
@@ -23,6 +24,10 @@ pub(super) struct Tab {
     pub(super) hidden: bool,
     /// 式は「=」で始まる文字のまま（計算しない）
     pub(super) cells: Grid,
+    /// 色とメモ
+    pub(super) paints: Paints,
+    /// 条件付き書式
+    pub(super) rules: Vec<Value>,
     rows: usize,
     cols: usize,
     protections: Vec<i64>,
@@ -94,12 +99,12 @@ fn trimmed(cells: &Grid) -> Grid {
     g
 }
 
-fn put(cells: &mut Grid, r: usize, c: usize, v: Value) {
+fn put<T: Clone + Default>(cells: &mut Vec<Vec<T>>, r: usize, c: usize, v: T) {
     if cells.len() <= r {
         cells.resize(r + 1, Vec::new());
     }
     if cells[r].len() <= c {
-        cells[r].resize(c + 1, Value::Null);
+        cells[r].resize(c + 1, T::default());
     }
     cells[r][c] = v;
 }
@@ -118,8 +123,23 @@ impl Tab {
         }
         if rows {
             edit(&mut self.cells, Vec::new(), insert, a, b);
+            edit(&mut self.paints, Vec::new(), insert, a, b);
         } else {
             self.cells.iter_mut().for_each(|r| edit(r, Value::Null, insert, a, b));
+            self.paints.iter_mut().for_each(|r| edit(r, Paint::default(), insert, a, b));
+        }
+        // 挿入した行・列は、前の行・列の色を引き継ぐ（メモは引き継がない）
+        for k in if insert && a > 0 { a..b } else { 0..0 } {
+            let bare = |p: &Paint| {
+                let mut c = p.cell();
+                c.as_object_mut().unwrap().remove("note");
+                Paint::of(&c)
+            };
+            if rows {
+                self.paints[k] = self.paints[a - 1].iter().map(bare).collect();
+            } else {
+                self.paints.iter_mut().for_each(|r| r[k] = bare(&r[a - 1]));
+            }
         }
         Ok(())
     }
@@ -129,6 +149,23 @@ impl Tab {
         assert!(c < self.cols, "{} の {c}列目", self.title);
         self.rows = self.rows.max(r + 1); // 下に行を足して書く
         put(&mut self.cells, r, c, v);
+    }
+
+    pub(super) fn paint(&self, r: usize, c: usize) -> Paint {
+        self.paints.get(r).and_then(|x| x.get(c)).cloned().unwrap_or_default()
+    }
+
+    /// 人が色やメモを付ける（書いた項目だけが変わる）
+    pub(super) fn dress(&mut self, r: usize, c: usize, change: Value) {
+        let mut cell = self.paint(r, c).cell();
+        for (at, v) in change.as_object().unwrap() {
+            match at.as_str() {
+                "note" => cell["note"] = v.clone(),
+                "backgroundColor" => cell["userEnteredFormat"][at] = v.clone(),
+                _ => cell["userEnteredFormat"]["textFormat"][at] = v.clone(),
+            }
+        }
+        put(&mut self.paints, r, c, Paint::of(&cell));
     }
 
     /// 何か書いてある最後の行の、次の行（式とチェックのない欄は数えない）
@@ -207,10 +244,15 @@ impl Book {
             "updateCells" => {
                 let fields = q["fields"].as_str().unwrap();
                 let values = fields == "*" || fields.contains("userEnteredValue");
+                // 色とメモは、いつも一緒に書く
+                let paints = fields == "*" || fields.contains("note");
                 let Some(start) = q.get("start") else {
                     let tab = self.by_id(&q["range"]["sheetId"])?;
                     if values {
                         tab.cells.clear();
+                    }
+                    if paints {
+                        tab.paints.clear();
                     }
                     return Ok(());
                 };
@@ -224,6 +266,9 @@ impl Book {
                         if values {
                             let v = cell["userEnteredValue"].as_object().and_then(|v| v.values().next());
                             put(&mut tab.cells, r0 + r, c0 + c, v.cloned().unwrap_or(Value::Null));
+                        }
+                        if paints {
+                            put(&mut tab.paints, r0 + r, c0 + c, Paint::of(cell));
                         }
                     }
                 }
@@ -251,6 +296,13 @@ impl Book {
                 let value = q["developerMetadata"]["metadataValue"].as_str().unwrap();
                 self.tabs.iter_mut().flat_map(|t| &mut t.metadata).filter(|m| m.0 == id).for_each(|m| m.2 = value.into());
             }
+            "addConditionalFormatRule" => {
+                let id = &q["rule"]["ranges"][0]["sheetId"];
+                self.by_id(id)?.rules.insert(q["index"].as_u64().unwrap() as usize, q["rule"].clone());
+            }
+            "deleteConditionalFormatRule" => {
+                self.by_id(&q["sheetId"])?.rules.remove(q["index"].as_u64().unwrap() as usize);
+            }
             // 書式だけのもの
             _ => {}
         }
@@ -265,6 +317,7 @@ impl Book {
                 json!({
                     "properties": { "sheetId": t.id, "title": t.title, "hidden": t.hidden,
                         "gridProperties": { "rowCount": t.rows, "columnCount": t.cols } },
+                    "conditionalFormats": t.rules,
                     "protectedRanges": t.protections.iter().map(|p| json!({ "protectedRangeId": p })).collect::<Vec<_>>(),
                     "developerMetadata": t.metadata.iter().map(|(id, k, v)|
                         json!({ "metadataId": id, "metadataKey": k, "metadataValue": v })).collect::<Vec<_>>(),
@@ -345,6 +398,15 @@ impl FakeSheets {
         let mut book = self.0.book.lock().unwrap();
         if path.starts_with("?fields=") {
             return book.info();
+        }
+        if let Some(query) = path.strip_prefix("?ranges=") {
+            let titles = query.split('&').filter(|q| !q.starts_with("fields=")).map(|q| decode(q.trim_start_matches("ranges=")));
+            let sheet = |title: String| {
+                let t = book.tab(title.trim_matches('\''));
+                let row = |r: &Vec<Paint>| json!({ "values": r.iter().map(Paint::cell).collect::<Vec<_>>() });
+                json!({ "properties": { "sheetId": t.id }, "data": [{ "rowData": t.paints.iter().map(row).collect::<Vec<_>>() }] })
+            };
+            return json!({ "sheets": titles.map(sheet).collect::<Vec<_>>() });
         }
         if req.method == Method::Post {
             // 値だけの書き込みは、表の下に1行を足すもの（同期中の印）だけ

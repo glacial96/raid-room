@@ -8,6 +8,7 @@
 mod align;
 #[cfg(test)]
 mod fake;
+mod paint;
 #[cfg(test)]
 mod race_tests;
 mod request;
@@ -30,6 +31,7 @@ use crate::member_view::{M_ID, M_SNAP, MEMBER_HEADERS, apply_member_edits};
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
+use paint::{DutyPaints, Paint, Paints};
 use request::*;
 use tabs::*;
 
@@ -142,6 +144,8 @@ struct Fetched {
     views: HashMap<i64, Grid>,
     /// 表示用のタブの、式は式のままの中身（書くときに、今の値と比べる）
     raw: HashMap<i64, Grid>,
+    /// 表示用のタブの色とメモ（書く直前にだけ読む）
+    paints: HashMap<i64, Paints>,
 }
 
 impl Fetched {
@@ -162,7 +166,7 @@ impl Fetched {
     /// 表示用のタブ（sheetId, 名前, 種類）
     fn view_tabs(info: &Value) -> Vec<(i64, String, String)> {
         let view = |s: &Value| view_mark(s).map(|(_, kind, _, _)| (sheet_id_of(s), quote_sheet(sheet_title(s)), kind));
-        sheets_of(info).filter_map(view).filter(|v| v.2 != ViewKind::Duties.key()).collect()
+        sheets_of(info).filter_map(view).collect()
     }
 }
 
@@ -202,6 +206,15 @@ async fn read_tabs(sheets: &Sheets, plain: &[String], views: &[(i64, String, Str
     Ok((plain_grids, views.iter().zip(raw).map(pair).collect()))
 }
 
+/// このプランと部屋の表示用のタブの、色とメモを読む
+async fn read_paints(sheets: &Sheets, info: &Value, req: &SyncRequest<'_>) -> Result<HashMap<i64, Paints>, Error> {
+    let ours = |plan: &str| plan == ROOM || matches!(&req.plan, PlanChoice::Existing(id) if id == plan);
+    let views = sheets_of(info).filter(|s| view_mark(s).is_some_and(|m| ours(&m.0)));
+    let titles: Vec<String> = views.map(|s| quote_sheet(sheet_title(s))).collect();
+    let read = sheets.cells(&titles, paint::READ_FIELDS).await?;
+    Ok(read.iter().map(|s| (sheet_id_of(s), Paint::read_tab(s))).collect())
+}
+
 fn sheets_of(info: &Value) -> impl Iterator<Item = &Value> {
     info["sheets"].as_array().into_iter().flatten()
 }
@@ -234,13 +247,13 @@ fn find_view<'a>(info: &'a Value, plan_id: &str, kind: ViewKind) -> Option<&'a V
 
 async fn fetch(sheets: &Sheets) -> Result<Fetched, Error> {
     let info = sheets
-        .get("properties(title),sheets(properties(sheetId,title,index,hidden,gridProperties(rowCount,columnCount)),developerMetadata(metadataId,metadataKey,metadataValue),conditionalFormats(ranges),protectedRanges(protectedRangeId))")
+        .get("properties(title),sheets(properties(sheetId,title,index,hidden,gridProperties(rowCount,columnCount)),developerMetadata(metadataId,metadataKey,metadataValue),conditionalFormats,protectedRanges(protectedRangeId))")
         .await?;
     let titles: Vec<&str> = sheets_of(&info).map(sheet_title).collect();
     let canon_names: Vec<&str> = canon::TABS.iter().map(|(n, _)| *n).filter(|n| titles.contains(n)).collect();
     let views = Fetched::view_tabs(&info);
     let (grids, tabs) = read_tabs(sheets, &canon_names.iter().map(|n| quote_sheet(n)).collect::<Vec<_>>(), &views).await?;
-    let mut f = Fetched { info, canon: Canon::default(), views: HashMap::new(), raw: HashMap::new() };
+    let mut f = Fetched { info, canon: Canon::default(), views: HashMap::new(), raw: HashMap::new(), paints: HashMap::new() };
     for (name, g) in canon_names.iter().zip(grids.iter()) {
         f.canon.tabs.insert(name.to_string(), RawTab::from_grid(g));
     }
@@ -386,6 +399,8 @@ async fn write_once(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_
             }
             // 読んだあとに人が書いたものも入れて、もう一度合わせる。ここから書き終わるまでは1秒ほど
             f.put_views(&views, tabs);
+            // 色とメモは値のあとに読む（あいだに行が挿入されてずれても、書いたあとの確かめで分かる）
+            f.paints = read_paints(sheets, &f.info, req).await?;
             planned = plan_sync(&f, skills, req)?;
         }
         let w = match planned {
@@ -595,7 +610,11 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         edits.kept.iter().filter_map(row).collect()
     };
     let adopted = |tab: &str| -> Vec<(usize, String)> { edits.adopted.iter().filter(|a| a.0 == tab).map(|a| (a.1, a.2.clone())).collect() };
-    let now = |existing: Option<&Value>| existing.map(sheet_id_of).and_then(|id| f.raw.get(&id).or(f.views.get(&id)));
+    let no_paints = Paints::new();
+    let now = |existing: Option<&Value>| {
+        let id = existing.map(sheet_id_of)?;
+        Some((f.raw.get(&id).or(f.views.get(&id))?, f.paints.get(&id).unwrap_or(&no_paints)))
+    };
     let mut tabs: Vec<View> = Vec::new();
     for (i, kind) in ViewKind::ALL.iter().enumerate() {
         let title = if single { kind.label().to_string() } else { format!("{short} {}", kind.label()) };
@@ -660,7 +679,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     hidden: false,
                 };
                 let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
-                duty_tab_requests(&merged, book, id, &mut reqs);
+                let paints = now(existing).map(|(g, p)| DutyPaints::read(g, p)).unwrap_or_default();
+                duty_tab_requests(&merged, book, id, &paints, &mut reqs);
                 (id, String::new())
             }
             ViewKind::Members => {
@@ -825,7 +845,7 @@ mod tests {
     }
 
     fn fetched(info: Value, canon: Canon) -> Fetched {
-        Fetched { info, canon, views: HashMap::new(), raw: HashMap::new() }
+        Fetched { info, canon, views: HashMap::new(), raw: HashMap::new(), paints: HashMap::new() }
     }
 
     fn req<'a>(local: &'a Plan, base: Option<&'a Plan>, plan: PlanChoice, choices: &'a HashMap<String, Choice>) -> SyncRequest<'a> {
@@ -1041,11 +1061,11 @@ mod tests {
         let rows = reqs[0]["updateCells"]["rows"].as_array().unwrap();
         let ev_row = &rows[HEADER_ROWS + 1]["values"][FIXED_COLS]; // 先頭は戦闘前の行
         assert_eq!(ev_row["userEnteredValue"]["stringValue"], "-2");
-        assert_eq!(ev_row["note"], "理由");
+        assert!(ev_row["note"].as_str().unwrap().contains("理由"));
         let last = &rows[rows.len() - 1]["values"];
         assert_eq!(last[COL_TIME]["userEnteredValue"]["stringValue"], "あとで");
         assert_eq!(last[FIXED_COLS]["userEnteredValue"]["boolValue"], true);
-        assert_eq!(last[COL_PHASE]["note"], "時間");
+        assert!(last[COL_PHASE]["note"].as_str().unwrap().contains("時間"));
     }
 
     /// 「メンバー」タブで直した名前・ジョブを、同じ同期で軽減表に反映する。軽減表の対象は、書き出したときの名前で読む

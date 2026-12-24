@@ -201,6 +201,12 @@ fn an_edited_tab_equals_a_new_one() {
         }
         assert_eq!(x.1.len(), y.1.len(), "{}", x.0);
     }
+    // 色とメモも（空行の数は違ってよい）
+    for (x, y) in s.book().tabs.iter().filter(|t| !t.hidden).zip(new.book().tabs.iter().filter(|t| !t.hidden)) {
+        for (r, c) in (0..x.paints.len().max(y.paints.len())).flat_map(|r| (0..60).map(move |c| (r, c))) {
+            assert_eq!(x.paint(r, c), y.paint(r, c), "{} の {r}行 {c}列", x.title);
+        }
+    }
     assert_settled(&s, &mut a);
 }
 
@@ -208,11 +214,10 @@ fn an_edited_tab_equals_a_new_one() {
 #[test]
 fn unchanged_tabs_are_not_written() {
     let (s, mut a, _) = start();
-    a.sync(&s);
-    let all = s.batches();
+    let all = *s.batches().last().unwrap();
     a.sync(&s);
     let idle = *s.batches().last().unwrap();
-    assert!(idle < *all.last().unwrap() / 2, "{all:?} → {idle}");
+    assert!(idle < all / 2, "{all} → {idle}");
     // 1つのタブだけを直せば、ほかのタブには書かない。直したものは次の同期で落ち着く
     s.edit(|b| b.tab("日程").put(1, S_MEMO, json!("2層から")));
     a.sync(&s);
@@ -369,6 +374,8 @@ fn columns_people_added_are_kept() {
         t.resize(true, false, COL_NAME + 1, COL_NAME + 2).unwrap();
         t.put(0, COL_NAME + 1, json!("メモ欄"));
         t.put(r, COL_NAME + 1, json!("途中のメモ"));
+        t.dress(r, end + 1, bg(YELLOW));
+        t.dress(r, COL_NAME + 1, json!({ "note": "列のメモ", "backgroundColor": rgb(YELLOW) }));
     });
     let id = a.plan.events.iter().find(|e| e.name == "強攻撃").unwrap().id.clone();
     for t in [70.0, 5.0, 80.0] {
@@ -388,6 +395,10 @@ fn columns_people_added_are_kept() {
             assert!(at.len() == 1 && at[0].0 == r && at[0].1 > table, "{t} {text}: {at:?} {r} {table}");
         }
         assert_eq!(find("メモ欄").len(), 1);
+        // 付けた色とメモも、行・列と一緒に動く
+        let (right, middle) = (find("右のメモ")[0], find("途中のメモ")[0]);
+        assert_eq!(mine(&mut book, "軽減表", right.0, right.1), json!({ "userEnteredFormat": bg(YELLOW) }));
+        assert_eq!(mine(&mut book, "軽減表", middle.0, middle.1), json!({ "userEnteredFormat": bg(YELLOW), "note": "列のメモ" }));
     }
 }
 
@@ -473,4 +484,156 @@ fn nothing_written_is_lost_under_random_interleaving() {
         all.sort();
         assert_eq!(bodies, all, "seed {seed}");
     }
+}
+
+// ─── 人が付けた色とメモ ───
+
+fn bg(hex: u32) -> Value {
+    json!({ "backgroundColor": rgb(hex) })
+}
+
+const YELLOW: u32 = 0xffff00;
+
+/// 人が付けたものだけ
+fn mine(book: &mut Book, tab: &str, r: usize, c: usize) -> Value {
+    book.tab(tab).paint(r, c).by_people().cell()
+}
+
+fn row_of(book: &mut Book, tab: &str, text: &str) -> usize {
+    book.tab(tab).cells.iter().position(|r| r.iter().any(|v| v == text)).unwrap()
+}
+
+/// 人が付けた色とメモは、タブのほかのところが変わっても残り、行と列が動けば一緒に動く。アプリの色とメモは新しくなる
+#[test]
+fn colors_and_notes_people_added_are_kept() {
+    let (s, mut a, _) = start();
+    a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "アプリのメモ");
+    a.sync(&s);
+    let how = s.book().tab("軽減表").paint(0, FIXED_KEYS.len()).cell()["note"].as_str().unwrap().to_string();
+    s.edit(|b| {
+        let r = attack_row(b, "強攻撃");
+        let t = b.tab("軽減表");
+        t.dress(r, COL_NAME, bg(YELLOW));
+        t.dress(r, COL_NAME, json!({ "note": "ここは無敵", "strikethrough": true }));
+        t.dress(r, FIXED_KEYS.len(), bg(0x00ff00));
+        // アプリのメモの続きに書いた
+        t.dress(0, FIXED_KEYS.len(), json!({ "note": format!("{how}\n人の続き") }));
+        t.rules.push(json!({ "ranges": [], "booleanRule": { "format": { "backgroundColor": rgb(YELLOW) } } }));
+        let r = row_of(b, "コメント", "アプリのメモ");
+        b.tab("コメント").dress(r, 4, bg(YELLOW));
+        b.tab("メンバー").dress(1, M_NAME, bg(YELLOW));
+        b.tab("日程").dress(1, S_MEMO, json!({ "note": "会場" }));
+        let r = row_of(b, "担当", "リプライザル");
+        b.tab("担当").dress(r, 1, bg(YELLOW));
+    });
+    // 行と列が増え、動き、色を付けた攻撃の区分も変わる
+    let id = a.plan.events.iter().find(|e| e.name == "強攻撃").unwrap().id.clone();
+    a.plan.event_mut(&id).unwrap().time = 5.0;
+    a.plan.event_mut(&id).unwrap().raidwide = true;
+    a.plan.add_event("足す攻撃", 3.0, DamageType::Magic);
+    a.plan.add_placement("m1", "rampart", 2.0);
+    a.plan.members.swap(0, 1);
+    let h1 = a.plan.add_member("H1", None);
+    a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &h1, "WHM");
+    a.schedule.add("2027-01-01", "21:00", "24:00", "b");
+    let key = |b: &mut Book| b.tab("軽減表").cells[KEY_ROW][FIXED_KEYS.len()].clone();
+    let col = key(&mut s.book());
+    for _ in 0..2 {
+        a.sync(&s);
+        let mut b = s.book();
+        let r = attack_row(&mut b, "強攻撃");
+        let c = b.tab("軽減表").cells[KEY_ROW].iter().position(|k| *k == col).unwrap();
+        assert!(c > FIXED_KEYS.len(), "列が動いた");
+        assert_eq!(
+            mine(&mut b, "軽減表", r, COL_NAME),
+            json!({ "userEnteredFormat": { "backgroundColor": rgb(YELLOW), "textFormat": { "strikethrough": true } }, "note": "ここは無敵" })
+        );
+        assert_eq!(mine(&mut b, "軽減表", r, c), json!({ "userEnteredFormat": bg(0x00ff00) }));
+        assert_eq!(mine(&mut b, "軽減表", 0, c), json!({ "note": "人の続き" }));
+        assert!(b.tab("軽減表").paint(0, c).cell()["note"].as_str().unwrap().contains(HOW_TO_FILL));
+        let row = row_of(&mut b, "コメント", "アプリのメモ");
+        assert_eq!(mine(&mut b, "コメント", row, 4), json!({ "userEnteredFormat": bg(YELLOW) }));
+        assert_eq!(mine(&mut b, "メンバー", 2, M_NAME)["userEnteredFormat"]["backgroundColor"], rgb(YELLOW));
+        assert_eq!(mine(&mut b, "日程", 2, S_MEMO), json!({ "note": "会場" }));
+        let row = row_of(&mut b, "担当", "リプライザル");
+        let c = b.tab("担当").cells[row].iter().position(|v| v == "リプライザル").unwrap();
+        assert_eq!(mine(&mut b, "担当", row, c), json!({ "userEnteredFormat": bg(YELLOW) }));
+        // 付けたところ以外には、人の色もメモもない（挿入した行に、隣の色が広がらない）
+        let count = |t: &super::fake::Tab| t.paints.iter().flatten().filter(|p| p.by_people() != Paint::default()).count();
+        let counts: Vec<usize> = b.tabs.iter().filter(|t| !t.hidden).map(count).collect();
+        assert_eq!(counts, [3, 1, 1, 1, 1], "{:?}", b.tabs.iter().map(|t| &t.title).collect::<Vec<_>>());
+        let rules = &b.tab("軽減表").rules;
+        assert_eq!(rules.iter().filter(|r| r["booleanRule"]["format"]["backgroundColor"] == rgb(YELLOW)).count(), 1);
+        assert_eq!(rules.len(), 1 + 1 + 2 * 3, "アプリの条件付き書式は増えない");
+        // もう一度、別のところを変える
+        a.plan.add_event("また足す攻撃", 1.0, DamageType::Magic);
+    }
+}
+
+/// 読み取れなかった書き込みの色と理由は、直せば消える。人がそこに付けたメモは残る
+#[test]
+fn the_apps_marks_go_away_but_peoples_notes_stay() {
+    let (s, mut a, _) = start();
+    let c = FIXED_KEYS.len();
+    s.edit(|b| {
+        let r = attack_row(b, "全体攻撃");
+        b.tab("軽減表").put(r, c, json!("あとで"));
+        b.tab("軽減表").dress(r, c, json!({ "note": "相談する" }));
+    });
+    a.sync(&s);
+    let r = attack_row(&mut s.book(), "全体攻撃");
+    let now = s.book().tab("軽減表").paint(r, c).cell();
+    assert_eq!(now["userEnteredFormat"], bg(KEPT_BG));
+    assert!(now["note"].as_str().unwrap().starts_with("相談する\n"), "{now}");
+    s.edit(|b| b.tab("軽減表").put(r, c, json!(false)));
+    a.sync(&s);
+    assert_eq!(s.book().tab("軽減表").paint(r, c).cell(), json!({ "note": "相談する" }));
+}
+
+/// アプリの付ける色は、どれも人の色と見分けられる（色を足したら `is_app_color` にも足す）
+#[test]
+fn every_color_the_app_uses_is_known() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        b.tab("コメント").type_row(1, &[(1, "あとで"), (4, "x")]);
+        b.tab("日程").type_row(1, &[(S_DATE, "未定")]);
+    });
+    for job in ["WHM", "DRG", "BRD", "BLM"] {
+        let id = a.plan.add_member(job, None);
+        a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &id, job);
+    }
+    a.plan.add_member("空き", None);
+    let id = a.plan.events[1].id.clone();
+    a.plan.event_mut(&id).unwrap().tankbuster = true;
+    a.sync(&s);
+    for t in &s.book().tabs {
+        let people: Vec<Value> = t.paints.iter().flatten().map(|p| p.by_people().cell()).filter(|c| *c != json!({})).collect();
+        assert!(people.is_empty(), "{}: {people:?}", t.title);
+    }
+    // 条件付き書式も、作り直すたびに増えない
+    let count = |s: &FakeSheets| s.book().tabs.iter().map(|t| (t.title.clone(), t.rules.len())).collect::<Vec<_>>();
+    let before = count(&s);
+    a.plan.add_event("足す攻撃", 3.0, DamageType::Magic);
+    a.schedule.add("2027-02-01", "21:00", "24:00", "b");
+    a.sync(&s);
+    assert_eq!(count(&s), before);
+}
+
+/// 同期が書いている最中に付けた色とメモも、行の数が変わらなければ残る
+#[test]
+fn colors_added_while_writing_survive() {
+    let (s, mut a, _) = start();
+    let id = a.plan.events[0].id.clone();
+    a.plan.event_mut(&id).unwrap().name = "新しい名前".into();
+    let mut done = false;
+    s.during_batch(move |b| {
+        if !std::mem::replace(&mut done, true) {
+            let r = attack_row(b, "強攻撃");
+            b.tab("軽減表").dress(r, COL_NAME, json!({ "backgroundColor": rgb(YELLOW), "note": "割り込み" }));
+        }
+    });
+    a.sync(&s);
+    let mut b = s.book();
+    let r = attack_row(&mut b, "強攻撃");
+    assert_eq!(mine(&mut b, "軽減表", r, COL_NAME), json!({ "userEnteredFormat": bg(YELLOW), "note": "割り込み" }));
 }
