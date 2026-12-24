@@ -77,7 +77,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     };
     let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
     // 中身がどの行のものか（並べ替えとコピー）
-    let owners = whose(&lines);
+    let owners = whose(&lines, 0);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_COMMENTS, r, id)));
     let mut adds = Vec::new();
     let skip: Vec<&str> = [COMMENT_HEADERS[0], COMMENT_HEADERS[3], COMMENT_HEADERS[6]].into_iter().chain(COMMENT_SNAP_HEADERS).collect();

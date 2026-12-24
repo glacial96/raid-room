@@ -105,6 +105,11 @@ impl<T> MaybeSend for T {}
 /// 送り方
 pub trait Http: MaybeSend {
     fn send(&self, req: Request) -> BoxFuture<'_, Result<Response, NetError>>;
+
+    /// 送り直す前に待つ。待ち方を持たない送り方では、待たずに戻る
+    fn wait(&self, _secs: f32) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 pub type SharedHttp = Arc<dyn Http>;
@@ -182,6 +187,11 @@ impl NativeHttp {
 impl Http for NativeHttp {
     fn send(&self, req: Request) -> BoxFuture<'_, Result<Response, NetError>> {
         Box::pin(async move { self.send_blocking(req) })
+    }
+
+    // 送るのと同じく、裏のスレッドを止めて待つ
+    fn wait(&self, secs: f32) -> BoxFuture<'_, ()> {
+        Box::pin(async move { std::thread::sleep(std::time::Duration::from_secs_f32(secs)) })
     }
 }
 

@@ -472,3 +472,175 @@ fn reasons_on_kept_copies_stay() {
         a.schedule.add(&format!("2027-02-0{}", a.schedule.sessions.len()), "21:00", "", "b");
     }
 }
+
+// ─── 評価で見つかった、書いたものが消える場面（2026-12-24） ───
+
+/// 練習日・攻撃・枠の行をコピーして上に貼り、写しの日付などを直し、下の元の行でも別のところを直した。元のものは残る
+#[test]
+fn the_original_row_is_edited_together_with_its_copy() {
+    let (s, mut a, _) = start();
+    let day = a.schedule.sessions[0].id.clone();
+    let attack = a.plan.events[0].id.clone();
+    s.edit(|b| {
+        copy_row(b, "日程", 1, 1);
+        let t = b.tab("日程");
+        t.put(1, S_DATE, json!(raid_room_core::schedule::serial_from_date("2027-01-15").unwrap()));
+        let c = t.cells[0].iter().position(|v| v == "ST").unwrap();
+        t.put(2, c, json!("○"));
+        let r = attack_row(b, "全体攻撃");
+        copy_row(b, "軽減表", r, r);
+        b.tab("軽減表").put(r, COL_TIME, json!(200.0 / 1440.0));
+        b.tab("軽減表").put(r + 1, COL_TAG, json!("全体"));
+        copy_row(b, "メンバー", 1, 1);
+        b.tab("メンバー").put(1, M_NAME, json!("助っ人"));
+        b.tab("メンバー").put(2, M_NAME + 1, json!("暗黒騎士"));
+    });
+    let r = a.sync(&s);
+    assert!(r.sheet_edits.warnings.is_empty(), "{:?}", r.sheet_edits.warnings);
+    let days: Vec<_> = a.schedule.sessions.iter().map(|x| (x.date.as_str(), x.replies.contains_key("ST"))).collect();
+    assert_eq!(days, [("2027-01-08", true), ("2027-01-15", false)]);
+    assert_eq!(a.schedule.sessions[0].id, day);
+    let e = a.plan.event(&attack).unwrap();
+    assert_eq!((e.time, e.raidwide), (20.0, true));
+    assert!(attacks(&a.plan).contains(&("全体攻撃", 200.0)));
+    let m1 = a.plan.member("m1").unwrap();
+    assert_eq!((m1.name.as_str(), m1.job.as_str()), ("MT", "DRK"));
+    assert!(a.plan.placements.iter().any(|p| p.member_id == "m1" && p.time == 19.0), "元の枠のスキル");
+    assert_settled(&s, &mut a);
+}
+
+/// 同じ時刻・同じ名前の攻撃を2行に打つと、2つ目は足さずに、残して知らせる
+#[test]
+fn the_same_attack_typed_twice_is_reported() {
+    for t in [0.0, 120.0] {
+        let (s, mut a, _) = start();
+        s.edit(|b| {
+            let r = b.tab("軽減表").below();
+            for k in 0..2 {
+                b.tab("軽減表").put(r + k, COL_NAME, json!("連続攻撃"));
+                b.tab("軽減表").put(r + k, COL_TIME, json!(t / 1440.0));
+            }
+        });
+        for _ in 0..2 {
+            let r = a.sync(&s);
+            assert_eq!(r.sheet_edits.kept.len(), 1, "{:?}", r.sheet_edits);
+            assert_eq!(a.plan.events.iter().filter(|e| e.name == "連続攻撃" && e.time == t).count(), 1);
+            let shown = s.book().tab("軽減表").cells.iter().filter(|r| r.iter().any(|v| v == "連続攻撃")).count();
+            assert_eq!(shown, 2, "書いた行は残っている");
+        }
+    }
+}
+
+/// 時刻だけの行・戦闘前の行の時間を直すと、その行のスキルが動く。読めない時間は残して知らせる
+#[test]
+fn times_of_rows_without_an_attack_can_be_edited() {
+    let (s, mut a, _) = start();
+    // 全体攻撃にかからないスキルは、時刻だけの行になる
+    a.plan.events.iter_mut().for_each(|e| e.raidwide = true);
+    for t in [-3.0, 25.0, 57.0, 59.0] {
+        a.plan.add_placement("m1", "rampart", t);
+    }
+    a.sync(&s);
+    let times = |p: &Plan| {
+        let mut v: Vec<f32> = p.placements.iter().filter(|p| p.skill_id == "rampart").map(|p| p.time).collect();
+        v.sort_by(f32::total_cmp);
+        v
+    };
+    let ids: Vec<String> = a.plan.placements.iter().map(|p| p.id.clone()).collect();
+    s.edit(|b| {
+        let (free, pre) = (row_of(b, "軽減表", crate::layout::FREE_LABEL), row_of(b, "軽減表", crate::layout::PREPULL_LABEL));
+        b.tab("軽減表").put(free, COL_TIME, json!(250.0 / 1440.0));
+        b.tab("軽減表").put(pre, COL_TIME, json!("-0:08"));
+    });
+    let r = a.sync(&s);
+    assert_eq!((times(&a.plan).len(), r.sheet_edits.changed), (4, 2));
+    assert!(times(&a.plan).contains(&250.0) && times(&a.plan).contains(&-8.0), "{:?}", times(&a.plan));
+    assert!(ids.iter().all(|i| a.plan.placement(i).is_some()), "同じスキルが動く");
+    assert_settled(&s, &mut a);
+    let before = times(&a.plan);
+    s.edit(|b| {
+        let pre = row_of(b, "軽減表", crate::layout::PREPULL_LABEL);
+        b.tab("軽減表").put(pre, COL_TIME, json!("開幕前"));
+    });
+    let r = a.sync(&s);
+    assert_eq!((times(&a.plan), r.sheet_edits.kept.len(), r.sheet_edits.warnings.len()), (before, 1, 1));
+    // スキルのない戦闘前の行は、時間だけを直しても残らないので知らせる
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let pre = row_of(b, "軽減表", crate::layout::PREPULL_LABEL);
+        b.tab("軽減表").put(pre, COL_TIME, json!("-0:08"));
+    });
+    assert_eq!(a.sync(&s).sheet_edits.warnings.len(), 1);
+}
+
+/// 見出しのない列に書いた式と、途中に足した行の、人の列にだけ書いたものは消えない
+#[test]
+fn formulas_and_rows_only_in_peoples_columns_are_kept() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let t = b.tab("軽減表");
+        // 表の途中の、見出しのない列に式だけ
+        t.resize(true, false, COL_NAME + 1, COL_NAME + 2).unwrap();
+        t.put(HEADER_ROWS + 1, COL_NAME + 1, json!("=1+1"));
+        let end = t.cells[KEY_ROW].len();
+        t.resize(true, false, end, end + 1).unwrap();
+        t.put(0, end, json!("相談"));
+        for (tab, r) in [("軽減表", HEADER_ROWS + 2), ("コメント", 1)] {
+            let t = b.tab(tab);
+            let c = t.cells.iter().map(Vec::len).max().unwrap() - usize::from(tab == "軽減表");
+            if tab != "軽減表" {
+                t.resize(true, false, c, c + 1).unwrap();
+            }
+            t.resize(true, true, r, r + 1).unwrap();
+            t.put(r, c, json!("ここで集合"));
+            t.dress(r, c, bg(YELLOW));
+        }
+        // 書きかけの行にも
+        let t = b.tab("軽減表");
+        t.resize(true, true, HEADER_ROWS + 1, HEADER_ROWS + 2).unwrap();
+        t.put(HEADER_ROWS + 1, COL_NAME, json!("時間はあとで"));
+        t.put(HEADER_ROWS + 1, end, json!("要確認"));
+    });
+    a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "アプリのメモ");
+    for t in [90.0, 5.0, 300.0] {
+        a.sync(&s);
+        let mut b = s.book();
+        let count = |b: &mut Book, tab: &str, text: &str| b.tab(tab).cells.iter().flatten().filter(|v| *v == text).count();
+        for (tab, text) in [("軽減表", "=1+1"), ("軽減表", "ここで集合"), ("コメント", "ここで集合"), ("軽減表", "要確認")]
+        {
+            assert_eq!(count(&mut b, tab, text), 1, "{t} {tab} {text}");
+        }
+        let r = row_of(&mut b, "軽減表", "要確認");
+        assert_eq!(b.tab("軽減表").cells[r][COL_NAME], "時間はあとで", "同じ行のまま");
+        let r = row_of(&mut b, "軽減表", "ここで集合");
+        let c = b.tab("軽減表").cells[r].iter().position(|v| v == "ここで集合").unwrap();
+        assert_eq!(mine(&mut b, "軽減表", r, c), json!({ "userEnteredFormat": bg(YELLOW) }));
+        a.plan.add_event("足す攻撃", t, DamageType::Magic);
+    }
+}
+
+/// 書いたあとの確かめが読めなければ、読み直す。だめなら、確かめられなかったことを知らせる
+#[test]
+fn a_failed_check_after_writing_is_retried_and_reported() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for (fails, reported) in [(0, false), (2, false), (99, true)] {
+        let (s, mut a, _) = start();
+        a.plan.add_event("足す攻撃", 90.0, DamageType::Magic);
+        let left = Arc::new(AtomicUsize::new(0));
+        let (n, before) = (left.clone(), s.batches().len());
+        s.before_batch(move |_| n.store(fails + 1, Ordering::Relaxed)); // この書き込みの次から
+        let n = left.clone();
+        s.on_request(Some(Box::new(move |s| {
+            if s.batches().len() == before || n.load(Ordering::Relaxed) <= 1 {
+                return true;
+            }
+            n.fetch_sub(1, Ordering::Relaxed);
+            false
+        })));
+        let r = a.sync(&s);
+        s.on_request(None);
+        assert_eq!(r.notes.iter().any(|n| n.contains("確かめられませんでした")), reported, "{fails} {:?}", r.notes);
+        assert_settled(&s, &mut a);
+    }
+}

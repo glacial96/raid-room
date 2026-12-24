@@ -108,7 +108,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
     };
     let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
     // 中身がどの枠のものか（並べ替えとコピー）
-    let owners = whose(&lines);
+    let owners = whose(&lines, 1);
     let mut adopted: Vec<_> = rehomed(&lines, &owners).map(|(r, id)| (IN_MEMBERS, r, id)).collect();
     // タブの行の順（枠の ID と、書き出したときの並び順。足した枠は None）
     let mut order: Vec<(String, Option<usize>)> = Vec::new();

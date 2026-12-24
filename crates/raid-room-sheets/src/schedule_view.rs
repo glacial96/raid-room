@@ -152,7 +152,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
     };
     let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
     // 中身がどの練習日のものか（並べ替えとコピー）
-    let owners = whose(&lines);
+    let owners = whose(&lines, 2);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_SCHEDULE, r, id)));
     let mut adds = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {

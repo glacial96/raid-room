@@ -45,6 +45,8 @@ const VIEW_META_KEY: &str = "raid-room-view";
 const VIEW_VERSION: u32 = 1;
 /// 同期中の印の有効な長さ（秒）
 const LOCK_SECS: f64 = 30.0;
+/// 書いたあとの確かめで読めなかったとき、読み直すまでに待つ秒数（API の回数の上限は1分ごと）
+const CHECK_WAITS: [f32; 3] = [2.0, 8.0, 20.0];
 /// 読んでから書くまでのあいだに、ほかの人の同期が入ったとき、読み直す回数
 const RETRIES: usize = 3;
 // ─── 同期 ───
@@ -314,7 +316,18 @@ pub async fn sync(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>)
         Step::Written(r, t) => (r, t),
         Step::Outcome(o) => return Ok(o),
     };
-    let damaged = misplaced(sheets, &tabs).await;
+    let damaged = match misplaced(sheets, &tabs).await {
+        Ok(d) => d,
+        Err(e) => {
+            // 書き込みは済んでいる。ずれていれば次の同期が人の編集として読んでしまうので、見てもらう
+            let names: Vec<String> = tabs.iter().map(|v| format!("「{}」", v.title)).collect();
+            report.notes.push(format!(
+                "同期はできましたが、書いたとおりになったかを確かめられませんでした（{e}）。次に同期する前に、シートの{}を見てください。攻撃の名前と時間などが合っていなければ、同期の最中に行や列が動いています。そのタブを削除してから同期すると、正しい内容で作り直します",
+                names.concat()
+            ));
+            return Ok(SyncOutcome::Done(report));
+        }
+    };
     if damaged.is_empty() {
         return Ok(SyncOutcome::Done(report));
     }
@@ -366,11 +379,17 @@ struct View {
 }
 
 /// 書いたとおりになっていない表示用のタブ
-async fn misplaced<'a>(sheets: &Sheets, views: &'a [View]) -> Vec<&'a View> {
+async fn misplaced<'a>(sheets: &Sheets, views: &'a [View]) -> Result<Vec<&'a View>, Error> {
     let titles: Vec<String> = views.iter().map(|v| quote_sheet(&v.title)).collect();
-    // 読めなくても、書き込みは済んでいる
-    let after = sheets.raw_batch(&titles).await.unwrap_or_default();
-    views.iter().zip(&after).filter(|(v, g)| !v.tab.landed(g)).map(|(v, _)| v).collect()
+    let mut after = sheets.raw_batch(&titles).await;
+    for secs in CHECK_WAITS {
+        if after.is_ok() {
+            break;
+        }
+        sheets.wait(secs).await;
+        after = sheets.raw_batch(&titles).await;
+    }
+    Ok(views.iter().zip(&after?).filter(|(v, g)| !v.tab.landed(g)).map(|(v, _)| v).collect())
 }
 
 /// 読んで、合わせて、書く。あいだにほかの人の同期が入ったら、読むところからやり直す。
@@ -548,7 +567,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                 align_versions(skills, &mut base, &mut local, &mut remote, &mut notes)?;
                 let (p, conflicts, mnotes) = merge3(&base, &local, &remote, book_for(skills, &local)?, req.choices);
                 conflicts_all.extend(conflicts);
-                notes.extend(mnotes.kept_edited);
+                notes.extend(mnotes.texts("アプリ", "シート"));
                 p
             }
         }
@@ -806,7 +825,7 @@ fn sync_schedule(remote: Schedule, req: &SyncRequest<'_>, conflicts: &mut Vec<Co
         Some(base) => {
             let (s, c, n) = merge_schedule(base, req.schedule, &remote, req.choices);
             conflicts.extend(c);
-            notes.extend(n.kept_edited);
+            notes.extend(n.texts("アプリ", "シート"));
             s
         }
         None if remote.sessions.is_empty() => req.schedule.clone(),
@@ -907,12 +926,14 @@ mod tests {
         let f = fetched(json!({ "sheets": [] }), canon);
         let mut mine = p.clone();
         mine.events[0].name = "アプリ".into();
-        match plan_sync(&f, &book, &req(&mine, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() {
-            Planned::Outcome(SyncOutcome::Conflicts(v)) => assert_eq!(v.len(), 1),
+        let key = match plan_sync(&f, &book, &req(&mine, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() {
+            Planned::Outcome(SyncOutcome::Conflicts(v)) => {
+                assert!(v.len() == 1 && v[0].key.starts_with(&format!("events:{}:name:", p.events[0].id)));
+                v[0].key.clone()
+            }
             _ => panic!("ぶつかりのはず"),
-        }
+        };
         // 選べば書く
-        let key = format!("events:{}:name", p.events[0].id);
         let c = HashMap::from([(key, Choice::Local)]);
         let Planned::Write(w) = plan_sync(&f, &book, &req(&mine, Some(&p), PlanChoice::Existing("pa".into()), &c)).unwrap() else {
             panic!()

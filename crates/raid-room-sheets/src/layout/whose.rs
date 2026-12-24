@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Line {
     /// 隠し列の ID（なければ空）
     pub id: String,
-    /// 今の中身（比べる項目ごとの文字。書かれていなければ空）
+    /// 今の中身（比べる項目ごとの文字。書かれていなければ空）。その行が何かを決めるもの（攻撃の時間など）を前に置く
     pub now: Vec<String>,
     /// 書き出したときの中身（隠し列が読めなければ None）
     pub was: Option<Vec<String>>,
@@ -25,7 +25,8 @@ pub(crate) struct Whose {
     pub copy: bool,
 }
 
-pub(crate) fn whose(lines: &[Line]) -> Vec<Whose> {
+/// `keys` は、その行が何かを決める項目の数（`now` の前から。大事な順）
+pub(crate) fn whose(lines: &[Line], keys: usize) -> Vec<Whose> {
     let mut from: Vec<Option<usize>> = (0..lines.len()).map(|r| Some(r).filter(|r| !lines[*r].id.is_empty())).collect();
     let same = |r: usize| lines[r].was.as_ref() == Some(&lines[r].now);
     // 中身が、書き出したときのほかの行とぴったり同じになった行（並べ替えで動いた）
@@ -64,7 +65,8 @@ pub(crate) fn whose(lines: &[Line]) -> Vec<Whose> {
             }
         }
     }
-    // 行ごとコピーされて ID が同じ行: 書き出したときとの違いがいちばん少ないものを、元の行とする
+    // 行ごとコピーされて ID が同じ行: 何の行かを決める項目が、書き出したときのまま残っているものを、元の行とする。
+    // それで決まらなければ、違いがいちばん少ないもの
     let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
     for (r, j) in from.iter().enumerate() {
         if let Some(j) = j {
@@ -72,8 +74,11 @@ pub(crate) fn whose(lines: &[Line]) -> Vec<Whose> {
         }
     }
     let edits = |r: usize| match from[r].and_then(|j| lines[j].was.as_ref()) {
-        Some(was) => was.iter().zip(&lines[r].now).filter(|(a, b)| a != b).count(),
-        None => usize::MAX,
+        Some(was) => {
+            let changed: Vec<bool> = was.iter().zip(&lines[r].now).map(|(a, b)| a != b).collect();
+            (changed[..keys.min(changed.len())].to_vec(), changed.iter().filter(|x| **x).count())
+        }
+        None => (vec![true; keys], usize::MAX),
     };
     let mut copy: HashSet<usize> = HashSet::new();
     for rows in groups.values().filter(|x| x.len() > 1) {
@@ -101,7 +106,7 @@ mod tests {
     }
 
     fn from(lines: &[Line]) -> Vec<Option<usize>> {
-        whose(lines).iter().map(|w| w.from).collect()
+        whose(lines, 1).iter().map(|w| w.from).collect()
     }
 
     #[test]
@@ -117,12 +122,16 @@ mod tests {
             line("", &["あ", "1"], &[]),
         ];
         assert_eq!(from(&sorted), [Some(2), None, Some(1), Some(0)]);
-        assert_eq!(rehomed(&sorted, &whose(&sorted)).map(|x| x.1).collect::<Vec<_>>(), ["c", "", "b", "a"]);
+        assert_eq!(rehomed(&sorted, &whose(&sorted, 1)).map(|x| x.1).collect::<Vec<_>>(), ["c", "", "b", "a"]);
     }
 
     #[test]
     fn the_least_edited_of_the_copies_is_the_original() {
         let l = [line("a", &["写し", "9"], &["あ", "1"]), line("a", &["あ", "1"], &["あ", "1"]), line("a", &["あ", "2"], &["あ", "1"])];
-        assert_eq!(whose(&l).iter().map(|w| w.copy).collect::<Vec<_>>(), [true, false, true]);
+        let copies = |l: &[Line]| whose(l, 1).iter().map(|w| w.copy).collect::<Vec<_>>();
+        assert_eq!(copies(&l), [true, false, true]);
+        // 元の行のほかの項目をいくつ直していても、名前が残っていれば元の行
+        let was = ["あ", "1", "x"];
+        assert_eq!(copies(&[line("a", &["い", "1", "x"], &was), line("a", &["あ", "2", "y"], &was)]), [true, false]);
     }
 }

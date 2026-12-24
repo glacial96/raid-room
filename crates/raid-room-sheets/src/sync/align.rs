@@ -31,14 +31,14 @@ enum Now {
 struct Line {
     /// もとからある行（列）なら、その番号
     old: Option<usize>,
-    /// 新しく挿入した行（列）で、もとの行（列）から移してきたなら、その番号
+    /// もとの別の行（列）から中身を移してきたなら、その番号
     from: Option<usize>,
 }
 
 impl Line {
     /// 中身のもとの行（列）
     fn source(&self) -> Option<usize> {
-        self.old.or(self.from)
+        self.from.or(self.old)
     }
 }
 
@@ -209,11 +209,11 @@ pub(super) fn open_tab(
     tab
 }
 
-/// 何も書かれていない（チェックを外したセルと、アプリの式も）
-fn blank(v: &Value) -> bool {
+/// 何も書かれていない（チェックを外したセルも）。`ours` はアプリの列か（アプリの列の式は、人が書いたものではない）
+fn blank(v: &Value, ours: bool) -> bool {
     match v {
         Value::Null | Value::Bool(false) => true,
-        Value::String(s) => s.is_empty() || s.starts_with('='),
+        Value::String(s) => s.is_empty() || (ours && s.starts_with('=')),
         _ => false,
     }
 }
@@ -266,7 +266,7 @@ impl Shape<'_> {
         let col = |c: usize| match self.cols.iter().position(|k| *k == keys[c]) {
             Some(j) if keys[..c].iter().all(|k| *k != keys[c]) => Now::Item(j),
             _ if !keys[c].is_empty() && (self.ours)(&keys[c]) => Now::Drop,
-            _ if (0..height).all(|r| blank(at(now, r, c))) => Now::Drop,
+            _ if (0..height).all(|r| blank(at(now, r, c), false)) => Now::Drop,
             _ => Now::Foreign,
         };
         let mut cols: Vec<Now> = (0..width).map(col).collect();
@@ -288,6 +288,14 @@ impl Shape<'_> {
             item(adopted(r).unwrap_or(&ids[r])).map_or(Now::Drop, Now::Item)
         };
         let rows: Vec<Now> = (self.head..table).map(row).collect();
+        // 表の途中に人が足した行で、人の列にだけ書いてあるもの: 読み取れなかった行と同じく、表の下に残す
+        let is_ours = |c: usize| !keys[c].is_empty() && (self.cols.contains(&keys[c]) || (self.ours)(&keys[c]));
+        let theirs: Vec<usize> = (0..width).filter(|c| !is_ours(*c)).collect();
+        let noted = |r: &usize| {
+            let nobody = ids[*r].is_empty() && adopted(*r).is_none_or(String::is_empty) && !self.kept.contains(r);
+            rows[*r - self.head] == Now::Drop && nobody && theirs.iter().any(|c| !blank(at(now, *r, *c), false))
+        };
+        let kept: Vec<usize> = self.kept.iter().copied().chain((self.head..table).filter(noted)).collect();
         let mut rows = arrange(self.head, &rows, self.rows.len(), size.0.max(height) - table);
         // 離れた空行に足された行は、表の中に新しい行を挿入して移す
         for (i, id) in self.rows.iter().enumerate() {
@@ -310,24 +318,33 @@ impl Shape<'_> {
         // 読み取れなかった行は、書かれていた場所に残す。表の中にあったものは、下の空いている行に
         let bottom = self.head + self.rows.len();
         let mut places: HashMap<usize, usize> = HashMap::new();
-        for k in &self.kept {
+        for k in &kept {
             if let Some(p) = rows.lines.iter().position(|l| l.old == Some(*k)).filter(|p| *p >= bottom) {
                 places.insert(*k, p);
             }
         }
-        for k in &self.kept {
+        for k in &kept {
             if !places.contains_key(k) {
                 let empty = |p: &usize| {
                     let old = rows.lines.get(*p).and_then(|l| l.old);
-                    !places.values().any(|x| x == p) && old.is_none_or(|r| (0..width).all(|c| blank(at(now, r, c))))
+                    !places.values().any(|x| x == p) && old.is_none_or(|r| (0..width).all(|c| blank(at(now, r, c), is_ours(c))))
                 };
                 let p = (bottom..).find(empty).unwrap_or(bottom);
                 places.insert(*k, p);
             }
         }
+        // 場所の変わった行は、人の列に書いたものと色も一緒に移す
+        let have_rows = rows.lines.len();
+        for (k, p) in &places {
+            // （一部だけ読めなかった行は、中身が表に残っている）
+            if rows.lines.iter().all(|l| l.source() != Some(*k)) {
+                rows.lines.resize(rows.lines.len().max(p + 1), Line { old: None, from: None });
+                rows.lines[*p].from = Some(*k);
+            }
+        }
         let used = places.values().map(|p| p + 1).max().unwrap_or(0).max(bottom);
         let end = rows.lines.len().max(used + self.spare);
-        for (dim, have, want) in [("ROWS", rows.lines.len(), end), ("COLUMNS", cols.lines.len(), self.cols.len())] {
+        for (dim, have, want) in [("ROWS", have_rows, end), ("COLUMNS", cols.lines.len(), self.cols.len())] {
             if want > have {
                 reqs.push(json!({ "appendDimension": { "sheetId": id, "dimension": dim, "length": want - have } }));
             }

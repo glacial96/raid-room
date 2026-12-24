@@ -91,6 +91,11 @@ impl Sheets {
         format!("https://docs.google.com/spreadsheets/d/{}/edit", self.id)
     }
 
+    /// 待つ（続けて断られないように、読み直す前に）
+    pub(crate) async fn wait(&self, secs: f32) {
+        self.http.wait(secs).await;
+    }
+
     async fn call(&self, req: Request, body: Option<&Value>) -> Result<Value, Error> {
         let token = self.auth.token().await?;
         let mut req = req.bearer(&token);

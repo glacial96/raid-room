@@ -14,12 +14,13 @@ use crate::sync::{align_versions, book_for};
 
 fn keep_mine<T>(merge: impl Fn(&HashMap<String, Choice>) -> (T, Vec<Conflict>, MergeNotes)) -> (T, Vec<String>) {
     // 選ばれていないぶつかりは、手元（アプリ）の値になる
-    let (out, conflicts, _) = merge(&HashMap::new());
+    let (out, conflicts, kept) = merge(&HashMap::new());
     let notes = conflicts
         .iter()
         .map(|c| {
             format!("{}は、両方で直されていたので、このウィンドウの「{}」にしました（もう一方は「{}」でした）", c.label, c.local, c.remote)
         })
+        .chain(kept.texts("このウィンドウ", "もう一方"))
         .collect();
     (out, notes)
 }
@@ -56,5 +57,27 @@ mod tests {
         let (p, notes) = rebase_plan(&SkillLibrary::bundled(), &base, &mine, &theirs).unwrap();
         assert_eq!(p.events.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["手元", "足した"]);
         assert!(notes.len() == 1 && notes[0].contains("もう一方"), "{notes:?}");
+    }
+
+    /// 残したもの・外したものも知らせる
+    #[test]
+    fn kept_and_dropped_items_are_reported() {
+        let mut base = Plan::default();
+        base.members.push(raid_room_core::Member::with_job("m1", "MT", "PLD"));
+        base.members.push(raid_room_core::Member::with_job("m2", "ST", "WAR"));
+        let id = base.add_event("攻撃", 10.0, DamageType::Magic);
+        let (mut mine, mut theirs) = (base.clone(), base.clone());
+        mine.event_mut(&id).unwrap().name = "直した".into();
+        mine.add_placement("m2", "reprisal", 9.0);
+        theirs.remove_event(&id);
+        theirs.remove_member("m2");
+        let (_, notes) = rebase_plan(&SkillLibrary::bundled(), &base, &mine, &theirs).unwrap();
+        assert_eq!(
+            notes,
+            [
+                "攻撃「直した」（もう一方で消されましたが、このウィンドウで直していたので残しました）",
+                "「ST」の枠が消されていたので、その枠に足されていたスキルとメモ 1件を外しました"
+            ]
+        );
     }
 }
