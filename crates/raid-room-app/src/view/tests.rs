@@ -1324,8 +1324,8 @@ fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppConte
         let mut synced = plan.clone();
         synced.remove_member(&member.id);
         finish_sync(v, &plan, Some(&plan), &synced, &Default::default(), cx);
-        assert!(v.sheet_unread && v.status.contains("「南で受ける」"), "{}", v.status);
-        assert!(v.sheet_warnings.iter().any(|w| w.contains("書きかけのコメント 1件")), "{:?}", v.sheet_warnings);
+        assert!(v.sheet_unread && v.status.contains("書きかけのコメント 1件"), "{}", v.status);
+        assert_eq!(v.sheet_warnings.len(), 1, "{:?}", v.sheet_warnings);
     });
     frame(cx, window);
     click(cx, window, "open-sheets");

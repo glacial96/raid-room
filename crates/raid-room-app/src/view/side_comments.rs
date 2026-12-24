@@ -60,15 +60,7 @@ impl PlannerView {
     /// 同期で付ける先（枠・スキル・攻撃）がなくなった書きかけを、プラン全体のコメントの書きかけに移す。移した数を返す
     pub(super) fn rehome_drafts(&mut self, cx: &App) -> usize {
         let plan = &self.plan;
-        let gone = |(id, target): &(String, CommentTarget)| {
-            *id == self.plan_id
-                && match target {
-                    CommentTarget::Event(e) => plan.event(e).is_none(),
-                    CommentTarget::Placement(p) => plan.placement(p).is_none(),
-                    CommentTarget::Member { member, .. } => plan.member(member).is_none(),
-                    CommentTarget::Time(_) | CommentTarget::Plan => false,
-                }
-        };
+        let gone = |(id, target): &(String, CommentTarget)| *id == self.plan_id && !plan.has_target(target);
         let mut moved = 0;
         let writing = !self.comments.input.read(cx).value().trim().is_empty();
         let now = std::iter::once((&mut self.comments.owner, &mut self.comments.mode, writing));

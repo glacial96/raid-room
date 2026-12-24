@@ -28,7 +28,7 @@ impl DamageType {
 ///
 /// 枠は「ジョブまで決まっている」「ロールだけ決まっている（`slot_role`）」「空き（どちらもなし）」のどれか。
 /// 軽減の割り当て（`Placement::member_id`）は枠に付くので、ジョブが決まっても割り当ては残る（docs/specs/party-slots.md）。
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Member {
     pub id: String,
     /// 表示名（キャラ名やMT/STなど）
@@ -141,7 +141,7 @@ pub struct Phase {
     pub start: f32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BossEvent {
     pub id: String,
     pub time: f32,
@@ -197,7 +197,7 @@ pub fn group_digits(v: u64) -> String {
     out
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placement {
     pub id: String,
     pub member_id: String,
@@ -450,6 +450,16 @@ impl Plan {
         let id = self.new_id("c");
         self.comments.push(Comment { id: id.clone(), target, author: author.to_string(), body: body.to_string(), reply_to: None });
         id
+    }
+
+    /// コメントを付ける先が、このプランにあるか
+    pub fn has_target(&self, target: &CommentTarget) -> bool {
+        match target {
+            CommentTarget::Event(id) => self.event(id).is_some(),
+            CommentTarget::Placement(id) => self.placement(id).is_some(),
+            CommentTarget::Member { member, .. } => self.member(member).is_some(),
+            CommentTarget::Time(_) | CommentTarget::Plan => true,
+        }
     }
 
     /// コメントに返信する。返信先が見つからなければ None。

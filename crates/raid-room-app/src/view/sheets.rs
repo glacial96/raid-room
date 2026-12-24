@@ -179,6 +179,7 @@ impl PlannerView {
         let client = self.id_salt.clone();
         self.sheet_busy = Some(SheetBusy::Sync);
         self.sheet_warnings.clear();
+        self.sheet_unread = false;
         self.sheet_msg = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -242,8 +243,11 @@ impl PlannerView {
         } else {
             return;
         };
-        self.status = first.into();
         self.sheet_unread = true;
+        // 「保存に失敗」などが出ていたら、そちらを残す（同期の知らせはパネルで見られる）
+        if !done || self.status.is_empty() {
+            self.status = first.into();
+        }
     }
 
     /// 同期が終わった: 結果を取り込み、保存する。取り込めなければ false（理由は `sheet_msg`）
@@ -266,6 +270,10 @@ impl PlannerView {
                 return false;
             }
         };
+        // 同期の最中に直していなければ、知らせは同期のほうで済んでいる。初めてつないだときは、手元だけにあったものは「消された」のではない
+        if sent.joined || self.plan.to_json() == sent.plan.to_json() {
+            notes.clear();
+        }
         let changed = plan.to_json() != self.plan.to_json();
         let saved = if !changed {
             self.persist(cx)
@@ -381,6 +389,7 @@ impl PlannerView {
         self.sheet_confirm = None;
         self.sheet_choices.clear();
         self.sheet_warnings.clear();
+        self.sheet_unread = false;
         self.sheet_msg = None;
         if linked {
             "シートとのつながりを戻しました".into()

@@ -207,7 +207,6 @@ impl PlannerView {
             .into_any_element()
     }
 
-    /// 右パネルの切り替え。同じボタンをもう一度押すと閉じる（概要に戻る）。
     /// シートのパネルを開くボタン。点は、赤がまだ見ていない同期の知らせ、黄色が書き出していない変更
     fn sheets_button(&self, tip: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
         let (tip, dot) = if self.sheet_unread {
@@ -227,6 +226,7 @@ impl PlannerView {
             .when_some(dot, |d, color| d.child(div().absolute().top(px(3.0)).right(px(3.0)).size(px(6.0)).rounded_full().bg(color)))
     }
 
+    /// 右パネルの切り替え。同じボタンをもう一度押すと閉じる（概要に戻る）
     pub(super) fn toggle_panel(&mut self, panel: Selection, cx: &mut Context<Self>) {
         self.selection = if self.selection == panel { Selection::None } else { panel };
         cx.notify();
