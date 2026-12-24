@@ -327,15 +327,25 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                     if !odd.is_empty() {
                         out.kept.push(Kept::Row {
                             row: ri,
-                            time_text: String::new(),
+                            // 時間は、ほかに取り込んだものがなければ残す（あれば、次の同期で二重に足されないよう、理由に書くだけ）
+                            time_text: if name.is_empty() && !on(&checks) { format_time(t) } else { String::new() },
                             name: String::new(),
                             phase: String::new(),
                             cells: odd.clone(),
-                            reason: format!("{time_text} の行に書かれていた値です。{ODD}"),
+                            reason: format!("{} の行に書かれていた値です。{ODD}", format_time(t)),
                         });
+                    } else if name.is_empty() && !on(&checks) && (phase.is_empty() || phase == KEPT_ROW_LABEL) {
+                        out.warnings.push(format!("{}: {ONLY_TIME}", at(c_time)));
+                        out.kept.push(only_time(ri, t, marks().collect()));
                     }
                 }
-                None if on(&checks) || !odd.is_empty() || !name.is_empty() || !(phase.is_empty() || phase == KEPT_ROW_LABEL) => {
+                None if on(&checks)
+                    || !odd.is_empty()
+                    || !name.is_empty()
+                    || !time_text.is_empty()
+                    || marks().next().is_some()
+                    || !(phase.is_empty() || phase == KEPT_ROW_LABEL) =>
+                {
                     out.warnings.push(format!("{}: 時間が読めないので、この行は読みませんでした", at(c_time)));
                     out.kept.push(Kept::Row {
                         row: ri,
@@ -373,12 +383,11 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             match time_cell.map(tenth) {
                 Some(t) if (t - was).abs() > 0.05 => {
                     free_time = Some(t);
-                    if snap.cells.is_empty() && !on(&checks) && (name.is_empty() || name == FREE_LABEL || name == PREPULL_LABEL) {
-                        out.warnings.push(format!(
-                            "{}: スキルのない行なので、時間（{time}）は残りません。その時刻に使うスキルにもチェックを入れてください",
-                            at(c_time),
-                            time = format_time(t)
-                        ));
+                    if !on(&checks) && (name.is_empty() || name == FREE_LABEL || name == PREPULL_LABEL) {
+                        // スキルのない時刻は表に出せないので、書いた時間と人の列に書いたものを、読み取れなかった行にする
+                        out.warnings.push(format!("{}: {ONLY_TIME}", at(c_time)));
+                        out.kept.push(only_time(ri, t, std::mem::take(&mut odd)));
+                        out.adopted.push((IN_MITIGATION, ri, String::new()));
                     } else {
                         free_moves.push((snap.cells.values().map(|c| c.placement.clone()).collect(), t));
                         // 人の列に書いたものと色を、動かした先の行に引き継ぐ
@@ -623,6 +632,13 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     plan.sort();
     merge_rows(&mut out.kept);
     Ok(out)
+}
+
+const ONLY_TIME: &str = "時間だけで、スキルも攻撃の名前もないので、取り込んでいません。使うスキルにチェックを入れるか、攻撃の名前を書いてください。いらなければ、この行を消してください";
+
+/// 時間だけが書かれた行（スキルも名前もないので、時間を入れたまま残しても、次の同期で二重に足されない）
+fn only_time(row: usize, t: f32, cells: Vec<(String, String)>) -> Kept {
+    Kept::Row { row, time_text: format_time(t), name: String::new(), phase: String::new(), cells, reason: ONLY_TIME.into() }
 }
 
 /// 読めない時間は、変えずに、セルに残す

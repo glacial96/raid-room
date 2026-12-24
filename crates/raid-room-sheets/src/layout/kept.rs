@@ -1,4 +1,5 @@
 //! 読み取れなかった書き込みを、書き出す表に合わせてまとめる（docs/specs/sheet-sync.md の 5.6）。
+//! 行がなくなった値を救うのは、軽減表だけ。日程・メンバー・コメントのタブでは、行と一緒に消える。
 
 use std::collections::HashSet;
 
@@ -18,7 +19,7 @@ pub(crate) fn rescue_cells(edits: &mut SheetEdits, grid: &Grid, rows: &HashSet<&
         })
     };
     let rescue = |k: Kept| match k {
-        // 軽減表の列の印（ほかのタブのものは、行がなくならない）
+        // 列の印が軽減表のものだけ
         Kept::Cell { row_id, key, value, reason }
             if !rows.contains(row_id.as_str()) && (key.contains('|') || FIXED_KEYS.contains(&key.as_str())) =>
         {

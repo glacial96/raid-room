@@ -976,7 +976,7 @@ mod tests {
         let e = apply_grid_edits(&mut q, &grid).unwrap();
         let v: Vec<(&str, f32)> = q.phases.iter().map(|x| (x.name.as_str(), x.start)).collect();
         assert_eq!(v, [("P1", 0.0), ("P2", 55.0), ("P3", 120.0)]);
-        assert!(matches!(&e.kept[..], [Kept::Row { phase, .. }] if phase == "P4"));
+        assert!(matches!(&e.kept[..], [Kept::Row { phase, .. }, Kept::Row { time_text, .. }] if phase == "P4" && time_text == "3:00"));
         // 前の版の行
         let mut grid = to_grid(&t);
         for r in grid.iter_mut().skip(HEADER_ROWS) {

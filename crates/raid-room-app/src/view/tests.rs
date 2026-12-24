@@ -1082,8 +1082,14 @@ fn finish_sync(
         schedule: schedule.clone(),
         sheet_title: "固定A".into(),
     };
-    let sent =
-        super::sheets::Sent { sheet: "sheet".into(), plan: sent.clone(), schedule: v.room.schedule.clone(), had_base: base.is_some() };
+    let sent = super::sheets::Sent {
+        sheet: "sheet".into(),
+        plan: sent.clone(),
+        schedule: v.room.schedule.clone(),
+        had_base: base.is_some(),
+        joined: base.is_none(),
+        link: v.history.link(),
+    };
     v.sheet_synced(report, sent, cx);
 }
 
@@ -1161,6 +1167,57 @@ fn undo_after_a_sync_keeps_what_others_wrote(cx: &mut TestAppContext) {
     });
 }
 
+/// 初めての同期でシートのプランに置き換わったあと、その前まで戻すと、内容は崩れず、シートとのつながりも外れる。やり直すと戻る
+#[gpui_kit::test]
+fn undoing_past_the_first_sync_unlinks_the_sheet(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.plan.add_placement("m1", "rampart", 18.0);
+        v.changed(cx);
+        let mine = v.plan.to_json();
+        let sheet = Plan { title: "シートのプラン".into(), ..small_plan() };
+        let sent = v.plan.clone();
+        finish_sync(v, &sent, None, &sheet, &Default::default(), cx);
+        // 2回目の同期で、ほかの人の変更が入る
+        let mut later = sheet.clone();
+        let theirs = later.add_placement("m2", "whm_temperance", 50.0);
+        finish_sync(v, &sheet, Some(&sheet), &later, &Default::default(), cx);
+        assert!(v.room_id == "sheet" && v.meta.synced.is_some());
+        v.undo(cx);
+        assert_eq!(v.plan.to_json(), mine, "つなぐ前の内容のまま");
+        let saved = v.storage.load_meta(&v.plan_id);
+        assert!(v.meta.synced.is_none() && v.meta.sheet_plan.is_none() && saved.synced.is_none());
+        assert_eq!(v.room_id, raid_room_store::LOCAL_ROOM);
+        assert!(v.status.contains("つながりを外しました"));
+        // 戻しているあいだに終わった同期の結果は、混ぜない
+        let late = super::sheets::Sent {
+            sheet: "sheet".into(),
+            plan: later.clone(),
+            schedule: Default::default(),
+            had_base: true,
+            joined: false,
+            link: v.history.link() + 1,
+        };
+        let report = raid_room_sheets::SyncReport {
+            plan_id: "pa".into(),
+            plan: later.clone(),
+            sheet_edits: Default::default(),
+            notes: Vec::new(),
+            schedule: Default::default(),
+            sheet_title: String::new(),
+        };
+        v.sheet_synced(report, late, cx);
+        assert!(v.plan.to_json() == mine && v.meta.synced.is_none());
+        v.undo(cx);
+        assert!(v.meta.synced.is_none());
+        v.redo(cx);
+        v.redo(cx);
+        assert!(v.plan.placement(&theirs).is_some() && v.plan.title == "シートのプラン");
+        assert_eq!(v.meta.synced.as_ref().unwrap().plan_json, later.to_json());
+        assert!(v.room_id == "sheet" && v.meta.sheet_plan.as_deref() == Some("pa"));
+    });
+}
+
 /// 同期の最中にほかのウィンドウが保存した: 控えを進めない（進めると、次の同期でシートの分を「消した」と取り違える）。
 /// 読み直すと、両方の編集が合わさる
 #[gpui_kit::test]
@@ -1212,7 +1269,14 @@ fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
         v.save_room();
         let before = v.room.schedule.clone();
         v.cycle_reply(&day, "MT", cx);
-        let report_sent = super::sheets::Sent { sheet: "sheet".into(), plan: sent.clone(), schedule: before, had_base: true };
+        let report_sent = super::sheets::Sent {
+            sheet: "sheet".into(),
+            plan: sent.clone(),
+            schedule: before,
+            had_base: true,
+            joined: false,
+            link: v.history.link(),
+        };
         let report = raid_room_sheets::SyncReport {
             plan_id: "pa".into(),
             plan: sent,

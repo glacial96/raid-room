@@ -8,6 +8,8 @@
 mod align;
 #[cfg(test)]
 mod fake;
+#[cfg(test)]
+mod lost_tests;
 mod paint;
 #[cfg(test)]
 mod people_tests;

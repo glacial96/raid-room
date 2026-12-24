@@ -10,6 +10,10 @@ pub(super) struct Sent {
     pub(super) schedule: raid_room_core::Schedule,
     /// 前回の同期の控えがあったか
     pub(super) had_base: bool,
+    /// シートにあるプランと、初めてつないだか（アプリのプランは、シートの内容に置き換わる）
+    pub(super) joined: bool,
+    /// 出したときの、つながりの番号（[`super::history::History::link`]）
+    pub(super) link: u32,
 }
 
 impl PlannerView {
@@ -162,6 +166,8 @@ impl PlannerView {
             _ => None,
         };
         let had_base = base.is_some();
+        let joined = !had_base && matches!(choice, raid_room_sheets::PlanChoice::Existing(_));
+        let link = self.history.link();
         // ほかのウィンドウで直された日程も、一緒に同期する
         self.save_room();
         // 部屋の日程と、その控え（このシートの部屋と同期したことがあるときだけ）
@@ -189,7 +195,7 @@ impl PlannerView {
                     };
                     raid_room_sheets::sync(&sheets, &book, &req)
                         .await
-                        .map(|o| (o, Sent { sheet: sheets.id().to_string(), plan: local, schedule, had_base }))
+                        .map(|o| (o, Sent { sheet: sheets.id().to_string(), plan: local, schedule, had_base, joined, link }))
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -218,6 +224,11 @@ impl PlannerView {
     pub(super) fn sheet_synced(&mut self, r: raid_room_sheets::SyncReport, sent: Sent, cx: &mut Context<Self>) {
         self.sheet_confirm = None;
         self.sheet_choices.clear();
+        // 待つあいだに、つなぐ前（またはつないだあと）の内容へ戻していた: 今のプランは別のものなので、混ぜない
+        if self.history.link() != sent.link {
+            self.sheet_msg = Some("同期のあいだに「元に戻す」で別の内容になったので、同期の結果はアプリに取り込みませんでした。".into());
+            return;
+        }
         // 打ちかけの名前などを、取り込みで入れ直して消さないように
         self.commit_event_name(cx);
         self.commit_member_name(cx);
@@ -240,6 +251,12 @@ impl PlannerView {
             // 同期の前の内容をそのまま戻すと、次の同期で、ほかの人の書いたものを消してしまう
             let skills = &self.skills;
             self.history.rebase(&plan, |old| raid_room_sheets::rebase_plan(skills, &sent.plan, old, &r.plan).ok().map(|x| x.0));
+            self.plan = plan;
+            self.names_stale();
+            self.lanes.clear();
+            self.persist(cx)
+        } else if sent.joined {
+            self.history.join(&plan, &self.sheet_link());
             self.plan = plan;
             self.names_stale();
             self.lanes.clear();
@@ -295,6 +312,34 @@ impl PlannerView {
         self.room = raid_room_store::Room { title: r.sheet_title, schedule, synced_schedule: Some(r.schedule) };
         self.save_room();
         self.sheet_warnings = r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes).collect();
+    }
+
+    /// 今の、シートとのつながり
+    pub(super) fn sheet_link(&self) -> history::Link {
+        history::Link { sheet_plan: self.meta.sheet_plan.clone(), synced: self.meta.synced.clone() }
+    }
+
+    /// シートとのつながりを変える（シートのプランを取り込む前まで戻した・やり直した）。知らせる文を返す。
+    /// 変えないと、取り込む前の別のプランが、次の同期で「アプリで直したもの」としてシートに書かれてしまう
+    pub(super) fn set_sheet_link(&mut self, link: history::Link, cx: &mut Context<Self>) -> SharedString {
+        self.commit_session_inputs(cx);
+        let linked = link.synced.is_some();
+        (self.meta.sheet_plan, self.meta.synced) = (link.sheet_plan, link.synced);
+        self.storage.save_meta(&self.plan_id, &self.meta);
+        let room = self.meta.synced.as_ref().map_or_else(|| raid_room_store::LOCAL_ROOM.to_string(), |s| s.spreadsheet_id.clone());
+        if room != self.room_id {
+            self.open_room(room);
+        }
+        self.sheet_confirm = None;
+        self.sheet_choices.clear();
+        self.sheet_warnings.clear();
+        let text: SharedString = if linked {
+            "スプレッドシートとのつながりも戻しました".into()
+        } else {
+            "スプレッドシートにつなぐ前の内容に戻したので、つながりを外しました（やり直すと、つながりも戻ります）".into()
+        };
+        self.sheet_msg = Some(text.to_string());
+        text
     }
 
     pub(super) fn set_synced(&mut self, spreadsheet_id: String, plan_json: String) {

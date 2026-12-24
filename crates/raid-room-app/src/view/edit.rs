@@ -164,21 +164,26 @@ impl PlannerView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some(prev) = self.history.undo(&self.plan) else { return };
-        self.plan = prev;
-        self.lanes.clear();
-        self.names_stale();
-        self.persist(cx);
-        self.status = SharedString::default();
+        let step = self.history.undo(&self.plan, &self.sheet_link());
+        self.go_to(step, cx);
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        let Some(next) = self.history.redo(&self.plan) else { return };
-        self.plan = next;
+        let step = self.history.redo(&self.plan, &self.sheet_link());
+        self.go_to(step, cx);
+    }
+
+    /// 元に戻す・やり直しの先のプランにする
+    fn go_to(&mut self, step: Option<(Plan, Option<history::Link>)>, cx: &mut Context<Self>) {
+        let Some((plan, link)) = step else { return };
+        self.plan = plan;
         self.lanes.clear();
         self.names_stale();
-        self.persist(cx);
-        self.status = SharedString::default();
+        // つながりを先に変える（保存した内容と、つながりの記録が食い違わないように）
+        let status = link.map(|l| self.set_sheet_link(l, cx)).unwrap_or_default();
+        if self.persist(cx) {
+            self.status = status;
+        }
     }
 
     pub(super) fn snap(&self, t: f32) -> f32 {
