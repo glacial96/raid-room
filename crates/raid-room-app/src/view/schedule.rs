@@ -3,7 +3,7 @@
 //! 左端の列で、軽減表と日程を切り替える。日程は部屋（スプレッドシート）に1つで、プランとは別に保存する（`raid_room_store::Room`）。
 //! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
 
-use raid_room_core::schedule::{add_days, format_date, parse_clock, parse_date};
+use raid_room_core::schedule::{add_days, parse_clock, parse_date, read_date};
 use raid_room_core::{Attend, Session};
 
 use super::*;
@@ -11,7 +11,72 @@ use super::*;
 /// 過ぎた練習日を、畳まずに出す数
 const RECENT_PAST: usize = 2;
 
+/// シートとつなぐ前に「この PC」の部屋に出していた練習日で、つないだ部屋にはないもの。足すかどうかを聞く
+/// （「この PC」の部屋からは消さない。まだつないでいない、ほかのプランの予定かもしれない）
+pub(super) struct LeftBehind {
+    /// つないだ部屋
+    room: String,
+    pub(super) sessions: Vec<Session>,
+}
+
 impl PlannerView {
+    /// シートとつないで、部屋が「この PC」から変わった: 前の部屋の、これからの練習日が新しい部屋になければ、足すか聞く。その件数を返す
+    pub(super) fn offer_left_behind(&mut self, before: &raid_room_core::Schedule) -> usize {
+        let sessions = before.upcoming_not_in(&self.room.schedule, &platform::today());
+        let n = sessions.len();
+        self.left_behind = (n > 0).then(|| LeftBehind { room: self.room_id.clone(), sessions });
+        n
+    }
+
+    /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
+    fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
+        if let Some(left) = self.left_behind.take_if(|l| l.room == self.room_id)
+            && add
+        {
+            left.sessions.iter().for_each(|s| self.room.schedule.add_copy(s, &self.id_salt));
+            self.save_room();
+        }
+        cx.notify();
+    }
+
+    fn render_left_behind(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let left = self.left_behind.as_ref().filter(|l| l.room == self.room_id)?;
+        let days: Vec<String> = left.sessions.iter().map(Session::label).collect();
+        Some(
+            div()
+                .id("left-behind")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap_2()
+                .m_3()
+                .p_3()
+                .rounded_md()
+                .bg(warn().opacity(0.14))
+                .text_sm()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(format!("スプレッドシートにつなぐ前に出した練習日が、この部屋にありません: {}", days.join("、"))),
+                )
+                .child(
+                    Button::new("left-behind-add")
+                        .small()
+                        .primary()
+                        .label("この部屋に足す")
+                        .on_click(cx.listener(|this, _, _, cx| this.settle_left_behind(true, cx))),
+                )
+                .child(
+                    Button::new("left-behind-skip")
+                        .small()
+                        .ghost()
+                        .label("足さない")
+                        .on_click(cx.listener(|this, _, _, cx| this.settle_left_behind(false, cx))),
+                ),
+        )
+    }
+
     /// 部屋の名前（スプレッドシートの名前。シートとつないでいなければ「この PC」）
     pub(super) fn room_title(&self) -> String {
         raid_room_store::room_display_title(&self.room_id, &self.room.title)
@@ -214,7 +279,10 @@ impl PlannerView {
         let Some(s) = self.room.schedule.get(&id).cloned() else { return };
         let date = parse_date(&s.date).map(|(y, m, d)| format!("{y}/{m}/{d}")).unwrap_or(s.date.clone());
         for (b, v) in self.session_inputs.iter_mut().zip([date, s.start, s.end, s.memo]) {
-            b.bind(id.clone(), v, window, cx);
+            // 書いている途中の、ほかの欄は触らない
+            if !b.is_bound_to(&id) {
+                b.bind(id.clone(), v, window, cx);
+            }
         }
     }
 
@@ -225,10 +293,11 @@ impl PlannerView {
         if edits.is_empty() {
             return;
         }
+        let today = platform::today();
         for (i, id, value) in edits {
             let Some(s) = self.room.schedule.get_mut(&id) else { continue };
             match i {
-                0 => match read_date(&value, &s.date) {
+                0 => match read_date(&value, &today) {
                     Some(d) => s.date = d,
                     None => {
                         self.status = format!("日付「{value}」が読めませんでした（2027/1/8 か 1/8 のように書いてください）").into();
@@ -249,6 +318,10 @@ impl PlannerView {
                 _ => s.memo = value.clone(),
             }
             self.session_inputs[i].committed(value);
+            if i == 0 {
+                // 「1/15」と書いたら、どの年にしたかが見えるように入れ直す
+                self.session_inputs[i].mark_stale();
+            }
         }
         self.room.schedule.sort();
         self.save_room();
@@ -370,6 +443,7 @@ impl PlannerView {
                             .on_click(cx.listener(|this, _, _, cx| this.add_session(cx))),
                     ),
             )
+            .children(self.render_left_behind(cx))
             .when(empty, |d| {
                 d.child(
                     div()
@@ -585,24 +659,5 @@ impl PlannerView {
                     ),
                 ),
         )
-    }
-}
-
-/// 入力された日付を "2027-01-08" に。「1/8」のように年がなければ、今の日付の年（`current`）を使う
-fn read_date(value: &str, current: &str) -> Option<String> {
-    if let Some((y, m, d)) = parse_date(value) {
-        return Some(format_date(y, m, d));
-    }
-    let year = parse_date(current).map(|(y, _, _)| y)?;
-    parse_date(&format!("{year}/{}", value.trim())).map(|(y, m, d)| format_date(y, m, d))
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn dates_without_a_year_take_the_current_year() {
-        assert_eq!(super::read_date("1/15", "2027-01-08").as_deref(), Some("2027-01-15"));
-        assert_eq!(super::read_date("2028/2/29", "2027-01-08").as_deref(), Some("2028-02-29"));
-        assert_eq!(super::read_date("あした", "2027-01-08"), None);
     }
 }

@@ -1135,6 +1135,71 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));
 }
 
+/// 年のない日付は、今日以降で最も近い日になり、どの年にしたかが欄に出る。Enter を押していないメモも、同期の前に入る
+#[gpui_kit::test]
+fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-schedule");
+    click(cx, window, "schedule-add");
+    frame(cx, window);
+    // 60日前の日を、年なしで書く
+    let today = crate::platform::today();
+    let past = raid_room_core::schedule::add_days(&today, -60).unwrap();
+    let (y, m, d) = raid_room_core::schedule::parse_date(&past).unwrap();
+    let write = |cx: &mut TestAppContext, i: usize, text: String| {
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |v, cx| v.session_inputs[i].input.update(cx, |s, cx| s.set_value(text, window, cx)))
+        })
+        .unwrap();
+    };
+    write(cx, 0, format!("{m}/{d}"));
+    write(cx, 3, "零式4層".into());
+    view.update(cx, |v, cx| v.sheet_sync(cx));
+    view.read_with(cx, |v, _| {
+        let s = &v.room.schedule.sessions[0];
+        assert_eq!((s.date.as_str(), s.memo.as_str()), (format!("{}-{m:02}-{d:02}", y + 1).as_str(), "零式4層"));
+    });
+    // 欄に年が出る。書きかけのほかの欄はそのまま
+    write(cx, 3, "零式4層 後半".into());
+    frame(cx, window);
+    view.read_with(cx, |v, cx| {
+        let shown = |i: usize| v.session_inputs[i].input.read(cx).value().to_string();
+        assert_eq!((shown(0), shown(3)), (format!("{}/{m}/{d}", y + 1), "零式4層 後半".to_string()));
+    });
+}
+
+/// シートとつなぐ前に出した練習日が、つないだ部屋にないとき、足すか聞く。足せば出欠も付いてくる
+#[gpui_kit::test]
+fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let mut in_sheet = raid_room_core::Schedule::default();
+    in_sheet.add("2090-01-08", "21:00", "", "s");
+    view.update(cx, |v, cx| {
+        let id = v.room.schedule.add("2090-01-15", "22:00", "24:00", "t");
+        v.room.schedule.set_reply(&id, "MT", Some(raid_room_core::Attend::Yes));
+        v.room.schedule.add("2090-01-08", "21:00", "", "t"); // シートにもある
+        v.room.schedule.add("2020-01-08", "21:00", "", "t"); // 過ぎた
+        v.save_room();
+        let sent = v.plan.clone();
+        finish_sync(v, &sent, None, &sent, &in_sheet, cx);
+        assert_eq!(v.room.schedule, in_sheet, "聞くまでは足さない");
+        assert!(v.sheet_warnings.iter().any(|w| w.contains("練習日 1件")), "{:?}", v.sheet_warnings);
+    });
+    click(cx, window, "mode-schedule");
+    frame(cx, window);
+    assert!(has(cx, window, "left-behind"));
+    click(cx, window, "left-behind-add");
+    frame(cx, window);
+    assert!(!has(cx, window, "left-behind"));
+    view.read_with(cx, |v, _| {
+        let s = &v.room.schedule.sessions;
+        assert_eq!((s.len(), s[1].date.as_str(), s[1].end.as_str()), (2, "2090-01-15", "24:00"));
+        assert!(s[1].replies.contains_key("MT"));
+        assert_eq!(v.storage.load_room(raid_room_store::LOCAL_ROOM).schedule.sessions.len(), 3, "元の部屋には残す");
+        assert_eq!(v.storage.load_room("sheet").schedule, v.room.schedule);
+    });
+}
+
 /// 別のプランを見て戻ってきても、元に戻せる。ほかで直されていたら、古い履歴で上書きしない
 #[gpui_kit::test]
 fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {

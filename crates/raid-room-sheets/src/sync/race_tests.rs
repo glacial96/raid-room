@@ -29,6 +29,7 @@ impl App {
             choices: &choices,
             client: self.name,
             now: 1000.0,
+            today: "2026-12-24",
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
         };
