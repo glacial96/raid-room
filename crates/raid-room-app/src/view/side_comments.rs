@@ -1,8 +1,141 @@
-//! 右パネル: コメント（スレッド、返信、書き直し）
+//! 右パネル: コメント（スレッド、返信、書き直し、書きかけ）
 
 use super::*;
 
+/// コメント欄の入力の使い道
+#[derive(Clone, PartialEq, Debug)]
+enum CommentMode {
+    New,
+    /// このコメントに返信する
+    Reply(String),
+    /// このコメントを書き直す
+    Edit(String),
+}
+
+impl CommentMode {
+    /// 空の入力欄に出す文字
+    fn placeholder(&self) -> &'static str {
+        match self {
+            CommentMode::New => "コメント",
+            CommentMode::Reply(_) => "返信",
+            CommentMode::Edit(_) => "コメントを書き直す",
+        }
+    }
+}
+
+/// コメントの入力欄と、ほかの対象に書きかけたもの
+pub(super) struct CommentBox {
+    pub(super) input: Entity<InputState>,
+    /// 入力が、新しいコメント・返信・書き直しのどれか
+    mode: CommentMode,
+    /// 入力がどれのものか（プランの ID と対象）。選び直したら入れ替える
+    owner: (String, CommentTarget),
+    drafts: Vec<((String, CommentTarget), CommentMode, String)>,
+    _sub: Subscription,
+}
+
+impl CommentBox {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(CommentMode::New.placeholder()));
+        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                this.submit_comment(window, cx);
+            }
+        });
+        Self { input, mode: CommentMode::New, owner: (String::new(), CommentTarget::Plan), drafts: Vec::new(), _sub: sub }
+    }
+}
+
 impl PlannerView {
+    /// 返信・編集の相手が、今表示しているコメントのものでなければ（選び直した・消えたなど）新しいコメントに戻す
+    fn effective_comment_mode(&self) -> CommentMode {
+        let target = self.comment_target();
+        let ok = |id: &str| self.plan.comments.iter().any(|c| c.id == id && c.target == target);
+        match &self.comments.mode {
+            CommentMode::Reply(id) | CommentMode::Edit(id) if !ok(id) => CommentMode::New,
+            m => m.clone(),
+        }
+    }
+
+    fn set_comment_mode(&mut self, mode: CommentMode, window: &mut Window, cx: &mut Context<Self>) {
+        let text = match &mode {
+            CommentMode::Edit(id) => self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default(),
+            _ if matches!(self.effective_comment_mode(), CommentMode::Edit(_)) => String::new(),
+            _ => self.comments.input.read(cx).value().to_string(),
+        };
+        let placeholder = mode.placeholder();
+        self.comments.mode = mode;
+        self.comments.input.update(cx, |s, cx| {
+            s.set_placeholder(placeholder, window, cx);
+            s.set_value(text, window, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// コメント欄の入力を、選んでいるものに合わせて入れ替える（描画の最初と、送る前に呼ぶ）。
+    /// 書きかけは対象ごとに取っておく。別の攻撃や別のプランに付かないように、また、戻ってきたら続きを書けるように
+    pub(super) fn sync_comment_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = (self.plan_id.clone(), self.comment_target());
+        if self.comments.owner == now {
+            return;
+        }
+        let body = self.comments.input.read(cx).value().to_string();
+        let left = std::mem::replace(&mut self.comments.owner, now.clone());
+        let mode = std::mem::replace(&mut self.comments.mode, CommentMode::New);
+        if !body.trim().is_empty() {
+            self.comments.drafts.push((left, mode, body));
+        }
+        let draft = self.comments.drafts.iter().position(|d| d.0 == now).map(|i| self.comments.drafts.remove(i));
+        let (mode, body) = draft.map_or((CommentMode::New, String::new()), |(_, m, b)| (m, b));
+        let placeholder = mode.placeholder();
+        self.comments.mode = mode;
+        self.comments.input.update(cx, |s, cx| {
+            s.set_placeholder(placeholder, window, cx);
+            s.set_value(body, window, cx);
+        });
+    }
+
+    pub(super) fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_comment_draft(window, cx);
+        let body = self.comments.input.read(cx).value().trim().to_string();
+        let mode = self.effective_comment_mode();
+        // 書き直していたコメントから選び直した: 入力欄に残った古い本文を新しいコメントにしない
+        if matches!(self.comments.mode, CommentMode::Edit(_)) && mode == CommentMode::New {
+            self.set_comment_mode(CommentMode::New, window, cx);
+            return;
+        }
+        if body.is_empty() && !matches!(mode, CommentMode::Edit(_)) {
+            return;
+        }
+        let author = self.author.clone();
+        match &mode {
+            CommentMode::New => {
+                let target = self.comment_target();
+                self.plan.add_comment(target, &author, &body);
+            }
+            CommentMode::Reply(id) => {
+                self.plan.add_reply(id, &author, &body);
+            }
+            // 空にして確定したら、書き直しをやめる（消すのはごみ箱のボタンで）
+            CommentMode::Edit(id) => {
+                if !body.is_empty()
+                    && let Some(c) = self.plan.comments.iter_mut().find(|c| &c.id == id)
+                {
+                    c.body = body;
+                }
+            }
+        }
+        self.set_comment_mode(CommentMode::New, window, cx);
+        self.comments.input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.changed(cx);
+    }
+
+    fn delete_comment(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.plan.remove_comment(id);
+        self.changed(cx);
+    }
+
     pub(super) fn render_comments(&self, target: CommentTarget, cx: &mut Context<Self>) -> impl IntoElement {
         let threads: Vec<(raid_room_core::Comment, bool)> =
             self.plan.comment_threads(&target).into_iter().map(|(c, r)| (c.clone(), r)).collect();
@@ -90,7 +223,7 @@ impl PlannerView {
                 )
             })
             .child(
-                Input::new(&self.comment_input)
+                Input::new(&self.comments.input)
                     .small()
                     .prefix(Icon::new(Ic::MessageCircle).size(px(13.0)).text_color(text_faint()))
                     .suffix(
