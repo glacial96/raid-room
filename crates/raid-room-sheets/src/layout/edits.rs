@@ -1,5 +1,7 @@
 //! 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.6・5.7）。
 
+use std::collections::HashSet;
+
 use super::*;
 
 /// シートでの人の編集を当てた結果
@@ -17,6 +19,8 @@ pub struct SheetEdits {
     /// 中身の持ち主の ID が、隠し列の ID と違う行（どのタブか（`IN_…`）, 何行目か（0始まり）, ID）。
     /// 人が足した行を取り込んで付けた ID、中身だけが並べ替えられた行の本当の ID。どの行のものでもなければ空。同じ行なら後のものが正しい
     pub adopted: Vec<(&'static str, usize, String)>,
+    /// 軽減表から行ごと消されていた行の ID（攻撃か、スキルの入った時刻だけの行）。正本からは消さず、次に書くと戻る
+    pub deleted_rows: Vec<String>,
 }
 
 impl SheetEdits {
@@ -29,6 +33,7 @@ impl SheetEdits {
         self.kept.extend(e.kept);
         self.notes.extend(e.notes);
         self.adopted.extend(e.adopted);
+        self.deleted_rows.extend(e.deleted_rows);
     }
 }
 
@@ -71,7 +76,7 @@ pub(crate) fn kept_line(
     (!cells.is_empty()).then(|| Kept::Line { row: at, tab, cells, reason: reason.into() })
 }
 
-pub(super) fn a1_col(mut c: usize) -> String {
+pub(crate) fn a1_col(mut c: usize) -> String {
     let mut s = String::new();
     c += 1;
     while c > 0 {
@@ -567,6 +572,28 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     }
     plan.sort();
     Ok(out)
+}
+
+/// 軽減表から行ごと消された行の ID。`plan` は人の編集を当てる前の正本（表に書いたときの内容）。
+/// 時刻だけの行は、そこに書いたスキルがほかの行にもないときだけ（スキル定義が違う版の表と比べても、間違えないように）
+pub fn deleted_rows(plan: &Plan, book: &SkillBook, grid: &Grid) -> Vec<String> {
+    let key_row = grid.get(KEY_ROW).map(Vec::as_slice).unwrap_or_default();
+    let find = |k: &str| key_row.iter().position(|v| cell_str(v) == k);
+    let (Some(c_id), Some(c_snap)) = (find(FIXED_KEYS[COL_ID]), find(FIXED_KEYS[COL_SNAP])) else { return Vec::new() };
+    let column = |c: usize| grid.iter().skip(HEADER_ROWS).filter_map(move |r| r.get(c)).map(cell_str);
+    let ids: HashSet<String> = column(c_id).collect();
+    let placed = |snap: &str| parse_snapshot(snap).into_iter().flat_map(|s| s.cells.into_values()).map(|c| c.placement).collect::<Vec<_>>();
+    let shown: HashSet<String> = column(c_snap).flat_map(|s| placed(&s)).collect();
+    let table = build_table(plan, book);
+    let gone = |(row, snap): &(&Row, &String)| {
+        let skills = placed(snap);
+        !ids.contains(&row.id)
+            && match row.kind {
+                RowKind::Event(_) => true,
+                RowKind::Free => !skills.is_empty() && skills.iter().all(|p| !shown.contains(p)),
+            }
+    };
+    table.rows.iter().zip(&table.snapshots).filter(gone).map(|(r, _)| r.id.clone()).collect()
 }
 
 /// フェーズの欄で人が直したもの

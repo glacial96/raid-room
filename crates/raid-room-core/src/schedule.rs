@@ -169,6 +169,23 @@ impl Schedule {
         added
     }
 
+    /// `today` からの練習日のうち、`other` に同じ日付・開始のものがないもの
+    pub fn upcoming_not_in(&self, other: &Schedule, today: &str) -> Vec<Session> {
+        let there = |s: &Session| other.sessions.iter().any(|o| (&o.date, &o.start) == (&s.date, &s.start));
+        self.sessions.iter().filter(|s| *s.date >= *today && !there(s)).cloned().collect()
+    }
+
+    /// 別の日程の練習日を、メモと出欠ごと写す。同じ日付・開始のものがもうあれば足さない
+    pub fn add_copy(&mut self, s: &Session, id_salt: &str) {
+        if self.sessions.iter().any(|o| (&o.date, &o.start) == (&s.date, &s.start)) {
+            return;
+        }
+        let id = self.add(&s.date, &s.start, &s.end, id_salt);
+        if let Some(new) = self.get_mut(&id) {
+            (new.memo, new.replies) = (s.memo.clone(), s.replies.clone());
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.id == id)
     }
@@ -214,6 +231,39 @@ pub fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
     let (y, m, d) = (y.parse::<i32>().ok()?, m.parse::<u32>().ok()?, d.parse::<u32>().ok()?);
     let (y2, m2, d2) = civil_from_days(days_from_civil(y, m, d));
     ((y2, m2, d2) == (y, m, d) && (1..=12).contains(&m)).then_some((y, m, d))
+}
+
+/// 人の書いた日付を "2027-01-08" に。「2027/1/8」「1/8」「１／８」「1月8日」。読めなければ None。
+/// 年がなければ、`today` 以降で最も近い日にする（過ぎて30日以内なら、その過ぎた日。終わった練習を直しているとみる）
+pub fn read_date(s: &str, today: &str) -> Option<String> {
+    let s: String = s.trim().chars().map(half_width).collect();
+    let s = s.trim_end_matches('日').replace(['年', '月'], "/");
+    if let Some((y, m, d)) = parse_date(&s) {
+        return (y >= 1000).then(|| format_date(y, m, d));
+    }
+    let (year, ..) = parse_date(today)?;
+    let from = add_days(today, -30)?;
+    // 2/29 は、次のうるう年まで見る
+    (year - 1..=year + 8).filter_map(|y| parse_date(&format!("{y}/{s}"))).map(|(y, m, d)| format_date(y, m, d)).find(|d| *d >= from)
+}
+
+/// スプレッドシートに「1/15」と書くと、シートがその年の 1/15 にする。12月に書いたのなら次の年のこと。
+/// 今年の日付で、半年より前なら、次の年の同じ日を返す
+pub fn next_year_if_long_past(date: &str, today: &str) -> Option<String> {
+    let ((y, m, d), (this_year, ..)) = (parse_date(date)?, parse_date(today)?);
+    let next = format_date(y + 1, m, d);
+    (y == this_year && *date < *add_days(today, -183)? && parse_date(&next).is_some()).then_some(next)
+}
+
+/// 全角の数字と記号を半角に
+fn half_width(c: char) -> char {
+    match c {
+        '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+        '／' => '/',
+        '－' | '−' => '-',
+        '：' => ':',
+        _ => c,
+    }
 }
 
 /// (年, 月, 日) を "2027-01-08" に
@@ -273,20 +323,8 @@ pub fn serial_from_date(date: &str) -> Option<f64> {
 
 /// 「21:00」「21時」「2100」を "21:00" に。読めなければ None。24時以降（「25:00」）も書ける
 pub fn parse_clock(s: &str) -> Option<String> {
-    let s: String = s
-        .trim()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_digit() {
-                c
-            } else if ('０'..='９').contains(&c) {
-                char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c)
-            } else {
-                c
-            }
-        })
-        .collect();
-    let s = s.trim_end_matches('分').replace(['時', '：'], ":");
+    let s: String = s.trim().chars().map(half_width).collect();
+    let s = s.trim_end_matches('分').replace('時', ":");
     let (h, m) = match s.split_once(':') {
         Some((h, m)) => (h.parse::<u32>().ok()?, if m.is_empty() { 0 } else { m.parse::<u32>().ok()? }),
         None if s.len() >= 3 && s.is_ascii() => (s[..s.len() - 2].parse().ok()?, s[s.len() - 2..].parse().ok()?),
@@ -338,6 +376,32 @@ mod tests {
         s.add("2027-01-15", "21:00", "", "a");
         assert_eq!(s.repeat_week("2027-01-01", "a").len(), 1); // 1/15 から 1/22 へ。1/15 は既にある
         assert!(Schedule::default().repeat_week("2027-01-01", "a").is_empty());
+    }
+
+    #[test]
+    fn dates_people_write() {
+        let read = |s: &str, today: &str| read_date(s, today).unwrap_or_default();
+        // 年がなければ、今日以降で最も近い日
+        assert_eq!(read("1/15", "2026-12-24"), "2027-01-15");
+        assert_eq!(read("１／１６", "2026-12-24"), "2027-01-16");
+        assert_eq!(read("8/1", "2027-01-10"), "2027-08-01");
+        assert_eq!(read("12/24", "2026-12-24"), "2026-12-24");
+        // 過ぎたばかりの日は、その日
+        assert_eq!(read("12/19", "2026-12-24"), "2026-12-19");
+        assert_eq!(read("12/28", "2027-01-05"), "2026-12-28");
+        // 年を書けば、そのまま
+        assert_eq!(read("2026/1/15", "2026-12-24"), "2026-01-15");
+        assert_eq!(read("2027年1月8日", "2026-12-24"), "2027-01-08");
+        assert_eq!(read("1月8日", "2026-12-24"), "2027-01-08");
+        assert_eq!(read("2/29", "2026-12-24"), "2028-02-29");
+        for odd in ["あした", "13/1", "2/30", "1/8/", "26/1/8", "", "1/8、1/9"] {
+            assert_eq!(read_date(odd, "2026-12-24"), None, "{odd}");
+        }
+        // シートが今年にした日付
+        assert_eq!(next_year_if_long_past("2026-01-15", "2026-12-24").as_deref(), Some("2027-01-15"));
+        for keep in ["2026-10-01", "2025-01-15", "2027-01-15"] {
+            assert_eq!(next_year_if_long_past(keep, "2026-12-24"), None, "{keep}");
+        }
     }
 
     #[test]

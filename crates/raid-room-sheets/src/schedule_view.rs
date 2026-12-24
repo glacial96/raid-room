@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use raid_room_core::schedule::{clock_from_fraction, date_from_serial, parse_clock, parse_date};
+use raid_room_core::schedule::{clock_from_fraction, date_from_serial, next_year_if_long_past, parse_clock, read_date};
 use raid_room_core::{Attend, Reply, Schedule};
 use serde::{Deserialize, Serialize};
 
@@ -77,11 +77,11 @@ pub fn snapshot(s: &raid_room_core::Session) -> String {
     serde_json::to_string(&snap).unwrap_or_default()
 }
 
-/// 日付のセル（シートの日付の数か、「2027/1/8」の文字）
-fn date_value(v: Option<&serde_json::Value>) -> Option<String> {
+/// 日付のセル（シートの日付の数か、「2027/1/8」「1/8」の文字。年がなければ `today` に近い日）
+fn date_value(v: Option<&serde_json::Value>, today: &str) -> Option<String> {
     match v? {
         serde_json::Value::Number(n) => n.as_f64().map(date_from_serial),
-        v => parse_date(&cell_str(v)).map(|(y, m, d)| raid_room_core::schedule::format_date(y, m, d)),
+        v => read_date(&cell_str(v), today),
     }
 }
 
@@ -103,8 +103,9 @@ fn clock_value(v: Option<&serde_json::Value>) -> Option<String> {
 /// - ID のない行と、行ごとコピーして日付か開始を直した行: 日付があれば新しい練習日（同じ日付・開始の練習日がもうあれば足さない）
 /// - 正本にあるのに、タブから行ごと消えた練習日: 消す
 ///
-/// 列は1行目の見出しで探す。見つからなければ Err（理由）。`id_salt` は新しい練習日の ID に付ける文字列
-pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str) -> Result<SheetEdits, String> {
+/// 列は1行目の見出しで探す。見つからなければ Err（理由）。`id_salt` は新しい練習日の ID に付ける文字列、
+/// `today` は今日の日付（年のない日付を読むのに使う）
+pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str, today: &str) -> Result<SheetEdits, String> {
     let mut out = SheetEdits::default();
     let head: Vec<String> = grid.first().map(|r| r.iter().map(cell_str).collect()).unwrap_or_default();
     let find = |h: &str| head.iter().position(|x| x == h);
@@ -121,6 +122,19 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
         .map(|(i, h)| (i, h.clone()))
         .collect();
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
+    let date_of = |row: &Vec<serde_json::Value>| date_value(row.get(c_date), today);
+    // 年を書かなかったためにシートが過ぎた日にしたものは、次の年にして知らせる
+    let with_year = |at: &str, d: String, notes: &mut Vec<String>| match next_year_if_long_past(&d, today) {
+        Some(next) => {
+            notes.push(format!(
+                "{at}: {} は過ぎた日なので、{} にしました（違っていたら、直してください）",
+                d.replace('-', "/"),
+                next.replace('-', "/")
+            ));
+            next
+        }
+        None => d,
+    };
     // 読み取れなかった書き込みは、消さずに残す（docs/specs/sheet-sync.md の 5.6）。曜日と人数はアプリが計算する列
     let app_cols = [S_ID, S_SNAP, S_WEEKDAY, S_COUNT].map(|i| SCHEDULE_HEADERS[i]);
     let keep = |ri: usize, row: &Vec<serde_json::Value>, reason: &str| kept_line(IN_SCHEDULE, &head, ri, row, &app_cols, reason);
@@ -138,11 +152,11 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
     let mut seen = std::collections::HashSet::new();
     let snap_of = |row: &Vec<serde_json::Value>| serde_json::from_str::<SessionSnap>(&get(row, c_snap)).ok();
     let moved = |row: &Vec<serde_json::Value>, snap: &SessionSnap| {
-        [date_value(row.get(c_date)).as_ref() != Some(&snap.date), clock_value(row.get(c_start)).as_ref() != Some(&snap.start)]
+        [date_of(row).as_ref() != Some(&snap.date), clock_value(row.get(c_start)).as_ref() != Some(&snap.start)]
     };
     let trace = |row: &Vec<serde_json::Value>| {
         let clock = |c: usize| clock_value(row.get(c)).unwrap_or_else(|| get(row, c));
-        let mut now = vec![date_value(row.get(c_date)).unwrap_or_else(|| get(row, c_date)), clock(c_start), clock(c_end), get(row, c_memo)];
+        let mut now = vec![date_of(row).unwrap_or_else(|| get(row, c_date)), clock(c_start), clock(c_end), get(row, c_memo)];
         now.extend(member_cols.iter().map(|(c, _)| get(row, *c)));
         let was = snap_of(row).map(|s| {
             let replies = member_cols.iter().map(|(_, name)| s.replies.get(name).cloned().unwrap_or_default()).collect::<Vec<_>>();
@@ -160,7 +174,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
         let owner = owners[ri];
         let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
         let snap = owner.from.and_then(|j| snap_of(&grid[j]));
-        let date = date_value(row.get(c_date));
+        let date = date_of(row);
         let date_text = get(row, c_date);
         if owner.copy {
             if !snap.as_ref().is_some_and(|snap| moved(row, snap).contains(&true)) {
@@ -179,7 +193,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
                 continue;
             }
             match date {
-                Some(d) => adds.push((ri, d, row.clone())),
+                Some(d) => adds.push((ri, with_year(&at, d, &mut out.notes), row.clone())),
                 None => {
                     out.warnings.push(format!("{at}: 日付が読めないので、足しませんでした（2027/1/8 のように書いてください）"));
                     out.kept.extend(keep(ri, row, "日付が読めないので、足していません。2027/1/8 のように書いてください"));
@@ -208,9 +222,10 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
         let mut changed = false;
         let Some(s) = schedule.get_mut(&id) else { continue };
         match date {
-            Some(d) if d != snap.date && d != s.date => {
+            Some(d) if d != snap.date => {
+                let d = with_year(&at, d, &mut out.notes);
+                changed = s.date != d;
                 s.date = d;
-                changed = true;
             }
             Some(_) => {}
             None => {
@@ -376,7 +391,7 @@ mod tests {
         let (s, _) = sample();
         let members = vec!["MT".to_string(), "ST".to_string()];
         let mut t = s.clone();
-        assert_eq!(apply_schedule_edits(&mut t, &grid(&s, &members), "x").unwrap(), SheetEdits::default());
+        assert_eq!(apply_schedule_edits(&mut t, &grid(&s, &members), "x", "2026-12-24").unwrap(), SheetEdits::default());
         assert_eq!(t, s);
     }
 
@@ -397,7 +412,7 @@ mod tests {
         row[SCHEDULE_HEADERS.len()] = json!("○");
         g.push(row);
         let mut t = s.clone();
-        let e = apply_schedule_edits(&mut t, &g, "x").unwrap();
+        let e = apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
         assert!(e.warnings.is_empty(), "{:?}", e.warnings);
         assert_eq!((e.added, e.changed, e.removed), (1, 1, 0));
         let x = t.get(&a).unwrap();
@@ -408,16 +423,28 @@ mod tests {
         assert_eq!((n.date.as_str(), n.start.as_str(), n.replies["MT"].status), ("2027-01-15", "21:00", Attend::Yes));
         // もう一度当てても同じ
         let before = t.clone();
-        apply_schedule_edits(&mut t, &g, "x").unwrap();
+        apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
         assert_eq!(t, before);
+        // 12月に 1/15 と書くと、シートは過ぎた 1/15 にする。次の年にして知らせる。文字のまま残った全角も読む
+        for (typed, notes) in [(json!(46_037), 1), (json!("１／１５"), 0)] {
+            let mut g = grid(&s, &members);
+            g[1][S_DATE] = typed.clone();
+            let mut row = vec![json!(""); g[0].len()];
+            (row[S_DATE], row[S_START]) = (typed, json!("22:00"));
+            g.push(row);
+            let mut t = s.clone();
+            let e = apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
+            assert_eq!((e.warnings.len(), e.notes.len()), (0, notes * 2), "{e:?}");
+            assert!(t.sessions.len() == 2 && t.sessions.iter().all(|x| x.date == "2027-01-15"), "{t:?}");
+        }
         // 日付を消すと練習日が消える。読めない出欠は変えずに知らせる
         let mut g = grid(&s, &members);
         g[1][SCHEDULE_HEADERS.len() + 1] = json!("たぶん");
         let mut t = s.clone();
-        let e = apply_schedule_edits(&mut t, &g, "x").unwrap();
+        let e = apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
         assert_eq!(e.warnings.len(), 1);
         g[1][S_DATE] = json!("");
-        let e = apply_schedule_edits(&mut t, &g, "x").unwrap();
+        let e = apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
         assert_eq!(e.removed, 1);
         assert!(t.sessions.is_empty());
     }

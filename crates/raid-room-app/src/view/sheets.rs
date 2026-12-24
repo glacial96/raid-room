@@ -142,6 +142,11 @@ impl PlannerView {
     }
 
     pub(super) fn sheet_sync_with(&mut self, choice: raid_room_sheets::PlanChoice, cx: &mut Context<Self>) {
+        // 打ちかけの名前・日付・メモも、この同期で書く（Enter を押していなくても）
+        self.commit_event_name(cx);
+        self.commit_member_name(cx);
+        self.commit_plan_title(cx);
+        self.commit_session_inputs(cx);
         // ほかのウィンドウで直される前の古い中身を、シートに書かない
         if self.check_disk() {
             self.status = "ほかのウィンドウでこのプランが直されています。読み直してから同期してください".into();
@@ -184,6 +189,7 @@ impl PlannerView {
                         choices: &choices,
                         client: &client,
                         now: platform::now_secs(),
+                        today: &platform::today(),
                         schedule: &schedule,
                         schedule_base: schedule_base.as_ref(),
                     };
@@ -281,6 +287,7 @@ impl PlannerView {
             self.set_synced(sent.sheet.clone(), r.plan.to_json());
         }
         // 部屋（シート）の日程と名前
+        let before = (self.room_id == raid_room_store::LOCAL_ROOM).then(|| self.room.schedule.clone());
         let (base, mine) = if self.room_id == sent.sheet {
             (sent.schedule, self.room.schedule.clone())
         } else {
@@ -298,6 +305,9 @@ impl PlannerView {
         }
         self.room = raid_room_store::Room { title: r.sheet_title, schedule, synced_schedule: Some(r.schedule) };
         self.save_room();
+        if let Some(n) = before.map(|b| self.offer_left_behind(&b)).filter(|n| *n > 0) {
+            notes.push(format!("つなぐ前に出した練習日 {n}件が、この部屋にはまだありません。「日程」の画面で足せます"));
+        }
         self.sheet_warnings = r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes).collect();
     }
 
