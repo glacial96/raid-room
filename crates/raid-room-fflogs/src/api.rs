@@ -143,6 +143,49 @@ fn most_tried(fights: &[Value]) -> Vec<&Value> {
         .unwrap_or_default()
 }
 
+/// これより短い戦闘は、すぐやり直したものとして「直前の回」にしない（ミリ秒）
+const MIN_LATEST_MS: f64 = 10_000.0;
+
+/// ログがすべて上がった、ボスとの戦闘（戦っている最中のものを除く）
+fn finished(fights: &[Value]) -> impl DoubleEndedIterator<Item = &Value> {
+    fights
+        .iter()
+        .filter(|f| f["encounterID"].as_i64().unwrap_or(0) != 0 && f["inProgress"].as_bool() != Some(true))
+        .filter(|f| f["endTime"].as_f64().unwrap_or(0.0) - f["startTime"].as_f64().unwrap_or(0.0) >= MIN_LATEST_MS)
+}
+
+/// 直前の回の見出し
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LatestInfo {
+    /// 戦闘の番号（URL の `fight`）
+    pub fight: u64,
+    /// 同じボス・同じ難度の何回目か
+    pub number: usize,
+    pub kill: bool,
+    /// 残りの割合（%）。撃破なら 0 に近い
+    pub remaining: Option<f32>,
+}
+
+fn latest_info(fights: &[Value]) -> Option<LatestInfo> {
+    let f = finished(fights).next_back()?;
+    let same = |o: &&Value| o["encounterID"] == f["encounterID"] && o["difficulty"] == f["difficulty"];
+    Some(LatestInfo {
+        fight: f["id"].as_u64()?,
+        number: finished(fights).filter(same).count(),
+        kill: f["kill"].as_bool() == Some(true),
+        remaining: f["fightPercentage"].as_f64().map(|v| v as f32),
+    })
+}
+
+/// 直前の回を確かめた結果
+pub enum Latest<T> {
+    /// 終わった戦闘がまだない
+    None,
+    /// もう取った回のまま
+    Same,
+    New(T),
+}
+
 pub struct Client {
     http: SharedHttp,
     token: String,
@@ -304,6 +347,38 @@ impl Client {
         Ok(raws)
     }
 
+    /// レポートの中で、いちばん新しい終わった戦闘。`known` と同じなら中身は取らない（繰り返し確かめるので、軽い問い合わせを先にする）
+    pub async fn fetch_latest(&self, r: &ReportRef, known: Option<u64>) -> Result<Latest<(LatestInfo, RawFight)>, Error> {
+        let rep = self
+            .gql(
+                &r.host,
+                r#"query($code:String) { reportData { report(code:$code) {
+                    fights { id startTime endTime kill encounterID difficulty inProgress fightPercentage }
+                }}}"#,
+                json!({ "code": r.code }),
+            )
+            .await?;
+        if rep.is_null() {
+            return Err(Error::Api("レポートが見つかりません（非公開の可能性があります）".into()));
+        }
+        let Some(info) = latest_info(rep["fights"].as_array().map_or(&[], Vec::as_slice)) else { return Ok(Latest::None) };
+        if known == Some(info.fight) {
+            return Ok(Latest::Same);
+        }
+        let meta = self.fetch_meta(r).await?;
+        let fight = meta
+            .fights()
+            .iter()
+            .find(|f| f["id"].as_u64() == Some(info.fight))
+            .ok_or_else(|| Error::Api("指定の戦闘が見つかりません".into()))?;
+        let mut raw = meta.raw(fight);
+        let (ids, start, end) = ([info.fight], raw.start, raw.end);
+        raw.player_casts = self.events(r, &ids, start, end, "Casts", "Friendlies").await?;
+        raw.damage_taken = self.events(r, &ids, start, end, "DamageTaken", "Friendlies").await?;
+        raw.deaths = self.events(r, &ids, start, end, "Deaths", "Friendlies").await?;
+        Ok(Latest::New((info, raw)))
+    }
+
     async fn fetch_meta(&self, r: &ReportRef) -> Result<Meta, Error> {
         let meta = self
             .gql(
@@ -345,6 +420,14 @@ mod tests {
         // 指定がなければ、いちばん多く挑んだボス（ボスでない敵は数えない）
         assert_eq!(most_tried(&fights).len(), 2);
         assert!(most_tried(&fights[3..4]).is_empty());
+    }
+
+    #[test]
+    fn latest_skips_fights_still_going_and_quick_resets() {
+        let f = |id: u64, boss: i64, secs: i64, going: bool| json!({ "id": id, "encounterID": boss, "difficulty": 101, "startTime": 0, "endTime": secs * 1000, "inProgress": going, "kill": false, "fightPercentage": 42.5 });
+        let fights = [f(1, 5, 90, false), f(2, 6, 90, false), f(3, 5, 95, false), f(4, 5, 4, false), f(5, 0, 60, false), f(6, 5, 60, true)];
+        assert_eq!(latest_info(&fights), Some(LatestInfo { fight: 3, number: 2, kill: false, remaining: Some(42.5) }));
+        assert_eq!(latest_info(&fights[5..]), None, "戦っている最中のものしかない");
     }
 
     #[test]

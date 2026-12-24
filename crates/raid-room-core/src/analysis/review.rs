@@ -121,16 +121,14 @@ pub fn match_members(plan: &Plan, actual: &Plan) -> Vec<(String, String)> {
 /// ログの攻撃をプランの同じ攻撃とみなす幅（秒）。直前までのずれを引いたあとで比べる
 const ALIGN_SEC: f32 = 6.0;
 
-/// ログの時刻をプランの時刻に直すためのずれ（ログの時刻, その攻撃でのずれ）。
-/// フェーズの移る早さは練習ごとに違い、絶では後半が数秒ずれる。攻撃どうしを名前で結んで、その差を測る。
-/// 結び違いに引っぱられないよう、前後をあわせた5件の中央値にする
-fn align_log(plan: &Plan, actual: &Plan) -> Vec<(f32, f32)> {
-    let mut log: Vec<&BossEvent> = actual.events.iter().collect();
-    log.sort_by(|a, b| a.time.total_cmp(&b.time));
+/// ログの攻撃とプランの攻撃を、名前と時刻の近さで結ぶ（ログの番号, プランの番号, 時刻の差）。ログの時刻順
+pub(super) fn match_events(plan: &Plan, actual: &Plan) -> Vec<(usize, usize, f32)> {
+    let mut log: Vec<(usize, &BossEvent)> = actual.events.iter().enumerate().collect();
+    log.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
     let mut used = vec![false; plan.events.len()];
-    let mut raw: Vec<(f32, f32)> = Vec::new();
-    for e in log {
-        let recent = median(raw.iter().rev().take(5).map(|(_, d)| *d)).unwrap_or(0.0);
+    let mut raw: Vec<(usize, usize, f32)> = Vec::new();
+    for (li, e) in log {
+        let recent = median(raw.iter().rev().take(5).map(|(_, _, d)| *d)).unwrap_or(0.0);
         let near = plan
             .events
             .iter()
@@ -141,13 +139,21 @@ fn align_log(plan: &Plan, actual: &Plan) -> Vec<(f32, f32)> {
             .min_by(|a, b| (a.1 - recent).abs().total_cmp(&(b.1 - recent).abs()));
         if let Some((i, d)) = near {
             used[i] = true;
-            raw.push((e.time, d));
+            raw.push((li, i, d));
         }
     }
+    raw
+}
+
+/// ログの時刻をプランの時刻に直すためのずれ（ログの時刻, その攻撃でのずれ）。
+/// フェーズの移る早さは練習ごとに違い、絶では後半が数秒ずれる。攻撃どうしを名前で結んで、その差を測る。
+/// 結び違いに引っぱられないよう、前後をあわせた5件の中央値にする
+fn align_log(plan: &Plan, actual: &Plan) -> Vec<(f32, f32)> {
+    let raw = match_events(plan, actual);
     (0..raw.len())
         .map(|i| {
             let around = &raw[i.saturating_sub(2)..(i + 3).min(raw.len())];
-            (raw[i].0, median(around.iter().map(|(_, d)| *d)).unwrap_or(0.0))
+            (actual.events[raw[i].0].time, median(around.iter().map(|(_, _, d)| *d)).unwrap_or(0.0))
         })
         .collect()
 }

@@ -37,6 +37,7 @@ impl PlannerView {
             .map(|e| e.id.clone())
             .collect();
         self.refresh_review();
+        self.refresh_live();
         let t_min = self.plan.events.iter().map(|e| e.time).fold(0.0f32, f32::min);
         self.t0 = (t_min - 10.0).min(-10.0);
         let mut lanes = HashMap::new();
@@ -304,8 +305,8 @@ impl PlannerView {
     /// 右パネルを出すか。何も選んでいなくて、知らせることもないときは畳んで時間軸を広げる
     pub(super) fn side_visible(&self) -> bool {
         // スキルを置く案内は、攻撃があってスキルがまだないときだけ（攻撃もなければ、攻撃の列に案内が出る）
-        // 日程の画面では、選んだものがあるときだけ
-        if self.mode == Mode::Schedule {
+        // 日程・直前の回の画面では、選んだものがあるときだけ
+        if self.mode != Mode::Plan {
             return self.selection != Selection::None;
         }
         self.selection != Selection::None

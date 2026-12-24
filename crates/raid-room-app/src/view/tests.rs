@@ -1255,4 +1255,77 @@ fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppCont
     frame(cx, window);
     click(cx, window, "me-m1");
     assert_eq!(view.read_with(cx, |v, _| v.my_name().map(str::to_string)), Some("MT".to_string()));
+/// ライブログの直前の回。`names`: ログの攻撃の名前（20秒と60秒）
+fn live_pull(fight: u64, names: [&str; 2]) -> raid_room_fflogs::LatestPull {
+    let mut log = small_plan();
+    log.placements.clear();
+    for (e, n) in log.events.iter_mut().zip(names) {
+        e.name = n.into();
+    }
+    raid_room_fflogs::LatestPull {
+        info: raid_room_fflogs::LatestInfo { fight, number: 3, kill: false, remaining: Some(41.0) },
+        pull: raid_room_core::Pull { plan: log, downs: Vec::new() },
+        secs: 65.0,
+    }
+}
+
+fn live_report() -> raid_room_fflogs::ReportRef {
+    raid_room_fflogs::ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight: None }
+}
+
+#[gpui_kit::test]
+fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppContext) {
+    use raid_room_core::{DeviationKind, MarkState};
+    use raid_room_fflogs::Latest;
+    let (window, view) = open(cx, small_plan());
+    let before = view.read_with(cx, |v, _| v.plan.to_json());
+    // 軽減表を見ているあいだに新しい回が入ったら、画面は変えずに印だけ付ける
+    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), 0, 0, cx));
+    assert!(view.read_with(cx, |v, _| v.live.unread && v.mode == super::Mode::Plan));
+    click(cx, window, "mode-live");
+    frame(cx, window);
+    assert!(view.read_with(cx, |v, _| !v.live.unread && v.live.table.compared));
+    assert!(has(cx, window, "live-summary") && has(cx, window, "live-row-1"));
+    // 予定していたランパートを使っていない
+    view.read_with(cx, |v, _| {
+        let marks = &v.live.table.rows[1].cells[0].marks;
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].state, MarkState::Missed(DeviationKind::Missing));
+        assert_eq!(v.plan.to_json(), before, "プランは変えない");
+    });
+    // 行を押すと、軽減表のその攻撃へ
+    click(cx, window, "live-row-1");
+    assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan && v.selection == Selection::Event("e2".into())));
+    // 違うボスのログなら、比べずに使ったものだけを出す
+    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(live_pull(8, ["別の攻撃", "ほかの攻撃"]))), 0, 0, cx));
+    click(cx, window, "mode-live");
+    frame(cx, window);
+    assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.rows.iter().all(|r| r.cells[0].marks.is_empty())));
+}
+
+#[gpui_kit::test]
+fn watching_for_new_pulls_stops_when_idle_or_failing(cx: &mut TestAppContext) {
+    use raid_room_fflogs::{Error, Latest};
+    let (window, view) = open(cx, small_plan());
+    let mut check = |idle: usize, errors: usize| {
+        view.update(cx, |v, cx| {
+            v.live.watching = true;
+            let result = if errors > 0 { Err(Error::Http("切れました".into())) } else { Ok(Latest::Same) };
+            v.live_checked(&live_report(), result, idle, errors, cx)
+        })
+    };
+    assert!(check(1, 0));
+    assert!(check(0, 1), "1回の失敗では止めない");
+    assert!(!check(0, 5));
+    assert!(!check(180, 0));
+    // 接続していなければ、FF Logs の接続の案内を出す
+    click(cx, window, "mode-live");
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.live.url.update(cx, |s, cx| s.set_value("https://ja.fflogs.com/reports/abc", window, cx));
+            v.fetch_live(cx);
+        });
+    })
+    .unwrap();
+    assert!(view.read_with(cx, |v, _| v.ff_setup_open && v.selection == Selection::Import && !v.live.watching));
 }
