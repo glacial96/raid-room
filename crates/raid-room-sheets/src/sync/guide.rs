@@ -21,7 +21,7 @@ pub(super) const DUTY_COLUMNS: [&str; 3] = ["時刻", "スキル", "攻撃"];
 /// 「担当」タブの、1人ぶんの列の数
 pub(super) const DUTY_WIDTH: usize = DUTY_COLUMNS.len();
 /// 「担当」タブのいちばん上の案内。自分の担当を最初に見るタブなので、ここで直すものだと思われやすい
-const DUTY_GUIDE: &str = "見るだけの一覧です。直すのは「軽減表」タブで。";
+const DUTY_GUIDE: &str = "直すのは「軽減表」タブで。";
 
 /// 軽減表の「ボスの攻撃」の見出し。見出しは3行ぶんの高さがあるので、空いているところに書き方を出す
 /// （列は隠し行の印で見つけるので、見出しの文は自由に変えてよい）
@@ -54,7 +54,7 @@ pub(super) fn frame_duties(plan: &Plan, sheet: i64, table: Vec<Vec<Value>>) -> V
     rows.extend(table.into_iter().map(|r| std::iter::once(blank()).chain(r).collect()));
     rows.resize(rows.len().max(DUTY_HEAD_ROWS + plan.members.len()), vec![blank(); n_cols]);
     if let Some(guide) = rows[0].get_mut(DUTY_INDEX_COLS) {
-        *guide = cell(DUTY_GUIDE, &Fmt::default());
+        *guide = cell(DUTY_GUIDE, &Fmt { fg: Some(DIM_TEXT), size: Some(9), ..Default::default() });
     }
     for (i, m) in plan.members.iter().enumerate().filter(|(_, m)| !m.name.is_empty()) {
         rows[DUTY_HEAD_ROWS + i][0] = duty_link(sheet, i, &m.name);
@@ -71,7 +71,7 @@ pub(super) fn duty_col(i: usize) -> usize {
 /// 1人3列で横に長く、開いたときに見えるのは2、3人ぶんなので。
 /// 1つのセルに全員のリンクを入れると、押したときに番地だけの一覧が出て、だれのものか分からない
 fn duty_link(sheet: i64, i: usize, name: &str) -> Value {
-    let mut c = cell(name, &Fmt { center: true, bold: true, ..Default::default() });
+    let mut c = cell(name, &Fmt { bold: true, ..Default::default() });
     let uri = format!("#gid={sheet}&range={}{}", col_name(duty_col(i)), DUTY_HEAD_ROWS - 1);
     c["userEnteredFormat"]["textFormat"]["link"] = json!({ "uri": uri });
     c

@@ -26,7 +26,7 @@ pub(super) const SPARE_ROWS: usize = 40;
 /// メンバーのタブの空行（枠を足す用）
 pub(super) const MEMBER_SPARE_ROWS: usize = 8;
 /// メンバー名の見出しに付ける、書き方の案内
-pub(super) const HOW_TO_FILL: &str = "スキルを使い始める行にチェックを入れてください。効果が続く行は自動で色が付きます。\n\n対象を選ぶスキル（インターベンションなど）は、チェックの代わりに対象のメンバーを選んでください。\n\nメンバーの名前・ジョブ・並び順は「メンバー」タブで直せます。\n\n攻撃と関係ない時刻に入れたいときは、表の下の空いている行の「時間」に 1:23 のように書いて、チェックを入れてください。\n\n細かい時刻（何秒前か）はアプリで直せます。チェックの行を変えなければ、アプリで決めた時刻のまま残ります。\n\n同期すると、行は時刻順に並べ直されます（足した行も、その時刻の場所に移ります）。同期の直後は、行番号ではなく攻撃の名前と時間で探してください。";
+pub(super) const HOW_TO_FILL: &str = "対象を選ぶスキル（インターベンションなど）は、チェックの代わりに対象のメンバーを選んでください。\n\nメンバーの名前・ジョブ・並び順は「メンバー」タブで直せます。\n\n攻撃と関係ない時刻に入れたいときは、表の下の空いている行の「時間」に 1:23 のように書いて、チェックを入れてください。\n\n細かい時刻（何秒前か）はアプリで直せます。チェックの行を変えなければ、アプリで決めた時刻のまま残ります。\n\n同期すると、行は時刻順に並べ直されます（足した行も、その時刻の場所に移ります）。同期の直後は、行番号ではなく攻撃の名前と時間で探してください。";
 /// スキルのアイコン（FF Logs の画像配信）と、物理 / 魔法のアイコン
 pub(super) const ICON_BASE: &str = "https://assets.rpglogs.com/img/ff/abilities/";
 pub(super) const PHYSICAL_ICON: &str = "https://xivapi.com/i/060000/060011.png";
@@ -127,7 +127,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         "攻撃の時間を直すと、その行にチェックしたスキルも一緒に動きます。\n攻撃と関係ない時刻に入れたいときは、空いている行のこの列に時刻（例: 1:23）を書き、スキルの列にチェックを入れてください。"
     );
     hdr[0][COL_NAME]["note"] = json!(
-        "攻撃の名前は直せます。名前を消すと、次の同期で攻撃が消えます。\n空いている行に時間と名前を書くと、攻撃が増えます（種類・区分も選べます）。\n\nフェーズの名前も直せます。途中の行に名前を書くと、その行から新しいフェーズになり、消すと前のフェーズに含まれます。\n始まりを動かすときは、名前を消して、始めたい行に同じ名前を書いてください。"
+        "名前を消すと、次の同期で攻撃も消えます。\n空いている行に時間と名前を書くと増えます。\n\nフェーズは、始まる行に名前を書きます。消すと、前のフェーズに入ります。"
     );
     hdr[0][COL_TYPE_ICON]["note"] = json!("物理 / 魔法。右のプルダウンで選び直せます。");
     hdr[0][COL_TAG]["note"] = json!("全体攻撃か、タンクへの強攻撃（T強）か。選び直せます。");
@@ -500,8 +500,7 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, ..Default::default() };
     let mut rows = vec![COMMENT_HEADERS.iter().chain(COMMENT_SNAP_HEADERS.iter()).map(|h| cell(h, &head)).collect::<Vec<_>>()];
     // 開いたときに選ばれるセルなので、このメモは開いた人に最初から見える
-    rows[0][1]["note"] =
-        json!("空いている行の「内容」に書くと、コメントが増えます。\n攻撃や時間のことなら、ここに時刻（例: 1:23）も書きます。");
+    rows[0][1]["note"] = json!("空いている行の「内容」に書くと増えます。\n攻撃のことなら、時刻（例: 1:23）も書きます。");
     rows[0][2]["note"] = json!("メンバーを選ぶとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。");
     rows[0][4]["note"] = json!("内容か行を消すと、コメントも削除されます。");
     for c in comments_in_order(plan, book) {
@@ -620,7 +619,7 @@ pub(super) fn duty_tab_requests(plan: &Plan, mut grid: Vec<Vec<Value>>, sheet: i
     if n_cols > DUTY_INDEX_COLS {
         reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 0, 1, DUTY_INDEX_COLS, n_cols), "mergeType": "MERGE_ALL" } }));
     }
-    reqs.push(col_width(sheet, 0, DUTY_INDEX_COLS, 88));
+    reqs.push(col_width(sheet, 0, DUTY_INDEX_COLS, 136));
     for c in (0..plan.members.len()).map(duty_col) {
         reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 1, 2, c, c + DUTY_WIDTH), "mergeType": "MERGE_ALL" } }));
         reqs.push(col_width(sheet, c, c + 1, 52));
@@ -655,9 +654,8 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = SCHEDULE_HEADERS.iter().map(|h| cell(h, &head)).chain(members.iter().map(|m| cell(m, &head))).collect();
-    header[S_DATE]["note"] = json!(
-        "出欠は、自分の名前の列で ○ / △ / × を選びます。\n\n空いている行に日付（例: 2027/1/8）を書くと、練習日が増えます。日付を消すと、その練習日も消えます。"
-    );
+    header[S_DATE]["note"] = json!("出欠は、自分の名前の列で選びます。");
+    header[S_MEMO]["note"] = json!("練習日は、空いている行に日付（例: 1/8）を書くと増えます。日付を消すと、その練習日も消えます。");
     header[S_START]["note"] = json!("21:00 のように書きます");
     header[S_COUNT]["note"] = json!("○ の人数");
     if let Some(first) = header.get_mut(SCHEDULE_HEADERS.len()) {
