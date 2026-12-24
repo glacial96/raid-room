@@ -150,9 +150,10 @@ impl PlannerView {
             }
         }
         self.resume_comment(window, cx);
-        // 前の書きかけが戻ったら、入力欄から離れる。勢いで Enter を2度押しても、その書きかけまで送らないように
+        // 前の書きかけが戻ったら、入力欄から離れる。勢いで Enter を2度押しても、その書きかけまで送らないように。
+        // 表にも移らない（続けて押した Backspace で、選んでいるスキルが消えないように）
         if !self.comments.input.read(cx).value().is_empty() {
-            window.focus(&self.focus, cx);
+            window.blur(cx);
         }
         self.changed(cx);
     }
@@ -175,44 +176,48 @@ impl PlannerView {
             };
             let (edit_id, del_id, reply_id) = (c.id.clone(), c.id.clone(), c.id.clone());
             list = list.child(
-                div()
-                    .id(ElementId::Name(format!("comment-{}", c.id).into()))
-                    .group("comment")
-                    .flex()
-                    .gap_1()
-                    .p_2()
-                    .rounded_md()
-                    .bg(surface())
-                    .when(is_reply, |d| d.ml_4().border_l_2().border_color(line()))
-                    .when(active, |d| d.border_1().border_color(accent()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(div().child(c.body.clone()))
-                            .child(div().text_xs().text_color(text_faint()).child(c.author.clone())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_start()
-                            .when(!is_reply, |d| {
-                                d.child(btn("reply", Ic::Reply, "返信").on_click(cx.listener(move |this, _, window, cx| {
-                                    this.start_comment(CommentMode::Reply(reply_id.clone()), window, cx)
+                // 返信は、字下げと左の線で返信先の下に付ける
+                div().when(is_reply, |d| d.ml_4().border_l_2().border_color(line())).child(
+                    div()
+                        .id(ElementId::Name(format!("comment-{}", c.id).into()))
+                        .group("comment")
+                        .flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded_md()
+                        .bg(surface())
+                        // 枠はいつも付けておく。選んだときに中の文字が動かないように
+                        .border_1()
+                        .border_color(if active { accent() } else { surface() })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(div().child(c.body.clone()))
+                                .child(div().text_xs().text_color(text_faint()).child(c.author.clone())),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_start()
+                                .when(!is_reply, |d| {
+                                    d.child(btn("reply", Ic::Reply, "返信").on_click(cx.listener(move |this, _, window, cx| {
+                                        this.start_comment(CommentMode::Reply(reply_id.clone()), window, cx)
+                                    })))
+                                })
+                                .child(btn("edit", Ic::Pencil, "書き直す").on_click(cx.listener(move |this, _, window, cx| {
+                                    this.start_comment(CommentMode::Edit(edit_id.clone()), window, cx)
                                 })))
-                            })
-                            .child(btn("edit", Ic::Pencil, "書き直す").on_click(
-                                cx.listener(move |this, _, window, cx| this.start_comment(CommentMode::Edit(edit_id.clone()), window, cx)),
-                            ))
-                            .child(
-                                btn("del", Ic::Trash, if is_reply { "削除" } else { "削除（返信も消えます）" })
-                                    .on_click(cx.listener(move |this, _, _, cx| this.delete_comment(&del_id, cx))),
-                            ),
-                    ),
+                                .child(
+                                    btn("del", Ic::Trash, if is_reply { "削除" } else { "削除（返信も消えます）" })
+                                        .on_click(cx.listener(move |this, _, _, cx| this.delete_comment(&del_id, cx))),
+                                ),
+                        ),
+                ),
             );
         }
         // 返信・書き直しのときは、何をしているかを入力欄の上に出す（×でやめる）

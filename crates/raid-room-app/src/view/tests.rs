@@ -1072,6 +1072,35 @@ fn comment_drafts_survive_replying_and_editing(cx: &mut TestAppContext) {
     assert_eq!(text(cx), "");
 }
 
+/// 送ったあと前の書きかけが戻ったところで Backspace を押しても、選んでいるスキルは消えない
+#[gpui_kit::test]
+fn keys_after_sending_a_comment_leave_the_placement_alone(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let p = plan.placements[0].id.clone();
+    let c = plan.add_comment(raid_room_core::CommentTarget::Placement(p.clone()), "MT", "早めに");
+    let (window, view) = open(cx, plan);
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Placement(p.clone());
+        cx.notify();
+    });
+    frame(cx, window);
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value("書きかけ", w, cx)))
+    })
+    .unwrap();
+    click(cx, window, ElementId::Name(format!("edit-{c}").into()));
+    frame(cx, window);
+    let at = view.read_with(cx, |v, _| v.plan.placements[0].time);
+    for key in ["enter", "backspace", "delete", "down"] {
+        cx.simulate_keystrokes(window.into(), key);
+        frame(cx, window);
+    }
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.comments.input.read(cx).value(), "書きかけ");
+        assert_eq!(v.plan.placements.iter().find(|x| x.id == p).map(|x| x.time), Some(at));
+    });
+}
+
 /// 送ったばかりのコメントを書き直している間に「元に戻す」で消えても、前の書きかけは残る（ID が使い回される場合）
 #[gpui_kit::test]
 fn undoing_the_edited_comment_keeps_the_draft(cx: &mut TestAppContext) {
