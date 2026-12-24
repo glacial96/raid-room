@@ -97,6 +97,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (false, Some(id)) => PlanChoice::Existing(id),
                 (false, None) => PlanChoice::Unknown(new_id),
             };
+            let client = format!("cli{}", std::process::id());
             let mut choices = HashMap::new();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs_f64();
             loop {
@@ -105,7 +106,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     base: base.as_ref(),
                     plan: plan.clone(),
                     choices: &choices,
-                    client: "cli",
+                    client: &client,
                     now,
                     schedule: &schedule,
                     schedule_base: schedule_base.as_ref(),

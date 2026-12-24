@@ -18,7 +18,8 @@ pub enum Choice {
 /// ぶつかり（両方が同じ項目を違う値に変えた）
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conflict {
-    /// 選んだ結果を渡すときの鍵（種類:ID:項目）
+    /// 選んだ結果を渡すときの鍵（種類:ID:項目:両方の値）。値も入れるので、選んだあとにどちらかの値が変わると、
+    /// 別のぶつかりとして聞き直す（見ていない値を、前の選択で消さないように）
     pub key: String,
     /// 何がぶつかったか（例: 「コメント『散開』の内容」）
     pub label: String,
@@ -28,8 +29,27 @@ pub struct Conflict {
 
 /// 合わせた結果の、知らせること（片方が消し、もう片方が直したので残した、など）
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct MergeNotes {
-    pub kept_edited: Vec<String>,
+pub struct MergeNotes(Vec<Note>);
+
+#[derive(Debug, Clone, PartialEq)]
+enum Note {
+    /// 相手が消したが、手元で直していたので残した（何を）
+    KeptLocal(String),
+    /// 手元で消したが、相手が直していたので残した（何を）
+    KeptRemote(String),
+    /// そのほか
+    Other(String),
+}
+
+impl MergeNotes {
+    /// 知らせる文。`local` と `remote` は、手元と相手の呼び方（「アプリ」と「シート」など）
+    pub fn texts(self, local: &str, remote: &str) -> impl Iterator<Item = String> {
+        self.0.into_iter().map(move |n| match n {
+            Note::KeptLocal(what) => format!("{what}（{remote}で消されましたが、{local}で直していたので残しました）"),
+            Note::KeptRemote(what) => format!("{what}（{local}で消しましたが、{remote}で直されていたので残しました）"),
+            Note::Other(text) => text,
+        })
+    }
 }
 
 const KINDS: [&str; 5] = ["members", "phases", "events", "placements", "comments"];
@@ -136,7 +156,8 @@ impl Ctx<'_> {
             } else if lv == bv {
                 rv
             } else {
-                let key = format!("{key_prefix}:{f}");
+                let text = |v: Option<&Value>| v.map(Value::to_string).unwrap_or_default();
+                let key = format!("{key_prefix}:{f}:{}|{}", text(lv), text(rv));
                 match self.choices.get(&key) {
                     Some(Choice::Local) => lv,
                     Some(Choice::Remote) => rv,
@@ -202,16 +223,12 @@ pub fn merge3(
                 (Some(_), None, None) | (None, None, None) => None,
                 // シートで消した: アプリで直していなければ消す。直していれば残して知らせる
                 (Some(b), Some(l), None) => (l != b).then(|| {
-                    cx.notes
-                        .kept_edited
-                        .push(format!("{}（シートで消されましたが、アプリで直していたので残しました）", describe(kind, l, local, book)));
+                    cx.notes.0.push(Note::KeptLocal(describe(kind, l, local, book)));
                     l.clone()
                 }),
                 // アプリで消した: シートで直していなければ消す
                 (Some(b), None, Some(r)) => (r != b).then(|| {
-                    cx.notes
-                        .kept_edited
-                        .push(format!("{}（アプリで消しましたが、シートで直されていたので残しました）", describe(kind, r, remote, book)));
+                    cx.notes.0.push(Note::KeptRemote(describe(kind, r, remote, book)));
                     r.clone()
                 }),
                 (Some(b), Some(l), Some(r)) => {
@@ -273,7 +290,7 @@ fn drop_orphans(plan: &mut Plan, sources: &[&Plan], notes: &mut MergeNotes) {
     });
     for (member, n) in dropped {
         let name = sources.iter().find_map(|p| p.member(&member)).map(|m| m.name.clone()).unwrap_or(member);
-        notes.kept_edited.push(format!("「{name}」の枠が消されていたので、その枠に足されていたスキルとメモ {n}件を外しました"));
+        notes.0.push(Note::Other(format!("「{name}」の枠が消されていたので、その枠に足されていたスキルとメモ {n}件を外しました")));
     }
 }
 
@@ -299,7 +316,7 @@ fn schedule_items(s: &raid_room_core::Schedule) -> (Items, Items) {
 }
 
 /// 日程を3者で合わせる（`merge3` と同じ決まり。練習日は項目ごと、答えは1人ずつ）。
-/// ぶつかりの鍵は「schedule:練習日ID:項目」「replies:練習日ID|名前:項目」
+/// ぶつかりの鍵は「schedule:練習日ID:項目:値」「replies:練習日ID|名前:項目:値」
 pub fn merge_schedule(
     base: &raid_room_core::Schedule,
     local: &raid_room_core::Schedule,
@@ -308,6 +325,20 @@ pub fn merge_schedule(
 ) -> (raid_room_core::Schedule, Vec<Conflict>, MergeNotes) {
     use raid_room_core::{Reply, Schedule, Session};
     let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    // 片方が消した練習日を、もう片方で直していた・出欠に答えていたら、消さずに出欠ごと残す（出欠だけを別に見ると、消えてしまう）
+    let mut keep = |gone: &Schedule, other: &Schedule, note: fn(String) -> Note| -> Schedule {
+        let mut out = gone.clone();
+        for b in base.sessions.iter().filter(|b| gone.get(&b.id).is_none()) {
+            if let Some(x) = other.get(&b.id).filter(|x| *x != b) {
+                cx.notes.0.push(note(format!("練習日「{}」", x.label())));
+                out.sessions.push(b.clone());
+            }
+        }
+        out
+    };
+    let kept_local = keep(local, remote, Note::KeptRemote);
+    let kept_remote = keep(remote, local, Note::KeptLocal);
+    let (local, remote) = (&kept_local, &kept_remote);
     let (bs, br) = schedule_items(base);
     let (ls, lr) = schedule_items(local);
     let (rs, rr) = schedule_items(remote);
@@ -340,11 +371,11 @@ pub fn merge_schedule(
                 (None, Some(l), Some(r)) => Some(cx.merge_item(&format!("{kind}:{id}"), &label, &empty, &l, &r)),
                 (Some(_), None, None) | (None, None, None) => None,
                 (Some(b), Some(l), None) => (l != b).then(|| {
-                    cx.notes.kept_edited.push(format!("{label}（シートで消されましたが、アプリで直していたので残しました）"));
+                    cx.notes.0.push(Note::KeptLocal(label));
                     l
                 }),
                 (Some(b), None, Some(r)) => (r != b).then(|| {
-                    cx.notes.kept_edited.push(format!("{label}（アプリで消しましたが、シートで直されていたので残しました）"));
+                    cx.notes.0.push(Note::KeptRemote(label));
                     r
                 }),
                 (Some(b), Some(l), Some(r)) => Some(cx.merge_item(&format!("{kind}:{id}"), &label, &b, &l, &r)),
@@ -419,7 +450,8 @@ mod tests {
         let (p, conflicts, notes) = m(&b, &l, &r);
         assert!(conflicts.is_empty() && p.member("m2").is_none());
         assert_eq!((p.placements.len(), p.comments.len()), (2, 1));
-        assert_eq!(notes.kept_edited, ["「H1」の枠が消されていたので、その枠に足されていたスキルとメモ 2件を外しました"]);
+        let notes: Vec<String> = notes.texts("アプリ", "シート").collect();
+        assert_eq!(notes, ["「H1」の枠が消されていたので、その枠に足されていたスキルとメモ 2件を外しました"]);
     }
 
     #[test]
@@ -457,6 +489,13 @@ mod tests {
         let (p, c, _) = merge3(&b, &l, &r, &SkillBook::bundled(), &choices);
         assert!(c.is_empty());
         assert_eq!(p.comments[0].body, "南");
+        // 選んだあとにどちらかが変わったら、聞き直す
+        for change_local in [true, false] {
+            let (mut l, mut r) = (l.clone(), r.clone());
+            (if change_local { &mut l } else { &mut r }).comments[0].body = "東".into();
+            let (_, c, _) = merge3(&b, &l, &r, &SkillBook::bundled(), &choices);
+            assert_eq!(c.len(), 1);
+        }
     }
 
     #[test]
@@ -469,10 +508,10 @@ mod tests {
         let (p, c, notes) = m(&b, &l, &r);
         assert!(c.is_empty());
         assert_eq!(p.placement("p3").unwrap().time, 41.0);
-        assert_eq!(notes.kept_edited.len(), 1);
+        assert_eq!(notes.0.len(), 1);
         // どちらも直していなければ、消したほうが通る
         let (p, _, notes) = m(&b, &b, &r);
-        assert!(p.placement("p3").is_none() && notes.kept_edited.is_empty());
+        assert!(p.placement("p3").is_none() && notes.0.is_empty());
     }
 
     #[test]
@@ -510,7 +549,7 @@ mod tests {
         r2.set_reply(&a, "MT", Some(Attend::No));
         let (_, c, _) = merge_schedule(&base, &l2, &r2, &HashMap::new());
         assert_eq!(c.len(), 1);
-        assert_eq!(c[0].key, format!("replies:{a}|MT:status"));
+        assert!(c[0].key.starts_with(&format!("replies:{a}|MT:status:")), "{}", c[0].key);
         assert!(c[0].label.contains("MT の出欠"), "{}", c[0].label);
     }
 }

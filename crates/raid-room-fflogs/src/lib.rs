@@ -6,13 +6,13 @@ pub mod convert;
 #[cfg(feature = "desktop")]
 pub mod login;
 
-pub use api::{Client, Latest, LatestInfo, RawFight, ReportRef, fetch_icon};
+pub use api::{BossFights, Choices, Client, Fetched, Fight, Latest, RawFight, ReportRef, fetch_icon};
 pub use audit::Audit;
 pub use convert::{Options, Report, to_plan};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("FF Logs のレポートURLではありません: {0}")]
+    #[error("FF Logs のレポートURLではありません（https://ja.fflogs.com/reports/… の形のものを貼ってください）: {0}")]
     BadUrl(String),
     #[error("FF Logs の認証に失敗しました（Client ID / Secret を確認してください）: {0}")]
     Auth(String),
@@ -30,20 +30,28 @@ pub async fn import(
     client_secret: &str,
     skills: &raid_room_core::SkillLibrary,
     opts: &Options,
-) -> Result<Report, Error> {
+) -> Result<Fetched<(Fight, Report)>, Error> {
     let client = Client::connect(http, client_id, client_secret).await?;
     import_with(&client, url, skills, opts).await
 }
 
 /// 用意したクライアント（ログインした人のトークンなど）で取り込む。
 /// スキル定義は、ログの日付のパッチの版を使う（取り込んだプランもその版になる）
-pub async fn import_with(client: &Client, url: &str, skills: &raid_room_core::SkillLibrary, opts: &Options) -> Result<Report, Error> {
+pub async fn import_with(
+    client: &Client,
+    url: &str,
+    skills: &raid_room_core::SkillLibrary,
+    opts: &Options,
+) -> Result<Fetched<(Fight, Report)>, Error> {
     let r = ReportRef::parse(url)?;
-    let raw = client.fetch_fight(&r).await?;
+    let (fight, raw) = match client.fetch_fight(&r).await? {
+        Fetched::Done(x) => x,
+        Fetched::Choose(c) => return Ok(Fetched::Choose(c)),
+    };
     let book = skills.for_date(&utc_date(raw.report_start_ms));
     let mut report = to_plan(&raw, book, opts);
     report.plan.game_version = book.game_version.clone();
-    Ok(report)
+    Ok(Fetched::Done((fight, report)))
 }
 
 /// 1つのレポートの、同じボスの戦闘すべて
@@ -53,14 +61,24 @@ pub struct Night {
     pub report: String,
     /// レポートの始まった時刻（UNIX ミリ秒）
     pub start_ms: f64,
+    /// ボスの名前
+    pub boss: String,
     pub pulls: Vec<raid_room_core::Pull>,
 }
 
 /// URL が指す戦闘と同じボスの、レポートの中の全部の戦闘を読む（1晩の練習をまとめて照合するため）。
-/// 最大 HP・バリアの量・被弾のない詠唱は、照合に使わないので取らない
-pub async fn pulls_with(client: &Client, url: &str, skills: &raid_room_core::SkillLibrary, opts: &Options) -> Result<Night, Error> {
+/// 最大 HP・バリアの量は、照合に使わないので取らない
+pub async fn pulls_with(
+    client: &Client,
+    url: &str,
+    skills: &raid_room_core::SkillLibrary,
+    opts: &Options,
+) -> Result<Fetched<Night>, Error> {
     let r = ReportRef::parse(url)?;
-    let raws = client.fetch_pulls(&r).await?;
+    let (boss, raws) = match client.fetch_pulls(&r).await? {
+        Fetched::Done(x) => x,
+        Fetched::Choose(c) => return Ok(Fetched::Choose(c)),
+    };
     let start_ms = raws.first().map_or(0.0, |raw| raw.report_start_ms);
     let pulls = raws
         .iter()
@@ -71,16 +89,14 @@ pub async fn pulls_with(client: &Client, url: &str, skills: &raid_room_core::Ski
             raid_room_core::Pull { plan: report.plan, downs: report.downs }
         })
         .collect();
-    Ok(Night { report: r.code, start_ms, pulls })
+    Ok(Fetched::Done(Night { report: r.code, start_ms, boss, pulls }))
 }
 
 /// ライブログの直前の回
 #[derive(Debug, Clone, Default)]
 pub struct LatestPull {
-    pub info: LatestInfo,
+    pub fight: Fight,
     pub pull: raid_room_core::Pull,
-    /// 戦闘の長さ（秒）
-    pub secs: f32,
 }
 
 /// レポートの中で、いちばん新しい終わった戦闘を読む。`known`（もう表示している戦闘の番号）から変わっていなければ読まない
@@ -94,12 +110,12 @@ pub async fn latest_pull(
     Ok(match client.fetch_latest(report, known).await? {
         Latest::None => Latest::None,
         Latest::Same => Latest::Same,
-        Latest::New((info, raw)) => {
+        Latest::New((fight, raw)) => {
             let book = skills.for_date(&utc_date(raw.report_start_ms));
             let mut r = to_plan(&raw, book, opts);
             r.plan.game_version = book.game_version.clone();
             let pull = raid_room_core::Pull { plan: r.plan, downs: r.downs };
-            Latest::New(LatestPull { info, pull, secs: ((raw.end - raw.start) / 1000.0) as f32 })
+            Latest::New(LatestPull { fight, pull })
         }
     })
 }

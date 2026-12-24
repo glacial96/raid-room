@@ -22,15 +22,16 @@ impl PlannerView {
         // プランの部屋（つないでいるシート）の日程
         let room_id =
             self.meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
-        if room_id != self.room_id {
-            self.room_id = room_id;
-            self.room = self.storage.load_room(&self.room_id);
-        }
+        self.open_room(room_id);
         self.plan = plan;
         self.selection = Selection::None;
         self.names_stale();
         self.confirm_delete = None;
         self.review_log = None;
+        self.import_ask = None;
+        // 前のプランについての知らせを残さない
+        self.import_msg = None;
+        self.status = SharedString::default();
         self.sheet_msg = None;
         self.sheet_confirm = None;
         self.sheet_choices.clear();

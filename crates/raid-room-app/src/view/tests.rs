@@ -540,6 +540,175 @@ fn comparing_with_a_log_lists_deviations_without_changing_the_plan(cx: &mut Test
     assert!(view.read_with(cx, |v, _| v.review_log.is_none()));
 }
 
+/// FF Logs とつながっていて、取り込みのパネルを開いた画面（通信はしない）
+fn open_import(cx: &mut TestAppContext, plan: Plan) -> (WindowHandle<Root>, Entity<PlannerView>) {
+    let (window, view) = open(cx, plan);
+    view.update(cx, |v, cx| {
+        v.storage.save_fflogs_credentials("id", "secret").unwrap();
+        v.selection = Selection::Import;
+        cx.notify();
+    });
+    frame(cx, window);
+    (window, view)
+}
+
+/// ログの1つの戦闘の見出し
+fn fight(id: u64, number: usize) -> raid_room_fflogs::Fight {
+    raid_room_fflogs::Fight { id, boss: "ボス".into(), number, secs: 65.0, kill: false, remaining: Some(41.0) }
+}
+
+/// 読んだログの結果を渡す（通信の代わり）
+fn import_done(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    view: &Entity<PlannerView>,
+    mode: super::ImportMode,
+    result: Result<raid_room_fflogs::Fetched<Plan>, raid_room_fflogs::Error>,
+) {
+    use raid_room_fflogs::{Fetched, Report};
+    let result = result.map(|f| match f {
+        Fetched::Done(plan) => Fetched::Done((fight(3, 2), Report { plan, ..Default::default() })),
+        Fetched::Choose(c) => Fetched::Choose(c),
+    });
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.import_done(result, mode, window, cx))).unwrap();
+    frame(cx, window);
+}
+
+/// URL に戦闘の番号がなければ、勝手に決めずに一覧から選んでもらう。選んだ戦闘は URL に入る
+#[gpui_kit::test]
+fn a_url_without_a_fight_asks_which_one(cx: &mut TestAppContext) {
+    use raid_room_fflogs::{BossFights, Choices, Fetched, ReportRef};
+    let (window, view) = open_import(cx, small_plan());
+    let before = view.read_with(cx, |v, _| v.plan.to_json());
+    let report = ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight: Some(99) };
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.url_input.update(cx, |s, cx| s.set_value(report.url(), window, cx)))
+    })
+    .unwrap();
+    let choices = Choices { report, bosses: vec![BossFights { name: "ボス".into(), pulls: 2, fights: vec![fight(7, 2), fight(3, 1)] }] };
+    import_done(cx, window, &view, super::ImportMode::Replace, Ok(Fetched::Choose(choices)));
+    assert!(has(cx, window, "fight-7") && has(cx, window, "fight-3"));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.to_json()), before, "選ぶまで何も変えない");
+    click(cx, window, "fight-7");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.url_input.read(cx).value().to_string(), "https://ja.fflogs.com/reports/abc?fight=7");
+        assert!(v.import_ask.is_none());
+    });
+}
+
+/// 照合に失敗したら、前の結果を残さない。違うボスのログは、全部「未使用」と出さずに知らせる
+#[gpui_kit::test]
+fn a_failed_or_unrelated_log_does_not_look_like_a_result(cx: &mut TestAppContext) {
+    use super::ImportMode::Compare;
+    use raid_room_fflogs::{Error, Fetched};
+    let (window, view) = open_import(cx, small_plan());
+    let mut log = small_plan();
+    log.placements[0].time += 5.0;
+    import_done(cx, window, &view, Compare, Ok(Fetched::Done(log.clone())));
+    assert!(has(cx, window, "review-label") && has(cx, window, "rev-0"));
+    import_done(cx, window, &view, Compare, Err(Error::Api("読めません".into())));
+    assert!(!has(cx, window, "review-label") && !has(cx, window, "rev-0"));
+    // 違うボスのログ
+    for e in &mut log.events {
+        e.name = format!("別の{}", e.name);
+    }
+    log.placements.clear();
+    import_done(cx, window, &view, Compare, Ok(Fetched::Done(log)));
+    assert!(has(cx, window, "review-other-boss") && !has(cx, window, "rev-0"));
+    click(cx, window, "review-anyway");
+    frame(cx, window);
+    assert!(has(cx, window, "rev-0"), "攻撃の名前を自分で付けたプランのために、見ることはできる");
+}
+
+/// 違うボスのログでは、確かめるまで攻撃を差し替えない。差し替えたら消えたコメントを言い、戻したらその知らせも消える
+#[gpui_kit::test]
+fn swapping_attacks_from_another_boss_asks_first(cx: &mut TestAppContext) {
+    use raid_room_fflogs::Fetched;
+    let mut plan = small_plan();
+    plan.events.iter_mut().for_each(|e| e.raidwide = true);
+    let attack = plan.events[0].id.clone();
+    plan.add_comment(raid_room_core::CommentTarget::Event(attack), "MT", "ここで集合");
+    let (window, view) = open_import(cx, plan.clone());
+    let mut log = plan.clone();
+    log.comments.clear();
+    log.events.iter_mut().for_each(|e| e.name = format!("別の{}", e.name));
+    import_done(cx, window, &view, super::ImportMode::EventsOnly, Ok(Fetched::Done(log)));
+    assert!(has(cx, window, "swap-other-boss"));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.to_json()), plan.to_json(), "確かめるまで変えない");
+    // 確かめているあいだに別の欄を触っても、差し替えのあとの Ctrl+Z はプランに効く
+    cx.update_window(window.into(), |_, window, cx| {
+        let input = gpui_kit::Focusable::focus_handle(view.read(cx).url_input.read(cx), cx);
+        input.focus(window, cx);
+    })
+    .unwrap();
+    // そのあいだに書いた名前は、差し替える前のプランのもの
+    let first = plan.events[0].id.clone();
+    view.update(cx, |v, _| v.selection = Selection::Event(first.clone()));
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("書きかけ", window, cx)));
+        view.update(cx, |v, _| v.selection = Selection::Import);
+    })
+    .unwrap();
+    frame(cx, window);
+    click(cx, window, "swap-anyway");
+    view.read_with(cx, |v, _| {
+        assert!(v.plan.comments.is_empty());
+        assert!(v.import_msg.as_ref().unwrap().lost.as_ref().unwrap().contains("消えたコメント 1件"));
+    });
+    cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse("ctrl-z").unwrap());
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.plan.comments.len(), v.import_msg.is_none()), (1, true));
+    });
+    view.read_with(cx, |v, _| assert_eq!(v.plan.event(&first).unwrap().name, "書きかけ"));
+}
+
+/// 取り込みを押したら、Ctrl+Z は URL の欄ではなくプランに効く
+#[gpui_kit::test]
+fn undo_after_an_import_restores_the_plan(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable;
+    let (window, view) = open_import(cx, small_plan());
+    cx.update_window(window.into(), |_, window, cx| {
+        let input = view.read(cx).url_input.focus_handle(cx);
+        input.focus(window, cx);
+    })
+    .unwrap();
+    click(cx, window, "do-import");
+    let mut log = small_plan();
+    log.title = "取り込んだもの".into();
+    import_done(cx, window, &view, super::ImportMode::Replace, Ok(raid_room_fflogs::Fetched::Done(log)));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.title.clone()), "取り込んだもの");
+    cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse("ctrl-z").unwrap());
+    assert_eq!(view.read_with(cx, |v, _| v.plan.title.clone()), "テスト");
+}
+
+/// 照合の行を押すと、その人の列まで横に動き、その軽減に印が付く
+#[gpui_kit::test]
+fn pressing_a_deviation_shows_whose_and_which(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members.extend((3..=8).map(|i| Member::with_job(format!("m{i}"), format!("D{i}"), "SAM")));
+    let far = plan.add_placement("m8", "feint", 19.0);
+    let (window, view) = open(cx, plan.clone());
+    view.update(cx, |v, _| v.selection = Selection::Import);
+    plan.placement_mut(&far).unwrap().time += 5.0;
+    import_done(cx, window, &view, super::ImportMode::Compare, Ok(raid_room_fflogs::Fetched::Done(plan)));
+    assert_eq!(view.read_with(cx, |v, _| v.h_off), 0.0);
+    click(cx, window, "rev-0");
+    view.read_with(cx, |v, _| {
+        assert!(v.h_off > 0.0, "右の端の人の列まで動く");
+        assert_eq!(v.review_log.as_ref().unwrap().pointed.as_ref().unwrap().1.as_ref(), Some(&far));
+        assert_eq!(v.selection, Selection::Import, "一覧は残る");
+    });
+}
+
+/// 「役割名で表示」は、アプリを開き直しても残る
+#[gpui_kit::test]
+fn import_options_are_remembered(cx: &mut TestAppContext) {
+    let (window, view) = open_import(cx, small_plan());
+    click(cx, window, "imp-anon");
+    assert!(view.read_with(cx, |v, _| v.storage.load_ui_settings().import_anonymize));
+}
+
 /// 1晩ぶんの照合は、2回以上ずれた軽減だけを並べ、プランを直すと更新される
 #[gpui_kit::test]
 fn reviewing_a_night_lists_repeated_deviations(cx: &mut TestAppContext) {
@@ -552,7 +721,7 @@ fn reviewing_a_night_lists_repeated_deviations(cx: &mut TestAppContext) {
     let before = view.read_with(cx, |v, _| v.plan.to_json());
     view.update(cx, |v, cx| {
         v.selection = Selection::Import;
-        v.set_review(vec![pull(5.0), pull(5.0), pull(0.0)], true, cx);
+        v.set_review("ボス".into(), vec![pull(5.0), pull(5.0), pull(0.0)], true, cx);
     });
     frame(cx, window);
     assert!(has(cx, window, "habit-0"));
@@ -583,7 +752,7 @@ fn reviewing_the_next_night_shows_what_was_fixed(cx: &mut TestAppContext) {
             p.time += s;
         }
         let pull = raid_room_core::Pull { plan: log, downs: vec![] };
-        raid_room_fflogs::Night { report: report.into(), start_ms: day * 86_400_000.0, pulls: vec![pull; 3] }
+        raid_room_fflogs::Night { report: report.into(), start_ms: day * 86_400_000.0, boss: "ボス".into(), pulls: vec![pull; 3] }
     };
     view.update(cx, |v, cx| {
         v.selection = Selection::Import;
@@ -612,7 +781,7 @@ fn a_steady_delay_can_be_moved_into_the_plan(cx: &mut TestAppContext) {
     let pull = raid_room_core::Pull { plan: log, downs: vec![] };
     view.update(cx, |v, cx| {
         v.selection = Selection::Import;
-        v.set_review(vec![pull; 3], true, cx);
+        v.set_review("ボス".into(), vec![pull; 3], true, cx);
     });
     frame(cx, window);
     let p = plan.placements[0].clone();
@@ -1186,6 +1355,232 @@ fn time_comments_show_a_mark(cx: &mut TestAppContext) {
     assert!(has(cx, window, format!("time-comment-{near}")));
 }
 
+/// 同期の結果（シートで直されたものが入ったもの）を、アプリに渡す
+fn finish_sync(
+    v: &mut PlannerView,
+    sent: &Plan,
+    base: Option<&Plan>,
+    synced: &Plan,
+    schedule: &raid_room_core::Schedule,
+    cx: &mut gpui_kit::Context<PlannerView>,
+) {
+    let report = raid_room_sheets::SyncReport {
+        plan_id: "pa".into(),
+        plan: synced.clone(),
+        sheet_edits: Default::default(),
+        notes: Vec::new(),
+        schedule: schedule.clone(),
+        sheet_title: "固定A".into(),
+    };
+    let sent = super::sheets::Sent {
+        sheet: "sheet".into(),
+        plan: sent.clone(),
+        schedule: v.room.schedule.clone(),
+        had_base: base.is_some(),
+        joined: base.is_none(),
+        link: v.history.link(),
+    };
+    v.sheet_synced(report, sent, cx);
+}
+
+/// 同期を待つあいだにアプリで直したものは消えず、次の同期で書くものとして残る
+#[gpui_kit::test]
+fn edits_made_while_waiting_for_the_sync_survive(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        let sent = v.plan.clone();
+        let mut synced = sent.clone().with_id_salt("s");
+        let from_sheet = synced.add_placement("m2", "whm_temperance", 50.0);
+        // 待つあいだに、アプリでも置いた
+        let mine = v.plan.add_placement("m1", "rampart", 18.0);
+        v.changed(cx);
+        finish_sync(v, &sent, Some(&sent), &synced, &Default::default(), cx);
+        assert!(v.plan.placement(&from_sheet).is_some() && v.plan.placement(&mine).is_some());
+        assert!(v.sheet_dirty(), "控えは、シートに書いた内容");
+        assert_eq!(v.meta.synced.as_ref().unwrap().plan_json, synced.to_json());
+        assert_eq!(v.storage.load_plan(&v.plan_id).unwrap().placements.len(), v.plan.placements.len(), "保存もしてある");
+    });
+}
+
+/// 同期や「元に戻す」で、選んでいたものがなくなっても落ちず、選択が外れる
+#[gpui_kit::test]
+fn selections_of_removed_things_are_dropped(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let event = small_plan().events[0].id.clone();
+    let slot = Selection::Slot { member_id: "m2".into(), time: 30.0 };
+    for (i, selection) in [slot, Selection::Member("m2".into()), Selection::Event(event.clone())].into_iter().enumerate() {
+        view.update(cx, |v, cx| {
+            let sent = v.plan.clone();
+            v.selection = selection;
+            let mut synced = sent.clone();
+            if i == 2 {
+                synced.remove_event(&event);
+            } else {
+                synced.remove_member("m2");
+            }
+            finish_sync(v, &sent, Some(&sent), &synced, &Default::default(), cx);
+            cx.notify();
+        });
+        frame(cx, window);
+        assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::None);
+        view.update(cx, |v, cx| {
+            v.plan = small_plan();
+            v.changed(cx);
+        });
+        frame(cx, window);
+    }
+}
+
+/// 同期のあとに「元に戻す」と、自分の変更だけが戻る。ほかの人がシートで書いたものは残る
+#[gpui_kit::test]
+fn undo_after_a_sync_keeps_what_others_wrote(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        let base = v.plan.clone();
+        let mine = v.plan.add_placement("m1", "rampart", 18.0);
+        v.changed(cx);
+        let sent = v.plan.clone();
+        let mut synced = sent.clone().with_id_salt("s");
+        let theirs = synced.add_placement("m2", "whm_temperance", 50.0);
+        finish_sync(v, &sent, Some(&base), &synced, &Default::default(), cx);
+        v.undo(cx);
+        assert!(v.plan.placement(&mine).is_none() && v.plan.placement(&theirs).is_some());
+        v.redo(cx);
+        assert!(v.plan.placement(&mine).is_some() && v.plan.placement(&theirs).is_some());
+        // 初めての同期で置き換わったものは、前の内容にそのまま戻せる
+        let other = Plan { title: "シートのプラン".into(), ..small_plan() };
+        let sent = v.plan.clone();
+        finish_sync(v, &sent, None, &other, &Default::default(), cx);
+        assert_eq!(v.plan.title, "シートのプラン");
+        v.undo(cx);
+        assert_eq!(v.plan.to_json(), sent.to_json());
+    });
+}
+
+/// 初めての同期でシートのプランに置き換わったあと、その前まで戻すと、内容は崩れず、シートとのつながりも外れる。やり直すと戻る
+#[gpui_kit::test]
+fn undoing_past_the_first_sync_unlinks_the_sheet(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.plan.add_placement("m1", "rampart", 18.0);
+        v.changed(cx);
+        let mine = v.plan.to_json();
+        let sheet = Plan { title: "シートのプラン".into(), ..small_plan() };
+        let sent = v.plan.clone();
+        finish_sync(v, &sent, None, &sheet, &Default::default(), cx);
+        // 2回目の同期で、ほかの人の変更が入る
+        let mut later = sheet.clone();
+        let theirs = later.add_placement("m2", "whm_temperance", 50.0);
+        finish_sync(v, &sheet, Some(&sheet), &later, &Default::default(), cx);
+        assert!(v.room_id == "sheet" && v.meta.synced.is_some());
+        v.undo(cx);
+        assert_eq!(v.plan.to_json(), mine, "つなぐ前の内容のまま");
+        let saved = v.storage.load_meta(&v.plan_id);
+        assert!(v.meta.synced.is_none() && v.meta.sheet_plan.is_none() && saved.synced.is_none());
+        assert_eq!(v.room_id, raid_room_store::LOCAL_ROOM);
+        assert!(v.status.contains("つながりを外しました"));
+        // 戻しているあいだに終わった同期の結果は、混ぜない
+        let late = super::sheets::Sent {
+            sheet: "sheet".into(),
+            plan: later.clone(),
+            schedule: Default::default(),
+            had_base: true,
+            joined: false,
+            link: v.history.link() + 1,
+        };
+        let report = raid_room_sheets::SyncReport {
+            plan_id: "pa".into(),
+            plan: later.clone(),
+            sheet_edits: Default::default(),
+            notes: Vec::new(),
+            schedule: Default::default(),
+            sheet_title: String::new(),
+        };
+        v.sheet_synced(report, late, cx);
+        assert!(v.plan.to_json() == mine && v.meta.synced.is_none());
+        v.undo(cx);
+        assert!(v.meta.synced.is_none());
+        v.redo(cx);
+        v.redo(cx);
+        assert!(v.plan.placement(&theirs).is_some() && v.plan.title == "シートのプラン");
+        assert_eq!(v.meta.synced.as_ref().unwrap().plan_json, later.to_json());
+        assert!(v.room_id == "sheet" && v.meta.sheet_plan.as_deref() == Some("pa"));
+    });
+}
+
+/// 同期の最中にほかのウィンドウが保存した: 控えを進めない（進めると、次の同期でシートの分を「消した」と取り違える）。
+/// 読み直すと、両方の編集が合わさる
+#[gpui_kit::test]
+fn a_sync_that_cannot_be_saved_does_not_move_the_base(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.persist(cx);
+            let sent = v.plan.clone();
+            let mut other = sent.clone().with_id_salt("w");
+            let in_other_window = other.add_placement("m1", "reprisal", 19.0);
+            v.storage.save_plan_file(&v.plan_id, &other).unwrap();
+            let mut synced = sent.clone().with_id_salt("s");
+            let from_sheet = synced.add_placement("m2", "whm_temperance", 50.0);
+            finish_sync(v, &sent, Some(&sent), &synced, &Default::default(), cx);
+            assert!(v.disk_changed && v.meta.synced.is_none());
+            v.reload_plan(window, cx);
+            assert!(!v.disk_changed);
+            assert!(v.plan.placement(&in_other_window).is_some() && v.plan.placement(&from_sheet).is_some());
+        })
+    })
+    .unwrap();
+}
+
+/// 2つのウィンドウで同じ部屋の日程を直しても、あとから保存したほうが、先の分を消さない
+#[gpui_kit::test]
+fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
+    use raid_room_core::Attend;
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.add_session(cx);
+        let day = v.room.schedule.sessions[0].id.clone();
+        // もう1つのウィンドウ: 出欠と、新しい練習日
+        let mut disk = v.storage.load_room(&v.room_id);
+        disk.schedule.set_reply(&day, "H1", Some(Attend::No));
+        disk.schedule.add("2030-01-01", "21:00", "", "w");
+        v.storage.save_room(&v.room_id, &disk);
+        v.cycle_reply(&day, "MT", cx);
+        let saved = v.storage.load_room(&v.room_id).schedule;
+        assert_eq!(saved, v.room.schedule);
+        assert_eq!(saved.sessions.len(), 2);
+        let r = &saved.get(&day).unwrap().replies;
+        assert_eq!((r["MT"].status, r["H1"].status), (Attend::Yes, Attend::No));
+        // 同期の結果も、待つあいだに直したものに足す
+        let sent = v.plan.clone();
+        let mut synced = v.room.schedule.clone();
+        synced.set_reply(&day, "ST", Some(Attend::Maybe));
+        v.room_id = "sheet".into();
+        v.save_room();
+        let before = v.room.schedule.clone();
+        v.cycle_reply(&day, "MT", cx);
+        let report_sent = super::sheets::Sent {
+            sheet: "sheet".into(),
+            plan: sent.clone(),
+            schedule: before,
+            had_base: true,
+            joined: false,
+            link: v.history.link(),
+        };
+        let report = raid_room_sheets::SyncReport {
+            plan_id: "pa".into(),
+            plan: sent,
+            sheet_edits: Default::default(),
+            notes: Vec::new(),
+            schedule: synced,
+            sheet_title: String::new(),
+        };
+        v.sheet_synced(report, report_sent, cx);
+        let r = &v.room.schedule.get(&day).unwrap().replies;
+        assert_eq!((r["MT"].status, r["ST"].status), (Attend::Maybe, Attend::Maybe));
+    });
+}
+
 #[gpui_kit::test]
 fn shortfall_badge_continues_after_the_attack_just_fixed(cx: &mut TestAppContext) {
     let mut plan = small_plan();
@@ -1248,17 +1643,13 @@ fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppCont
 }
 
 /// ライブログの直前の回。`names`: ログの攻撃の名前（20秒と60秒）
-fn live_pull(fight: u64, names: [&str; 2]) -> raid_room_fflogs::LatestPull {
+fn live_pull(id: u64, names: [&str; 2]) -> raid_room_fflogs::LatestPull {
     let mut log = small_plan();
     log.placements.clear();
     for (e, n) in log.events.iter_mut().zip(names) {
         e.name = n.into();
     }
-    raid_room_fflogs::LatestPull {
-        info: raid_room_fflogs::LatestInfo { fight, number: 3, kill: false, remaining: Some(41.0) },
-        pull: raid_room_core::Pull { plan: log, downs: Vec::new() },
-        secs: 65.0,
-    }
+    raid_room_fflogs::LatestPull { fight: fight(id, 3), pull: raid_room_core::Pull { plan: log, downs: Vec::new() } }
 }
 
 fn live_report() -> raid_room_fflogs::ReportRef {

@@ -91,6 +91,11 @@ impl Sheets {
         format!("https://docs.google.com/spreadsheets/d/{}/edit", self.id)
     }
 
+    /// 待つ（続けて断られないように、読み直す前に）
+    pub(crate) async fn wait(&self, secs: f32) {
+        self.http.wait(secs).await;
+    }
+
     async fn call(&self, req: Request, body: Option<&Value>) -> Result<Value, Error> {
         let token = self.auth.token().await?;
         let mut req = req.bearer(&token);
@@ -106,6 +111,17 @@ impl Sheets {
         self.call(Request::get(format!("{BASE}/{}?fields={}", self.id, enc_range(fields))), None).await
     }
 
+    /// 範囲のセルの、値以外（書式・メモなど。`fields` はセルの中の項目）。タブごとに、`sheets` の1つの形で返す
+    pub async fn cells(&self, ranges: &[String], fields: &str) -> Result<Vec<Value>, Error> {
+        if ranges.is_empty() {
+            return Ok(Vec::new());
+        }
+        let q: Vec<String> = ranges.iter().map(|r| format!("ranges={}&", enc_range(r))).collect();
+        let fields = enc_range(&format!("sheets(properties(sheetId),data(rowData(values({fields}))))"));
+        let mut v = self.call(Request::get(format!("{BASE}/{}?{}fields={fields}", self.id, q.concat())), None).await?;
+        Ok(v["sheets"].as_array_mut().map(std::mem::take).unwrap_or_default())
+    }
+
     pub async fn batch_update(&self, requests: Vec<Value>) -> Result<Value, Error> {
         if requests.is_empty() {
             return Ok(Value::Null);
@@ -115,11 +131,21 @@ impl Sheets {
 
     /// いくつかの範囲の値をまとめて（数値や真偽値はそのままの型で）。範囲の順に返す
     pub async fn values_batch(&self, ranges: &[String]) -> Result<Vec<Vec<Vec<Value>>>, Error> {
+        self.read_batch(ranges, "UNFORMATTED_VALUE").await
+    }
+
+    /// `values_batch` と同じ。ただし式のセルは、計算した値でなく式のまま。計算を待たないので、書いた直後でもすぐ返る
+    /// （軽減表を書いた直後に計算した値を読むと、10秒ほど待たされる）
+    pub async fn raw_batch(&self, ranges: &[String]) -> Result<Vec<Vec<Vec<Value>>>, Error> {
+        self.read_batch(ranges, "FORMULA").await
+    }
+
+    async fn read_batch(&self, ranges: &[String], render: &str) -> Result<Vec<Vec<Vec<Value>>>, Error> {
         if ranges.is_empty() {
             return Ok(Vec::new());
         }
         let q: Vec<String> = ranges.iter().map(|r| format!("ranges={}", enc_range(r))).collect();
-        let url = format!("{BASE}/{}/values:batchGet?{}&valueRenderOption=UNFORMATTED_VALUE", self.id, q.join("&"));
+        let url = format!("{BASE}/{}/values:batchGet?{}&valueRenderOption={render}", self.id, q.join("&"));
         let v = self.call(Request::get(url), None).await?;
         Ok(v["valueRanges"]
             .as_array()
@@ -134,19 +160,17 @@ impl Sheets {
             .collect())
     }
 
-    /// 範囲に文字列の値を書く（書式は変えない。そのままの文字列として書くので、数字の文字列もそのまま）
-    pub async fn update_values(&self, range: &str, rows: Vec<Vec<String>>) -> Result<Value, Error> {
-        self.write_values(range, rows, "RAW").await
+    /// タブの表の下に、1行を足す。同時に足されても、どれも残り、だれから見ても同じ順に並ぶ（本物の API で確かめた）
+    pub async fn append_row(&self, range: &str, row: &[&str]) -> Result<Value, Error> {
+        let url = format!("{BASE}/{}/values/{}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS", self.id, enc_range(range));
+        self.call(Request::post(url), Some(&json!({ "values": [row] }))).await
     }
 
     /// 範囲に、人がブラウザで打ち込んだのと同じように値を書く（`TRUE` はチェック、`1:23` は時刻になる）。確かめる用
     pub async fn type_values(&self, range: &str, rows: Vec<Vec<String>>) -> Result<Value, Error> {
-        self.write_values(range, rows, "USER_ENTERED").await
-    }
-
-    async fn write_values(&self, range: &str, rows: Vec<Vec<String>>, input: &str) -> Result<Value, Error> {
         let url = format!("{BASE}/{}/values:batchUpdate", self.id);
-        self.call(Request::post(url), Some(&json!({ "valueInputOption": input, "data": [{ "range": range, "values": rows }] }))).await
+        self.call(Request::post(url), Some(&json!({ "valueInputOption": "USER_ENTERED", "data": [{ "range": range, "values": rows }] })))
+            .await
     }
 
     /// 範囲の値（数値や真偽値はそのままの型で）

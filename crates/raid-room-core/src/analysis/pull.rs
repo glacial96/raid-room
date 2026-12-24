@@ -89,25 +89,47 @@ fn covers(from: f32, s: &crate::skill::Skill, t: f32) -> bool {
     from <= t + EPS && t < from + s.duration + APPLY_DELAY
 }
 
-/// ログ（`log_book` はログのパッチの定義）を攻撃ごとの表にし、同じボスのプランなら予定と比べる
-pub fn pull_table(plan: &Plan, book: &SkillBook, pull: &Pull, log_book: &SkillBook) -> PullTable {
-    let log = &pull.plan;
+/// ログの全体攻撃・T強と、名前と時刻で結べたプランの攻撃（ログの時刻順）。
+/// 倒れた人が多い回は、ログだけでは全体攻撃と分からないので、結べた攻撃の区分はプランに合わせる
+fn strong_attacks<'a>(plan: &'a Plan, log: &Plan) -> Vec<(BossEvent, Option<&'a BossEvent>)> {
     let pairs = match_events(plan, log);
-    let plan_event = |i: usize| pairs.iter().find(|p| p.0 == i).map(|p| &plan.events[p.1]);
-    let mut attacks: Vec<(usize, BossEvent)> = Vec::new();
+    let mut attacks: Vec<(BossEvent, Option<&BossEvent>)> = Vec::new();
     for (i, e) in log.events.iter().enumerate() {
         let mut e = e.clone();
-        if let Some(p) = plan_event(i).filter(|p| strong(p)) {
+        let planned = pairs.iter().find(|p| p.0 == i).map(|p| &plan.events[p.1]);
+        if let Some(p) = planned.filter(|p| strong(p)) {
             (e.raidwide, e.tankbuster) = (p.raidwide, p.tankbuster);
         }
         if strong(&e) {
-            attacks.push((i, e));
+            attacks.push((e, planned));
         }
     }
-    attacks.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
-    let matched = attacks.iter().filter(|(i, _)| plan_event(*i).is_some()).count();
+    attacks.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
+    attacks
+}
+
+/// 半分以上がプランの攻撃と結べたか
+fn mostly_matched(attacks: &[(BossEvent, Option<&BossEvent>)]) -> bool {
+    let matched = attacks.iter().filter(|(_, p)| p.is_some()).count();
+    matched > 0 && matched * 2 >= attacks.len()
+}
+
+/// ログがプランと同じボスのものか。全体攻撃・T強の少ない方の半分以上が、名前と時刻で結べるか
+/// （どちらかが途中までのことがある。途中で終わったログ、前半だけ組んだプラン）。
+/// 全体攻撃・T強が来る前に終わったログや、攻撃を並べていないプランでは分からないので None
+pub fn same_boss(plan: &Plan, log: &Plan) -> Option<bool> {
+    let attacks = strong_attacks(plan, log);
+    let matched = attacks.iter().filter(|(_, p)| p.is_some()).count();
+    let fewer = attacks.len().min(plan.events.iter().filter(|e| strong(e)).count());
+    (fewer > 0).then_some(matched * 2 >= fewer)
+}
+
+/// ログ（`log_book` はログのパッチの定義）を攻撃ごとの表にし、同じボスのプランなら予定と比べる
+pub fn pull_table(plan: &Plan, book: &SkillBook, pull: &Pull, log_book: &SkillBook) -> PullTable {
+    let log = &pull.plan;
+    let attacks = strong_attacks(plan, log);
     let members = match_members(plan, log);
-    let compared = matched * 2 >= attacks.len() && matched > 0 && !members.is_empty();
+    let compared = mostly_matched(&attacks) && !members.is_empty();
 
     let columns: Vec<PullColumn> = log
         .members
@@ -119,9 +141,9 @@ pub fn pull_table(plan: &Plan, book: &SkillBook, pull: &Pull, log_book: &SkillBo
         .collect();
     let mut rows: Vec<PullRow> = attacks
         .into_iter()
-        .map(|(i, event)| {
+        .map(|(event, planned)| {
             let (coverage, barrier) = event_coverage(log, log_book, &event);
-            let target = plan_event(i).filter(|_| compared);
+            let target = planned.filter(|_| compared);
             PullRow {
                 time: event.time,
                 attack: Some(PullAttack {
@@ -244,6 +266,25 @@ mod tests {
         let id = p.add_event(name, t, DamageType::Magic);
         p.event_mut(&id).expect("足した攻撃").raidwide = raidwide;
         id
+    }
+
+    #[test]
+    fn another_boss_is_told_apart() {
+        let mut plan = party("m", "MT");
+        attack(&mut plan, "全体攻撃", 20.0, true);
+        attack(&mut plan, "強攻撃", 60.0, true);
+        let mut log = party("a", "A");
+        assert_eq!(same_boss(&plan, &log), None, "攻撃が来る前に終わったログでは分からない");
+        attack(&mut log, "全体攻撃", 21.0, true);
+        attack(&mut log, "追加の攻撃", 40.0, true);
+        assert_eq!(same_boss(&plan, &log), Some(true), "半分が合えば同じボス");
+        for t in [80.0, 100.0, 120.0] {
+            attack(&mut log, "続きの攻撃", t, true);
+        }
+        assert_eq!(same_boss(&plan, &log), Some(true), "プランが前半だけでも同じボス");
+        log.events[0].name = "別の攻撃".into();
+        assert_eq!(same_boss(&plan, &log), Some(false));
+        assert_eq!(same_boss(&party("m", "MT"), &log), None, "攻撃のないプランでは分からない");
     }
 
     fn party(id: &str, name: &str) -> Plan {

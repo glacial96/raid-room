@@ -21,9 +21,9 @@ impl FfAuth {
 }
 
 impl PlannerView {
-    /// FF Logs の認証情報（テスト用の起動では読まない）
+    /// FF Logs の認証情報（テスト用の起動では、環境変数を読まない）
     pub(super) fn fflogs_credentials(&self) -> Option<(String, String)> {
-        if self.offline { None } else { platform::fflogs_env_credentials().or_else(|| self.storage.fflogs_credentials()) }
+        if self.offline { None } else { platform::fflogs_env_credentials() }.or_else(|| self.storage.fflogs_credentials())
     }
 
     /// FF Logs へのログイン（アプリにクライアント ID が入っている版だけ。テスト用の起動では使わない）
