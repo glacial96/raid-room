@@ -3,6 +3,7 @@
 use super::*;
 
 /// 取り込みに使う FF Logs の認証
+#[derive(Clone)]
 pub(super) enum FfAuth {
     /// ログインした人の権限
     User(std::sync::Arc<raid_room_fflogs::login::UserLogin>),

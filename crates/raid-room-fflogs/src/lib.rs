@@ -6,7 +6,7 @@ pub mod convert;
 #[cfg(feature = "desktop")]
 pub mod login;
 
-pub use api::{Client, RawFight, ReportRef, fetch_icon};
+pub use api::{Client, Latest, LatestInfo, RawFight, ReportRef, fetch_icon};
 pub use audit::Audit;
 pub use convert::{Options, Report, to_plan};
 
@@ -64,6 +64,36 @@ pub async fn pulls_with(
             raid_room_core::Pull { plan: report.plan, downs: report.downs }
         })
         .collect())
+}
+
+/// ライブログの直前の回
+#[derive(Debug, Clone, Default)]
+pub struct LatestPull {
+    pub info: LatestInfo,
+    pub pull: raid_room_core::Pull,
+    /// 戦闘の長さ（秒）
+    pub secs: f32,
+}
+
+/// レポートの中で、いちばん新しい終わった戦闘を読む。`known`（もう表示している戦闘の番号）から変わっていなければ読まない
+pub async fn latest_pull(
+    client: &Client,
+    report: &ReportRef,
+    known: Option<u64>,
+    skills: &raid_room_core::SkillLibrary,
+    opts: &Options,
+) -> Result<Latest<LatestPull>, Error> {
+    Ok(match client.fetch_latest(report, known).await? {
+        Latest::None => Latest::None,
+        Latest::Same => Latest::Same,
+        Latest::New((info, raw)) => {
+            let book = skills.for_date(&utc_date(raw.report_start_ms));
+            let mut r = to_plan(&raw, book, opts);
+            r.plan.game_version = book.game_version.clone();
+            let pull = raid_room_core::Pull { plan: r.plan, downs: r.downs };
+            Latest::New(LatestPull { info, pull, secs: ((raw.end - raw.start) / 1000.0) as f32 })
+        }
+    })
 }
 
 /// UNIX ミリ秒を UTC の日付（"2027-06-15"）に。パッチの始まった日と比べるだけなので、時差は気にしない
