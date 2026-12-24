@@ -39,3 +39,5 @@ fflogs.toml
 # Claude Code の、その人だけの設定
 .claude/settings.local.json
 CLAUDE.local.md
+# Python の開発用スクリプトの控え
+__pycache__/
