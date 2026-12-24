@@ -57,20 +57,59 @@ impl PlannerView {
         }
     }
 
-    fn set_comment_mode(&mut self, mode: CommentMode, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match &mode {
-            CommentMode::Edit(id) => self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default(),
-            _ if matches!(self.effective_comment_mode(), CommentMode::Edit(_)) => String::new(),
-            _ => self.comments.input.read(cx).value().to_string(),
+    /// 入力欄の書きかけを取っておく。手を付けていない書き直しは、元の本文と同じなので取っておかない
+    fn stash_comment(&mut self, cx: &App) {
+        let body = self.comments.input.read(cx).value().to_string();
+        let untouched = match &self.comments.mode {
+            // プランを切り替えた直後は、元の本文がもう手元にない
+            CommentMode::Edit(id) if self.comments.owner.0 == self.plan_id => {
+                self.plan.comments.iter().any(|c| &c.id == id && c.body == body)
+            }
+            _ => false,
         };
+        if !body.trim().is_empty() && !untouched {
+            self.comments.drafts.push((self.comments.owner.clone(), self.comments.mode.clone(), body));
+        }
+    }
+
+    /// 返信か書き直しを始める。それまでの書きかけは取っておき、前に同じことをしかけていれば続きから
+    fn start_comment(&mut self, mode: CommentMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.effective_comment_mode() != mode {
+            self.stash_comment(cx);
+            let kept = self.comments.drafts.iter().rposition(|d| d.0 == self.comments.owner && d.1 == mode);
+            let body = match (kept, &mode) {
+                (Some(i), _) => self.comments.drafts.remove(i).2,
+                (None, CommentMode::Edit(id)) => {
+                    self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default()
+                }
+                (None, _) => String::new(),
+            };
+            self.show_comment_input(mode, body, window, cx);
+        }
+        self.comments.input.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// 今の入力を終えて（送った・やめた・対象が変わった）、今の対象でいちばん新しい書きかけに戻る
+    fn resume_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (mode, body) = match self.comments.drafts.iter().rposition(|d| d.0 == self.comments.owner) {
+            Some(i) => {
+                let (_, mode, body) = self.comments.drafts.remove(i);
+                (mode, body)
+            }
+            None => (CommentMode::New, String::new()),
+        };
+        self.show_comment_input(mode, body, window, cx);
+        cx.notify();
+    }
+
+    fn show_comment_input(&mut self, mode: CommentMode, body: String, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = mode.placeholder();
         self.comments.mode = mode;
         self.comments.input.update(cx, |s, cx| {
             s.set_placeholder(placeholder, window, cx);
-            s.set_value(text, window, cx);
-            s.focus(window, cx);
+            s.set_value(body, window, cx);
         });
-        cx.notify();
     }
 
     /// コメント欄の入力を、選んでいるものに合わせて入れ替える（描画の最初と、送る前に呼ぶ）。
@@ -80,31 +119,15 @@ impl PlannerView {
         if self.comments.owner == now {
             return;
         }
-        let body = self.comments.input.read(cx).value().to_string();
-        let left = std::mem::replace(&mut self.comments.owner, now.clone());
-        let mode = std::mem::replace(&mut self.comments.mode, CommentMode::New);
-        if !body.trim().is_empty() {
-            self.comments.drafts.push((left, mode, body));
-        }
-        let draft = self.comments.drafts.iter().position(|d| d.0 == now).map(|i| self.comments.drafts.remove(i));
-        let (mode, body) = draft.map_or((CommentMode::New, String::new()), |(_, m, b)| (m, b));
-        let placeholder = mode.placeholder();
-        self.comments.mode = mode;
-        self.comments.input.update(cx, |s, cx| {
-            s.set_placeholder(placeholder, window, cx);
-            s.set_value(body, window, cx);
-        });
+        self.stash_comment(cx);
+        self.comments.owner = now;
+        self.resume_comment(window, cx);
     }
 
     pub(super) fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_comment_draft(window, cx);
         let body = self.comments.input.read(cx).value().trim().to_string();
         let mode = self.effective_comment_mode();
-        // 書き直していたコメントから選び直した: 入力欄に残った古い本文を新しいコメントにしない
-        if matches!(self.comments.mode, CommentMode::Edit(_)) && mode == CommentMode::New {
-            self.set_comment_mode(CommentMode::New, window, cx);
-            return;
-        }
         if body.is_empty() && !matches!(mode, CommentMode::Edit(_)) {
             return;
         }
@@ -126,12 +149,16 @@ impl PlannerView {
                 }
             }
         }
-        self.set_comment_mode(CommentMode::New, window, cx);
-        self.comments.input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.resume_comment(window, cx);
+        // 前の書きかけが戻ったら、入力欄から離れる。勢いで Enter を2度押しても、その書きかけまで送らないように。
+        // 表にも移らない（続けて押した Backspace で、選んでいるスキルが消えないように）
+        if !self.comments.input.read(cx).value().is_empty() {
+            window.blur(cx);
+        }
         self.changed(cx);
     }
 
-    fn delete_comment(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn delete_comment(&mut self, id: &str, cx: &mut Context<Self>) {
         self.plan.remove_comment(id);
         self.changed(cx);
     }
@@ -142,50 +169,55 @@ impl PlannerView {
         let mode = self.effective_comment_mode();
         let mut list = div().flex().flex_col().gap_1();
         for (c, is_reply) in threads {
-            let editing = mode == CommentMode::Edit(c.id.clone());
+            // 書き直している・返信しているコメントを枠で示す
+            let active = mode == CommentMode::Edit(c.id.clone()) || mode == CommentMode::Reply(c.id.clone());
             let btn = |kind: &str, icon: Ic, tip: &'static str| {
                 Button::new(ElementId::Name(format!("{kind}-{}", c.id).into())).xsmall().ghost().icon(icon).tooltip(tip)
             };
             let (edit_id, del_id, reply_id) = (c.id.clone(), c.id.clone(), c.id.clone());
             list = list.child(
-                div()
-                    .id(ElementId::Name(format!("comment-{}", c.id).into()))
-                    .group("comment")
-                    .flex()
-                    .gap_1()
-                    .p_2()
-                    .rounded_md()
-                    .bg(surface())
-                    .when(is_reply, |d| d.ml_4().border_l_2().border_color(line()))
-                    .when(editing, |d| d.border_1().border_color(accent()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(div().child(c.body.clone()))
-                            .child(div().text_xs().text_color(text_faint()).child(c.author.clone())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_start()
-                            .when(!is_reply, |d| {
-                                d.child(btn("reply", Ic::Reply, "返信").on_click(cx.listener(move |this, _, window, cx| {
-                                    this.set_comment_mode(CommentMode::Reply(reply_id.clone()), window, cx)
+                // 返信は、字下げと左の線で返信先の下に付ける
+                div().when(is_reply, |d| d.ml_4().border_l_2().border_color(line())).child(
+                    div()
+                        .id(ElementId::Name(format!("comment-{}", c.id).into()))
+                        .group("comment")
+                        .flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded_md()
+                        .bg(surface())
+                        // 枠はいつも付けておく。選んだときに中の文字が動かないように
+                        .border_1()
+                        .border_color(if active { accent() } else { surface() })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(div().child(c.body.clone()))
+                                .child(div().text_xs().text_color(text_faint()).child(c.author.clone())),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_start()
+                                .when(!is_reply, |d| {
+                                    d.child(btn("reply", Ic::Reply, "返信").on_click(cx.listener(move |this, _, window, cx| {
+                                        this.start_comment(CommentMode::Reply(reply_id.clone()), window, cx)
+                                    })))
+                                })
+                                .child(btn("edit", Ic::Pencil, "書き直す").on_click(cx.listener(move |this, _, window, cx| {
+                                    this.start_comment(CommentMode::Edit(edit_id.clone()), window, cx)
                                 })))
-                            })
-                            .child(btn("edit", Ic::Pencil, "書き直す").on_click(cx.listener(move |this, _, window, cx| {
-                                this.set_comment_mode(CommentMode::Edit(edit_id.clone()), window, cx)
-                            })))
-                            .child(
-                                btn("del", Ic::Trash, if is_reply { "削除" } else { "削除（返信も消えます）" })
-                                    .on_click(cx.listener(move |this, _, _, cx| this.delete_comment(&del_id, cx))),
-                            ),
-                    ),
+                                .child(
+                                    btn("del", Ic::Trash, if is_reply { "削除" } else { "削除（返信も消えます）" })
+                                        .on_click(cx.listener(move |this, _, _, cx| this.delete_comment(&del_id, cx))),
+                                ),
+                        ),
+                ),
             );
         }
         // 返信・書き直しのときは、何をしているかを入力欄の上に出す（×でやめる）
@@ -218,7 +250,7 @@ impl PlannerView {
                                 .ghost()
                                 .icon(Ic::X)
                                 .tooltip("やめる")
-                                .on_click(cx.listener(|this, _, window, cx| this.set_comment_mode(CommentMode::New, window, cx))),
+                                .on_click(cx.listener(|this, _, window, cx| this.resume_comment(window, cx))),
                         ),
                 )
             })
