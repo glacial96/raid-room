@@ -9,6 +9,20 @@ impl PlannerView {
         let n_conf = self.conflicts.len();
         let sel = self.selection.clone();
         let sep = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(line());
+        // 直前の回の画面: 比べる相手のプランと、ヘルプだけ
+        if self.mode == Mode::Live {
+            return div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .px_4()
+                .h(px(46.0))
+                .bg(panel())
+                .child(div().min_w_0().mr_1().child(self.render_plan_menu(cx)))
+                .child(div().flex_1())
+                .child(self.render_help())
+                .into_any_element();
+        }
         // 日程の画面: 部屋の名前と、同期・ヘルプだけ（軽減表の道具は出さない）
         if self.mode == Mode::Schedule {
             return div()
