@@ -132,6 +132,8 @@ impl PlannerView {
     }
 
     pub(super) fn sheet_sync_with(&mut self, choice: raid_room_sheets::PlanChoice, cx: &mut Context<Self>) {
+        // 書きかけの名前やメモも、この同期で書く
+        self.commit_inputs(cx);
         // ほかのウィンドウで直された古い中身を、シートに書かない
         if self.disk_changed {
             self.status = "ほかのウィンドウでこのプランが直されています。読み直してから同期してください".into();

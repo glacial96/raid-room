@@ -63,7 +63,7 @@ impl PlannerView {
             .flex_col()
             .gap_3()
             .child(
-                div().flex().items_center().gap_1().child(div().flex_1().child(Input::new(&self.event_name.input).small())).child(
+                div().flex().items_center().gap_1().child(self.bound_field(&self.event_name, cx).flex_1()).child(
                     icon_btn("delete", Ic::Trash, "この攻撃を削除（Delete）")
                         .danger()
                         .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
@@ -243,7 +243,11 @@ impl PlannerView {
                         .hover(|d| d.bg(surface_hover()))
                         .when(!effect.is_empty(), |d| d.child(div().text_color(text_dim()).child(effect)))
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                            // 置くと一覧が詰まり、同じ場所に別のスキルが来る。素早い2回目は、それを押したつもりではない
+                            if ev.click_count() > 1 {
+                                return;
+                            }
                             this.plan.add_placement(&mid, &sid, t);
                             this.changed(cx);
                         })),

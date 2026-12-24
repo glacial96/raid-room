@@ -17,7 +17,7 @@ pub use analysis::{
 pub use patch::{PatchChange, change_version, preview_change};
 pub use plan::{
     BossEvent, Comment, CommentTarget, DamageType, FORMAT_VERSION, Member, Phase, Placement, Plan, SlotRole, format_time,
-    format_version_of, group_digits, party_template,
+    format_version_of, group_digits, parse_time, party_template,
 };
 pub use schedule::{Attend, Reply, Schedule, Session};
 pub use skill::{Kind, Skill, SkillBook, SkillLibrary, Target, compare_versions};

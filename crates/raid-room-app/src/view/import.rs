@@ -232,6 +232,8 @@ impl PlannerView {
     /// 攻撃だけをログのものに差し替え、起きたことを知らせる。
     /// 知らせは、次の編集で消える `status` ではなく取り込みの欄に出す（保存の失敗の知らせも上書きしない）
     fn swap_events(&mut self, log: Plan, cx: &mut Context<Self>) {
+        // 待つ間に書いたものを、差し替える前のプランに確定する
+        self.commit_inputs(cx);
         let text = format!("攻撃を差し替えました（{}件）", log.events.len());
         let done = raid_room_core::replace_events(&mut self.plan, &self.book, log);
         self.names_stale();
@@ -241,6 +243,10 @@ impl PlannerView {
 
     /// 取り込んだプランを、選んだ方法で反映する
     pub(super) fn apply_import(&mut self, imported: Plan, mode: ImportMode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode != ImportMode::Compare {
+            // 取り込みを待つ間に書いたものは、今のプランに確定する（同じ ID が別の攻撃を指す、新しいプランに書かないように）
+            self.commit_inputs(cx);
+        }
         match mode {
             ImportMode::Replace => {
                 self.review_log = None;

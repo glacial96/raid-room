@@ -205,7 +205,7 @@ impl PlannerView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(Input::new(&self.member_name.input).small())
+                .child(self.bound_field(&self.member_name, cx))
                 .when_some(raid_room_core::member_max_hp(&self.plan, m).filter(|_| self.ui.show_hp), |d, hp| {
                     let tip = if m.max_hp.is_some() {
                         "最大 HP（FF Logs のログから取った値）。倒れる見込みの判定に使います"
