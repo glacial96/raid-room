@@ -19,8 +19,9 @@ pub struct SheetEdits {
     /// 中身の持ち主の ID が、隠し列の ID と違う行（どのタブか（`IN_…`）, 何行目か（0始まり）, ID）。
     /// 人が足した行を取り込んで付けた ID、中身だけが並べ替えられた行の本当の ID。どの行のものでもなければ空。同じ行なら後のものが正しい
     pub adopted: Vec<(&'static str, usize, String)>,
-    /// 軽減表から行ごと消されていた行の ID（攻撃か、スキルの入った時刻だけの行）。正本からは消さず、次に書くと戻る
-    pub deleted_rows: Vec<String>,
+    /// 行ごと消されていた行（どのタブか（`IN_…`）, ID）。軽減表の攻撃と、スキルの入った時刻だけの行、メンバーの枠。
+    /// 正本からは消さず、次に書くと戻る
+    pub deleted_rows: Vec<(&'static str, String)>,
 }
 
 impl SheetEdits {
@@ -98,6 +99,12 @@ fn checked(v: Option<&serde_json::Value>) -> Option<bool> {
             _ => None,
         },
     }
+}
+
+/// 時刻ではなく、ただの数（「500」）が書かれているか。「1:23」と書けば、シートは1より小さい数にする。
+/// 表の下に作った自分用の表の数を、時刻とみなさないため
+fn plain_number(v: Option<&serde_json::Value>) -> bool {
+    v.and_then(serde_json::Value::as_f64).is_some_and(|n| n.abs() >= 1.0)
 }
 
 /// 表の列（人が読む側）
@@ -308,7 +315,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                 name.clear();
             }
             // 人が足した行: 時間の列の時刻に、チェックしたスキルを使う。名前があれば攻撃も足す
-            match time_cell {
+            match time_cell.filter(|_| !plain_number(row.get(c_time))) {
                 Some(t) => {
                     let t = tenth(t);
                     if !phase.is_empty() && phase != KEPT_ROW_LABEL {
@@ -361,7 +368,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         name: name.clone(),
                         phase: if phase == KEPT_ROW_LABEL { String::new() } else { phase.clone() },
                         cells: copy(&checks, &odd).into_iter().chain(marks()).collect(),
-                        reason: "時間が読めないので、この行は読みませんでした。時間に 1:23 のように書いてください".into(),
+                        reason: "時間が読めないので、この行は読みませんでした。時間に 1:23 のように書いてください（自分用のメモや表は、別のタブに書いてください）".into(),
                     });
                 }
                 None => {}
@@ -666,7 +673,7 @@ fn unreadable_time(id: &str, value: &str) -> Kept {
 
 /// 軽減表から行ごと消された行の ID。`plan` は人の編集を当てる前の正本（表に書いたときの内容）。
 /// 時刻だけの行は、そこに書いたスキルがほかの行にもないときだけ（スキル定義が違う版の表と比べても、間違えないように）
-pub fn deleted_rows(plan: &Plan, book: &SkillBook, grid: &Grid) -> Vec<String> {
+pub fn deleted_rows(plan: &Plan, book: &SkillBook, grid: &Grid) -> Vec<(&'static str, String)> {
     let key_row = grid.get(KEY_ROW).map(Vec::as_slice).unwrap_or_default();
     let find = |k: &str| key_row.iter().position(|v| cell_str(v) == k);
     let (Some(c_id), Some(c_snap)) = (find(FIXED_KEYS[COL_ID]), find(FIXED_KEYS[COL_SNAP])) else { return Vec::new() };
@@ -683,7 +690,7 @@ pub fn deleted_rows(plan: &Plan, book: &SkillBook, grid: &Grid) -> Vec<String> {
                 RowKind::Free => !skills.is_empty() && skills.iter().all(|p| !shown.contains(p)),
             }
     };
-    table.rows.iter().zip(&table.snapshots).filter(gone).map(|(r, _)| r.id.clone()).collect()
+    table.rows.iter().zip(&table.snapshots).filter(gone).map(|(r, _)| (IN_MITIGATION, r.id.clone())).collect()
 }
 
 /// フェーズの欄で人が直したもの
@@ -709,10 +716,14 @@ fn apply_phase_edits(plan: &mut Plan, edits: PhaseEdits, out: &mut SheetEdits) {
     let (mut cleared, rest): (Vec<Phase>, Vec<Phase>) =
         std::mem::take(&mut plan.phases).into_iter().partition(|p| edits.cleared.contains(&p.id));
     plan.phases = rest;
-    let mut typed: Vec<(f32, String)> =
-        edits.typed.into_iter().map(|(id, t, name)| (id.and_then(|id| plan.event(&id)).map_or(t, |e| e.time), name)).collect();
+    // (始まり, 名前, 人が足した行に書いたか)
+    let mut typed: Vec<(f32, String, bool)> = edits
+        .typed
+        .into_iter()
+        .map(|(id, t, name)| (id.as_ref().and_then(|id| plan.event(id)).map_or(t, |e| e.time), name, id.is_none()))
+        .collect();
     typed.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (start, name) in typed {
+    for (start, name, on_new_row) in typed {
         // もうそのフェーズの中（下の行まで同じ名前で埋めたときなど）
         if plan.phase_at(start).is_some_and(|p| p.name == name) {
             continue;
@@ -726,6 +737,9 @@ fn apply_phase_edits(plan: &mut Plan, edits: PhaseEdits, out: &mut SheetEdits) {
         if let Some(p) = next.filter(|p| p.name == name) {
             p.start = start;
             continue;
+        }
+        if on_new_row {
+            out.notes.push(format!("軽減表の足した行から、フェーズ「{name}」を {} から始めました", format_time(start)));
         }
         let id = plan.new_id("ph");
         plan.phases.push(Phase { id, name, start });

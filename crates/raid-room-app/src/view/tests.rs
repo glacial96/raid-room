@@ -1166,6 +1166,19 @@ fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
         let shown = |i: usize| v.session_inputs[i].input.read(cx).value().to_string();
         assert_eq!((shown(0), shown(3)), (format!("{}/{m}/{d}", y + 1), "零式4層 後半".to_string()));
     });
+    // 読めない日付は変えず、書き直すまで理由を欄の下に出す
+    let refusal = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.session_inputs[0].refusal(cx));
+    write(cx, 0, "来週の金".into());
+    view.update(cx, |v, cx| v.commit_session_inputs(cx));
+    frame(cx, window);
+    assert!(refusal(cx).is_some());
+    assert!(has(cx, window, "session-refused"));
+    view.read_with(cx, |v, _| assert_eq!(v.room.schedule.sessions[0].date, format!("{}-{m:02}-{d:02}", y + 1)));
+    write(cx, 0, "2030/1/15".into());
+    view.update(cx, |v, cx| v.commit_session_inputs(cx));
+    frame(cx, window);
+    assert!(refusal(cx).is_none() && !has(cx, window, "session-refused"));
+    view.read_with(cx, |v, _| assert_eq!(v.room.schedule.sessions[0].date, "2030-01-15"));
 }
 
 /// シートとつなぐ前に出した練習日が、つないだ部屋にないとき、足すか聞く。足せば出欠も付いてくる

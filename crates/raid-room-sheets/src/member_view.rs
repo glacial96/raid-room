@@ -83,7 +83,7 @@ fn set_slot(plan: &mut Plan, book: &SkillBook, id: &str, slot: Slot) -> usize {
 /// 「メンバー」タブの、人の編集を正本のプランに当てる。
 ///
 /// - 名前・ジョブを直した: 枠を直す（新しいジョブで使えないスキルは外れる。アプリで変えたときと同じ）
-/// - 名前を消した: 枠を消す（その枠のスキルとメモも消える）。行ごと消したものは、攻撃の行と同じく戻す
+/// - 名前を消した: 枠を消す（その枠のスキルとメモも消える）。行ごと消したものは、攻撃の行と同じく戻して知らせる
 /// - 空いている行に名前を書いた・行ごとコピーして名前を直した: 枠を足す
 /// - 行を並べ替えた・間に足した: メンバーの並び順を変える
 ///
@@ -112,6 +112,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
     let mut adopted: Vec<_> = rehomed(&lines, &owners).map(|(r, id)| (IN_MEMBERS, r, id)).collect();
     // タブの行の順（枠の ID と、書き出したときの並び順。足した枠は None）
     let mut order: Vec<(String, Option<usize>)> = Vec::new();
+    let mut added: Vec<String> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let line = ri + 1;
         let (name, job) = (get(row, c[M_NAME]), get(row, c[M_JOB]));
@@ -152,6 +153,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                 None => unreadable_job(&mut out, line, &new, job),
             }
             adopted.push((IN_MEMBERS, ri, new.clone()));
+            added.push(new.clone());
             order.push((new, None));
             out.added += 1;
             continue;
@@ -195,6 +197,9 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
         }
         order.push((id, Some(snap.index)));
     }
+    let shown: HashSet<&str> = lines.iter().map(|l| l.id.as_str()).collect();
+    let gone = plan.members.iter().filter(|m| !added.contains(&m.id) && !shown.contains(m.id.as_str()));
+    out.deleted_rows = gone.map(|m| (IN_MEMBERS, m.id.clone())).collect();
     if reordered(&order) {
         // タブにない枠は、今の順のまま後ろに
         plan.members.sort_by_key(|m| order.iter().position(|(id, _)| *id == m.id).unwrap_or(usize::MAX));
@@ -319,7 +324,8 @@ mod tests {
         let mut g = to_grid(&p);
         g.remove(2);
         let (q, e) = apply(&p, &g);
-        assert_eq!((names(&q), e), (vec!["MT", "ST", "H1"], SheetEdits::default()));
+        let back = SheetEdits { deleted_rows: vec![(IN_MEMBERS, "b".into())], ..Default::default() };
+        assert_eq!((names(&q), e), (vec!["MT", "ST", "H1"], back));
         let mut g = to_grid(&p);
         for r in &mut g[1..4] {
             r[M_NAME] = json!("");

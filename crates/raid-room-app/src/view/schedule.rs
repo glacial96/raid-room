@@ -131,16 +131,7 @@ impl PlannerView {
 
     /// メンバーの名前を変えたら、部屋の出欠の名前も変える
     pub(super) fn rename_in_schedule(&mut self, old: &str, new: &str) {
-        let mut changed = false;
-        for s in self.room.schedule.sessions.iter_mut() {
-            if !s.replies.contains_key(new)
-                && let Some(r) = s.replies.remove(old)
-            {
-                s.replies.insert(new.to_string(), r);
-                changed = true;
-            }
-        }
-        if changed {
+        if self.room.schedule.rename_members(&[(old.to_string(), new.to_string())]) {
             self.save_room();
         }
     }
@@ -300,7 +291,9 @@ impl PlannerView {
                 0 => match read_date(&value, &today) {
                     Some(d) => s.date = d,
                     None => {
-                        self.status = format!("日付「{value}」が読めませんでした（2027/1/8 か 1/8 のように書いてください）").into();
+                        // ほかの練習日に移ると欄の下の理由は見えなくなるので、下の帯にも出す
+                        self.status = format!("日付「{value}」が読めないので、変えていません").into();
+                        self.session_inputs[i].refuse(value, "日付が読めないので、変えていません。2027/1/8 か 1/8 のように書いてください");
                         continue;
                     }
                 },
@@ -310,7 +303,8 @@ impl PlannerView {
                         Some(t) if i == 1 => s.start = t,
                         Some(t) => s.end = t,
                         None => {
-                            self.status = format!("時刻「{value}」が読めませんでした（21:00 のように書いてください）").into();
+                            self.status = format!("時刻「{value}」が読めないので、変えていません").into();
+                            self.session_inputs[i].refuse(value, "時刻が読めないので、変えていません。21:00 のように書いてください");
                             continue;
                         }
                     }
@@ -607,6 +601,8 @@ impl PlannerView {
             .filter(|(_, r)| !r.note.is_empty())
             .map(|(m, r)| (m.clone(), format!("{} {}", r.status.mark(), r.note)))
             .collect();
+        // 読めなかった欄は、書き直すまで理由を出す
+        let refused: Vec<&'static str> = self.session_inputs.iter().filter_map(|b| b.refusal(cx)).collect();
         let del = id.to_string();
         Some(
             div()
@@ -629,6 +625,11 @@ impl PlannerView {
                     "終了",
                     2,
                 ))))
+                .children(
+                    (!refused.is_empty()).then(|| {
+                        div().id("session-refused").test_support().flex().flex_col().text_xs().text_color(warn()).children(refused)
+                    }),
+                )
                 .child(field(Ic::StickyNote, "メモ", 3))
                 .when(!notes.is_empty(), |d| {
                     d.child(div().h(px(1.0)).bg(line())).children(notes.into_iter().map(|(m, n)| {

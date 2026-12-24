@@ -318,6 +318,14 @@ impl Plan {
         self.members.iter().find(|m| m.id == id)
     }
 
+    /// `after` で名前が変わった枠（(前の名前, 新しい名前)）。出欠のように名前で結んだものを追いかけるため。
+    /// 同じ名前の枠が2つあったときは、だれのことか決められないので入れない
+    pub fn renames_to(&self, after: &Plan) -> Vec<(String, String)> {
+        let only = |name: &str| self.members.iter().filter(|m| m.name == name).count() == 1;
+        let renamed = |m: &Member| after.member(&m.id).filter(|n| n.name != m.name).map(|n| (m.name.clone(), n.name.clone()));
+        self.members.iter().filter(|m| only(&m.name)).filter_map(renamed).collect()
+    }
+
     pub fn placement(&self, id: &str) -> Option<&Placement> {
         self.placements.iter().find(|p| p.id == id)
     }

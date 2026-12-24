@@ -6,7 +6,8 @@ use raid_room_core::{Attend, CommentTarget, DamageType};
 use super::fake::Book;
 use super::race_tests::{assert_settled, attack_row, start};
 use super::*;
-use crate::layout::COL_TIME;
+use crate::layout::{COL_PHASE, COL_TIME};
+use crate::member_view::M_NAME;
 
 /// タブのどこかのセルのメモに、この文がある
 fn noted(book: &mut Book, tab: &str, text: &str) -> bool {
@@ -166,4 +167,92 @@ fn a_reply_and_its_note_are_chosen_together() {
         assert!(left.is_empty());
         assert_eq!(&m, want);
     }
+}
+
+/// 表の下に作った自分用の表の数は、時刻とみなさない。書かれたまま残して、別のタブを勧める
+#[test]
+fn numbers_below_the_table_are_not_times() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let t = b.tab("軽減表");
+        let r = t.below() + 2;
+        t.put(r, COL_NAME, json!("薬の数"));
+        for (i, n) in [500, 12].iter().enumerate() {
+            t.put(r + 1 + i, COL_NAME, json!(format!("薬{i}")));
+            t.put(r + 1 + i, COL_TIME, json!(n));
+        }
+    });
+    let r = a.sync(&s);
+    assert_eq!(a.plan.events.len(), 2, "{:?}", a.plan.events);
+    assert_eq!(r.sheet_edits.warnings.len(), 3, "{:?}", r.sheet_edits.warnings);
+    let mut b = s.book();
+    assert!(noted(&mut b, "軽減表", "別のタブ"));
+    for (name, n) in [("薬0", "500"), ("薬1", "12")] {
+        let row = attack_row(&mut b, name);
+        assert_eq!(b.tab("軽減表").cells[row][COL_TIME].to_string().trim_matches('"'), n);
+    }
+}
+
+/// 足した行のフェーズの欄に書いた文字は、フェーズになったと知らせる。前からある行に書いたときは言わない
+#[test]
+fn a_phase_started_from_an_added_row_is_announced() {
+    let (s, mut a, _) = start();
+    s.edit(|b| b.tab("軽減表").type_row(0, &[(COL_PHASE, "ここ注意"), (COL_TIME, "0:40"), (COL_NAME, "足した攻撃")]));
+    let r = a.sync(&s);
+    assert!(r.notes.iter().any(|n| n.contains("「ここ注意」") && n.contains("0:40")), "{:?}", r.notes);
+    s.edit(|b| {
+        let r = attack_row(b, "強攻撃");
+        b.tab("軽減表").put(r, COL_PHASE, json!("後半"));
+    });
+    let r = a.sync(&s);
+    assert_eq!((a.plan.phases.len(), r.notes.len()), (2, 0), "{:?}", r.notes);
+}
+
+/// メンバーの行ごと消しても枠は戻り、戻したことと、消すときのやり方を知らせる
+#[test]
+fn a_deleted_member_row_comes_back_with_a_reason() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let r = b.tab("メンバー").cells.iter().position(|r| r.get(M_NAME).is_some_and(|v| v == "ST")).unwrap();
+        b.tab("メンバー").resize(false, true, r, r + 1).unwrap();
+    });
+    let r = a.sync(&s);
+    assert_eq!(a.plan.members.len(), 2);
+    assert!(r.notes.len() == 1 && r.notes[0].contains("「ST」") && r.notes[0].contains("名前を消して"), "{:?}", r.notes);
+    assert!(noted(&mut s.book(), "メンバー", "名前を消して"));
+    assert!(a.sync(&s).notes.is_empty());
+    assert!(!noted(&mut s.book(), "メンバー", "名前を消して"));
+}
+
+/// シートで名前を直すと、出欠も新しい名前に付いてくる。入れ替えても取り違えず、同期前のほかの PC の答えも失わない
+#[test]
+fn attendance_follows_names_changed_on_the_sheet() {
+    let (s, mut a, mut b) = start();
+    let day = a.schedule.sessions[0].id.clone();
+    a.schedule.set_reply(&day, "MT", Some(Attend::Yes));
+    a.schedule.set_reply(&day, "ST", Some(Attend::No));
+    a.sync(&s);
+    b.sync(&s);
+    let rename = |to: [&str; 2]| {
+        s.edit(|b| {
+            for (i, name) in to.iter().enumerate() {
+                b.tab("メンバー").put(1 + i, M_NAME, json!(name));
+            }
+        });
+    };
+    let answers = |x: &Schedule| x.sessions[0].replies.iter().map(|(n, r)| (n.clone(), r.status)).collect::<Vec<_>>();
+    // 入れ替え
+    rename(["ST", "MT"]);
+    a.sync(&s);
+    assert_eq!(answers(&a.schedule), [("MT".to_string(), Attend::No), ("ST".to_string(), Attend::Yes)]);
+    // まだ前の名前のほかの PC で答えを変えてから同期
+    b.schedule.set_reply(&day, "MT", Some(Attend::Maybe));
+    b.sync(&s);
+    assert_eq!(answers(&b.schedule), [("MT".to_string(), Attend::No), ("ST".to_string(), Attend::Maybe)]);
+    // 片方だけ直す
+    a.sync(&s);
+    rename(["ST", "H1"]);
+    a.sync(&s);
+    assert_eq!(answers(&a.schedule), [("H1".to_string(), Attend::No), ("ST".to_string(), Attend::Maybe)]);
+    assert_settled(&s, &mut a);
 }

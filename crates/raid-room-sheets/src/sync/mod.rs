@@ -297,7 +297,7 @@ fn apply_views(
         let Some(id) = find_view(&f.info, plan_id, kind).map(sheet_id_of) else { continue };
         let Some(grid) = f.views.get(&id) else { continue };
         if kind == ViewKind::Mitigation {
-            edits.deleted_rows = deleted_rows(plan, book, grid);
+            edits.deleted_rows.extend(deleted_rows(plan, book, grid));
         }
         let result = match kind {
             ViewKind::Mitigation => apply_grid_edits(plan, grid),
@@ -589,7 +589,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     };
     let book = book_for(skills, &merged)?;
     // 部屋の日程（プランとは別に、部屋に1つ）
-    let schedule = sync_schedule(remote_schedule, req, &mut conflicts_all, &mut notes);
+    let before = f.canon.read_plan(&plan_id, &mut Vec::new());
+    let schedule = sync_schedule(remote_schedule, before.as_ref(), &merged, req, &mut conflicts_all, &mut notes);
     if !conflicts_all.is_empty() {
         return Ok(Planned::Outcome(SyncOutcome::Conflicts(conflicts_all)));
     }
@@ -685,7 +686,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                 };
                 let mut tab = open_tab(existing, now(existing), (&title, index), &shape, &mut next_id, &mut reqs);
                 main_tab_requests(&merged, &mut tab, &table, &edits, &mut reqs);
-                notes.extend(deleted_row_notes(&merged, &table, &edits.deleted_rows));
+                notes.extend(deleted_row_notes(&merged, &table, &edits));
                 (tab.id, finish_view(existing, tab, (title, index), start, &mut reqs, &mut taken, &mut tabs))
             }
             ViewKind::Comments => {
@@ -720,10 +721,10 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                 };
                 let id = prepare_tab(existing, &spec, &mut next_id, &mut reqs);
                 let mut paints = DutyPaints::default();
-                if let (Some((grid, p)), Some(before)) = (now(existing), f.canon.read_plan(&plan_id, &mut Vec::new())) {
+                if let (Some((grid, p)), Some(before)) = (now(existing), &before) {
                     // 人が書いたもの（取り込めないので、セルのメモに移して知らせる）
                     let wrote = existing.and_then(mark_look).unwrap_or_default();
-                    let table = duties::text_of(&duty_cells(&before, book_for(skills, &before)?));
+                    let table = duties::text_of(&duty_cells(before, book_for(skills, before)?));
                     let (written, clean) = duties::written(&table, grid, wrote);
                     paints = DutyPaints::read(&clean, p);
                     for w in written {
@@ -752,7 +753,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     marks: vec![M_ID, M_SNAP],
                 };
                 let mut tab = open_tab(existing, now(existing), (&title, index), &shape, &mut next_id, &mut reqs);
-                member_tab_requests(&merged, &mut tab, &edits.kept, &mut reqs);
+                member_tab_requests(&merged, &mut tab, &edits, &mut reqs);
                 (tab.id, finish_view(existing, tab, (title, index), start, &mut reqs, &mut taken, &mut tabs))
             }
             ViewKind::Schedule => continue,
@@ -853,11 +854,25 @@ fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: Vi
 }
 
 /// 部屋の日程を合わせる（docs/specs/schedule.md）。シートの今（「日程」タブの人の編集を当てたもの）と、アプリの変更を3者で合わせる。
-/// 控えがなければ（この部屋をこの PC で初めて同期する）、シートに日程があればシートの、なければアプリの日程を取る
-fn sync_schedule(remote: Schedule, req: &SyncRequest<'_>, conflicts: &mut Vec<Conflict>, notes: &mut Vec<String>) -> Schedule {
+/// 控えがなければ（この部屋をこの PC で初めて同期する）、シートに日程があればシートの、なければアプリの日程を取る。
+/// 出欠はメンバーの名前で結んでいるので、名前が変わった枠（`before` は同期の前の正本、`merged` は合わせたあと）は、
+/// 3者とも新しい名前にそろえてから合わせる
+fn sync_schedule(
+    mut remote: Schedule,
+    before: Option<&Plan>,
+    merged: &Plan,
+    req: &SyncRequest<'_>,
+    conflicts: &mut Vec<Conflict>,
+    notes: &mut Vec<String>,
+) -> Schedule {
+    let renamed = |s: &mut Schedule, from: Option<&Plan>| s.rename_members(&from.map(|p| p.renames_to(merged)).unwrap_or_default());
+    renamed(&mut remote, before);
     match req.schedule_base {
         Some(base) => {
-            let (s, c, n) = merge_schedule(base, req.schedule, &remote, req.choices);
+            let (mut base, mut local) = (base.clone(), req.schedule.clone());
+            renamed(&mut base, req.base);
+            renamed(&mut local, req.base.is_some().then_some(req.local));
+            let (s, c, n) = merge_schedule(&base, &local, &remote, req.choices);
             conflicts.extend(c);
             notes.extend(n.texts("アプリ", "シート"));
             s
@@ -1167,7 +1182,7 @@ mod tests {
         grid[HEADER_ROWS + 1][FIXED_COLS + cover] = json!("ST");
         f.views.insert(7, grid);
         let mut reqs = Vec::new();
-        member_tab_requests(&p, &mut blank_tab(8, 2, &[]), &[], &mut reqs);
+        member_tab_requests(&p, &mut blank_tab(8, 2, &[]), &SheetEdits::default(), &mut reqs);
         let mut grid = values(&reqs);
         grid[2][M_NAME] = json!("サブ");
         grid[2][M_JOB] = json!("戦士");
