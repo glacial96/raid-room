@@ -140,7 +140,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
             }
             if plan.members.iter().any(|m| m.name == name) {
                 out.warnings.push(format!("メンバーの {line}行目: 「{name}」はもういるので、足しませんでした"));
-                out.kept.extend(keep(ri, row, "同じ名前の枠がもうあるので、足していません。名前を変えるか、この行を消してください"));
+                out.kept.extend(keep(ri, row, "同じ名前の枠がもうあるので、足していません。別の枠なら、名前を変えてください"));
                 continue;
             }
             let new = plan.add_member(&name, None);
@@ -159,7 +159,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
         let Some(m) = plan.member(&id) else { continue }; // ほかで消された枠
         let (old_name, old_job) = (m.name.clone(), m.job_label());
         let Some(snap) = owner.from.and_then(|j| snap_of(&grid[j])) else {
-            out.warnings.push(format!("メンバーの {line}行目: 隠し列の値が読めないので、この行は読みませんでした"));
+            out.warnings.push(format!("メンバーの {line}行目: この行は読めないので、取り込んでいません"));
             continue;
         };
         if name.is_empty() && !snap.name.is_empty() {

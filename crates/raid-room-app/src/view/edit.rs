@@ -108,30 +108,14 @@ impl PlannerView {
 
     /// 変更を元に戻す記録に積んで、保存する。保存できたら true
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) -> bool {
-        // 変更前の状態を履歴に積む
-        let prev = std::mem::replace(&mut self.committed, self.plan.clone());
-        if prev.to_json() != self.plan.to_json() {
-            self.undo_stack.push(prev);
-            if self.undo_stack.len() > 200 {
-                self.undo_stack.remove(0);
-            }
-            self.redo_stack.clear();
-        }
+        self.history.record(&self.plan);
         self.persist(cx)
     }
 
     /// 画面の計算をやり直して保存する。保存できたら true
     pub(super) fn persist(&mut self, cx: &mut Context<Self>) -> bool {
         // 消えた配置・攻撃・メンバーを選択したままにしない（存在しないものへのコメントを作らないように）
-        let gone = match &self.selection {
-            Selection::Placement(id) => self.plan.placement(id).is_none(),
-            Selection::Event(id) => self.plan.event(id).is_none(),
-            Selection::Member(id) => self.plan.member(id).is_none(),
-            _ => false,
-        };
-        if gone {
-            self.selection = Selection::None;
-        }
+        self.drop_stale_selection();
         self.refresh();
         let mut saved = false;
         // ほかのウィンドウが同じプランを直していたら、読み直すまで保存しない（黙って上書きしない）
@@ -159,9 +143,7 @@ impl PlannerView {
 
     /// ほかのウィンドウで直されたプランを読み直す。このウィンドウの、保存していない編集は、読んだものに足す
     pub(super) fn reload_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_event_name(cx);
-        self.commit_member_name(cx);
-        self.commit_plan_title(cx);
+        self.commit_inputs(cx);
         match self.storage.load_plan(&self.plan_id) {
             Ok(disk) => {
                 let base = self.disk_text.as_deref().and_then(|t| Plan::from_json(t).ok());
@@ -180,23 +162,30 @@ impl PlannerView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some(prev) = self.undo_stack.pop() else { return };
-        self.redo_stack.push(std::mem::replace(&mut self.plan, prev));
-        self.committed = self.plan.clone();
-        self.lanes.clear();
-        self.names_stale();
-        self.persist(cx);
-        self.status = SharedString::default();
+        let step = self.history.undo(&self.plan, &self.sheet_link());
+        if step.is_some() {
+            // 戻したのに「差し替えました」が残らないように
+            self.import_msg = None;
+        }
+        self.go_to(step, cx);
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        let Some(next) = self.redo_stack.pop() else { return };
-        self.undo_stack.push(std::mem::replace(&mut self.plan, next));
-        self.committed = self.plan.clone();
+        let step = self.history.redo(&self.plan, &self.sheet_link());
+        self.go_to(step, cx);
+    }
+
+    /// 元に戻す・やり直しの先のプランにする
+    fn go_to(&mut self, step: Option<(Plan, Option<history::Link>)>, cx: &mut Context<Self>) {
+        let Some((plan, link)) = step else { return };
+        self.plan = plan;
         self.lanes.clear();
         self.names_stale();
-        self.persist(cx);
-        self.status = SharedString::default();
+        // つながりを先に変える（保存した内容と、つながりの記録が食い違わないように）
+        let status = link.map(|l| self.set_sheet_link(l, cx)).unwrap_or_default();
+        if self.persist(cx) {
+            self.status = status;
+        }
     }
 
     pub(super) fn snap(&self, t: f32) -> f32 {
@@ -361,95 +350,6 @@ impl PlannerView {
         }
     }
 
-    /// 返信・編集の相手が、今表示しているコメントのものでなければ（選び直した・消えたなど）新しいコメントに戻す
-    pub(super) fn effective_comment_mode(&self) -> CommentMode {
-        let target = self.comment_target();
-        let ok = |id: &str| self.plan.comments.iter().any(|c| c.id == id && c.target == target);
-        match &self.comment_mode {
-            CommentMode::Reply(id) | CommentMode::Edit(id) if !ok(id) => CommentMode::New,
-            m => m.clone(),
-        }
-    }
-
-    pub(super) fn set_comment_mode(&mut self, mode: CommentMode, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match &mode {
-            CommentMode::Edit(id) => self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default(),
-            _ if matches!(self.effective_comment_mode(), CommentMode::Edit(_)) => String::new(),
-            _ => self.comment_input.read(cx).value().to_string(),
-        };
-        let placeholder = mode.placeholder();
-        self.comment_mode = mode;
-        self.comment_input.update(cx, |s, cx| {
-            s.set_placeholder(placeholder, window, cx);
-            s.set_value(text, window, cx);
-            s.focus(window, cx);
-        });
-        cx.notify();
-    }
-
-    /// コメント欄の入力を、選んでいるものに合わせて入れ替える（描画の最初と、送る前に呼ぶ）。
-    /// 書きかけは対象ごとに取っておく。別の攻撃や別のプランに付かないように、また、戻ってきたら続きを書けるように
-    pub(super) fn sync_comment_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = (self.plan_id.clone(), self.comment_target());
-        if self.comment_for == now {
-            return;
-        }
-        let body = self.comment_input.read(cx).value().to_string();
-        let left = std::mem::replace(&mut self.comment_for, now.clone());
-        let mode = std::mem::replace(&mut self.comment_mode, CommentMode::New);
-        if !body.trim().is_empty() {
-            self.comment_drafts.push((left, mode, body));
-        }
-        let draft = self.comment_drafts.iter().position(|d| d.0 == now).map(|i| self.comment_drafts.remove(i));
-        let (mode, body) = draft.map_or((CommentMode::New, String::new()), |(_, m, b)| (m, b));
-        let placeholder = mode.placeholder();
-        self.comment_mode = mode;
-        self.comment_input.update(cx, |s, cx| {
-            s.set_placeholder(placeholder, window, cx);
-            s.set_value(body, window, cx);
-        });
-    }
-
-    pub(super) fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_comment_draft(window, cx);
-        let body = self.comment_input.read(cx).value().trim().to_string();
-        let mode = self.effective_comment_mode();
-        // 書き直していたコメントから選び直した: 入力欄に残った古い本文を新しいコメントにしない
-        if matches!(self.comment_mode, CommentMode::Edit(_)) && mode == CommentMode::New {
-            self.set_comment_mode(CommentMode::New, window, cx);
-            return;
-        }
-        if body.is_empty() && !matches!(mode, CommentMode::Edit(_)) {
-            return;
-        }
-        let author = self.author.clone();
-        match &mode {
-            CommentMode::New => {
-                let target = self.comment_target();
-                self.plan.add_comment(target, &author, &body);
-            }
-            CommentMode::Reply(id) => {
-                self.plan.add_reply(id, &author, &body);
-            }
-            // 空にして確定したら、書き直しをやめる（消すのはごみ箱のボタンで）
-            CommentMode::Edit(id) => {
-                if !body.is_empty()
-                    && let Some(c) = self.plan.comments.iter_mut().find(|c| &c.id == id)
-                {
-                    c.body = body;
-                }
-            }
-        }
-        self.set_comment_mode(CommentMode::New, window, cx);
-        self.comment_input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.changed(cx);
-    }
-
-    pub(super) fn delete_comment(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.plan.remove_comment(id);
-        self.changed(cx);
-    }
-
     /// 画面上の y 位置の時刻を動かさずにズームする
     pub(super) fn zoom_at(&mut self, factor: f32, window_y: Pixels) {
         let t = self.time_at_window_y(window_y);
@@ -467,13 +367,30 @@ impl PlannerView {
         self.scroll.set_offset(point(px(0.0), px(-y)));
     }
 
+    /// 時刻が画面の外なら、見えるところまで動かす（打ち込んで遠くへ動かしたものを見失わないように）
+    pub(super) fn show_time(&mut self, t: f32) {
+        let y = self.y_of(t) + f32::from(self.scroll.offset().y);
+        if !(0.0..f32::from(self.scroll.bounds().size.height)).contains(&y) {
+            self.scroll_to_time(t);
+        }
+    }
+
     pub(super) fn scroll_to_time(&mut self, t: f32) {
         let y = (self.y_of(t) - 200.0).max(0.0);
         self.scroll.set_offset(point(px(0.0), px(-y)));
     }
 
     pub(super) fn move_selected(&mut self, delta: f32, cx: &mut Context<Self>) {
-        match self.selection.clone() {
+        // 時刻の欄に打ちかけがあれば、それを確定してから動かす
+        if !self.commit_time(cx) {
+            return;
+        }
+        self.move_by(&self.selection.clone(), delta, cx);
+    }
+
+    /// 攻撃・スキルの時刻を動かす
+    pub(super) fn move_by(&mut self, what: &Selection, delta: f32, cx: &mut Context<Self>) {
+        match what.clone() {
             Selection::Placement(id) => {
                 if let Some(p) = self.plan.placement_mut(&id) {
                     p.time = ((p.time + delta) * 10.0).round() / 10.0;
@@ -624,6 +541,7 @@ impl PlannerView {
             let name = self.plan.member(&id).map(|m| m.name.clone()).unwrap_or_default();
             self.member_name.bind(id, name, window, cx);
         }
+        self.sync_time_input(window, cx);
         self.sync_session_inputs(window, cx);
         self.sync_comment_draft(window, cx);
         if !self.plan_title.is_bound_to(&self.plan_id.clone()) {
@@ -633,10 +551,25 @@ impl PlannerView {
         }
     }
 
+    /// 選んでいたものがもうなければ、選択を外す（同期・元に戻す・読み直しで、ほかの人やほかのウィンドウが消したとき）
+    pub(super) fn drop_stale_selection(&mut self) {
+        let here = match &self.selection {
+            Selection::Slot { member_id: id, .. } | Selection::Member(id) => self.plan.member(id).is_some(),
+            Selection::Placement(id) => self.plan.placement(id).is_some(),
+            Selection::Event(id) => self.plan.event(id).is_some(),
+            Selection::Session(id) => self.room.schedule.get(id).is_some(),
+            _ => true,
+        };
+        if !here {
+            self.selection = Selection::None;
+        }
+    }
+
     /// プラン側が入れ替わった（元に戻す・やり直し・読み込み）ので、名前の入力欄を入れ直す
     pub(super) fn names_stale(&mut self) {
         self.event_move_group = None;
         self.event_name.mark_stale();
+        self.time_input.mark_stale();
         self.member_name.mark_stale();
         self.plan_title.mark_stale();
         for b in self.session_inputs.iter_mut() {

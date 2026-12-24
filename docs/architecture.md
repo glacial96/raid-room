@@ -38,6 +38,9 @@
 4. store: 手元に保存するものがあれば
 5. app: `view/<機能>.rs` に画面、`view/tests.rs` に操作のテスト、左端の列にアイコン
 
+画面の状態は、機能のファイルに構造体を置き、`PlannerView` には1項目だけ足す（見本: `live.rs` の `LiveLog`、`side_comments.rs` の `CommentBox`）。入力欄と購読もその構造体の `new` で作り、ほかのファイルから触るものだけ `pub(super)` にする。`PlannerView` に直接置くのは、開いているプランと部屋、選択、スクロールのような、どの機能も使うものだけ。
+入力欄を足したら、`view/mod.rs` の `input_focused`（入力中の Delete や矢印が、選んでいる攻撃や軽減に効かないように）、`bound.rs` の `commit_inputs`（閉じる・同期の前に確定する）、`edit.rs` の `names_stale` にも足す。
+
 シートに出さない機能（分析など）は 2 と 5 だけでよい。
 
 ## データ
@@ -131,19 +134,21 @@
 | ファイル | 中身 |
 |---|---|
 | `mod.rs` | `PlannerView` の状態、起動、全体の配置、キー操作 |
-| `edit.rs` | データの変更（refresh / changed / undo / redo / コメント）、列幅などの計算 |
+| `edit.rs` | データの変更（refresh / changed / undo / redo）、列幅などの計算 |
 | `toolbar.rs`・`header.rs`・`body.rs`・`timeline.rs` | ツールバー、メンバーの見出し、時間軸（チップ・メモと横スクロールバーは body、背景の線・攻撃の行・目印は timeline） |
 | `side.rs`・`side_event.rs`・`side_member.rs`・`side_comments.rs` | 右パネル（概要と配置したスキル / ボスの攻撃と HP の判定 / スキルを置く一覧とメンバー / コメント） |
+| `history.rs` | 元に戻す / やり直しの履歴（プランごと。画面に依存しない） |
+| `time_input.rs` | 選んでいる攻撃・スキルの時刻を打ち込む欄 |
 | `mine.rs` | 「自分」を選ぶ、自分の担当 |
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
 | `sheets.rs`・`plans.rs` | スプレッドシート、プランの一覧 |
 | `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |
 | `live.rs` | ライブログの「直前の回」（保存しない） |
 | `patch.rs` | スキル定義のパッチを見る・変える |
-| `bound.rs` | 入力欄と、選んでいるものの名前の結び付け |
+| `bound.rs` | 入力欄と、選んでいるものの名前の結び付け。書いて確定する欄は `bound_field` で出し、`commit_inputs` で確定する |
 | `tests.rs` | ヘッドレスのウィンドウでクリックして確かめるテスト |
 
-- 状態は `PlannerView` が全部持つ。変更は `changed()` を通し、そこで保存・元に戻す用の記録・分析の再計算をする
+- `PlannerView` は、共通の状態と、機能ごとの構造体を持つ（「機能を足すときの型」）。プランの変更は `changed()` を通し、そこで保存・元に戻す用の記録・分析の再計算をする
 - 通信の途中でプランを切り替えさせない（結果の書き先を取り違えないため）
 
 ## 未決の設計

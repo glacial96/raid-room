@@ -13,15 +13,19 @@
 use std::collections::{BTreeMap, HashMap};
 
 use raid_room_core::job::Role;
+pub use raid_room_core::parse_time;
 use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Kind, Phase, Plan, SkillBook, Target, format_time};
 use serde::{Deserialize, Serialize};
 
 mod comments;
 mod edits;
+mod kept;
 mod whose;
 
 pub use comments::*;
 pub use edits::*;
+use kept::merge_rows;
+pub(crate) use kept::rescue_cells;
 pub(crate) use whose::{Line, rehomed, whose};
 
 /// 表の見出し行数。見えるのは上の3行（メンバー名 / アイコン / スキル名）。
@@ -422,19 +426,6 @@ pub fn cell_str(v: &serde_json::Value) -> String {
     }
 }
 
-fn normalize(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '＋' => '+',
-            '－' | '−' | 'ー' => '-',
-            '．' => '.',
-            '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c),
-            '：' => ':',
-            _ => c,
-        })
-        .collect()
-}
-
 /// 時刻のセルの値を秒に。文字列は「1:23」形式、数値は秒。
 /// スプレッドシートが「1:23」を時刻（1時間23分＝日の割合）として数値にした場合は、
 /// 入力した人の意図（1分23秒）に戻す。
@@ -446,23 +437,6 @@ pub fn time_value(v: &serde_json::Value) -> Option<f32> {
         }
         _ => parse_time(&cell_str(v)),
     }
-}
-
-/// 「1:23.5」「-0:10」「83.5」を秒に。
-pub fn parse_time(s: &str) -> Option<f32> {
-    let s = normalize(s.trim());
-    if s.is_empty() {
-        return None;
-    }
-    let (neg, body) = match s.strip_prefix('-') {
-        Some(b) => (true, b.to_string()),
-        None => (false, s.clone()),
-    };
-    let v = match body.split_once(':') {
-        Some((m, sec)) => m.parse::<f32>().ok()? * 60.0 + sec.parse::<f32>().ok()?,
-        None => body.parse::<f32>().ok()?,
-    };
-    Some(if neg { -v } else { v })
 }
 
 // ─── 担当タブ（メンバーごとの使用順） ───
@@ -973,7 +947,7 @@ mod tests {
         let e = apply_grid_edits(&mut q, &grid).unwrap();
         let v: Vec<(&str, f32)> = q.phases.iter().map(|x| (x.name.as_str(), x.start)).collect();
         assert_eq!(v, [("P1", 0.0), ("P2", 55.0), ("P3", 120.0)]);
-        assert!(matches!(&e.kept[..], [Kept::Row { phase, .. }] if phase == "P4"));
+        assert!(matches!(&e.kept[..], [Kept::Row { phase, .. }, Kept::Row { time_text, .. }] if phase == "P4" && time_text == "3:00"));
         // 前の版の行
         let mut grid = to_grid(&t);
         for r in grid.iter_mut().skip(HEADER_ROWS) {
@@ -989,8 +963,6 @@ mod tests {
 
     #[test]
     fn times() {
-        assert_eq!(parse_time("1:23.5"), Some(83.5));
-        assert_eq!(parse_time("-0:10"), Some(-10.0));
         // スプレッドシートが「3:00」を3時間（0.125日）にした場合
         assert_eq!(time_value(&json!(0.125)), Some(180.0));
         assert_eq!(time_value(&json!(95)), Some(95.0));

@@ -29,6 +29,7 @@ mod bound;
 mod edit;
 mod fflogs_login;
 mod header;
+mod history;
 mod import;
 mod live;
 mod mine;
@@ -41,6 +42,7 @@ mod side;
 mod side_comments;
 mod side_event;
 mod side_member;
+mod time_input;
 mod timeline;
 mod toolbar;
 
@@ -114,12 +116,20 @@ enum ImportMode {
 
 /// 照合に使った練習のログと、その結果。プランを直すたびに結果を計算し直すので、一覧もその場で変わる
 struct ReviewLog {
+    /// どのログと照合したか（ボスの名前と何回目か）
+    label: String,
     pulls: Vec<raid_room_core::Pull>,
     result: ReviewResult,
     /// 前の練習日の控え（1晩ぶんの照合で、残っているとき）
     before: Option<raid_room_core::PracticeDay>,
     /// 予定のほうを動かす案（いつも同じだけずれている軽減）
     retimes: Vec<raid_room_core::Retime>,
+    /// ログの攻撃が、プランの攻撃と合っている（違うボスのログではない）
+    same_boss: bool,
+    /// 攻撃が合わなくても、結果を見る（攻撃の名前を自分で付けたプラン）
+    anyway: bool,
+    /// 一覧で押した行と、その軽減（予定にない使用なら None）。軽減表で枠を付ける
+    pointed: Option<(String, Option<String>)>,
 }
 
 enum ReviewResult {
@@ -127,35 +137,6 @@ enum ReviewResult {
     One(raid_room_core::Review),
     /// 1晩の練習をまとめた照合
     Night(raid_room_core::PracticeSummary),
-}
-
-/// 1つのプランの、元に戻す / やり直しの履歴
-struct History {
-    undo: Vec<Plan>,
-    redo: Vec<Plan>,
-    /// 離れたときのプラン（保存した形）。開き直したときに同じでなければ（ほかのウィンドウで直されたなど）履歴は使わない
-    left: String,
-}
-
-/// コメント欄の入力の使い道
-#[derive(Clone, PartialEq, Debug)]
-pub(crate) enum CommentMode {
-    New,
-    /// このコメントに返信する
-    Reply(String),
-    /// このコメントを書き直す
-    Edit(String),
-}
-
-impl CommentMode {
-    /// 空の入力欄に出す文字
-    fn placeholder(&self) -> &'static str {
-        match self {
-            CommentMode::New => "コメント",
-            CommentMode::Reply(_) => "返信",
-            CommentMode::Edit(_) => "コメントを書き直す",
-        }
-    }
 }
 
 /// スプレッドシートの処理中の操作
@@ -208,13 +189,8 @@ pub struct PlannerView {
     /// 圧縮表示でのレーン割り当て（配置ID → レーン番号）とメンバーごとのレーン数
     packed: HashMap<String, usize>,
     packed_lanes: HashMap<String, usize>,
-    /// 元に戻す / やり直し（変更前のプランを積む）
-    undo_stack: Vec<Plan>,
-    redo_stack: Vec<Plan>,
-    /// 開いていないプランの履歴（アプリを閉じるまで）。戻ってきたときに、続きから元に戻せる
-    histories: HashMap<String, History>,
-    /// 最後に確定した状態（次の変更で undo_stack に積む）
-    committed: Plan,
+    /// 元に戻す / やり直し
+    history: history::History,
     pps: f32,
     t0: f32,
     selection: Selection,
@@ -233,15 +209,12 @@ pub struct PlannerView {
     icons_ready: HashSet<String>,
     /// 新しい版（あればツールバーで知らせる）
     update_available: Option<platform::update::Release>,
-    comment_input: Entity<InputState>,
-    /// コメント欄の入力が、新しいコメント・返信・編集のどれか
-    comment_mode: CommentMode,
-    /// コメント欄の入力がどれのものか（プランの ID と対象）。選び直したら入れ替える
-    comment_for: (String, CommentTarget),
-    /// ほかの対象に書きかけたコメント
-    comment_drafts: Vec<((String, CommentTarget), CommentMode, String)>,
+    /// コメントの入力欄と書きかけ
+    comments: side_comments::CommentBox,
     /// 選んでいる攻撃の名前
     event_name: bound::BoundInput,
+    /// 選んでいる攻撃・スキルの時刻の欄
+    time_input: time_input::TimeInput,
     /// 選んでいる練習日の日付・開始・終了・メモ
     session_inputs: [bound::BoundInput; 4],
     /// 左端の列で選んでいる機能
@@ -253,8 +226,7 @@ pub struct PlannerView {
     room_seen: raid_room_store::Room,
     /// 最後に消した練習日（部屋の ID と中身）。戻せるように覚えておく
     deleted_session: Option<(String, raid_room_core::Session)>,
-    /// 「自分」を選び直しているところ
-    picking_me: bool,
+    mine: mine::Mine,
     /// 日程で、過ぎた練習日をすべて出すか
     show_past: bool,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
@@ -283,9 +255,9 @@ pub struct PlannerView {
     /// 開いているプランの ID と、その付属情報（スプレッドシートの URL・同期の記録）
     plan_id: String,
     meta: raid_room_store::PlanMeta,
-    import_anonymize: bool,
-    import_casts: bool,
     import_mode: ImportMode,
+    /// URL だけではどの戦闘か決まらず、選んでもらっているところ
+    import_ask: Option<import::Ask>,
     /// 今のプランを照合したログ（別のプランを開くと消す）
     review_log: Option<ReviewLog>,
     /// 前の練習日から直った軽減の一覧を開いている
@@ -293,7 +265,7 @@ pub struct PlannerView {
     /// ライブログの直前の回（保存しない）
     live: live::LiveLog,
     importing: bool,
-    import_msg: Option<String>,
+    import_msg: Option<import::Note>,
     /// FF Logs の接続設定（Client ID / Secret の入力）
     ff_id_input: Entity<InputState>,
     ff_secret_input: Entity<InputState>,
@@ -385,12 +357,6 @@ impl PlannerView {
     pub fn with_startup(start: Startup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Startup { plan, plan_id, meta, skills, ui, status, offline, storage } = start;
         let book = skills.for_plan(&plan).unwrap_or(skills.latest()).clone();
-        let comment_input = cx.new(|cx| InputState::new(window, cx).placeholder("コメント"));
-        let sub = cx.subscribe_in(&comment_input, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                this.submit_comment(window, cx);
-            }
-        });
         // 練習日の日付・開始・終了・メモの入力欄（Enter か、ほかを押したら確定）
         let session_inputs = ["2027/1/8", "21:00", "24:00", "メモ"].map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
         let session_subs: Vec<Subscription> = session_inputs
@@ -403,6 +369,18 @@ impl PlannerView {
                 })
             })
             .collect();
+        // 書きかけのまま閉じても、書いたものを残す
+        let closing = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            closing
+                .update(cx, |this, cx| {
+                    let known = this.disk_changed;
+                    this.commit_inputs(cx);
+                    // ほかのウィンドウの編集とぶつかって保存できなかったら、1度は閉じずに知らせを見せる
+                    known || !this.disk_changed
+                })
+                .unwrap_or(true)
+        });
         let room_id = meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
         let event_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("攻撃の名前"));
         let sub_ev = cx.subscribe_in(&event_name_input, window, |this, _, ev: &InputEvent, _, cx| {
@@ -431,8 +409,8 @@ impl PlannerView {
             s.set_value(saved_sheet, window, cx);
             s
         });
-        let committed = plan.clone();
         let mut this = Self {
+            history: history::History::new(&plan),
             plan,
             skills,
             book,
@@ -446,10 +424,6 @@ impl PlannerView {
             lanes: HashMap::new(),
             packed: HashMap::new(),
             packed_lanes: HashMap::new(),
-            undo_stack: Vec::new(),
-            histories: HashMap::new(),
-            redo_stack: Vec::new(),
-            committed,
             pps: 7.0,
             t0: -10.0,
             selection: Selection::None,
@@ -462,18 +436,16 @@ impl PlannerView {
             hbar_drag: None,
             icons_ready: HashSet::new(),
             update_available: None,
-            comment_input,
-            comment_mode: CommentMode::New,
-            comment_for: (String::new(), CommentTarget::Plan),
-            comment_drafts: Vec::new(),
+            comments: side_comments::CommentBox::new(window, cx),
             deleted_session: None,
             event_name: bound::BoundInput::new(event_name_input),
+            time_input: time_input::TimeInput::new(window, cx),
             session_inputs: session_inputs.map(bound::BoundInput::new),
             mode: Mode::Plan,
             room_id: room_id.clone(),
             room: storage.load_room(&room_id),
             room_seen: storage.load_room(&room_id),
-            picking_me: false,
+            mine: mine::Mine::default(),
             show_past: false,
             window_title: String::new(),
             event_move_group: None,
@@ -492,9 +464,8 @@ impl PlannerView {
             id_salt: if offline { String::new() } else { platform::random_token(3) },
             plan_id,
             meta,
-            import_anonymize: false,
-            import_casts: true,
             import_mode: ImportMode::NewPlan,
+            import_ask: None,
             review_log: None,
             show_fixed: false,
             live: live::LiveLog::new(window, cx),
@@ -514,7 +485,7 @@ impl PlannerView {
             storage,
             focus: cx.focus_handle(),
             _subs: {
-                let mut v = vec![sub, sub_ev, sub_m, sub_t];
+                let mut v = vec![sub_ev, sub_m, sub_t];
                 v.extend(session_subs);
                 v
             },
@@ -622,14 +593,17 @@ fn skill_summary(s: &Skill) -> String {
 
 impl Render for PlannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drop_stale_selection();
         self.sync_name_inputs(window, cx);
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
-        let input_focused =
-            [&self.comment_input, &self.url_input, &self.sheet_input, &self.live.url].iter().any(|i| i.focus_handle(cx).is_focused(window))
-                || [&self.event_name, &self.member_name, &self.plan_title]
-                    .into_iter()
-                    .chain(self.session_inputs.iter())
-                    .any(|b| b.is_focused(window, cx));
+        let input_focused = [&self.comments.input, &self.url_input, &self.sheet_input, &self.live.url]
+            .iter()
+            .any(|i| i.focus_handle(cx).is_focused(window))
+            || [&self.event_name, &self.member_name, &self.plan_title]
+                .into_iter()
+                .chain(self.session_inputs.iter())
+                .any(|b| b.is_focused(window, cx))
+            || self.time_input.is_focused(window, cx);
         // ウィンドウのタイトルに部屋の名前
         let title = format!("{} — レイドルーム", self.room_title());
         if title != self.window_title {

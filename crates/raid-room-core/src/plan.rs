@@ -541,6 +541,32 @@ impl Plan {
     }
 }
 
+/// 人が書いた時刻「1:23.5」「-0:10」「83.5」を秒に。全角の数字・記号も読む
+pub fn parse_time(s: &str) -> Option<f32> {
+    let s: String = s
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '＋' => '+',
+            '－' | '−' | 'ー' => '-',
+            '．' => '.',
+            '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c),
+            '：' => ':',
+            _ => c,
+        })
+        .collect();
+    let (neg, body) = match s.strip_prefix('-') {
+        Some(b) => (true, b),
+        None => (false, s.as_str()),
+    };
+    let v = match body.split_once(':') {
+        Some((m, sec)) => m.parse::<f32>().ok()? * 60.0 + sec.parse::<f32>().ok()?,
+        None => body.parse::<f32>().ok()?,
+    };
+    // 「inf」「nan」も数として読めてしまうので除く
+    v.is_finite().then_some(if neg { -v } else { v })
+}
+
 /// 秒数を「m:ss」表記に。負数は「-0:10」。
 pub fn format_time(t: f32) -> String {
     // 先に 0.1 秒単位に丸めてから分と秒に分ける（59.97 秒が「0:60」にならないように）
@@ -553,6 +579,16 @@ pub fn format_time(t: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_times() {
+        for (text, t) in [("1:23.5", 83.5), ("-0:10", -10.0), ("83.5", 83.5), ("１：２３", 83.0), (" 0:05 ", 5.0)] {
+            assert_eq!(parse_time(text), Some(t), "{text}");
+        }
+        for text in ["", "あとで", "1:2:3", "inf", "nan", "-"] {
+            assert_eq!(parse_time(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn time_format() {

@@ -90,7 +90,7 @@ impl PlannerView {
         self.live.busy = true;
         self.live.watching = self.live.auto;
         let skills = self.skills.clone();
-        let opts = raid_room_fflogs::Options { anonymize: self.import_anonymize, include_casts: false };
+        let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts: false };
         self.live.task = Some(cx.spawn(async move |this, cx| {
             let mut client = None;
             let (mut idle, mut errors) = (0, 0);
@@ -130,7 +130,7 @@ impl PlannerView {
 
     /// このレポートの、もう表示している回
     fn live_known(&self, report: &ReportRef) -> Option<u64> {
-        self.live.shown.as_ref().filter(|(code, _)| *code == report.code).map(|(_, p)| p.info.fight)
+        self.live.shown.as_ref().filter(|(code, _)| *code == report.code).map(|(_, p)| p.fight.id)
     }
 
     /// 1回確かめた結果を画面に出す。続けて確かめるなら true
@@ -276,11 +276,6 @@ impl PlannerView {
     /// 何回目・どこまで進んだか・印の見方
     fn render_live_summary(&self, p: &LatestPull) -> impl IntoElement {
         let table = &self.live.table;
-        let result = match (p.info.kill, p.info.remaining) {
-            (true, _) => "撃破".to_string(),
-            (false, Some(r)) => format!("残り {r:.1}%"),
-            (false, None) => "ワイプ".to_string(),
-        };
         let mut notes = Vec::new();
         if !table.compared {
             notes.push("開いているプランと攻撃が合わないので、予定とは比べていません".to_string());
@@ -304,12 +299,7 @@ impl PlannerView {
             .gap_3()
             .px_3()
             .pb_2()
-            .child(div().id("live-summary").test_support().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!(
-                "{}　{}回目　{}　{result}",
-                p.pull.plan.title.trim_end_matches("（FF Logs）"),
-                p.info.number,
-                format_time(p.secs)
-            )))
+            .child(div().id("live-summary").test_support().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(p.fight.label()))
             .children(notes.into_iter().map(|n| {
                 div().flex().items_center().gap_1().text_xs().text_color(warn()).child(Icon::new(Ic::TriangleAlert).size(px(12.0))).child(n)
             }))

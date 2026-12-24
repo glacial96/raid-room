@@ -525,7 +525,7 @@ impl PlannerView {
                         .child(Icon::new(icon).size(px(14.0)).text_color(text_dim()))
                         .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)),
                 )
-                .child(div().flex_1().child(Input::new(&self.session_inputs[i].input).small()))
+                .child(self.bound_field(&self.session_inputs[i], cx).flex_1())
         };
         let notes: Vec<(String, String)> = s
             .replies

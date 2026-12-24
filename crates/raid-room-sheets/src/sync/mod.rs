@@ -9,6 +9,8 @@ mod align;
 #[cfg(test)]
 mod fake;
 mod guide;
+#[cfg(test)]
+mod lost_tests;
 mod paint;
 #[cfg(test)]
 mod people_tests;
@@ -28,7 +30,7 @@ use crate::canon::{self, Canon, PlanSummary, RawTab};
 use crate::layout::{
     COL_ID, COL_MITIGATION, COL_NAME, COL_SNAP, COL_TYPE_ICON, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, FIXED_KEYS, Grid, HEADER_ROWS,
     IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEY_ROW, Kept, SheetEdits, VISIBLE_HEADER_ROWS, apply_comment_edits,
-    apply_grid_edits, build_table,
+    apply_grid_edits, build_table, rescue_cells,
 };
 use crate::member_view::{M_ID, M_SNAP, MEMBER_HEADERS, apply_member_edits};
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
@@ -627,6 +629,10 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
 
     // 表示用のタブ（プランが1つならタブ名に短い名前を付けない）
     let single = canon.plans().len() <= 1;
+    let table = build_table(&merged, book);
+    if let Some(grid) = find_view(&f.info, &plan_id, ViewKind::Mitigation).and_then(|s| f.views.get(&sheet_id_of(s))) {
+        rescue_cells(&mut edits, grid, &table.rows.iter().map(|r| r.id.as_str()).collect());
+    }
     let kept = |tab: &str| -> Vec<usize> {
         let row = |k: &Kept| match k {
             Kept::Row { row, .. } if tab == IN_MITIGATION => Some(*row),
@@ -659,7 +665,6 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         let start = reqs.len();
         let (id, look) = match kind {
             ViewKind::Mitigation => {
-                let table = build_table(&merged, book);
                 let shape = Shape {
                     head: HEADER_ROWS,
                     frozen: (VISIBLE_HEADER_ROWS, COL_NAME + 1),

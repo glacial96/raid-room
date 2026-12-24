@@ -12,14 +12,12 @@ pub(super) const DUTY_HEAD_ROWS: usize = 3;
 /// 「担当」タブの左の、メンバーの名前の列。右へ送っても見えるように固定する
 pub(super) const DUTY_INDEX_COLS: usize = 1;
 /// 「担当」タブのいちばん上の案内。自分の担当を最初に見るタブなので、ここで直すものだと思われやすい
-pub(super) const DUTY_GUIDE: &str =
-    "見るだけの一覧です。直すのは「軽減表」タブで。左の自分の名前を押し、出てきたリンクを押すと、自分の列へ移れます。";
+pub(super) const DUTY_GUIDE: &str = "見るだけの一覧です。直すのは「軽減表」タブで。";
 
 /// 軽減表の「ボスの攻撃」の見出し。見出しは3行ぶんの高さがあるので、空いているところに書き方を出す
 /// （列は隠し行の印で見つけるので、見出しの文は自由に変えてよい）
 const ATTACK_HEAD: &str = "ボスの攻撃";
-const ATTACK_GUIDE: &str =
-    "スキルを使い始める行に\nチェックを入れます。\n効果が続く行は、自動で\n色が付きます。\n\n自分が使う順は、\n「担当」タブにあります。";
+const ATTACK_GUIDE: &str = "スキルを使い始める行に\nチェックを入れます";
 
 /// 軽減表の「ボスの攻撃」の見出しに書く文
 pub(super) fn attack_head() -> String {

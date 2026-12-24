@@ -284,14 +284,8 @@ impl Shape<'_> {
             item(adopted(r).unwrap_or(&ids[r])).map_or(Now::Drop, Now::Item)
         };
         let rows: Vec<Now> = (self.head..table).map(row).collect();
-        // 表の途中に人が足した行で、人の列にだけ書いてあるもの: 読み取れなかった行と同じく、表の下に残す
         let is_ours = |c: usize| !keys[c].is_empty() && (self.cols.contains(&keys[c]) || (self.ours)(&keys[c]));
         let theirs: Vec<usize> = (0..width).filter(|c| !is_ours(*c)).collect();
-        let noted = |r: &usize| {
-            let nobody = ids[*r].is_empty() && adopted(*r).is_none_or(String::is_empty) && !self.kept.contains(r);
-            rows[*r - self.head] == Now::Drop && nobody && theirs.iter().any(|c| !blank(at(now, *r, *c), false))
-        };
-        let kept: Vec<usize> = self.kept.iter().copied().chain((self.head..table).filter(noted)).collect();
         let mut rows = arrange(self.head, &rows, self.rows.len(), size.0.max(height) - table);
         // 離れた空行に足された行は、表の中に新しい行を挿入して移す
         for (i, id) in self.rows.iter().enumerate() {
@@ -300,6 +294,12 @@ impl Shape<'_> {
                 line.from = self.adopted.iter().rev().find(|a| a.1 == *id).map(|a| a.0);
             }
         }
+        // なくなる行の、人の列に書いてあるもの（途中に足した行、アプリで消した攻撃の行など）: 読み取れなかった行と同じく、表の下に残す
+        let left = |r: &usize| {
+            let gone = !self.kept.contains(r) && rows.lines.iter().all(|l| l.source() != Some(*r));
+            gone && theirs.iter().any(|c| !blank(at(now, *r, *c), false))
+        };
+        let kept: Vec<usize> = self.kept.iter().copied().chain((self.head..table).filter(left)).collect();
 
         reqs.push(json!({ "unmergeCells": { "range": { "sheetId": id } } }));
         for (dim, steps) in [("ROWS", &rows), ("COLUMNS", &cols)] {
