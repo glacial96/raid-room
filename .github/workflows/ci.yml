@@ -33,13 +33,7 @@ jobs:
           git checkout --detach FETCH_HEAD
       - name: 環境の用意
         run: tools/setup.sh
-      # キャッシュがない回（Rust や依存クレートの版を変えたとき）のコンパイルを軽くする
-      - name: CI 用の cargo の設定
-        run: cp .github/ci-cargo.toml ~/.cargo/config.toml
       - uses: Swatinem/rust-cache@v2
-        with:
-          # 設定を変えたら、前のキャッシュを使わない
-          key: ${{ hashFiles('.github/ci-cargo.toml') }}
       # 手元の確認と同じもの（構成の決まり・書式・clippy・すべてのテスト・Web 向けのコンパイル）
       - run: cargo xtask check
 

@@ -22,7 +22,7 @@
 
 ## 1. ビルドと起動（V4）
 
-- [ ] Rust は rustup で入れてある（版は `rust-toolchain.toml` のものが自動で入る）。Visual Studio Build Tools の「C++ によるデスクトップ開発」が入っている
+- [ ] Rust は stable の最新。Visual Studio Build Tools の「C++ によるデスクトップ開発」が入っている
 - [ ] `cargo build --release -p raid-room-app` が通る（Linux からは確かめられない部分）
 - [ ] `target\release\raid-room.exe` をダブルクリックで起動する。黒いコンソールの窓が出ない
 - [ ] SmartScreen・ウイルス対策ソフトに止められないか（止められたら「詳細情報」→「実行」で起動するか）
