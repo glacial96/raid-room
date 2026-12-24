@@ -5,9 +5,9 @@ use super::*;
 /// 攻撃を差し替えた結果
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Replaced {
-    /// 動かした割り当ての数
+    /// 受けていた攻撃に合わせて動かした割り当ての数
     pub moved: usize,
-    /// 受けていた攻撃がなくなった割り当ての数
+    /// 受けていた攻撃がなくなった割り当ての数（いちばん近い攻撃と同じだけ動かす）
     pub orphaned: usize,
     /// 攻撃がなくなって、いっしょに消えたコメントの数
     pub lost_comments: usize,
@@ -64,14 +64,13 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
     let (mut moved, mut orphaned) = (0, 0);
     for (pid, anchor) in anchors {
         let attack = anchor.as_ref().and_then(|(eid, offset)| Some(plan.event(eid)?.time + offset));
-        if anchor.is_some() && attack.is_none() {
-            orphaned += 1;
-        }
+        let lost = anchor.is_some() && attack.is_none();
+        orphaned += usize::from(lost);
         let Some(p) = plan.placement_mut(&pid) else { continue };
         let new = ((attack.unwrap_or_else(|| to_log_time(&shifts, p.time))) * 10.0).round() / 10.0;
         if (new - p.time).abs() > 0.05 {
             p.time = new;
-            moved += 1;
+            moved += usize::from(!lost);
         }
     }
     Replaced { moved, orphaned, lost_comments }

@@ -6,13 +6,13 @@ pub mod convert;
 #[cfg(feature = "desktop")]
 pub mod login;
 
-pub use api::{Choices, Client, Fetched, Fight, Latest, RawFight, ReportRef, fetch_icon};
+pub use api::{BossFights, Choices, Client, Fetched, Fight, Latest, RawFight, ReportRef, fetch_icon};
 pub use audit::Audit;
 pub use convert::{Options, Report, to_plan};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("FF Logs のレポートURLではありません: {0}")]
+    #[error("FF Logs のレポートURLではありません（https://ja.fflogs.com/reports/… の形のものを貼ってください）: {0}")]
     BadUrl(String),
     #[error("FF Logs の認証に失敗しました（Client ID / Secret を確認してください）: {0}")]
     Auth(String),

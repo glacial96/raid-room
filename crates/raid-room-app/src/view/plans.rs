@@ -34,7 +34,7 @@ impl PlannerView {
         self.names_stale();
         self.confirm_delete = None;
         self.review_log = None;
-        self.fight_pick = None;
+        self.import_ask = None;
         // 前のプランについての知らせを残さない
         self.import_msg = None;
         self.status = SharedString::default();

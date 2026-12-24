@@ -93,21 +93,26 @@ impl Meta {
 
     /// どの戦闘のことかを選んでもらうための一覧
     fn choices(&self, r: &ReportRef) -> Result<Choices, Error> {
-        let fights: Vec<Fight> = {
-            // 同じボスをまとめる（最後に挑んだボスから。中は新しい順）
-            let mut groups: Vec<Vec<&Value>> = Vec::new();
-            for f in finished(self.fights()).rev() {
-                match groups.iter_mut().find(|g| is_same_boss(g[0], f)) {
-                    Some(g) => g.push(f),
-                    None => groups.push(vec![f]),
-                }
+        // 同じボスをまとめる（最後に挑んだボスから。中は新しい順）
+        let mut groups: Vec<Vec<&Value>> = Vec::new();
+        for f in finished(self.fights()).rev() {
+            match groups.iter_mut().find(|g| is_same_boss(g[0], f)) {
+                Some(g) => g.push(f),
+                None => groups.push(vec![f]),
             }
-            groups.into_iter().flatten().filter_map(|f| fight_of(&self.0, f)).collect()
-        };
-        if fights.is_empty() {
+        }
+        let bosses: Vec<BossFights> = groups
+            .into_iter()
+            .map(|g| BossFights {
+                name: boss_name(&self.0, g[0]),
+                pulls: same_boss(self.fights(), g[0]).len(),
+                fights: g.into_iter().filter_map(|f| fight_of(&self.0, f)).collect(),
+            })
+            .collect();
+        if bosses.is_empty() {
             return Err(Error::Api("このレポートには、終わったボスとの戦闘がありません".into()));
         }
-        Ok(Choices { report: r.clone(), fights })
+        Ok(Choices { report: r.clone(), bosses })
     }
 
     /// イベントをまだ入れていない1戦闘
@@ -146,10 +151,9 @@ impl Meta {
 /// まとめて照合するときに、短すぎる戦闘（すぐやり直したもの）を外す長さ（ミリ秒）
 const MIN_PULL_MS: f64 = 30_000.0;
 
-/// `chosen` と同じボス・同じ難度の戦闘（短すぎるものは除く）
+/// `chosen` と同じボス・同じ難度の、終わった戦闘（短すぎるものは除く）
 fn same_boss<'a>(fights: &'a [Value], chosen: &Value) -> Vec<&'a Value> {
-    fights
-        .iter()
+    finished(fights)
         .filter(|f| is_same_boss(f, chosen))
         .filter(|f| f["endTime"].as_f64().unwrap_or(0.0) - f["startTime"].as_f64().unwrap_or(0.0) >= MIN_PULL_MS)
         .collect()
@@ -244,11 +248,23 @@ fn latest_fight(report: &Value) -> Option<Fight> {
     fight_of(report, finished(fights).next_back()?)
 }
 
-/// どの戦闘のことか分からないときに、選んでもらう一覧（新しい順）
+/// どの戦闘のことか分からないときに、選んでもらう一覧（最後に挑んだボスから）
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choices {
     /// URL が指していたもの。`fight` があれば、その番号の戦闘がなかった
     pub report: ReportRef,
+    /// 1つ以上ある
+    pub bosses: Vec<BossFights>,
+}
+
+/// レポートの中の、同じボス・同じ難度の戦闘
+#[derive(Debug, Clone, PartialEq)]
+pub struct BossFights {
+    /// ボスの名前（違うボスでも同じ名前のことがある。1回ごとの戦闘の名前は、同じボスでも違うことがある）
+    pub name: String,
+    /// まとめて照合で読む戦闘の数（短すぎるものは除く）
+    pub pulls: usize,
+    /// 新しい順。1つ以上ある
     pub fights: Vec<Fight>,
 }
 
@@ -266,7 +282,8 @@ impl<T> Fetched<T> {
         match self {
             Fetched::Done(v) => Ok(v),
             Fetched::Choose(c) => {
-                let list: Vec<String> = c.fights.iter().map(|f| format!("  fight={} {} {}回目", f.id, f.boss, f.number)).collect();
+                let list: Vec<String> =
+                    c.bosses.iter().flat_map(|b| &b.fights).map(|f| format!("  fight={} {} {}回目", f.id, f.boss, f.number)).collect();
                 Err(Error::Api(format!("URL に戦闘の番号（?fight=N）を付けてください\n{}", list.join("\n"))))
             }
         }
@@ -427,9 +444,14 @@ impl Client {
         // 番号がなくても、ボスが1種類だけなら聞かない
         let chosen = meta.chosen(r);
         let same = chosen.map(|f| same_boss(meta.fights(), f)).or_else(|| only_boss(meta.fights()).filter(|_| r.fight.is_none()));
-        let Some(fights) = same else { return meta.choices(r).map(Fetched::Choose) };
+        let too_short = || Error::Api("30秒以上の戦闘がありません".into());
+        let Some(fights) = same else {
+            let mut choices = meta.choices(r)?;
+            choices.bosses.retain(|b| b.pulls > 0);
+            return if choices.bosses.is_empty() { Err(too_short()) } else { Ok(Fetched::Choose(choices)) };
+        };
         if fights.is_empty() {
-            return Err(Error::Api("30秒以上の戦闘がありません".into()));
+            return Err(too_short());
         }
         let boss = boss_name(&meta.0, fights[0]);
         let ids: Vec<u64> = fights.iter().filter_map(|f| f["id"].as_u64()).collect();
@@ -552,12 +574,13 @@ mod tests {
         assert!(meta.chosen(&at(None)).is_none(), "倒した戦闘があっても、勝手に決めない");
         assert!(meta.chosen(&at(Some(9))).is_none());
         let c = meta.choices(&at(Some(9))).unwrap();
-        let ids: Vec<_> = c.fights.iter().map(|f| (f.id, f.number, f.boss.as_str())).collect();
+        let ids: Vec<_> = c.bosses.iter().flat_map(|b| &b.fights).map(|f| (f.id, f.number, f.boss.as_str())).collect();
         assert_eq!(
             ids,
             vec![(5, 2, "ボス5"), (1, 1, "ボス5"), (3, 1, "ボス6")],
             "同じボスをまとめて新しい順。短すぎるもの・ボスでない敵は出さない"
         );
+        assert_eq!(c.bosses.iter().map(|b| b.pulls).collect::<Vec<_>>(), vec![2, 1]);
         assert_eq!(at(Some(5)).url(), "https://ja.fflogs.com/reports/abc?fight=5");
         assert!(Meta(json!({ "fights": [] })).choices(&at(None)).is_err());
     }

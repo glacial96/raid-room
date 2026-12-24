@@ -98,7 +98,7 @@ fn replacing_events_moves_assignments_with_their_attack() {
     let mut new = Plan::default();
     new.events.push(ev("x1", "全体A", 22.0));
     let done = replace_events(&mut p, &book, new);
-    assert_eq!(done, Replaced { moved: 2, orphaned: 1, lost_comments: 0 });
+    assert_eq!(done, Replaced { moved: 1, orphaned: 1, lost_comments: 0 });
     assert_eq!(p.placement(&a).unwrap().time, 20.0, "ずれ（-2秒）を保って動く");
     assert_eq!(p.placement(&b).unwrap().time, 61.0, "攻撃が消えた割り当ては、近くの攻撃と同じだけ動く");
     assert_eq!(p.events.len(), 1);
@@ -161,6 +161,49 @@ fn repeated_attacks_are_matched_in_order() {
     assert_eq!(replace_events(&mut gone, &book, short).lost_comments, 1);
     assert_eq!(replace_events(&mut p, &book, log), Replaced { moved: 1, orphaned: 0, lost_comments: 0 });
     assert_eq!(p.event(&last).unwrap().time, 16.0);
+}
+
+/// フェーズの始まりが大きくずれても、そのフェーズの攻撃を全部結ぶ（前のフェーズのずれに引っぱられない）
+#[test]
+fn a_late_phase_keeps_all_its_attacks() {
+    let book = SkillBook::bundled();
+    let plan_at = |late: f32| {
+        let mut p = plan_with("PLD");
+        p.phases = vec![
+            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0 },
+            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: 100.0 + late },
+        ];
+        for i in 0..5 {
+            p.add_event(&format!("前{i}"), 10.0 + 15.0 * i as f32, DamageType::Magic);
+        }
+        for i in 0..4 {
+            p.add_event(&format!("後{i}"), 105.0 + 15.0 * i as f32 + late, DamageType::Magic);
+        }
+        p
+    };
+    for late in [-9.0, 7.0, 9.0] {
+        let mut p = plan_at(0.0);
+        let last = p.events[8].id.clone();
+        p.add_comment(crate::plan::CommentTarget::Event(last.clone()), "MT", "ここで無敵");
+        assert_eq!(replace_events(&mut p, &book, plan_at(late)).lost_comments, 0, "{late}秒");
+        assert_eq!(p.event(&last).unwrap().time, 150.0 + late);
+    }
+}
+
+/// 7秒おきに続く攻撃がログで1回多くても、時刻の近いものどうしを結ぶ（先に来たものが隣の相手を取らない）
+#[test]
+fn an_extra_repeat_does_not_shift_the_others() {
+    let plan_at = |times: &[f32]| {
+        let mut p = plan_with("PLD");
+        times.iter().for_each(|t| {
+            p.add_event("波", *t, DamageType::Magic);
+        });
+        p
+    };
+    let mut p = plan_at(&[27.0, 34.0]);
+    let last = p.events[1].id.clone();
+    replace_events(&mut p, &SkillBook::bundled(), plan_at(&[21.5, 28.5, 35.5]));
+    assert_eq!(p.event(&last).unwrap().time, 35.5);
 }
 
 #[test]

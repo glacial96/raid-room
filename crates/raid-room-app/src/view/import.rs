@@ -13,23 +13,22 @@ pub(super) enum PickFor {
     Night,
 }
 
-/// URL だけでは戦闘が決まらなかったときの、選んでもらう一覧
-pub(super) struct FightPick {
-    pub(super) choices: raid_room_fflogs::Choices,
-    pub(super) then: PickFor,
+/// 読んだあと、続ける前に人に聞くこと
+pub(super) enum Ask {
+    /// URL だけでは戦闘が決まらなかったので、選んでもらう
+    Fight { choices: raid_room_fflogs::Choices, then: PickFor },
+    /// 違うボスのログらしいので、攻撃を差し替える前に確かめる
+    OtherBoss { label: String, log: Box<Plan>, note: String },
 }
 
 /// 「攻撃だけ差し替え」で起きたことの知らせ。なくなったものは必ず言う
-fn replaced_note(done: &raid_room_core::Replaced, other_boss: bool) -> String {
+fn replaced_note(done: &raid_room_core::Replaced) -> String {
     let mut parts = Vec::new();
-    if other_boss {
-        parts.push("違うボスのログかもしれません".to_string());
-    }
     if done.lost_comments > 0 {
         parts.push(format!("なくなった攻撃のコメント {}件が消えました", done.lost_comments));
     }
     if done.orphaned > 0 {
-        parts.push(format!("割り当て {}件は、受けていた攻撃がなくなりました", done.orphaned));
+        parts.push(format!("割り当て {}件は、受けていた攻撃がなくなったので、近くの攻撃に合わせて動かしました", done.orphaned));
     }
     if !parts.is_empty() {
         parts.push("Ctrl+Z で差し替える前に戻せます".to_string());
@@ -56,7 +55,7 @@ impl PlannerView {
             return None;
         }
         self.import_msg = None;
-        self.fight_pick = None;
+        self.import_ask = None;
         if self.offline {
             return None;
         }
@@ -97,21 +96,30 @@ impl PlannerView {
             Ok(Fetched::Done((fight, r))) if mode == ImportMode::Compare => {
                 self.set_review(fight.label(), vec![raid_room_core::Pull { plan: r.plan, downs: r.downs }], false, cx);
             }
+            Ok(Fetched::Done((fight, r))) if mode == ImportMode::EventsOnly => {
+                if raid_room_core::same_boss(&self.plan, &r.plan) == Some(false) {
+                    let done = raid_room_core::replace_events(&mut self.plan.clone(), &self.book, r.plan.clone());
+                    let note = format!(
+                        "差し替えると、コメント {}件が消え、割り当て {}件は受ける攻撃がなくなります",
+                        done.lost_comments, done.orphaned
+                    );
+                    self.import_ask = Some(Ask::OtherBoss { label: fight.label(), log: Box::new(r.plan), note });
+                } else {
+                    self.swap_events(&fight.label(), r.plan, cx);
+                }
+            }
             Ok(Fetched::Done((fight, r))) => {
-                let summary = match mode {
-                    ImportMode::EventsOnly => format!("攻撃を差し替えました: {}（攻撃 {}件）", fight.label(), r.plan.events.len()),
-                    _ => format!(
-                        "取り込みました: {}（{}人、攻撃 {}件、軽減 {}件）",
-                        fight.label(),
-                        r.plan.members.len(),
-                        r.plan.events.len(),
-                        r.matched_casts
-                    ),
-                };
+                let summary = format!(
+                    "取り込みました: {}（{}人、攻撃 {}件、軽減 {}件）",
+                    fight.label(),
+                    r.plan.members.len(),
+                    r.plan.events.len(),
+                    r.matched_casts
+                );
                 self.apply_import(r.plan, mode, window, cx);
                 self.import_msg = Some(summary);
             }
-            Ok(Fetched::Choose(choices)) => self.fight_pick = Some(FightPick { choices, then: PickFor::Import(mode) }),
+            Ok(Fetched::Choose(choices)) => self.import_ask = Some(Ask::Fight { choices, then: PickFor::Import(mode) }),
             Err(e) => self.import_msg = Some(e.to_string()),
         }
         cx.notify();
@@ -127,60 +135,53 @@ impl PlannerView {
         if self.importing {
             return;
         }
-        let Some(pick) = self.fight_pick.take() else { return };
-        let url = raid_room_fflogs::ReportRef { fight: Some(id), ..pick.choices.report }.url();
+        let Some(Ask::Fight { choices, then }) = self.import_ask.take() else { return };
+        let url = raid_room_fflogs::ReportRef { fight: Some(id), ..choices.report }.url();
         self.url_input.update(cx, |s, cx| s.set_value(url, window, cx));
-        match pick.then {
+        match then {
             PickFor::Import(mode) => self.start_import(mode, window, cx),
             PickFor::Night => self.start_night_review(window, cx),
         }
     }
 
     /// 戦闘の一覧。押すと、その戦闘で続きをする
-    fn render_fight_pick(&self, pick: &FightPick, cx: &mut Context<Self>) -> impl IntoElement {
-        let ask = match pick.then {
+    fn render_fight_pick(&self, choices: &raid_room_fflogs::Choices, then: PickFor, cx: &mut Context<Self>) -> impl IntoElement {
+        let ask = match then {
             PickFor::Import(ImportMode::NewPlan) => "どの戦闘を取り込みますか",
             PickFor::Import(ImportMode::Replace) => "どの戦闘で置き換えますか",
             PickFor::Import(ImportMode::EventsOnly) => "どの戦闘の攻撃に差し替えますか",
             PickFor::Import(ImportMode::Compare) => "どの戦闘と照合しますか",
             PickFor::Night => "どのボスの戦闘と照合しますか",
         };
-        let missing = pick.choices.report.fight.map(|n| format!("このレポートに、{n}番の戦闘はありません"));
+        let missing = choices.report.fight.map(|n| format!("このレポートに、{n}番の戦闘はありません"));
         let mut list = div().id("fight-pick").test_support().flex().flex_col().gap_0p5();
-        let mut boss = "";
-        let mut listed: Option<&String> = None;
-        for f in &pick.choices.fights {
-            if f.boss != boss {
-                boss = &f.boss;
-                list = list.child(div().pt_1().text_xs().font_weight(FontWeight::BOLD).text_color(accent()).child(f.boss.clone()));
-            }
+        let row = |id: u64, icon: Ic, color: Hsla, label: String, cx: &mut Context<Self>| {
+            div()
+                .id(ElementId::Name(format!("fight-{id}").into()))
+                .test_support()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .px_1p5()
+                .py_0p5()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|d| d.bg(surface_hover()))
+                .child(Icon::new(icon).size(px(13.0)).text_color(color))
+                .child(div().text_xs().child(label))
+                .on_click(cx.listener(move |this, _, window, cx| this.pick_fight(id, window, cx)))
+        };
+        for b in &choices.bosses {
+            list = list.child(div().pt_1().text_xs().font_weight(FontWeight::BOLD).text_color(accent()).child(b.name.clone()));
             // まとめて照合では、ボスごとに1行だけ
-            let night = pick.then == PickFor::Night;
-            if night && listed.replace(&f.boss) == Some(&f.boss) {
+            if let (PickFor::Night, Some(f)) = (then, b.fights.first()) {
+                list = list.child(row(f.id, Ic::Layers, text_faint(), format!("{}回の戦闘", b.pulls), cx));
                 continue;
             }
-            let (icon, color, label) = match (night, f.kill) {
-                (true, _) => (Ic::Layers, text_faint(), format!("{}回の戦闘", f.number)),
-                (false, true) => (Ic::CircleCheck, good(), f.short_label()),
-                (false, false) => (Ic::Skull, text_faint(), f.short_label()),
-            };
-            let id = f.id;
-            list = list.child(
-                div()
-                    .id(ElementId::Name(format!("fight-{id}").into()))
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(surface_hover()))
-                    .child(Icon::new(icon).size(px(13.0)).text_color(color))
-                    .child(div().text_xs().child(label))
-                    .on_click(cx.listener(move |this, _, window, cx| this.pick_fight(id, window, cx))),
-            );
+            for f in &b.fights {
+                let (icon, color) = if f.kill { (Ic::CircleCheck, good()) } else { (Ic::Skull, text_faint()) };
+                list = list.child(row(f.id, icon, color, f.short_label(), cx));
+            }
         }
         div()
             .flex()
@@ -189,6 +190,40 @@ impl PlannerView {
             .when_some(missing, |d, m| d.child(div().text_xs().text_color(warn()).child(m)))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(ask))
             .child(list)
+    }
+
+    /// 違うボスのログらしいときに、差し替える前に確かめる
+    fn render_other_boss(&self, label: &str, note: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("swap-other-boss")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_xs()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(label.to_string()))
+            .child(div().text_color(warn()).child(
+                "このログの攻撃は、開いているプランの攻撃とほとんど合わないので、まだ差し替えていません。違うボスのログか、攻撃を自分で並べたプランだと、こうなります",
+            ))
+            .child(note.to_string())
+            .child(div().flex().child(Button::new("swap-anyway").xsmall().danger().label("このまま差し替える").on_click(cx.listener(
+                |this, _, _, cx| {
+                    if let Some(Ask::OtherBoss { label, log, .. }) = this.import_ask.take() {
+                        this.swap_events(&label, *log, cx);
+                        cx.notify();
+                    }
+                },
+            ))))
+    }
+
+    /// 攻撃だけをログのものに差し替え、起きたことを知らせる。
+    /// 知らせは、次の編集で消える `status` ではなく取り込みの欄に出す（保存の失敗の知らせも上書きしない）
+    fn swap_events(&mut self, label: &str, log: Plan, cx: &mut Context<Self>) {
+        let summary = format!("攻撃を差し替えました: {label}（攻撃 {}件）", log.events.len());
+        let done = raid_room_core::replace_events(&mut self.plan, &self.book, log);
+        self.names_stale();
+        self.changed(cx);
+        self.import_msg = Some(format!("{summary}。{}", replaced_note(&done)));
     }
 
     /// 取り込んだプランを、選んだ方法で反映する
@@ -209,13 +244,7 @@ impl PlannerView {
             ImportMode::Compare => {
                 self.set_review(imported.title.clone(), vec![raid_room_core::Pull { plan: imported, downs: Vec::new() }], false, cx)
             }
-            ImportMode::EventsOnly => {
-                let other_boss = raid_room_core::same_boss(&self.plan, &imported) == Some(false);
-                let done = raid_room_core::replace_events(&mut self.plan, &self.book, imported);
-                self.names_stale();
-                self.changed(cx);
-                self.status = replaced_note(&done, other_boss).into();
-            }
+            ImportMode::EventsOnly => self.swap_events(&imported.title.clone(), imported, cx),
         }
     }
 
@@ -386,7 +415,7 @@ impl PlannerView {
                         match self.import_mode {
                             ImportMode::NewPlan | ImportMode::Compare => None,
                             ImportMode::Replace => Some("今のプランは置き換わります（Ctrl+Z で戻せます）"),
-                            ImportMode::EventsOnly => Some("攻撃の行は置き換わります（Ctrl+Z で戻せます）"),
+                            ImportMode::EventsOnly => Some("攻撃の行は置き換わり、なくなった攻撃へのコメントは消えます（Ctrl+Z で戻せます）"),
                         },
                         |d, warning| {
                             d.child(
@@ -405,7 +434,13 @@ impl PlannerView {
             )
             .when_some(self.import_msg.clone(), |d, m| d.child(div().text_xs().child(m)))
             // URL を貼り替えたら、前のレポートの一覧は出さない
-            .when_some(self.fight_pick.as_ref().filter(|p| self.url_report(cx).as_ref() == Some(&p.choices.report.code)), |d, pick| d.child(self.render_fight_pick(pick, cx)))
+            .when_some(self.import_ask.as_ref(), |d, ask| match ask {
+                Ask::Fight { choices, then } if self.url_report(cx).as_ref() == Some(&choices.report.code) => {
+                    d.child(self.render_fight_pick(choices, *then, cx))
+                }
+                Ask::Fight { .. } => d,
+                Ask::OtherBoss { label, note, .. } => d.child(self.render_other_boss(label, note, cx)),
+            })
             .when_some(self.review_log.as_ref(), |d, log| d.child(self.render_review_log(log, cx)))
             .into_any_element()
     }

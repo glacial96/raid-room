@@ -252,7 +252,7 @@ pub struct PlannerView {
     meta: raid_room_store::PlanMeta,
     import_mode: ImportMode,
     /// URL だけではどの戦闘か決まらず、選んでもらっているところ
-    fight_pick: Option<import::FightPick>,
+    import_ask: Option<import::Ask>,
     /// 今のプランを照合したログ（別のプランを開くと消す）
     review_log: Option<ReviewLog>,
     /// 前の練習日から直った軽減の一覧を開いている
@@ -446,7 +446,7 @@ impl PlannerView {
             plan_id,
             meta,
             import_mode: ImportMode::NewPlan,
-            fight_pick: None,
+            import_ask: None,
             review_log: None,
             show_fixed: false,
             live: live::LiveLog::new(window, cx),

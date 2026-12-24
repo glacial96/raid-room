@@ -159,6 +159,8 @@ impl PlannerView {
         self.names_stale();
         self.persist(cx);
         self.status = SharedString::default();
+        // 戻したのに「差し替えました」が残らないように
+        self.import_msg = None;
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {

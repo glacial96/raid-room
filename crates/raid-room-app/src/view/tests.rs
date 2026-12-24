@@ -577,7 +577,7 @@ fn import_done(
 /// URL に戦闘の番号がなければ、勝手に決めずに一覧から選んでもらう。選んだ戦闘は URL に入る
 #[gpui_kit::test]
 fn a_url_without_a_fight_asks_which_one(cx: &mut TestAppContext) {
-    use raid_room_fflogs::{Choices, Fetched, ReportRef};
+    use raid_room_fflogs::{BossFights, Choices, Fetched, ReportRef};
     let (window, view) = open_import(cx, small_plan());
     let before = view.read_with(cx, |v, _| v.plan.to_json());
     let report = ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight: Some(99) };
@@ -585,14 +585,14 @@ fn a_url_without_a_fight_asks_which_one(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| v.url_input.update(cx, |s, cx| s.set_value(report.url(), window, cx)))
     })
     .unwrap();
-    let choices = Choices { report, fights: vec![fight(7, 2), fight(3, 1)] };
+    let choices = Choices { report, bosses: vec![BossFights { name: "ボス".into(), pulls: 2, fights: vec![fight(7, 2), fight(3, 1)] }] };
     import_done(cx, window, &view, super::ImportMode::Replace, Ok(Fetched::Choose(choices)));
     assert!(has(cx, window, "fight-7") && has(cx, window, "fight-3"));
     assert_eq!(view.read_with(cx, |v, _| v.plan.to_json()), before, "選ぶまで何も変えない");
     click(cx, window, "fight-7");
     view.read_with(cx, |v, cx| {
         assert_eq!(v.url_input.read(cx).value().to_string(), "https://ja.fflogs.com/reports/abc?fight=7");
-        assert!(v.fight_pick.is_none());
+        assert!(v.import_ask.is_none());
     });
 }
 
@@ -618,6 +618,30 @@ fn a_failed_or_unrelated_log_does_not_look_like_a_result(cx: &mut TestAppContext
     click(cx, window, "review-anyway");
     frame(cx, window);
     assert!(has(cx, window, "rev-0"), "攻撃の名前を自分で付けたプランのために、見ることはできる");
+}
+
+/// 違うボスのログでは、確かめるまで攻撃を差し替えない。差し替えたら消えたコメントを言い、戻したらその知らせも消える
+#[gpui_kit::test]
+fn swapping_attacks_from_another_boss_asks_first(cx: &mut TestAppContext) {
+    use raid_room_fflogs::Fetched;
+    let mut plan = small_plan();
+    plan.events.iter_mut().for_each(|e| e.raidwide = true);
+    let attack = plan.events[0].id.clone();
+    plan.add_comment(raid_room_core::CommentTarget::Event(attack), "MT", "ここで集合");
+    let (window, view) = open_import(cx, plan.clone());
+    let mut log = plan.clone();
+    log.comments.clear();
+    log.events.iter_mut().for_each(|e| e.name = format!("別の{}", e.name));
+    import_done(cx, window, &view, super::ImportMode::EventsOnly, Ok(Fetched::Done(log)));
+    assert!(has(cx, window, "swap-other-boss"));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.to_json()), plan.to_json(), "確かめるまで変えない");
+    click(cx, window, "swap-anyway");
+    view.update(cx, |v, cx| {
+        assert!(v.plan.comments.is_empty());
+        assert!(v.import_msg.as_ref().unwrap().contains("コメント 1件が消えました"));
+        v.undo(cx);
+        assert_eq!((v.plan.comments.len(), v.import_msg.is_none()), (1, true));
+    });
 }
 
 /// 取り込みを押したら、Ctrl+Z は URL の欄ではなくプランに効く

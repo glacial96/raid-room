@@ -123,7 +123,8 @@ const ALIGN_SEC: f32 = 6.0;
 
 /// ログの攻撃とプランの攻撃を、名前と時刻の近さで結ぶ（ログの番号, プランの番号, 時刻の差）。ログの時刻順。
 ///
-/// 時刻は、直前までのずれを引いて比べる。フェーズが変わるとずれが急に変わるので、変わった直後はフェーズの始まりの差も試す。
+/// 時刻は、直前までのずれを引いて比べる。フェーズが変わるとずれが急に変わるので、同じフェーズで結べたもの、
+/// フェーズの始まりの差、フェーズをまたいだ直前までのもの、の順に試す。
 /// 続けて来る同じ名前の攻撃は、まとめて順番を保って結ぶ（`pair_run`）
 pub(super) fn match_events(plan: &Plan, actual: &Plan) -> Vec<(usize, usize, f32)> {
     let mut log: Vec<(usize, &BossEvent)> = actual.events.iter().enumerate().collect();
@@ -141,15 +142,17 @@ pub(super) fn match_events(plan: &Plan, actual: &Plan) -> Vec<(usize, usize, f32
         }
         let mut run = vec![(*li, e.time)];
         for (i, o) in log[n + 1..].iter().filter(|(_, o)| o.name == e.name) {
-            if o.time - run.last().map_or(e.time, |r| r.1) > ALIGN_SEC {
+            // 同じ相手を取り合うのは、幅の2倍まで離れたものどうし
+            if o.time - run.last().map_or(e.time, |r| r.1) > ALIGN_SEC * 2.0 {
                 break;
             }
             run.push((*i, o.time));
         }
         run.iter().for_each(|(i, _)| done[*i] = true);
-        let recent = median(sure.iter().rev().take(5).map(|(_, d)| *d)).unwrap_or(0.0);
-        let phase = phase_shift(plan, actual, e.time).filter(|(start, _)| sure.last().is_none_or(|(t, _)| t < start)).map(|(_, d)| d);
-        let pairs = phase.into_iter().chain([recent]).find_map(|base| {
+        let recent = |since: f32| median(sure.iter().rev().filter(|(t, _)| *t >= since).take(5).map(|(_, d)| *d));
+        let phase = phase_shift(plan, actual, e.time);
+        let bases = [phase.and_then(|(start, _)| recent(start)), phase.map(|(_, by)| by), Some(recent(f32::MIN).unwrap_or(0.0))];
+        let pairs = bases.into_iter().flatten().find_map(|base| {
             let near = |t: f32| run.iter().any(|r| (r.1 - t - base).abs() <= ALIGN_SEC);
             let cands: Vec<(usize, f32)> =
                 planned.iter().filter(|(i, p)| !used[*i] && p.name == e.name && near(p.time)).map(|(i, p)| (*i, p.time)).collect();

@@ -2,7 +2,7 @@
 
 use raid_room_fflogs::Fetched;
 
-use super::import::{FightPick, PickFor};
+use super::import::{Ask, PickFor};
 use super::*;
 
 /// 照合の結果の1行
@@ -28,7 +28,7 @@ impl PlannerView {
     pub(super) fn start_night_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((url, auth)) = self.begin_log(window, cx) else { return };
         let book = self.skills.clone();
-        let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts: false };
+        let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts: true };
         let plan_id = self.plan_id.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
@@ -41,7 +41,7 @@ impl PlannerView {
                 match result {
                     // 読んでいる間に別のプランを開いたら、そのプランの結果にはしない
                     Ok(Fetched::Done(night)) if this.plan_id == plan_id => this.set_night_review(night, cx),
-                    Ok(Fetched::Choose(choices)) => this.fight_pick = Some(FightPick { choices, then: PickFor::Night }),
+                    Ok(Fetched::Choose(choices)) => this.import_ask = Some(Ask::Fight { choices, then: PickFor::Night }),
                     Ok(Fetched::Done(_)) => {}
                     Err(e) => this.import_msg = Some(e.to_string()),
                 }
@@ -326,7 +326,8 @@ impl PlannerView {
             Err(e) => return e,
         };
         let deepest = summary.deepest.map(|t| format!("（最長 {}）", format_time(t))).unwrap_or_default();
-        let head = head.child(div().text_xs().text_color(text_faint()).child(format!("ずれた回数 / そこまで進んだ回数{deepest}")));
+        let head = head
+            .child(div().text_xs().text_color(text_faint()).child(format!("2回以上ずれた軽減。ずれた回数 / そこまで進んだ回数{deepest}")));
         let before = self.review_log.as_ref().and_then(|l| l.before.as_ref());
         let head = match before {
             Some(b) => head.child(self.render_since(b, summary, cx)),
