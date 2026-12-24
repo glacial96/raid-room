@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use super::guide::{DUTY_HEAD_ROWS, DUTY_INDEX_COLS};
 use super::request::{WHITE, is_app_color, rgb};
 use crate::layout::{Grid, cell_str};
 
@@ -130,11 +131,14 @@ fn join_notes(people: &str, app: &str) -> String {
     if people.is_empty() || app.contains(people) { marked } else { format!("{people}\n{marked}") }
 }
 
+/// 「担当」タブの列の名前
+pub(super) const DUTY_COLUMNS: [&str; 3] = ["時刻", "スキル", "攻撃"];
+
 /// 「担当」タブに人が付けた見た目。行に ID がないので、メンバー・スキル・受ける攻撃（同じものは上から何番目か）で覚える
 #[derive(Default)]
 pub(super) struct DutyPaints(HashMap<(String, String, String, usize), [Paint; 3]>);
 
-/// 「担当」タブの、1人ぶん（3列）の行の見分け方: 見出しの2行はそのまま、あとはスキルと攻撃
+/// 「担当」タブの、1人ぶん（3列）の行の見分け方: 見出しはそのまま、あとはスキルと攻撃
 fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<(String, String, String, usize)> {
     let mut seen: HashMap<(String, String), usize> = HashMap::new();
     let mut member = String::new();
@@ -151,13 +155,21 @@ fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<(String, String, St
         .collect()
 }
 
+/// 「担当」タブの表の始まり（メンバーの見出しの行, 左の列）。最初の「時刻」の1つ上。
+/// 前の版の表には、その上の案内の行と、左の名前の列がない
+fn duty_corner<R>(rows: &[R], text: impl Fn(&R, usize) -> String) -> (usize, usize) {
+    let found = |(r, row): (usize, &R)| (0..=DUTY_INDEX_COLS).find(|c| text(row, *c) == DUTY_COLUMNS[0]).map(|c| (r.saturating_sub(1), c));
+    rows.iter().enumerate().take(DUTY_HEAD_ROWS).find_map(found).unwrap_or_default()
+}
+
 impl DutyPaints {
     pub(super) fn read(now: &Grid, paints: &Paints) -> Self {
         let mut out = HashMap::new();
-        for c in (0..now.first().map_or(0, Vec::len)).step_by(3) {
-            let text = |r: &Vec<Value>, i: usize| r.get(c + i).map(cell_str).unwrap_or_default();
-            let keys = duty_keys(now.iter().map(|r| [text(r, 0), text(r, 1), text(r, 2)]));
-            for (key, row) in keys.into_iter().zip(paints) {
+        let text = |r: &Vec<Value>, c: usize| r.get(c).map(cell_str).unwrap_or_default();
+        let (top, left) = duty_corner(now, text);
+        for c in (left..now.get(top).map_or(0, Vec::len)).step_by(3) {
+            let keys = duty_keys(now[top..].iter().map(|r| [text(r, c), text(r, c + 1), text(r, c + 2)]));
+            for (key, row) in keys.into_iter().zip(paints.iter().skip(top)) {
                 let of = [0, 1, 2].map(|i| row.get(c + i).map(Paint::by_people).unwrap_or_default());
                 if of.iter().any(|p| *p != Paint::default()) {
                     out.insert(key, of);
@@ -169,9 +181,14 @@ impl DutyPaints {
 
     /// 書く表に重ねる
     pub(super) fn put_on(&self, rows: &mut [Vec<Value>]) {
-        for c in (0..rows.first().map_or(0, Vec::len)).step_by(3) {
-            let text = |r: &Vec<Value>, i: usize| r[c + i]["userEnteredValue"]["stringValue"].as_str().unwrap_or_default().to_string();
-            let keys = duty_keys(rows.iter().map(|r| [text(r, 0), text(r, 1), text(r, 2)]));
+        let text = |r: &Vec<Value>, c: usize| match r.get(c) {
+            Some(x) => x["userEnteredValue"]["stringValue"].as_str().unwrap_or_default().to_string(),
+            None => String::new(),
+        };
+        let (top, left) = duty_corner(rows, text);
+        let rows = &mut rows[top..];
+        for c in (left..rows.first().map_or(0, Vec::len)).step_by(3) {
+            let keys = duty_keys(rows.iter().map(|r| [text(r, c), text(r, c + 1), text(r, c + 2)]));
             for (key, row) in keys.iter().zip(rows.iter_mut()) {
                 for (i, p) in self.0.get(key).into_iter().flatten().enumerate() {
                     p.put_on(&mut row[c + i]);

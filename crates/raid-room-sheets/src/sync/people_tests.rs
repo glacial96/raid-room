@@ -48,7 +48,7 @@ fn colors_and_notes_people_added_are_kept() {
         b.tab("メンバー").dress(1, M_NAME, bg(YELLOW));
         b.tab("日程").dress(1, S_MEMO, json!({ "note": "会場" }));
         let r = row_of(b, "担当", "リプライザル");
-        b.tab("担当").dress(r, 1, bg(YELLOW));
+        b.tab("担当").dress(r, 2, bg(YELLOW));
     });
     // 行と列が増え、動き、色を付けた攻撃の区分も変わる
     let id = a.plan.events.iter().find(|e| e.name == "強攻撃").unwrap().id.clone();
@@ -643,4 +643,52 @@ fn a_failed_check_after_writing_is_retried_and_reported() {
         assert_eq!(r.notes.iter().any(|n| n.contains("確かめられませんでした")), reported, "{fails} {:?}", r.notes);
         assert_settled(&s, &mut a);
     }
+}
+
+// ─── タブの並びと「担当」 ───
+
+/// 見えているタブの名前（左から）
+fn visible_tabs(book: &Book) -> Vec<&str> {
+    book.tabs.iter().filter(|t| !t.hidden).map(|t| t.title.as_str()).collect()
+}
+
+/// メンバーがよく見るタブが左に並ぶ。人が並べ替えたら、そのあとの同期で戻さない
+#[test]
+fn tabs_are_arranged_once_and_then_left_to_people() {
+    let (s, mut a, _) = start();
+    assert_eq!(visible_tabs(&s.book()), ["軽減表", "担当", "日程", "コメント", "メンバー"]);
+    s.edit(|b| {
+        let from = b.tabs.iter().position(|t| t.title == "日程").unwrap();
+        let tab = b.tabs.remove(from);
+        b.tabs.insert(0, tab);
+    });
+    a.plan.add_event("足す攻撃", 90.0, DamageType::Magic);
+    a.sync(&s);
+    assert_eq!(visible_tabs(&s.book()), ["日程", "軽減表", "担当", "コメント", "メンバー"]);
+}
+
+/// 前の版が作った「担当」（案内の行と名前の列がない）からも、人が付けた色を引き継ぐ。タブの並びも新しくする
+#[test]
+fn tabs_from_the_previous_version_are_brought_up_to_date() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        b.tab("担当").resize(false, true, 0, 1).unwrap();
+        b.tab("担当").resize(false, false, 0, 1).unwrap();
+        let r = row_of(b, "担当", "リプライザル");
+        b.tab("担当").dress(r, 1, bg(YELLOW));
+        for t in &mut b.tabs {
+            for m in &mut t.metadata {
+                m.2 = m.2.replace("|2|", "|1|");
+            }
+        }
+        b.tabs.sort_by_key(|t| ["軽減表", "コメント", "担当", "メンバー", "日程"].iter().position(|x| *x == t.title));
+    });
+    let r = a.sync(&s);
+    assert_eq!((r.sheet_edits.added, r.sheet_edits.changed, r.sheet_edits.removed), (0, 0, 0));
+    let mut b = s.book();
+    assert_eq!(visible_tabs(&b), ["軽減表", "担当", "日程", "コメント", "メンバー"]);
+    let r = row_of(&mut b, "担当", "リプライザル");
+    assert_eq!(r, 3, "案内・メンバー・列の名前の下");
+    assert_eq!(mine(&mut b, "担当", r, 2), json!({ "userEnteredFormat": bg(YELLOW) }));
+    assert_settled(&s, &mut a);
 }
