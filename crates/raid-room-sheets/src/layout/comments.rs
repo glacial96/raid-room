@@ -28,22 +28,22 @@ pub fn comment_row(plan: &Plan, book: &SkillBook, c: &Comment) -> [String; 7] {
 }
 
 /// コメントの行の「時刻」「メンバー」から、コメントの対象を決める。
-/// 読めなければ、別の対象にせずに Err（理由）
-fn comment_target(plan: &Plan, time_text: &str, time: Option<f32>, member: &str) -> Result<CommentTarget, String> {
+/// 読めなければ、別の対象にせずに Err（理由（「ので、…」と続ける）, 直し方）
+fn comment_target(plan: &Plan, time_text: &str, time: Option<f32>, member: &str) -> Result<CommentTarget, (String, &'static str)> {
     let member_id = match member {
         "" | EVERYONE => None,
         name => Some(
             find_member(plan, name)
-                .ok_or_else(|| format!("「{name}」というメンバーがいません。メンバーを1人だけ選ぶか、「{EVERYONE}」にしてください"))?,
+                .ok_or_else(|| (format!("「{name}」というメンバーがいない"), "メンバーを1人だけ選ぶか、「全体」にしてください"))?,
         ),
     };
     if time.is_none() && !time_text.is_empty() {
-        return Err(format!("時刻「{time_text}」が読めません。1:23 のように書いてください"));
+        return Err((format!("時刻「{time_text}」が読めない"), "1:23 のように書いてください"));
     }
     Ok(match (member_id, time) {
         (Some(member), Some(time)) => CommentTarget::Member { member, time },
         (Some(_), None) => {
-            return Err("メンバーへのメモには時刻が要ります。1:23 のように書いてください".into());
+            return Err(("時刻がない".into(), "1:23 のように書いてください"));
         }
         (None, Some(t)) => match plan.events.iter().find(|e| (e.time - t).abs() < 0.6) {
             Some(e) => CommentTarget::Event(e.id.clone()),
@@ -132,8 +132,15 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                         adds.push((ri, target, body, get(row, c_author), reply));
                     }
                     Err(reason) => {
-                        out.warnings.push(format!("コメントの {}行目: {reason}（まだ取り込んでいません）", ri + 1));
-                        out.kept.extend(kept_line(IN_COMMENTS, &head, ri, row, &skip, format!("まだ取り込んでいません。{reason}")));
+                        out.warnings.push(format!("コメントの {}行目: {}ので、取り込んでいません", ri + 1, reason.0));
+                        out.kept.extend(kept_line(
+                            IN_COMMENTS,
+                            &head,
+                            ri,
+                            row,
+                            &skip,
+                            format!("{}ので、取り込んでいません。{}", reason.0, reason.1),
+                        ));
                     }
                 }
             } else {
@@ -164,13 +171,13 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         let target = match retarget.then(|| comment_target(plan, &get(row, c_time), time, &member)).transpose() {
             Ok(t) => t,
             Err(reason) => {
-                out.warnings.push(format!("コメントの {}行目: {reason}（時刻とメンバーは変えていません）", ri + 1));
+                out.warnings.push(format!("コメントの {}行目: {}ので、時刻とメンバーは変えていません", ri + 1, reason.0));
                 // 時刻とメンバーはひと組なので、直したほうはどちらも、書かれたまま残す
                 let edited = [(COMMENT_HEADERS[1], c_time, s_time), (COMMENT_HEADERS[2], c_member, s_member)];
                 for (key, now, was) in edited {
                     let value = get(row, now);
                     if !value.is_empty() && value != get(hidden, was) {
-                        let reason = format!("時刻とメンバーは、まだ変えていません。{reason}");
+                        let reason = format!("{}ので、変えていません。{}", reason.0, reason.1);
                         out.kept.push(Kept::Cell { row_id: id.clone(), key: key.into(), value, reason });
                     }
                 }

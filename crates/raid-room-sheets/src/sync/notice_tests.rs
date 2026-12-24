@@ -100,12 +100,12 @@ fn deleted_rows_come_back_with_a_reason() {
     let r = a.sync(&s);
     assert_eq!(a.plan.to_json(), before);
     assert_eq!(r.notes.len(), 2, "{:?}", r.notes);
-    assert!(r.notes[0].contains("「全体攻撃」（0:20）") && r.notes[0].contains("名前を消して"), "{:?}", r.notes);
+    assert!(r.notes[0].contains("「全体攻撃」（0:20）") && r.notes[0].contains("名前を消すと"), "{:?}", r.notes);
     assert!(r.notes[1].contains("3:20") && r.notes[1].contains("チェック"), "{:?}", r.notes);
     let mut b = s.book();
     let row = attack_row(&mut b, "全体攻撃");
-    assert!(b.tab("軽減表").paint(row, COL_NAME).cell()["note"].as_str().unwrap().contains("名前を消して"));
-    assert!(noted(&mut b, "軽減表", "チェックを外して"));
+    assert!(b.tab("軽減表").paint(row, COL_NAME).cell()["note"].as_str().unwrap().contains("名前を消すと"));
+    assert!(noted(&mut b, "軽減表", "チェックを外すと"));
     assert!(a.sync(&s).notes.is_empty());
     // 名前を消した・時刻を動かした・見えている列だけ並べ替えたのは、行を消したのとは違う
     s.edit(|b| {
@@ -184,7 +184,7 @@ fn numbers_below_the_table_are_not_times() {
     });
     let r = a.sync(&s);
     assert_eq!(a.plan.events.len(), 2, "{:?}", a.plan.events);
-    assert_eq!(r.sheet_edits.warnings.len(), 3, "{:?}", r.sheet_edits.warnings);
+    assert_eq!(r.sheet_edits.warnings.len(), 1, "{:?}", r.sheet_edits.warnings);
     let mut b = s.book();
     assert!(noted(&mut b, "軽減表", "別のタブ"));
     for (name, n) in [("薬0", "500"), ("薬1", "12")] {
@@ -218,10 +218,10 @@ fn a_deleted_member_row_comes_back_with_a_reason() {
     });
     let r = a.sync(&s);
     assert_eq!(a.plan.members.len(), 2);
-    assert!(r.notes.len() == 1 && r.notes[0].contains("「ST」") && r.notes[0].contains("名前を消して"), "{:?}", r.notes);
-    assert!(noted(&mut s.book(), "メンバー", "名前を消して"));
+    assert!(r.notes.len() == 1 && r.notes[0].contains("「ST」") && r.notes[0].contains("名前を消すと"), "{:?}", r.notes);
+    assert!(noted(&mut s.book(), "メンバー", "行を戻しました"));
     assert!(a.sync(&s).notes.is_empty());
-    assert!(!noted(&mut s.book(), "メンバー", "名前を消して"));
+    assert!(!noted(&mut s.book(), "メンバー", "行を戻しました"));
 }
 
 /// シートで名前を直すと、出欠も新しい名前に付いてくる。入れ替えても取り違えず、同期前のほかの PC の答えも失わない

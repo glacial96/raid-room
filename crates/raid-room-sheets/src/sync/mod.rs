@@ -729,10 +729,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     paints = DutyPaints::read(&clean, p);
                     for w in written {
                         paints.add_written(&table, w.at, &w.text);
-                        edits.warnings.push(format!(
-                            "「{title}」の {}: 「{}」は、読むだけの一覧に書かれていたので、セルのメモに移しました。予定を直すのは「軽減表」、伝えたいことは「コメント」に書いてください",
-                            w.cell, w.text
-                        ));
+                        edits.warnings.push(format!("「{title}」の {}: 「{}」は取り込めないので、セルのメモに移しました", w.cell, w.text));
                     }
                 }
                 let look = duties::digest(&duties::text_of(&cells));

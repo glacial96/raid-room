@@ -126,11 +126,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
     // 年を書かなかったためにシートが過ぎた日にしたものは、次の年にして知らせる
     let with_year = |at: &str, d: String, notes: &mut Vec<String>| match next_year_if_long_past(&d, today) {
         Some(next) => {
-            notes.push(format!(
-                "{at}: {} は過ぎた日なので、{} にしました（違っていたら、直してください）",
-                d.replace('-', "/"),
-                next.replace('-', "/")
-            ));
+            notes.push(format!("{at}: {} は過ぎた日なので、{} にしました", d.replace('-', "/"), next.replace('-', "/")));
             next
         }
         None => d,

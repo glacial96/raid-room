@@ -175,7 +175,11 @@ impl DutyPaints {
     /// 人が書いたものを、書かれたセル（`table` の行・列）のメモに移す
     pub(super) fn add_written(&mut self, table: &[Vec<String>], (r, c): (usize, usize), text: &str) {
         if let Some(key) = keys_at(table, c - c % 3).into_iter().nth(r) {
-            self.written.push((key, c % 3, format!("「{text}」（この一覧には書けないので、メモに移しました）")));
+            self.written.push((
+                key,
+                c % 3,
+                format!("「{text}」（この一覧からは取り込めません。「軽減表」か「コメント」に書いてください）"),
+            ));
         }
     }
 

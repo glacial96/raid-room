@@ -368,7 +368,9 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         name: name.clone(),
                         phase: if phase == KEPT_ROW_LABEL { String::new() } else { phase.clone() },
                         cells: copy(&checks, &odd).into_iter().chain(marks()).collect(),
-                        reason: "時間が読めないので、この行は読みませんでした。時間に 1:23 のように書いてください（自分用のメモや表は、別のタブに書いてください）".into(),
+                        reason:
+                            "時間が読めないので、この行は読みませんでした。時間に 1:23 のように書いてください。自分用の表は、別のタブに"
+                                .into(),
                     });
                 }
                 None => {}

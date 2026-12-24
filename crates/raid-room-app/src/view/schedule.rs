@@ -54,17 +54,12 @@ impl PlannerView {
                 .rounded_md()
                 .bg(warn().opacity(0.14))
                 .text_sm()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(format!("スプレッドシートにつなぐ前に出した練習日が、この部屋にありません: {}", days.join("、"))),
-                )
+                .child(div().flex_1().min_w_0().child(format!("つなぐ前の練習日を、この部屋にも足しますか？ {}", days.join("、"))))
                 .child(
                     Button::new("left-behind-add")
                         .small()
                         .primary()
-                        .label("この部屋に足す")
+                        .label("足す")
                         .on_click(cx.listener(|this, _, _, cx| this.settle_left_behind(true, cx))),
                 )
                 .child(
@@ -293,7 +288,7 @@ impl PlannerView {
                     None => {
                         // ほかの練習日に移ると欄の下の理由は見えなくなるので、下の帯にも出す
                         self.status = format!("日付「{value}」が読めないので、変えていません").into();
-                        self.session_inputs[i].refuse(value, "日付が読めないので、変えていません。2027/1/8 か 1/8 のように書いてください");
+                        self.session_inputs[i].refuse(value, "1/8 の形で");
                         continue;
                     }
                 },
@@ -304,7 +299,7 @@ impl PlannerView {
                         Some(t) => s.end = t,
                         None => {
                             self.status = format!("時刻「{value}」が読めないので、変えていません").into();
-                            self.session_inputs[i].refuse(value, "時刻が読めないので、変えていません。21:00 のように書いてください");
+                            self.session_inputs[i].refuse(value, "21:00 の形で");
                             continue;
                         }
                     }
@@ -602,7 +597,7 @@ impl PlannerView {
             .map(|(m, r)| (m.clone(), format!("{} {}", r.status.mark(), r.note)))
             .collect();
         // 読めなかった欄は、書き直すまで理由を出す
-        let refused: Vec<&'static str> = self.session_inputs.iter().filter_map(|b| b.refusal(cx)).collect();
+        let refused: Vec<String> = self.session_inputs.iter().filter_map(|b| b.refusal(cx)).collect();
         let del = id.to_string();
         Some(
             div()
@@ -627,7 +622,7 @@ impl PlannerView {
                 ))))
                 .children(
                     (!refused.is_empty()).then(|| {
-                        div().id("session-refused").test_support().flex().flex_col().text_xs().text_color(warn()).children(refused)
+                        div().id("session-refused").test_support().flex().flex_col().text_xs().text_color(danger()).children(refused)
                     }),
                 )
                 .child(field(Ic::StickyNote, "メモ", 3))

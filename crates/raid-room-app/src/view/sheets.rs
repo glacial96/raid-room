@@ -313,7 +313,7 @@ impl PlannerView {
         self.room = raid_room_store::Room { title: r.sheet_title, schedule, synced_schedule: Some(r.schedule) };
         self.save_room();
         if let Some(n) = before.map(|b| self.offer_left_behind(&b)).filter(|n| *n > 0) {
-            notes.push(format!("つなぐ前に出した練習日 {n}件が、この部屋にはまだありません。「日程」の画面で足せます"));
+            notes.push(format!("つなぐ前の練習日 {n}件を、「日程」で足せます"));
         }
         self.sheet_warnings = r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes).collect();
     }

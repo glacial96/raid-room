@@ -16,7 +16,7 @@ pub(super) struct BoundInput {
     bound: String,
     /// 次の描画で入れ直す（プラン側が変わった）
     stale: bool,
-    /// 読めなかった内容と理由
+    /// 読めなかった内容と、書き方
     refused: Option<(String, &'static str)>,
 }
 
@@ -40,13 +40,16 @@ impl BoundInput {
     }
 
     /// 読めなかったので、確定しなかった
-    pub fn refuse(&mut self, value: String, why: &'static str) {
-        self.refused = Some((value, why));
+    pub fn refuse(&mut self, value: String, how: &'static str) {
+        self.refused = Some((value, how));
     }
 
-    /// 欄に残っている内容が読めない理由（書き直すと消える）
-    pub fn refusal(&self, cx: &App) -> Option<&'static str> {
-        self.refused.as_ref().filter(|(v, _)| *v == self.input.read(cx).value().trim()).map(|r| r.1)
+    /// 欄に残っている内容が読めないときの知らせ（書き直すと消える）
+    pub fn refusal(&self, cx: &App) -> Option<String> {
+        self.refused
+            .as_ref()
+            .filter(|(v, _)| *v == self.input.read(cx).value().trim())
+            .map(|(v, how)| format!("「{v}」は読めません。{how}"))
     }
 
     /// 確定したことを覚える

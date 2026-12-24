@@ -413,9 +413,9 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
 }
 
 // 行ごと消されて戻した行に書く、消すときのやり方
-const DELETE_ATTACK: &str = "行を消しても、攻撃は消えません（行を戻しました）。攻撃を消すときは、名前を消してください";
-const DELETE_FREE_ROW: &str = "行を消しても、スキルは消えません（行を戻しました）。スキルを消すときは、チェックを外してください";
-const DELETE_MEMBER: &str = "行を消しても、枠は消えません（行を戻しました）。枠を消すときは、名前を消してください";
+const DELETE_ATTACK: &str = "行を戻しました。攻撃は、名前を消すと消えます";
+const DELETE_FREE_ROW: &str = "行を戻しました。スキルは、チェックを外すと消えます";
+const DELETE_MEMBER: &str = "行を戻しました。枠は、名前を消すと消えます";
 
 fn was_deleted(edits: &SheetEdits, tab: &str, id: &str) -> bool {
     edits.deleted_rows.iter().any(|(t, r)| *t == tab && r == id)
