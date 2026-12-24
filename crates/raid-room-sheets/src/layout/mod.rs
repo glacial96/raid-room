@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use raid_room_core::job::Role;
+pub use raid_room_core::parse_time;
 use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Kind, Phase, Plan, SkillBook, Target, format_time};
 use serde::{Deserialize, Serialize};
 
@@ -420,19 +421,6 @@ pub fn cell_str(v: &serde_json::Value) -> String {
     }
 }
 
-fn normalize(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '＋' => '+',
-            '－' | '−' | 'ー' => '-',
-            '．' => '.',
-            '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c),
-            '：' => ':',
-            _ => c,
-        })
-        .collect()
-}
-
 /// 時刻のセルの値を秒に。文字列は「1:23」形式、数値は秒。
 /// スプレッドシートが「1:23」を時刻（1時間23分＝日の割合）として数値にした場合は、
 /// 入力した人の意図（1分23秒）に戻す。
@@ -444,23 +432,6 @@ pub fn time_value(v: &serde_json::Value) -> Option<f32> {
         }
         _ => parse_time(&cell_str(v)),
     }
-}
-
-/// 「1:23.5」「-0:10」「83.5」を秒に。
-pub fn parse_time(s: &str) -> Option<f32> {
-    let s = normalize(s.trim());
-    if s.is_empty() {
-        return None;
-    }
-    let (neg, body) = match s.strip_prefix('-') {
-        Some(b) => (true, b.to_string()),
-        None => (false, s.clone()),
-    };
-    let v = match body.split_once(':') {
-        Some((m, sec)) => m.parse::<f32>().ok()? * 60.0 + sec.parse::<f32>().ok()?,
-        None => body.parse::<f32>().ok()?,
-    };
-    Some(if neg { -v } else { v })
 }
 
 // ─── 担当タブ（メンバーごとの使用順） ───
@@ -985,8 +956,6 @@ mod tests {
 
     #[test]
     fn times() {
-        assert_eq!(parse_time("1:23.5"), Some(83.5));
-        assert_eq!(parse_time("-0:10"), Some(-10.0));
         // スプレッドシートが「3:00」を3時間（0.125日）にした場合
         assert_eq!(time_value(&json!(0.125)), Some(180.0));
         assert_eq!(time_value(&json!(95)), Some(95.0));

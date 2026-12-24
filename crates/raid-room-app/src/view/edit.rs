@@ -349,13 +349,30 @@ impl PlannerView {
         self.scroll.set_offset(point(px(0.0), px(-y)));
     }
 
+    /// 時刻が画面の外なら、見えるところまで動かす（打ち込んで遠くへ動かしたものを見失わないように）
+    pub(super) fn show_time(&mut self, t: f32) {
+        let y = self.y_of(t) + f32::from(self.scroll.offset().y);
+        if !(0.0..f32::from(self.scroll.bounds().size.height)).contains(&y) {
+            self.scroll_to_time(t);
+        }
+    }
+
     pub(super) fn scroll_to_time(&mut self, t: f32) {
         let y = (self.y_of(t) - 200.0).max(0.0);
         self.scroll.set_offset(point(px(0.0), px(-y)));
     }
 
     pub(super) fn move_selected(&mut self, delta: f32, cx: &mut Context<Self>) {
-        match self.selection.clone() {
+        // 時刻の欄に打ちかけがあれば、それを確定してから動かす
+        if !self.commit_time(cx) {
+            return;
+        }
+        self.move_by(&self.selection.clone(), delta, cx);
+    }
+
+    /// 攻撃・スキルの時刻を動かす
+    pub(super) fn move_by(&mut self, what: &Selection, delta: f32, cx: &mut Context<Self>) {
+        match what.clone() {
             Selection::Placement(id) => {
                 if let Some(p) = self.plan.placement_mut(&id) {
                     p.time = ((p.time + delta) * 10.0).round() / 10.0;
@@ -506,6 +523,7 @@ impl PlannerView {
             let name = self.plan.member(&id).map(|m| m.name.clone()).unwrap_or_default();
             self.member_name.bind(id, name, window, cx);
         }
+        self.sync_time_input(window, cx);
         self.sync_session_inputs(window, cx);
         self.sync_comment_draft(window, cx);
         if !self.plan_title.is_bound_to(&self.plan_id.clone()) {
@@ -519,6 +537,7 @@ impl PlannerView {
     pub(super) fn names_stale(&mut self) {
         self.event_move_group = None;
         self.event_name.mark_stale();
+        self.time_input.mark_stale();
         self.member_name.mark_stale();
         self.plan_title.mark_stale();
         for b in self.session_inputs.iter_mut() {
