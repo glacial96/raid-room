@@ -46,7 +46,7 @@
 |---|---|
 | [runbooks/verify-ui.md](runbooks/verify-ui.md) | 画面を変えたので、動かして確かめる |
 | [runbooks/play-as-user.md](runbooks/play-as-user.md) | 使う人になりきって触り倒し、崩れるところ・戸惑うところを探す |
-| [runbooks/review-pr.md](runbooks/review-pr.md) | PR を評価してマージする（使う人3役とアーキテクト） |
+| [runbooks/review-pr.md](runbooks/review-pr.md) | PR を評価してマージする（使う人3役・アーキテクト・UI） |
 | [runbooks/dev-tools.md](runbooks/dev-tools.md) | 実際のログやシートで、計算・取り込み・同期を確かめる（CLI） |
 | [runbooks/skills-update.md](runbooks/skills-update.md) | ゲームのパッチでスキルの数値・名前が変わった |
 | [runbooks/release.md](runbooks/release.md) | ログイン用のクライアントを用意する、新しい版を出す |
