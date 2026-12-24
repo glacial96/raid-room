@@ -4,6 +4,7 @@
 use raid_room_core::{Attend, DamageType};
 
 use super::fake::{Book, FakeSheets};
+use super::guide::DUTY_TABLE_HEAD;
 use super::race_tests::{assert_settled, attack_row, rename_attack, start};
 use super::*;
 use crate::layout::{COL_TAG, COL_TIME};
@@ -48,7 +49,7 @@ fn colors_and_notes_people_added_are_kept() {
         b.tab("メンバー").dress(1, M_NAME, bg(YELLOW));
         b.tab("日程").dress(1, S_MEMO, json!({ "note": "会場" }));
         let r = row_of(b, "担当", "リプライザル");
-        b.tab("担当").dress(r, 1, bg(YELLOW));
+        b.tab("担当").dress(r, 2, bg(YELLOW));
     });
     // 行と列が増え、動き、色を付けた攻撃の区分も変わる
     let id = a.plan.events.iter().find(|e| e.name == "強攻撃").unwrap().id.clone();
@@ -471,5 +472,124 @@ fn reasons_on_kept_copies_stay() {
         // 何も変えていないと書かないので、ほかのところを変える
         a.plan.add_event("足す攻撃", a.plan.events.len() as f32 * 100.0, DamageType::Magic);
         a.schedule.add(&format!("2027-02-0{}", a.schedule.sessions.len()), "21:00", "", "b");
+    }
+}
+
+// ─── タブの並びと「担当」 ───
+
+/// 見えているタブの名前（左から）
+fn visible_tabs(book: &Book) -> Vec<&str> {
+    book.tabs.iter().filter(|t| !t.hidden).map(|t| t.title.as_str()).collect()
+}
+
+/// メンバーがよく見るタブが左に並ぶ。人が並べ替えたら、そのあとの同期で戻さない
+#[test]
+fn tabs_are_arranged_once_and_then_left_to_people() {
+    let (s, mut a, _) = start();
+    assert_eq!(visible_tabs(&s.book()), ["軽減表", "担当", "日程", "コメント", "メンバー"]);
+    s.edit(|b| {
+        let from = b.tabs.iter().position(|t| t.title == "日程").unwrap();
+        let tab = b.tabs.remove(from);
+        b.tabs.insert(0, tab);
+    });
+    a.plan.add_event("足す攻撃", 90.0, DamageType::Magic);
+    a.sync(&s);
+    assert_eq!(visible_tabs(&s.book()), ["日程", "軽減表", "担当", "コメント", "メンバー"]);
+}
+
+/// 前の版が作った「担当」（案内の行と名前の列がない）からも、人が付けた色を引き継ぐ。タブの並びも新しくする
+#[test]
+fn tabs_from_the_previous_version_are_brought_up_to_date() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        b.tab("担当").resize(false, true, 0, 1).unwrap();
+        b.tab("担当").resize(false, false, 0, 1).unwrap();
+        let r = row_of(b, "担当", "リプライザル");
+        b.tab("担当").dress(r, 1, bg(YELLOW));
+        for t in &mut b.tabs {
+            for m in &mut t.metadata {
+                m.2 = m.2.replace("|2|", "|1|");
+                if t.title == "担当" {
+                    // 前の版は、書いたときの要約を残していない
+                    m.2 = format!("{}|", m.2.rsplit_once('|').unwrap().0);
+                }
+            }
+        }
+        b.tabs.sort_by_key(|t| ["軽減表", "コメント", "担当", "メンバー", "日程"].iter().position(|x| *x == t.title));
+    });
+    let r = a.sync(&s);
+    assert_eq!((r.sheet_edits.added, r.sheet_edits.changed, r.sheet_edits.removed), (0, 0, 0));
+    assert!(r.sheet_edits.warnings.is_empty(), "形が変わっただけなら、人が書いたと知らせない: {:?}", r.sheet_edits.warnings);
+    let mut b = s.book();
+    assert_eq!(visible_tabs(&b), ["軽減表", "担当", "日程", "コメント", "メンバー"]);
+    let r = row_of(&mut b, "担当", "リプライザル");
+    assert_eq!(r, 3, "案内・メンバー・列の名前の下");
+    assert_eq!(mine(&mut b, "担当", r, 2), json!({ "userEnteredFormat": bg(YELLOW) }));
+    assert_settled(&s, &mut a);
+}
+
+/// 1つのタブを消して作り直しても、ほかのタブの並びは人が決めたまま
+#[test]
+fn a_rebuilt_tab_does_not_move_the_others() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let from = b.tabs.iter().position(|t| t.title == "日程").unwrap();
+        let tab = b.tabs.remove(from);
+        b.tabs.insert(0, tab);
+        b.tabs.retain(|t| t.title != "担当");
+    });
+    a.sync(&s);
+    assert_eq!(visible_tabs(&s.book()), ["日程", "軽減表", "担当", "コメント", "メンバー"]);
+}
+
+/// 「担当」の名前の列に付けた色とメモも残る。見出しの文字を書き換えても、ほかの色は消えない
+#[test]
+fn paint_on_the_duty_tab_survives_edited_headers_and_reordered_members() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let r = row_of(b, "担当", "リプライザル");
+        let t = b.tab("担当");
+        t.dress(r, 2, bg(YELLOW));
+        t.dress(DUTY_HEAD_ROWS, 0, json!({ "note": "わたし", "backgroundColor": rgb(YELLOW) }));
+        t.dress(0, DUTY_INDEX_COLS, json!({ "note": "読んだ" }));
+        t.put(DUTY_HEAD_ROWS - 1, DUTY_INDEX_COLS, json!("時間"));
+    });
+    a.plan.members.swap(0, 1);
+    a.sync(&s);
+    let mut b = s.book();
+    let r = row_of(&mut b, "担当", "リプライザル");
+    let c = b.tab("担当").cells[r].iter().position(|v| v == "リプライザル").unwrap();
+    assert_eq!(mine(&mut b, "担当", r, c), json!({ "userEnteredFormat": bg(YELLOW) }));
+    let me = mine(&mut b, "担当", DUTY_HEAD_ROWS + 1, 0);
+    assert_eq!(me["note"], "わたし", "並べ替えた先の行");
+    assert!(me["userEnteredFormat"]["backgroundColor"].is_object());
+    assert_eq!(mine(&mut b, "担当", 0, DUTY_INDEX_COLS)["note"], "読んだ");
+}
+
+/// メンバーの名前とジョブを直しても、「担当」のその人の列に付けた色と、書かれたもののメモは、その人に付いていく
+#[test]
+fn paint_on_the_duty_tab_follows_a_renamed_member() {
+    let (s, mut a, _) = start();
+    let mut at = (0, 0);
+    s.edit(|b| {
+        let r = row_of(b, "担当", "リプライザル");
+        let t = b.tab("担当");
+        at = (r, t.cells[r].iter().position(|v| v == "リプライザル").unwrap());
+        t.dress(at.0, at.1, bg(YELLOW));
+        t.dress(DUTY_HEAD_ROWS, 0, json!({ "note": "わたし" }));
+        t.put(at.0, at.1 + 1, json!("ここは交代"));
+        t.put(at.0 + 1, at.1, json!("忘れやすい"));
+        b.tab("メンバー").put(1, M_NAME, json!("MT さん"));
+    });
+    let r = a.sync(&s);
+    assert_eq!(r.sheet_edits.warnings.len(), 2, "{:?}", r.sheet_edits.warnings);
+    for _ in 0..2 {
+        let mut b = s.book();
+        assert_eq!(mine(&mut b, "担当", at.0, at.1), json!({ "userEnteredFormat": bg(YELLOW) }));
+        assert_eq!(mine(&mut b, "担当", DUTY_HEAD_ROWS, 0)["note"], "わたし");
+        assert!(mine(&mut b, "担当", at.0, at.1 + 1)["note"].as_str().unwrap().starts_with("ここは交代"));
+        let head = mine(&mut b, "担当", DUTY_HEAD_ROWS - DUTY_TABLE_HEAD, DUTY_INDEX_COLS);
+        assert!(head["note"].as_str().unwrap().starts_with("忘れやすい"), "どの行でもなければ、その人の見出し: {head}");
+        a.sync(&s);
     }
 }

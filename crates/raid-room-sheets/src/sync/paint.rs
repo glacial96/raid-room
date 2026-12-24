@@ -6,9 +6,13 @@
 
 use std::collections::HashMap;
 
+use raid_room_core::Plan;
 use serde_json::{Value, json};
 
+use super::duties::{Place, Text, Written};
+use super::guide::{DUTY_TABLE_HEAD, DUTY_WIDTH};
 use super::request::{WHITE, is_app_color, rgb};
+use crate::layout::member_label;
 
 /// アプリの書いたメモの始まりと終わりの印（幅のない文字の、ふつうは現れない並び）
 const NOTE_START: &str = "\u{200b}\u{200c}\u{200b}";
@@ -132,16 +136,48 @@ fn join_notes(people: &str, app: &str) -> String {
 /// 「担当」タブに人が付けた見た目。行に ID がないので、メンバー・スキル・受ける攻撃（同じものは上から何番目か）で覚える
 #[derive(Default)]
 pub(super) struct DutyPaints {
-    paints: HashMap<DutyKey, [Paint; 3]>,
-    /// 人が表に書いたもの（行, 列の番号, 文）。セルのメモに移す
-    written: Vec<(DutyKey, usize, String)>,
+    paints: HashMap<DutyKey, [Paint; DUTY_WIDTH]>,
+    /// 人が書いたもの（場所, 文）。セルのメモに移す
+    written: Vec<(Spot, String)>,
+    /// 表の外（左の名前の列と、上の案内）
+    margin: HashMap<MarginKey, Paint>,
 }
 
 /// メンバー・スキル・攻撃・上から何番目か
 type DutyKey = (String, String, String, usize);
 
-/// 「担当」タブの、1人ぶん（3列）の行の見分け方: 見出しの2行はそのまま、あとはスキルと攻撃
-fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<DutyKey> {
+/// 人が書いたもののメモを付ける場所
+enum Spot {
+    /// 表の行と、その何列目か
+    Table(DutyKey, usize),
+    Margin(MarginKey),
+}
+
+/// 書かれたものを移したメモの、終わりの1行
+const READ_ONLY: &str = "ここは読むだけの一覧です。「軽減表」か「コメント」へ";
+
+/// 表の外のセルの見分け方。メンバーを並べ替えると行が変わるので、名前があれば名前で
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum MarginKey {
+    Guide,
+    Name(String),
+    Row(usize),
+}
+
+/// 表の外で、人が見た目を付けることのあるセル（行, 列）。`corner` は表の始まり
+fn margin(table: &Text, (top, left): (usize, usize)) -> Vec<((usize, usize), MarginKey)> {
+    if left == 0 {
+        return Vec::new();
+    }
+    let names = table.iter().enumerate().map(|(r, row)| {
+        let name = row.get(left - 1).filter(|v| r >= top + DUTY_TABLE_HEAD && !v.is_empty());
+        ((r, left - 1), name.map_or(MarginKey::Row(r), |n| MarginKey::Name(n.clone())))
+    });
+    names.chain(top.checked_sub(1).map(|r| ((r, left), MarginKey::Guide))).collect()
+}
+
+/// 「担当」タブの、1人ぶんの行の見分け方: 見出しの2行はそのまま、あとはスキルと攻撃
+fn duty_keys(rows: impl Iterator<Item = [String; DUTY_WIDTH]>) -> Vec<DutyKey> {
     let mut seen: HashMap<(String, String), usize> = HashMap::new();
     let mut member = String::new();
     rows.enumerate()
@@ -158,47 +194,109 @@ fn duty_keys(rows: impl Iterator<Item = [String; 3]>) -> Vec<DutyKey> {
 }
 
 impl DutyPaints {
-    /// `now` は今の表の文字（人が書いたものは除いて、アプリの書いた中身に戻したもの）
-    pub(super) fn read(now: &[Vec<String>], paints: &Paints) -> Self {
+    /// `now` は今のタブの文字（人が書いたものは除いて、アプリの書いた中身に戻したもの）、`corner` は表の始まり
+    pub(super) fn read(now: &Text, paints: &Paints, corner: (usize, usize)) -> Self {
         let mut out = Self::default();
-        for c in (0..now.iter().map(Vec::len).max().unwrap_or(0)).step_by(3) {
-            for (key, row) in keys_at(now, c).into_iter().zip(paints) {
-                let of = [0, 1, 2].map(|i| row.get(c + i).map(Paint::by_people).unwrap_or_default());
+        let (top, left) = corner;
+        let table = now.get(top..).unwrap_or_default();
+        for c in (left..table.iter().map(Vec::len).max().unwrap_or(0)).step_by(DUTY_WIDTH) {
+            for (key, row) in keys_at(table, c).into_iter().zip(paints.iter().skip(top)) {
+                let of = std::array::from_fn(|i| row.get(c + i).map(Paint::by_people).unwrap_or_default());
                 if of.iter().any(|p| *p != Paint::default()) {
                     out.paints.insert(key, of);
                 }
             }
         }
+        for ((r, c), key) in margin(now, corner) {
+            let Some(p) = paints.get(r).and_then(|x| x.get(c)).map(Paint::by_people) else { continue };
+            // リンクの文字の色と下線は Sheets が付けるので、人のものと見分けられない。地の色とメモだけを残す
+            let p = Paint { bg: p.bg, note: p.note, ..Default::default() };
+            if p != Paint::default() {
+                out.margin.insert(key, p);
+            }
+        }
         out
     }
 
-    /// 人が書いたものを、書かれたセル（`table` の行・列）のメモに移す
-    pub(super) fn add_written(&mut self, table: &[Vec<String>], (r, c): (usize, usize), text: &str) {
-        if let Some(key) = keys_at(table, c - c % 3).into_iter().nth(r) {
-            self.written.push((key, c % 3, format!("{text}\n\nここは読むだけの一覧です。「軽減表」か「コメント」へ")));
+    /// 人が書いたものを、書かれたセルのメモに移す。`table` は前に書いた表、`now` は今のタブの文字（[`Self::read`] と同じ）
+    pub(super) fn add_written(&mut self, table: &Text, now: &Text, corner: (usize, usize), written: &Written) {
+        let spot = match written.place {
+            Place::Table(r, c) => {
+                let Some(key) = keys_at(table, c - c % DUTY_WIDTH).into_iter().nth(r) else { return };
+                Spot::Table(key, c % DUTY_WIDTH)
+            }
+            Place::Margin(r) => {
+                let key = margin(now, corner).into_iter().find(|((row, _), key)| *row == r && *key != MarginKey::Guide);
+                Spot::Margin(key.map_or(MarginKey::Row(r), |x| x.1))
+            }
+            Place::Guide => Spot::Margin(MarginKey::Guide),
+        };
+        self.written.push((spot, written.text.clone()));
+    }
+
+    /// 前に書いたとき（`before`）からメンバーの名前やジョブが変わっていたら、付ける先もそれに合わせる
+    pub(super) fn follow_members(&mut self, before: &Plan, now: &Plan) {
+        let ids = || now.members.iter().filter_map(|m| Some((before.member(&m.id)?, m)));
+        let heads: HashMap<String, String> = ids().map(|(_, m)| (member_label(before, &m.id), member_label(now, &m.id))).collect();
+        let names: HashMap<String, String> = ids().map(|(old, m)| (old.name.clone(), m.name.clone())).collect();
+        let head = |key: &mut DutyKey| {
+            if let Some(new) = heads.get(&key.0) {
+                key.0.clone_from(new);
+            }
+        };
+        let name = |key: &mut MarginKey| {
+            if let MarginKey::Name(n) = key
+                && let Some(new) = names.get(n)
+            {
+                n.clone_from(new);
+            }
+        };
+        self.paints = std::mem::take(&mut self.paints).into_iter().map(|(mut k, p)| (head(&mut k), (k, p)).1).collect();
+        self.margin = std::mem::take(&mut self.margin).into_iter().map(|(mut k, p)| (name(&mut k), (k, p)).1).collect();
+        for (spot, _) in &mut self.written {
+            match spot {
+                Spot::Table(key, _) => head(key),
+                Spot::Margin(key) => name(key),
+            }
         }
     }
 
-    /// 書く表に重ねる
-    pub(super) fn put_on(&self, rows: &mut [Vec<Value>]) {
-        let table = super::duties::text_of(rows);
+    /// 書くタブに重ねる。`corner` は表の始まり
+    pub(super) fn put_on(&self, rows: &mut [Vec<Value>], corner: (usize, usize)) {
+        let all = super::duties::text_of(rows);
+        let (top, left) = corner;
+        let table = all.get(top..).unwrap_or_default();
         let mut places: HashMap<DutyKey, (usize, usize)> = HashMap::new();
-        for c in (0..table.first().map_or(0, Vec::len)).step_by(3) {
-            places.extend(keys_at(&table, c).into_iter().enumerate().map(|(r, key)| (key, (r, c))));
+        for c in (left..table.first().map_or(0, Vec::len)).step_by(DUTY_WIDTH) {
+            places.extend(keys_at(table, c).into_iter().enumerate().map(|(r, key)| (key, (top + r, c))));
         }
         let mut dress: HashMap<(usize, usize), Paint> = HashMap::new();
-        for (key, three) in &self.paints {
+        for (key, group) in &self.paints {
             if let Some((r, c)) = places.get(key) {
-                dress.extend(three.iter().enumerate().map(|(i, p)| ((*r, c + i), p.clone())));
+                dress.extend(group.iter().enumerate().map(|(i, p)| ((*r, c + i), p.clone())));
             }
         }
-        for (key, i, text) in &self.written {
-            // 行がなくなっていれば、その人の見出しに。人もいなければ、いちばん左の見出しに
-            let head = (key.0.clone(), String::new(), String::new(), 0);
-            let at = places.get(key).map(|(r, c)| (*r, c + i)).or(places.get(&head).copied()).unwrap_or_default();
-            let note = &mut dress.entry(at).or_default().note;
+        let outside: Vec<((usize, usize), MarginKey)> = margin(&all, corner);
+        dress.extend(outside.iter().filter_map(|(at, key)| Some((*at, self.margin.get(key)?.clone()))));
+        for (spot, text) in &self.written {
+            let at = match spot {
+                // 行がなくなっていれば、その人の見出しに
+                Spot::Table(key, i) => {
+                    let head = (key.0.clone(), String::new(), String::new(), 0);
+                    places.get(key).map(|(r, c)| (*r, c + i)).or(places.get(&head).copied())
+                }
+                // 表が短くなってその行がなければ、同じ列のいちばん下に
+                Spot::Margin(key) => {
+                    let below = outside.iter().rfind(|x| x.1 != MarginKey::Guide);
+                    outside.iter().find(|x| x.1 == *key).or(below).map(|x| x.0)
+                }
+            };
+            // 人も行もなければ、いちばん左の見出しに
+            let note = &mut dress.entry(at.unwrap_or(corner)).or_default().note;
             if !note.contains(text.as_str()) {
-                *note = if note.is_empty() { text.clone() } else { format!("{note}\n{text}") };
+                let before = note.trim_end_matches(READ_ONLY).trim_end();
+                let texts = if before.is_empty() { text.clone() } else { format!("{before}\n{text}") };
+                *note = format!("{texts}\n\n{READ_ONLY}");
             }
         }
         for ((r, c), p) in dress {
@@ -211,7 +309,7 @@ impl DutyPaints {
 
 /// 1人ぶんの列（`c` から3列）の、行ごとの見分け方
 fn keys_at(table: &[Vec<String>], c: usize) -> Vec<DutyKey> {
-    duty_keys(table.iter().map(|r| [0, 1, 2].map(|i| r.get(c + i).cloned().unwrap_or_default())))
+    duty_keys(table.iter().map(|r| std::array::from_fn(|i| r.get(c + i).cloned().unwrap_or_default())))
 }
 
 #[cfg(test)]

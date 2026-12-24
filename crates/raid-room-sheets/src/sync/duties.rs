@@ -8,13 +8,10 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::tabs::DUTY_HEAD_ROWS;
+use super::guide::{DUTY_TABLE_HEAD, DUTY_WIDTH, duty_corner};
 use crate::layout::{Grid, a1_col, cell_str};
 
-/// 1人ぶんの列の数（時刻・スキル・攻撃）
-const WIDTH: usize = 3;
-
-type Text = Vec<Vec<String>>;
+pub(super) type Text = Vec<Vec<String>>;
 
 /// 「担当」タブに人が書いたもの
 #[derive(Debug, Clone, PartialEq)]
@@ -22,14 +19,31 @@ pub(super) struct Written {
     /// 書かれていたセル（「B5」）
     pub(super) cell: String,
     pub(super) text: String,
-    /// 書かれた行が、アプリの書いた表（`expected`）のどのセルにあたるか（0始まり）。どの行でもなければ、その人の見出し
-    pub(super) at: (usize, usize),
+    pub(super) place: Place,
+}
+
+/// 書かれたものが、アプリの書いたもののどこにあたるか
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Place {
+    /// 表（`expected`）のセル（0始まり）。どの行でもなければ、その人の見出し
+    Table(usize, usize),
+    /// 左の名前の列の、この行（タブの行。0始まり）
+    Margin(usize),
+    /// 上の案内
+    Guide,
 }
 
 /// 書くセル（API の形）の文字
 pub(super) fn text_of(rows: &[Vec<Value>]) -> Text {
     let text = |c: &Value| c["userEnteredValue"]["stringValue"].as_str().unwrap_or_default().to_string();
     rows.iter().map(|r| r.iter().map(text).collect()).collect()
+}
+
+/// 案内の行と名前の列まで付けた「担当」タブ（今の版の形）の、表の外の文字と場所
+pub(super) fn frame_text(rows: &[Vec<Value>]) -> Vec<((usize, usize), String)> {
+    let (top, left) = duty_corner(u32::MAX);
+    let cells = text_of(rows).into_iter().enumerate().flat_map(|(r, row)| row.into_iter().enumerate().map(move |(c, v)| ((r, c), v)));
+    cells.filter(|((r, c), v)| (*r < top || *c < left) && !v.is_empty()).collect()
 }
 
 /// 中身の要約（空のセルの数の違いは見ない。FNV-1a）
@@ -39,16 +53,66 @@ pub(super) fn digest(rows: &Text) -> String {
     format!("{:016x}", text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)))
 }
 
-/// 人が書いたものと、それを除いて、アプリの書いた中身に戻した表（付けた色を、元の行のものとして読むため）。
-/// `expected` は、前に書いた表（正本から作り直したもの）、`wrote` は書いたときの要約（なければ空）
-pub(super) fn written(expected: &Text, now: &Grid, wrote: &str) -> (Vec<Written>, Text) {
-    let mut now: Text = now.iter().map(|r| r.iter().map(cell_str).collect()).collect();
-    if digest(&now) == wrote {
-        return (Vec::new(), now);
+/// 今の「担当」タブを読んだもの
+pub(super) struct Read {
+    pub(super) written: Vec<Written>,
+    /// タブの文字。人が書いたものを除いて、アプリの書いた中身に戻してある（付けた色を、元の行のものとして読むため）
+    pub(super) clean: Text,
+    /// 表の始まり（メンバーの見出しの行, 左の列）
+    pub(super) corner: (usize, usize),
+}
+
+/// 今のタブを、アプリの書いたものと人が書いたものに分ける。
+/// `expected` は前に書いた表（正本から作り直したもの。案内の行と名前の列は除く）、`frame` は表の外にアプリが書いた文字（行・列は
+/// 今の版のタブの場所）、`wrote` は書いたときの要約（なければ空）、`version` は書いた版
+pub(super) fn read(expected: &Text, frame: &[((usize, usize), String)], now: &Grid, wrote: &str, version: u32) -> Read {
+    let mut clean: Text = now.iter().map(|r| r.iter().map(cell_str).collect()).collect();
+    let usual = duty_corner(version);
+    if digest(&clean) == wrote {
+        return Read { written: Vec::new(), clean, corner: usual };
     }
+    let corner = find_corner(expected, &clean).unwrap_or(usual);
+    let (top, left) = corner;
+    let table: Text = clean.iter().skip(top).map(|r| r.get(left..).unwrap_or_default().to_vec()).collect();
+    let (mut written, table) = written(expected, table, corner);
+    // 表の外（上の案内と、左の名前）。行や列が挿入されると動くので、場所でなく文字で見分ける
+    for (r, row) in clean.iter_mut().enumerate() {
+        let outside = if r < top { row.len() } else { left.min(row.len()) };
+        for (c, text) in row[..outside].iter_mut().enumerate() {
+            if text.is_empty() || frame.iter().any(|f| f.1 == *text) {
+                continue;
+            }
+            // 名前を書き換えたなら、元の名前に戻す
+            let was = frame.iter().find(|f| f.0 == (r, c) && corner == usual).map(|f| f.1.clone()).unwrap_or_default();
+            // メモは書いたセルに付ける。挿入した行や列なら、その端に
+            let place = if r < top { Place::Guide } else { Place::Margin(r) };
+            written.push(Written { cell: format!("{}{}", a1_col(c), r + 1), text: std::mem::replace(text, was), place });
+        }
+    }
+    clean.resize(clean.len().max(top + table.len()), Vec::new());
+    for (row, body) in clean[top..].iter_mut().zip(table) {
+        row.resize(left, String::new());
+        row.extend(body);
+    }
+    Read { written, clean, corner }
+}
+
+/// 今の表の始まり。上や左に行・列が挿入されていても、最初に見つかるメンバーの見出しから分かる
+fn find_corner(expected: &Text, now: &Text) -> Option<(usize, usize)> {
+    let heads = expected.first()?;
+    now.iter().enumerate().find_map(|(r, row)| {
+        let mut named = heads.iter().enumerate().filter(|h| !h.1.is_empty());
+        named.find_map(|(home, name)| Some((r, row.iter().position(|v| v == name)?.checked_sub(home)?)))
+    })
+}
+
+/// 表（`now`。案内の行と名前の列は除いたもの）に人が書いたものと、それを除いた表。`corner` は表の始まり（セルの番地に使う）
+fn written(expected: &Text, mut now: Text, corner: (usize, usize)) -> (Vec<Written>, Text) {
+    let name = |r: usize, c: usize| format!("{}{}", a1_col(corner.1 + c), corner.0 + r + 1);
     let get = |t: &Text, r: usize, c: usize| t.get(r).and_then(|x| x.get(c)).cloned().unwrap_or_default();
-    let three = |t: &Text, r: usize, c: usize| [0, 1, 2].map(|i| get(t, r, c + i));
-    let heads: Vec<(usize, String)> = (0..expected.first().map_or(0, Vec::len)).step_by(WIDTH).map(|c| (c, get(expected, 0, c))).collect();
+    let three = |t: &Text, r: usize, c: usize| std::array::from_fn::<_, DUTY_WIDTH, _>(|i| get(t, r, c + i));
+    let heads: Vec<(usize, String)> =
+        (0..expected.first().map_or(0, Vec::len)).step_by(DUTY_WIDTH).map(|c| (c, get(expected, 0, c))).collect();
     // 行や列が挿入されていても、見出しの名前で場所を探す
     let top = now.iter().position(|r| r.iter().any(|v| heads.iter().any(|h| !h.1.is_empty() && *v == h.1))).unwrap_or(0);
     let mut used: HashSet<usize> = HashSet::new();
@@ -66,9 +130,9 @@ pub(super) fn written(expected: &Text, now: &Grid, wrote: &str) -> (Vec<Written>
     for (home, c0) in groups {
         // 今の行 → アプリの書いた行。見出しは場所で、下は中身で（同じ行、なければいちばん似た行）
         let mut left: Vec<usize> =
-            (DUTY_HEAD_ROWS..expected.len()).filter(|r| three(expected, *r, home).iter().any(|v| !v.is_empty())).collect();
-        let mut pairs: Vec<(usize, Option<usize>)> = (0..DUTY_HEAD_ROWS).map(|i| (top + i, Some(i))).collect();
-        let mut rest: Vec<usize> = (0..top).chain(top + DUTY_HEAD_ROWS..now.len()).collect();
+            (DUTY_TABLE_HEAD..expected.len()).filter(|r| three(expected, *r, home).iter().any(|v| !v.is_empty())).collect();
+        let mut pairs: Vec<(usize, Option<usize>)> = (0..DUTY_TABLE_HEAD).map(|i| (top + i, Some(i))).collect();
+        let mut rest: Vec<usize> = (0..top).chain(top + DUTY_TABLE_HEAD..now.len()).collect();
         rest.retain(|r| match left.iter().position(|e| three(expected, *e, home) == three(&now, *r, c0)) {
             Some(i) => {
                 pairs.push((*r, Some(left.remove(i))));
@@ -84,14 +148,18 @@ pub(super) fn written(expected: &Text, now: &Grid, wrote: &str) -> (Vec<Written>
             pairs.push((r, best));
         }
         for (r, e) in pairs {
-            for i in 0..WIDTH {
+            for i in 0..DUTY_WIDTH {
                 seen.insert((r, c0 + i));
                 let (text, app) = (get(&now, r, c0 + i), e.map(|e| get(expected, e, home + i)).unwrap_or_default());
                 if text != app {
                     fixes.push(((r, c0 + i), app));
                 }
                 if !text.is_empty() && fixes.last().is_some_and(|f| f.0 == (r, c0 + i)) {
-                    out.push(Written { cell: format!("{}{}", a1_col(c0 + i), r + 1), text, at: e.map_or((0, home), |e| (e, home + i)) });
+                    out.push(Written {
+                        cell: name(r, c0 + i),
+                        text,
+                        place: e.map_or(Place::Table(0, home), |e| Place::Table(e, home + i)),
+                    });
                 }
             }
         }
@@ -100,7 +168,7 @@ pub(super) fn written(expected: &Text, now: &Grid, wrote: &str) -> (Vec<Written>
     let last = heads.last().map_or(0, |h| h.0);
     for (r, row) in now.iter().enumerate() {
         for (c, text) in row.iter().enumerate().filter(|(c, v)| !v.is_empty() && !seen.contains(&(r, *c))) {
-            out.push(Written { cell: format!("{}{}", a1_col(c), r + 1), text: text.clone(), at: (0, last) });
+            out.push(Written { cell: name(r, c), text: text.clone(), place: Place::Table(0, last) });
         }
     }
     for ((r, c), app) in fixes {
@@ -130,8 +198,15 @@ mod tests {
         rows.iter().map(|r| r.iter().map(|v| v.to_string()).collect()).collect()
     }
 
+    fn at(place: Place) -> (usize, usize) {
+        match place {
+            Place::Table(r, c) => (r, c),
+            _ => panic!("表の外: {place:?}"),
+        }
+    }
+
     fn found(now: &Grid) -> Vec<(String, String, (usize, usize))> {
-        written(&table(), now, "").0.into_iter().map(|w| (w.cell, w.text, w.at)).collect()
+        read(&table(), &[], now, "", 1).written.into_iter().map(|w| (w.cell, w.text, at(w.place))).collect()
     }
 
     #[test]
@@ -162,6 +237,6 @@ mod tests {
         assert_eq!(now, want.map(|(c, t, at)| (c.to_string(), t.to_string(), at)));
         // 要約が書いたときのままなら、正本から作り直した表と違っても（スキル定義の版の違い）、人が書いたものではない
         let old: Text = g.iter().map(|r| r.iter().map(cell_str).collect()).collect();
-        assert!(written(&table(), &g, &digest(&old)).0.is_empty());
+        assert!(read(&table(), &[], &g, &digest(&old), 1).written.is_empty());
     }
 }
