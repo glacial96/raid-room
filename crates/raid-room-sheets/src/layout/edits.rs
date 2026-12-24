@@ -1,4 +1,4 @@
-//! 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.5・5.6）。
+//! 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.6・5.7）。
 
 use super::*;
 
@@ -10,10 +10,13 @@ pub struct SheetEdits {
     pub changed: usize,
     /// 読み取れなかった編集（場所と理由）。正本には当てない
     pub warnings: Vec<String>,
-    /// 読み取れなかった書き込み。表示を作り直すときに、消さずに書き戻す
+    /// 読み取れなかった書き込み。書かれた場所に、消さずに残す
     pub kept: Vec<Kept>,
     /// 取り込んだ編集について知らせること（ジョブを変えたので外れたスキル、など）
     pub notes: Vec<String>,
+    /// 中身の持ち主の ID が、隠し列の ID と違う行（どのタブか（`IN_…`）, 何行目か（0始まり）, ID）。
+    /// 人が足した行を取り込んで付けた ID、中身だけが並べ替えられた行の本当の ID。どの行のものでもなければ空。同じ行なら後のものが正しい
+    pub adopted: Vec<(&'static str, usize, String)>,
 }
 
 impl SheetEdits {
@@ -25,10 +28,11 @@ impl SheetEdits {
         self.warnings.extend(e.warnings);
         self.kept.extend(e.kept);
         self.notes.extend(e.notes);
+        self.adopted.extend(e.adopted);
     }
 }
 
-/// 読み取れなかった書き込み（docs/specs/sheet-sync.md の 5.5）。表示を作り直すときに書き戻し、セルのメモに理由を書く。
+/// 読み取れなかった書き込み（docs/specs/sheet-sync.md の 5.6）。書かれた場所に残し、セルのメモに理由を書く。
 /// 書き戻したものは次の同期でも読み取れないので、人が直すか消すまで残る
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kept {
@@ -36,8 +40,35 @@ pub enum Kept {
     Cell { row_id: String, key: String, value: String, reason: String },
     /// 行の写し。表の下に足す。時間の欄は `time_text`（読めない値か空。読める時刻は入れない。
     /// 入れると次の同期で、写しのチェックが足されてしまう）。`name` は「ボスの攻撃」の欄、`phase` はフェーズの欄。
-    /// `cells` は列キーと値（チェックは "TRUE"、対象を選ぶ列はメンバーの名前）
-    Row { time_text: String, name: String, phase: String, cells: Vec<(String, String)>, reason: String },
+    /// `cells` は列キーと値（チェックは "TRUE"、対象を選ぶ列はメンバーの名前）。`row` は書かれていた行（0始まり）
+    Row { row: usize, time_text: String, name: String, phase: String, cells: Vec<(String, String)>, reason: String },
+    /// 1行目が見出しのタブ（コメント・メンバー・日程）の行の写し。表の下に、ID のない行として足す。
+    /// `row` は書かれていた行（0始まり）、`tab` はどのタブか（`IN_…`）、`cells` は見出しと値
+    Line { row: usize, tab: &'static str, cells: Vec<(String, String)>, reason: String },
+}
+
+pub const IN_MITIGATION: &str = "mitigation";
+pub const IN_COMMENTS: &str = "comments";
+pub const IN_MEMBERS: &str = "members";
+pub const IN_SCHEDULE: &str = "schedule";
+
+/// 1行目が見出しのタブの行を写す（`skip` は写さない見出し。ID や、アプリが計算する列）。書かれたものがなければ None
+pub(crate) fn kept_line(
+    tab: &'static str,
+    head: &[String],
+    at: usize,
+    row: &[serde_json::Value],
+    skip: &[&str],
+    reason: impl Into<String>,
+) -> Option<Kept> {
+    let cells: Vec<(String, String)> = head
+        .iter()
+        .zip(row)
+        .filter(|(h, _)| !h.is_empty() && !skip.contains(&h.as_str()))
+        .map(|(h, v)| (h.clone(), cell_str(v)))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    (!cells.is_empty()).then(|| Kept::Line { row: at, tab, cells, reason: reason.into() })
 }
 
 pub(super) fn a1_col(mut c: usize) -> String {
@@ -86,15 +117,21 @@ fn read_cell(plan: &Plan, col: &ReadCol, v: Option<&serde_json::Value>) -> Resul
     }
 }
 
+/// 足す攻撃（書かれていた行, 名前, 時刻, 区分, 種類, 区分と種類の欄の写し, チェックもあるか）
+type NewEvent = (usize, String, f32, (bool, bool), DamageType, Vec<(String, String)>, bool);
+
 /// 足す配置（メンバー, スキル, 時刻, 対象）
 type Add = (String, String, f32, Option<String>);
 
-/// 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.6）。
+/// 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.7）。
 ///
 /// 各行の今の値と「書き出したときの値」（隠し列）を比べる。
 /// - スキルの列: 増えたチェックは配置を足し、消えたチェックは配置を消し、変えた対象は付け直す
 /// - 攻撃の行: 名前・時刻・区分を直したら攻撃を直す（時刻を動かしたら、その行のスキルも一緒に動かす）。名前を消したら攻撃を消す
+/// - 時刻だけの行: 時間を直したら、その行のスキルを動かす
 /// - フェーズの欄: 名前を直したらフェーズの名前を直し、消したら前のフェーズに含め、始まりでない行に書いたらそこから始める
+/// - 行ごとコピーした行（同じ ID が2つ）: 名前か時刻を直してあれば、人が足した行として読む。直していなければ、足さずに残して知らせる
+/// - 見えている列だけを並べ替えた: 中身がどの行のものかを見分けてから、上のとおりに読む（[`whose`]）
 /// - ID のない行（人が足した行）: 時刻があれば、名前があれば攻撃を足し、チェックしたスキルをその時刻に使う
 ///
 /// 同じ編集を2回当てても結果は同じ（足すのは同じものがまだないときだけ、消すのはまだあるときだけ、直すのはまだ直っていないときだけ）。
@@ -106,7 +143,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     let find = |k: &str| key_row.iter().position(|v| cell_str(v) == k);
     let (Some(c_id), Some(c_snap), Some(c_time)) = (find(FIXED_KEYS[COL_ID]), find(FIXED_KEYS[COL_SNAP]), find(FIXED_KEYS[COL_TIME]))
     else {
-        return Err("見出しの隠し行（列の印）が見つかりません".into());
+        return Err("見出しが壊れているので、読めません".into());
     };
     // 攻撃の名前・区分・種類の列（人が列を消していたら、その項目は読まない）
     let (c_name, c_tag, c_type) = (find(FIXED_KEYS[COL_NAME]), find(FIXED_KEYS[COL_TAG]), find(FIXED_KEYS[COL_TYPE]));
@@ -124,25 +161,78 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         }
     }
     let text = |row: &Vec<serde_json::Value>, c: Option<usize>| c.and_then(|c| row.get(c)).map(cell_str).unwrap_or_default();
-    let mut seen_ids = std::collections::HashSet::new();
+    // 行ごとコピーされた行を、元の行と見分ける
+    let snap_of = |row: &Vec<serde_json::Value>| row.get(c_snap).map(cell_str).as_deref().and_then(parse_snapshot);
+    let same_time = |id: &str, snap: &RowSnap, row: &Vec<serde_json::Value>| {
+        let was = snap.event.as_ref().map(|e| e.time).or_else(|| id.strip_prefix(FREE_PREFIX)?.parse().ok());
+        row.get(c_time).and_then(time_value).zip(was).is_some_and(|(t, was)| (tenth(t) - tenth(was)).abs() <= 0.05)
+    };
+    let same_name = |snap: &RowSnap, name: &str| match &snap.event {
+        Some(e) => name == e.name,
+        None => name.is_empty() || name == FREE_LABEL || name == PREPULL_LABEL,
+    };
+    // 比べる中身: 時刻・名前・区分・種類・フェーズと、スキルの列ごとの使い方
+    let trace = |row: &Vec<serde_json::Value>, id: String| -> Line {
+        let time = |t: f32| format!("{:.1}", tenth(t));
+        let use_of = |c: &ReadCol, target: Option<&String>| format!("on {}", target.filter(|t| **t != c.member).map_or("", |t| t));
+        let label = |name: String| if name == FREE_LABEL || name == PREPULL_LABEL { String::new() } else { name };
+        let mut now = vec![
+            row.get(c_time).and_then(time_value).map_or_else(|| text(row, Some(c_time)), time),
+            label(text(row, c_name)),
+            text(row, c_tag),
+            text(row, c_type),
+            text(row, c_phase),
+        ];
+        now.extend(cols.iter().map(|c| match read_cell(plan, c, row.get(c.index)) {
+            Ok(None) => String::new(),
+            Ok(Some(target)) => use_of(c, target.as_ref()),
+            Err(()) => text(row, Some(c.index)),
+        }));
+        let was = snap_of(row).filter(|_| !id.is_empty()).map(|snap| {
+            let e = snap.event.as_ref();
+            let free_time = id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse().ok());
+            // 人が列を消していたら、その項目は比べない（今と同じく空に）
+            let shown = |c: Option<usize>, v: Option<&String>| v.filter(|_| c.is_some()).cloned().unwrap_or_default();
+            let mut was = vec![
+                e.map(|e| e.time).or(free_time).map(time).unwrap_or_default(),
+                shown(c_name, e.map(|e| &e.name)),
+                shown(c_tag, e.map(|e| &e.tag)),
+                shown(c_type, e.map(|e| &e.damage_type)),
+                shown(c_phase, snap.phase.as_ref().map(|p| &p.name)),
+            ];
+            was.extend(cols.iter().map(|c| snap.cells.get(&c.key).map(|s| use_of(c, s.target.as_ref())).unwrap_or_default()));
+            was
+        });
+        Line { id, now, was }
+    };
+    let lines: Vec<Line> =
+        grid.iter().enumerate().map(|(r, x)| if r < HEADER_ROWS { Line::default() } else { trace(x, text(x, Some(c_id))) }).collect();
+    // 中身がどの行のものか（並べ替えとコピー）
+    let owners = whose(&lines, 2);
+    out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_MITIGATION, r, id)));
     let mut adds: Vec<Add> = Vec::new();
     let mut removes: Vec<String> = Vec::new();
     let mut retargets: Vec<(String, Option<String>)> = Vec::new();
     // 攻撃の直し（行の ID → 当てる中身）と、足す攻撃
     let mut event_edits: Vec<(String, EventEdit, Vec<String>)> = Vec::new();
-    let mut new_events: Vec<(String, f32, (bool, bool), DamageType)> = Vec::new();
+    let mut new_events: Vec<NewEvent> = Vec::new();
     let mut phase_edits = PhaseEdits::default();
+    // 時間を直した、時刻だけの行（配置, 新しい時刻）
+    let mut free_moves: Vec<(Vec<String>, f32)> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(HEADER_ROWS) {
         let at = |c: usize| format!("{}{}", a1_col(c), ri + 1);
-        let id = row.get(c_id).map(cell_str).unwrap_or_default();
+        let owner = owners[ri];
+        let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
+        let snap = owner.from.and_then(|j| snap_of(&grid[j]));
         let time_cell = row.get(c_time).and_then(time_value);
         let time_text = row.get(c_time).map(cell_str).unwrap_or_default();
-        let name = text(row, c_name);
-        let phase = text(row, c_phase);
+        let mut name = text(row, c_name);
+        let mut phase = text(row, c_phase);
         // 各列: (列, 使うか・対象)
         let mut checks: Vec<(&ReadCol, Option<Option<String>>)> = Vec::new();
         // 読めない値（列キー, 値）
         let mut odd: Vec<(String, String)> = Vec::new();
+        let told = out.warnings.len();
         for col in &cols {
             match read_cell(plan, col, row.get(col.index)) {
                 Ok(v) => checks.push((col, v)),
@@ -174,7 +264,44 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         };
         const ODD: &str = "チェックボックスではない値（対象を選ぶ列では、メンバーの名前ではない値）なので、読みませんでした。直すか、この値を消してください";
         let on = |checks: &[(&ReadCol, Option<Option<String>>)]| checks.iter().any(|c| c.1.is_some());
+        // 区分と種類も、行の写しに残す
+        let marks = || {
+            let cell = |c: Option<usize>, key: usize| Some((FIXED_KEYS[key].to_string(), text(row, c))).filter(|x| !x.1.is_empty());
+            [cell(c_tag, COL_TAG), cell(c_type, COL_TYPE)].into_iter().flatten()
+        };
+        if owner.copy {
+            let snap = snap.clone().unwrap_or_default();
+            // 元の行から写っただけのもの（フェーズの名前、同じ時刻のスキル）は、足さない
+            if snap.phase.as_ref().is_some_and(|p| p.name == phase) {
+                phase.clear();
+            }
+            let same_time = same_time(&id, &snap, row);
+            if same_time && same_name(&snap, &name) {
+                out.warnings
+                    .push(format!("{}行目: 「{name}」の行がコピーされています。名前も時間も元の行と同じなので、足しませんでした", ri + 1));
+                out.kept.push(Kept::Row {
+                    row: ri,
+                    time_text: String::new(),
+                    name: if snap.event.is_some() { name } else { String::new() },
+                    phase,
+                    cells: copy(&checks, &odd).into_iter().chain(marks()).collect(),
+                    reason: format!(
+                        "元の行と同じなので、足していません（元の時間 {}）。別の攻撃なら、時間を書いてください",
+                        time_cell.map_or(time_text, format_time)
+                    ),
+                });
+                continue;
+            }
+            if same_time {
+                checks.retain(|(c, _)| !snap.cells.contains_key(&c.key));
+            }
+            id.clear();
+        }
         if id.is_empty() {
+            // 「（時刻のみ）」は、アプリが書いた文字
+            if name == FREE_LABEL || name == PREPULL_LABEL {
+                name.clear();
+            }
             // 人が足した行: 時間の列の時刻に、チェックしたスキルを使う。名前があれば攻撃も足す
             match time_cell {
                 Some(t) => {
@@ -191,7 +318,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                             out.warnings.push(format!("{}: 種類が読めないので、種類なしで足しました", at(c_type.unwrap_or(0))));
                             DamageType::Unknown
                         });
-                        new_events.push((name.clone(), t, tag, ty));
+                        new_events.push((ri, name.clone(), t, tag, ty, marks().collect(), on(&checks)));
                     }
                     let use_at = if name.is_empty() { t } else { t - CHECK_LEAD };
                     adds.extend(
@@ -200,21 +327,35 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                     // 読めた分は取り込み、読めない値だけを写しに残す
                     if !odd.is_empty() {
                         out.kept.push(Kept::Row {
-                            time_text: String::new(),
+                            row: ri,
+                            // 時間は、ほかに取り込んだものがなければ残す（あれば、次の同期で二重に足されないよう、理由に書くだけ）
+                            time_text: if name.is_empty() && !on(&checks) { format_time(t) } else { String::new() },
                             name: String::new(),
                             phase: String::new(),
                             cells: odd.clone(),
-                            reason: format!("{time_text} の行に書かれていた値です。{ODD}"),
+                            reason: format!("{} の行に書かれていた値です。{ODD}", format_time(t)),
                         });
+                    } else if name.is_empty() && !on(&checks) && (phase.is_empty() || phase == KEPT_ROW_LABEL) {
+                        out.warnings.push(format!("{}: 時間だけの行なので、取り込んでいません", at(c_time)));
+                        out.kept.push(only_time(ri, t, marks().collect()));
                     }
                 }
-                None if on(&checks) || !odd.is_empty() || !name.is_empty() || !(phase.is_empty() || phase == KEPT_ROW_LABEL) => {
+                None if on(&checks)
+                    || !odd.is_empty()
+                    || !name.is_empty()
+                    || !time_text.is_empty()
+                    || marks().next().is_some()
+                    || !(phase.is_empty() || phase == KEPT_ROW_LABEL) =>
+                {
+                    // 行ごと読まないので、読めないチェックのことは重ねて知らせない（セルのメモには残る）
+                    out.warnings.truncate(told);
                     out.warnings.push(format!("{}: 時間が読めないので、この行は読みませんでした", at(c_time)));
                     out.kept.push(Kept::Row {
+                        row: ri,
                         time_text,
                         name: name.clone(),
                         phase: if phase == KEPT_ROW_LABEL { String::new() } else { phase.clone() },
-                        cells: copy(&checks, &odd),
+                        cells: copy(&checks, &odd).into_iter().chain(marks()).collect(),
                         reason: "時間が読めないので、この行は読みませんでした。時間に 1:23 のように書いてください".into(),
                     });
                 }
@@ -222,31 +363,58 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             }
             continue;
         }
-        if !seen_ids.insert(id.clone()) {
-            out.warnings.push(format!("{}行目: 同じ行が2つあります（行ごとコピーした？）。この行は読みませんでした", ri + 1));
+        let Some(snap) = snap else {
+            out.warnings.push(format!("{}行目: この行は読めないので、取り込んでいません", ri + 1));
             out.kept.push(Kept::Row {
+                row: ri,
                 time_text: String::new(),
-                name: String::new(),
+                name: Some(name).filter(|n| plan.event(&id).is_none_or(|e| e.name != *n)).unwrap_or_default(),
                 phase: String::new(),
                 cells: copy(&checks, &odd),
-                reason: "行ごとコピーされた行の写しです（同じ行が2つあったので、こちらは読みませんでした）。入れたいチェックがあれば、元の行か、時間を書いた新しい行に移して、この行は消してください".into(),
-            });
-            continue;
-        }
-        let Some(snap) = row.get(c_snap).map(cell_str).as_deref().and_then(parse_snapshot) else {
-            out.warnings.push(format!("{}: 隠し列の値が読めないので、この行は読みませんでした", at(c_snap)));
-            out.kept.push(Kept::Row {
-                time_text: String::new(),
-                name: String::new(),
-                phase: String::new(),
-                cells: copy(&checks, &odd),
-                reason: "隠し列が壊れていて読めなかった行の写しです。入れたいチェックがあれば、元の行に移して、この行は消してください"
-                    .into(),
+                reason: format!(
+                    "読めなかった行です（元の時間 {}）。直したところがあれば、元の行に書いてください",
+                    time_cell.map_or(time_text, format_time)
+                ),
             });
             continue;
         };
+        // 書き出す行の ID（時刻だけの行の ID は時刻なので、時間を直すと変わる）
+        let mut written = id.clone();
+        // 時刻だけの行: 時間を直したら、その行のスキルを動かす
+        let mut free_time = id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok()).filter(|_| snap.event.is_none());
+        if let Some(was) = free_time {
+            match time_cell.map(tenth) {
+                Some(t) if (t - was).abs() > 0.05 => {
+                    free_time = Some(t);
+                    if !on(&checks) && (name.is_empty() || name == FREE_LABEL || name == PREPULL_LABEL) {
+                        // スキルのない時刻は表に出せないので、書いた時間と人の列に書いたものを、読み取れなかった行にする
+                        out.warnings.push(format!("{}: 時間だけの行なので、取り込んでいません", at(c_time)));
+                        out.kept.push(only_time(ri, t, std::mem::take(&mut odd)));
+                        out.adopted.push((IN_MITIGATION, ri, String::new()));
+                    } else {
+                        free_moves.push((snap.cells.values().map(|c| c.placement.clone()).collect(), t));
+                        // 人の列に書いたものと色を、動かした先の行に引き継ぐ
+                        written = free_row_id(t);
+                        out.adopted.push((IN_MITIGATION, ri, written.clone()));
+                    }
+                }
+                Some(_) => {}
+                None if time_text.is_empty() => {
+                    if on(&checks) {
+                        out.warnings.push(format!(
+                            "{}: 時間が空なので、時間は変えませんでした（使うのをやめるときは、チェックを外してください）",
+                            at(c_time)
+                        ));
+                    }
+                }
+                None => {
+                    out.warnings.push(format!("{}: 時間が読めないので、時間は変えませんでした", at(c_time)));
+                    out.kept.push(unreadable_time(&id, &time_text));
+                }
+            }
+        }
         for (key, value) in &odd {
-            out.kept.push(Kept::Cell { row_id: id.clone(), key: key.clone(), value: value.clone(), reason: ODD.into() });
+            out.kept.push(Kept::Cell { row_id: written.clone(), key: key.clone(), value: value.clone(), reason: ODD.into() });
         }
         // 攻撃の項目
         let mut row_time = plan.event(&id).map(|e| e.time);
@@ -264,12 +432,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                 )),
                 None => {
                     out.warnings.push(format!("{}: 時間が読めないので、時間は変えませんでした", at(c_time)));
-                    out.kept.push(Kept::Cell {
-                        row_id: id.clone(),
-                        key: FIXED_KEYS[COL_TIME].into(),
-                        value: time_text.clone(),
-                        reason: "時間が読めないので、変えませんでした。1:23 のように書いてください".into(),
-                    });
+                    out.kept.push(unreadable_time(&id, &time_text));
                 }
             }
             if let Some(c) = c_tag {
@@ -316,7 +479,6 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         }
         // フェーズの欄
         if let Some(was) = snap.phase.as_ref().filter(|p| c_phase.is_some() && p.name != phase) {
-            let free_time = id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok());
             if was.id.is_empty() {
                 match row_time.or(free_time).or(time_cell) {
                     Some(t) => phase_edits.typed.push((Some(id.clone()), t, phase.clone())),
@@ -331,21 +493,23 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         // チェックを足したときの時刻: 攻撃の行なら攻撃の1秒前、時刻だけの行ならその時刻
         let add_time = match row_time {
             Some(t) => Some(t - CHECK_LEAD),
-            None => id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok()).or(time_cell.map(|t| t - CHECK_LEAD)),
+            None => free_time.or(time_cell.map(|t| t - CHECK_LEAD)),
         };
         // 時刻だけの行に名前を書いた: その時刻の攻撃を足す
         if snap.event.is_none()
-            && id.starts_with(FREE_PREFIX)
             && !name.is_empty()
             && name != FREE_LABEL
             && name != PREPULL_LABEL
-            && let Some(t) = id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok())
+            && let Some(t) = free_time
         {
             new_events.push((
+                ri,
                 name.clone(),
                 t,
                 parse_tag(&text(row, c_tag)).unwrap_or_default(),
                 parse_damage_type(&text(row, c_type)).unwrap_or(DamageType::Unknown),
+                marks().collect(),
+                on(&checks),
             ));
         }
         for (col, v) in &checks {
@@ -411,14 +575,38 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             out.changed += 1;
         }
     }
-    for (name, t, (rw, tb), ty) in new_events {
+    for (pids, t) in free_moves {
+        let mut moved = false;
+        for pid in &pids {
+            if let Some(p) = plan.placement_mut(pid).filter(|p| (p.time - t).abs() > 0.05) {
+                p.time = t;
+                moved = true;
+            }
+        }
+        out.changed += usize::from(moved);
+    }
+    for (ri, name, t, (rw, tb), ty, marks, checked) in new_events {
         if plan.events.iter().any(|e| e.name == name && (e.time - t).abs() < 0.05) {
+            let time = format_time(t);
+            out.warnings.push(format!("{}行目: {time} に同じ名前の攻撃「{name}」がもうあるので、足しませんでした", ri + 1));
+            out.kept.push(Kept::Row {
+                row: ri,
+                time_text: String::new(),
+                name,
+                phase: String::new(),
+                cells: marks,
+                reason: format!(
+                    "{time} に同じ攻撃があります{}。別の攻撃なら、名前を変えて時間を書いてください",
+                    if checked { "（チェックは取り込みました）" } else { "" }
+                ),
+            });
             continue;
         }
         let id = plan.add_event(&name, t, ty);
         if let Some(e) = plan.event_mut(&id) {
             (e.raidwide, e.tankbuster) = (rw, tb);
         }
+        out.adopted.push((IN_MITIGATION, ri, id));
         out.added += 1;
     }
     apply_phase_edits(plan, phase_edits, &mut out);
@@ -447,7 +635,28 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         }
     }
     plan.sort();
+    merge_rows(&mut out.kept);
+    out.warnings = group_warnings(std::mem::take(&mut out.warnings));
     Ok(out)
+}
+
+/// 時間だけの行のセルのメモ（アプリの画面には短く出し、直し方はここにだけ書く）
+const ONLY_TIME: &str =
+    "時間だけで、スキルも攻撃の名前もないので、取り込んでいません。使うスキルにチェックを入れるか、攻撃の名前を書いてください";
+
+/// 時間だけが書かれた行（スキルも名前もないので、時間を入れたまま残しても、次の同期で二重に足されない）
+fn only_time(row: usize, t: f32, cells: Vec<(String, String)>) -> Kept {
+    Kept::Row { row, time_text: format_time(t), name: String::new(), phase: String::new(), cells, reason: ONLY_TIME.into() }
+}
+
+/// 読めない時間は、変えずに、セルに残す
+fn unreadable_time(id: &str, value: &str) -> Kept {
+    Kept::Cell {
+        row_id: id.to_string(),
+        key: FIXED_KEYS[COL_TIME].into(),
+        value: value.to_string(),
+        reason: "時間が読めないので、変えませんでした。1:23 のように書いてください".into(),
+    }
 }
 
 /// フェーズの欄で人が直したもの
@@ -517,4 +726,24 @@ impl EventEdit {
     fn is_empty(&self) -> bool {
         self.name.is_none() && self.time.is_none() && self.tag.is_none() && self.damage_type.is_none()
     }
+}
+
+/// 同じ理由の知らせを、「D118・D119: 理由」のように1つにまとめる（セルの番地で始まるものだけ）
+fn group_warnings(warnings: Vec<String>) -> Vec<String> {
+    let is_cell = |s: &str| {
+        let row = s.trim_start_matches(|c: char| c.is_ascii_uppercase());
+        row.len() < s.len() && !row.is_empty() && row.bytes().all(|b| b.is_ascii_digit())
+    };
+    let mut groups: Vec<(Vec<String>, String)> = Vec::new();
+    for w in warnings {
+        let (cells, why) = match w.split_once(": ") {
+            Some((cell, why)) if is_cell(cell) => (vec![cell.to_string()], why.to_string()),
+            _ => (Vec::new(), w),
+        };
+        match groups.iter_mut().find(|g| !cells.is_empty() && !g.0.is_empty() && g.1 == why) {
+            Some(g) => g.0.extend(cells),
+            None => groups.push((cells, why)),
+        }
+    }
+    groups.into_iter().map(|(cells, why)| if cells.is_empty() { why } else { format!("{}: {why}", cells.join("・")) }).collect()
 }

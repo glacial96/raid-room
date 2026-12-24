@@ -222,6 +222,8 @@ pub struct PlannerView {
     /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `raid_room_store::LOCAL_ROOM`）と、その控え
     room_id: String,
     room: raid_room_store::Room,
+    /// 最後に読んだ・保存した部屋のファイルの中身（ほかのウィンドウが書いたかを見分ける）
+    room_seen: raid_room_store::Room,
     /// 最後に消した練習日（部屋の ID と中身）。戻せるように覚えておく
     deleted_session: Option<(String, raid_room_core::Session)>,
     mine: mine::Mine,
@@ -442,6 +444,7 @@ impl PlannerView {
             mode: Mode::Plan,
             room_id: room_id.clone(),
             room: storage.load_room(&room_id),
+            room_seen: storage.load_room(&room_id),
             mine: mine::Mine::default(),
             show_past: false,
             window_title: String::new(),
@@ -590,6 +593,7 @@ fn skill_summary(s: &Skill) -> String {
 
 impl Render for PlannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drop_stale_selection();
         self.sync_name_inputs(window, cx);
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
         let input_focused = [&self.comments.input, &self.url_input, &self.sheet_input, &self.live.url]

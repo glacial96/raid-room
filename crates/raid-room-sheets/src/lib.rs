@@ -11,6 +11,7 @@ pub mod desktop_login;
 pub mod layout;
 pub mod member_view;
 pub mod merge;
+pub mod rebase;
 pub mod schedule_view;
 pub mod sync;
 
@@ -21,6 +22,7 @@ pub use canon::PlanSummary;
 pub use desktop_login::{InstalledApp, PendingLogin};
 pub use layout::SheetEdits;
 pub use merge::{Choice, Conflict};
+pub use rebase::{rebase_plan, rebase_schedule};
 pub use sync::{PlanChoice, SyncOutcome, SyncReport, SyncRequest, list_plans, preview, sync};
 
 #[derive(Debug, thiserror::Error)]

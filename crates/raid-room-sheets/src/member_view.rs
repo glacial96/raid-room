@@ -9,7 +9,7 @@ use raid_room_core::job::{all_jobs, job_name};
 use raid_room_core::{Member, Plan, SkillBook, SlotRole};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, Kept, SheetEdits, cell_str};
+use crate::layout::{Grid, IN_MEMBERS, Kept, Line, SheetEdits, cell_str, kept_line, rehomed, whose};
 
 /// 見出し。左の2列（枠の ID と書き出したときの値）は非表示
 pub const MEMBER_HEADERS: [&str; 4] = ["ID", "書き出し", "名前", "ジョブ"];
@@ -84,7 +84,7 @@ fn set_slot(plan: &mut Plan, book: &SkillBook, id: &str, slot: Slot) -> usize {
 ///
 /// - 名前・ジョブを直した: 枠を直す（新しいジョブで使えないスキルは外れる。アプリで変えたときと同じ）
 /// - 名前を消した: 枠を消す（その枠のスキルとメモも消える）。行ごと消したものは、攻撃の行と同じく戻す
-/// - 空いている行に名前を書いた: 枠を足す
+/// - 空いている行に名前を書いた・行ごとコピーして名前を直した: 枠を足す
 /// - 行を並べ替えた・間に足した: メンバーの並び順を変える
 ///
 /// ほかのタブは書き出したときの名前でメンバーを指すので、軽減表とコメントを読んだあとに当てる。
@@ -97,21 +97,50 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
         return Err("メンバーのタブの見出しが見つかりません".into());
     };
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
-    let mut seen = HashSet::new();
+    let keep = |ri: usize, row: &Vec<serde_json::Value>, reason: &str| {
+        kept_line(IN_MEMBERS, &head, ri, row, &[MEMBER_HEADERS[M_ID], MEMBER_HEADERS[M_SNAP]], reason)
+    };
+    let snap_of = |row: &Vec<serde_json::Value>| serde_json::from_str::<MemberSnap>(&get(row, c[M_SNAP])).ok();
+    let trace = |row: &Vec<serde_json::Value>| Line {
+        id: get(row, c[M_ID]),
+        now: vec![get(row, c[M_NAME]), get(row, c[M_JOB])],
+        was: snap_of(row).map(|s| vec![s.name, s.job]),
+    };
+    let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
+    // 中身がどの枠のものか（並べ替えとコピー）
+    let owners = whose(&lines, 1);
+    let mut adopted: Vec<_> = rehomed(&lines, &owners).map(|(r, id)| (IN_MEMBERS, r, id)).collect();
     // タブの行の順（枠の ID と、書き出したときの並び順。足した枠は None）
     let mut order: Vec<(String, Option<usize>)> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let line = ri + 1;
-        let (id, name, job) = (get(row, c[M_ID]), get(row, c[M_NAME]), get(row, c[M_JOB]));
+        let (name, job) = (get(row, c[M_NAME]), get(row, c[M_JOB]));
+        let owner = owners[ri];
+        let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
+        if owner.copy {
+            if lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now) {
+                out.warnings.push(format!(
+                    "メンバーの {line}行目: 「{name}」の行がコピーされています。元の行と同じなので、足しませんでした（枠を足すときは、名前を変えてください）"
+                ));
+                continue;
+            }
+            if name.is_empty() {
+                continue; // コピーを消そうとしている
+            }
+            // コピーして名前を直した行は、新しい枠
+            id.clear();
+        }
         if id.is_empty() {
             if name.is_empty() {
                 if !job.is_empty() {
                     out.warnings.push(format!("メンバーの {line}行目: 名前がないので、「{job}」の枠は足しませんでした"));
+                    out.kept.extend(keep(ri, row, "名前がないので、枠を足していません。名前を書いてください"));
                 }
                 continue;
             }
             if plan.members.iter().any(|m| m.name == name) {
                 out.warnings.push(format!("メンバーの {line}行目: 「{name}」はもういるので、足しませんでした"));
+                out.kept.extend(keep(ri, row, "同じ名前の枠がもうあるので、足していません。別の枠なら、名前を変えてください"));
                 continue;
             }
             let new = plan.add_member(&name, None);
@@ -122,18 +151,15 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                 None if job.is_empty() => {}
                 None => unreadable_job(&mut out, line, &new, job),
             }
+            adopted.push((IN_MEMBERS, ri, new.clone()));
             order.push((new, None));
             out.added += 1;
             continue;
         }
-        if !seen.insert(id.clone()) {
-            out.warnings.push(format!("メンバーの {line}行目: 同じ枠が2行あります（行ごとコピーした？）。この行は読みませんでした。枠を足すときは、空いている行に名前を書いてください"));
-            continue;
-        }
         let Some(m) = plan.member(&id) else { continue }; // ほかで消された枠
         let (old_name, old_job) = (m.name.clone(), m.job_label());
-        let Ok(snap) = serde_json::from_str::<MemberSnap>(&get(row, c[M_SNAP])) else {
-            out.warnings.push(format!("メンバーの {line}行目: 隠し列の値が読めないので、この行は読みませんでした"));
+        let Some(snap) = owner.from.and_then(|j| snap_of(&grid[j])) else {
+            out.warnings.push(format!("メンバーの {line}行目: この行は読めないので、取り込んでいません"));
             continue;
         };
         if name.is_empty() && !snap.name.is_empty() {
@@ -181,6 +207,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                 .push(format!("「{}」という名前の枠が2つあります。スキルの対象や出欠を取り違えないよう、名前を分けてください", m.name));
         }
     }
+    out.adopted = adopted;
     Ok(out)
 }
 

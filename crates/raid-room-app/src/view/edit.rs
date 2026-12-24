@@ -106,44 +106,53 @@ impl PlannerView {
         }
     }
 
-    pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+    /// 変更を元に戻す記録に積んで、保存する。保存できたら true
+    pub(super) fn changed(&mut self, cx: &mut Context<Self>) -> bool {
         self.history.record(&self.plan);
-        self.persist(cx);
+        self.persist(cx)
     }
 
-    pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
+    /// 画面の計算をやり直して保存する。保存できたら true
+    pub(super) fn persist(&mut self, cx: &mut Context<Self>) -> bool {
         // 消えた配置・攻撃・メンバーを選択したままにしない（存在しないものへのコメントを作らないように）
-        let gone = match &self.selection {
-            Selection::Placement(id) => self.plan.placement(id).is_none(),
-            Selection::Event(id) => self.plan.event(id).is_none(),
-            Selection::Member(id) => self.plan.member(id).is_none(),
-            _ => false,
-        };
-        if gone {
-            self.selection = Selection::None;
-        }
+        self.drop_stale_selection();
         self.refresh();
+        let mut saved = false;
         // ほかのウィンドウが同じプランを直していたら、読み直すまで保存しない（黙って上書きしない）
         if !self.disk_changed {
             match self.storage.save_plan_checked(&self.plan_id, &self.plan, self.disk_text.as_deref()) {
                 Ok(text) => {
                     self.disk_text = Some(text);
                     self.status = SharedString::default();
+                    saved = true;
                 }
                 Err(raid_room_store::SaveError::ChangedElsewhere) => self.disk_changed = true,
                 Err(raid_room_store::SaveError::Io(e)) => self.status = format!("保存に失敗: {e}").into(),
             }
         }
         cx.notify();
+        saved
     }
 
-    /// ほかのウィンドウで直されたプランを読み直す（このウィンドウでの、保存していない編集は捨てる）
+    /// ファイルがほかのウィンドウで直されていないかを見る。直されていたら知らせを出す
+    pub(super) fn check_disk(&mut self) -> bool {
+        self.disk_changed |=
+            raid_room_store::changed_elsewhere(self.disk_text.as_deref(), self.storage.plan_file_text(&self.plan_id).as_deref());
+        self.disk_changed
+    }
+
+    /// ほかのウィンドウで直されたプランを読み直す。このウィンドウの、保存していない編集は、読んだものに足す
     pub(super) fn reload_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_inputs(cx);
         match self.storage.load_plan(&self.plan_id) {
-            Ok(plan) => {
+            Ok(disk) => {
+                let base = self.disk_text.as_deref().and_then(|t| Plan::from_json(t).ok());
+                let (plan, notes) = base
+                    .and_then(|b| raid_room_sheets::rebase_plan(&self.skills, &b, &self.plan, &disk).ok())
+                    .unwrap_or((disk, Vec::new()));
                 let id = self.plan_id.clone();
                 self.open_plan(id, plan, window, cx);
-                self.status = "ほかのウィンドウで直された内容を読み直しました".into();
+                self.status = [vec!["ほかのウィンドウで直された内容を読み直しました".to_string()], notes].concat().join("。").into();
             }
             Err(e) => {
                 self.status = format!("プランを読み込めませんでした: {e}").into();
@@ -153,23 +162,30 @@ impl PlannerView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some(prev) = self.history.undo(&self.plan) else { return };
-        self.plan = prev;
-        self.lanes.clear();
-        self.names_stale();
-        self.persist(cx);
-        self.status = SharedString::default();
-        // 戻したのに「差し替えました」が残らないように
-        self.import_msg = None;
+        let step = self.history.undo(&self.plan, &self.sheet_link());
+        if step.is_some() {
+            // 戻したのに「差し替えました」が残らないように
+            self.import_msg = None;
+        }
+        self.go_to(step, cx);
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        let Some(next) = self.history.redo(&self.plan) else { return };
-        self.plan = next;
+        let step = self.history.redo(&self.plan, &self.sheet_link());
+        self.go_to(step, cx);
+    }
+
+    /// 元に戻す・やり直しの先のプランにする
+    fn go_to(&mut self, step: Option<(Plan, Option<history::Link>)>, cx: &mut Context<Self>) {
+        let Some((plan, link)) = step else { return };
+        self.plan = plan;
         self.lanes.clear();
         self.names_stale();
-        self.persist(cx);
-        self.status = SharedString::default();
+        // つながりを先に変える（保存した内容と、つながりの記録が食い違わないように）
+        let status = link.map(|l| self.set_sheet_link(l, cx)).unwrap_or_default();
+        if self.persist(cx) {
+            self.status = status;
+        }
     }
 
     pub(super) fn snap(&self, t: f32) -> f32 {
@@ -532,6 +548,20 @@ impl PlannerView {
             self.commit_plan_title(cx);
             let (id, title) = (self.plan_id.clone(), self.plan.title.clone());
             self.plan_title.bind(id, title, window, cx);
+        }
+    }
+
+    /// 選んでいたものがもうなければ、選択を外す（同期・元に戻す・読み直しで、ほかの人やほかのウィンドウが消したとき）
+    pub(super) fn drop_stale_selection(&mut self) {
+        let here = match &self.selection {
+            Selection::Slot { member_id: id, .. } | Selection::Member(id) => self.plan.member(id).is_some(),
+            Selection::Placement(id) => self.plan.placement(id).is_some(),
+            Selection::Event(id) => self.plan.event(id).is_some(),
+            Selection::Session(id) => self.room.schedule.get(id).is_some(),
+            _ => true,
+        };
+        if !here {
+            self.selection = Selection::None;
         }
     }
 

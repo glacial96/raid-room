@@ -1,15 +1,18 @@
 //! 正本タブと、表示用のタブ（軽減表・コメント・メンバー・担当・日程）の中身を、書き込みの要求にする。通信はしない。
 
+use raid_room_core::job::Role;
 use raid_room_core::{Plan, Schedule, SkillBook, format_time};
 use serde_json::{Value, json};
 
+use super::align::Tab;
+use super::paint::DutyPaints;
 use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
     COL_DAMAGE, COL_ID, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TYPE, COL_TYPE_ICON, COMMENT_HEADERS,
-    COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS, FIXED_KEYS, HEADER_ROWS, KEPT_ROW_LABEL, KEY_ROW, Kept, REACH_PARTY, REACH_SELF,
-    REACH_TARGET, RowKind, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row,
-    damage_type_key, duty_rows, free_label, member_label, tag_text,
+    COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS, FIXED_KEYS, HEADER_ROWS, IN_COMMENTS, IN_MEMBERS, IN_SCHEDULE, KEPT_ROW_LABEL,
+    KEY_ROW, Kept, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table,
+    VISIBLE_HEADER_ROWS, comment_row, damage_type_key, duty_rows, free_label, member_label, tag_text,
 };
 use crate::member_view::{M_ID, M_JOB, M_NAME, M_SNAP, MEMBER_HEADERS, job_choices, snapshot as member_snapshot};
 use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
@@ -53,6 +56,29 @@ pub(super) fn mitigation_formula(r: usize, first: &str, last: &str, tank: Option
     )
 }
 
+/// スキルの列の色の式（使う行, 効果が続く行）。`c` は範囲の左端の列、`d0` は最初の行。`names` は対象を選ぶ列のときのメンバー。
+/// 使うのは、チェックか、メンバーの名前のときだけ（読めない値には、残した印の色が見えるように塗らない）。
+/// 表の下に残した行は時刻の順でないので、効果が続くのは、その行の時刻までに使ったものだけ。
+/// 残した行の時間は文字なので、+0 で数にして比べる（文字のままだと、どの数よりも大きい）
+fn use_colors(c: &str, time_col: &str, d0: usize, names: Option<&Vec<raid_room_core::Member>>) -> (String, String) {
+    let used = |cells: &str| match names {
+        None => format!("({cells}=TRUE)"),
+        Some(ms) => {
+            let any: Vec<String> =
+                ms.iter().filter(|m| !m.name.is_empty()).map(|m| format!("({cells}=\"{}\")", m.name.replace('"', "\"\""))).collect();
+            format!("({}>0)", [vec![format!("({cells}=TRUE)")], any].concat().join("+"))
+        }
+    };
+    let (cell, now) = (format!("{c}{d0}"), format!("${time_col}{d0}"));
+    let times = format!("${time_col}${d0}:{now}");
+    let light = format!(
+        "=AND({now}<>\"\",OR({cell}=\"\",{cell}=FALSE),SUMPRODUCT({hit}*({times}<={now}+0)*({times}>{now}-({c}$5+{delay})/1440))>0)",
+        hit = used(&format!("{c}${d0}:{cell}")),
+        delay = effect_delay()
+    );
+    (format!("={}", used(&cell)), light)
+}
+
 /// 効果の終わりに足す秒数（シートの式用。`{:.2}` で書く）。
 /// 効果が付くまでの遅れ（アプリと同じ）から、効果が切れるのと同時の攻撃を数えないための少しを引く
 /// （アプリは「切れる時刻より前」だけを数える。シートの時刻は丸めの誤差があるので、ちょうどの攻撃が入ってしまう）
@@ -62,17 +88,17 @@ pub(super) fn effect_delay() -> String {
 
 /// 読み取れなかった値のセル（値はそのまま、理由はメモ、目立つ色）
 pub(super) fn kept_cell(value: &str, reason: &str) -> Value {
-    json!({ "userEnteredValue": { "stringValue": value }, "note": reason, "userEnteredFormat": { "backgroundColor": rgb(0xfde8c8) } })
+    json!({ "userEnteredValue": { "stringValue": value }, "note": reason, "userEnteredFormat": { "backgroundColor": rgb(KEPT_BG) } })
 }
 
 // ─── 書き出し ───
 
-pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept], reqs: &mut Vec<Value>) {
+pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, kept: &[Kept], reqs: &mut Vec<Value>) {
+    let sheet = tab.id;
     let n_cols = FIXED_COLS + t.columns.len();
     let n_rows = HEADER_ROWS + t.rows.len();
-    let kept_rows: Vec<&Kept> = kept.iter().filter(|k| matches!(k, Kept::Row { .. })).collect();
-    let end = n_rows + kept_rows.len() + SPARE_ROWS;
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
+    let end = tab.end;
+    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let plain = Fmt::default();
     let mut fixed_heads = [""; FIXED_COLS];
     fixed_heads[COL_PHASE] = "フェーズ";
@@ -116,7 +142,7 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
         prev_member = &c.member_id;
         let mut head_cell = cell(
             if first { c.member_label.as_str() } else { "" },
-            &Fmt { bg: Some(role_color(c.role)), fg: Some(0xffffff), bold: true, center: true, ..Default::default() },
+            &Fmt { bg: Some(role_color(c.role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() },
         );
         if first {
             head_cell["note"] = json!(HOW_TO_FILL);
@@ -251,17 +277,19 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
         }
         rows.push(out);
     }
-    // 読み取れなかった行の写しを、表の下に足す
-    for k in &kept_rows {
-        let Kept::Row { time_text, name, phase, cells, reason } = k else { continue };
+    // 読み取れなかった行を、表の下の、書かれていた場所に
+    for k in kept {
+        let Kept::Row { row, time_text, name, phase, cells, reason } = k else { continue };
         let mut out: Vec<Value> = (0..n_cols).map(|_| json!({})).collect();
         // 印はフェーズの欄に（ボスの攻撃の欄に書くと、時間を直したときに、その名前の攻撃として足されてしまう）
         out[COL_PHASE] = json!({ "userEnteredValue": { "stringValue": if phase.is_empty() { KEPT_ROW_LABEL } else { phase } }, "note": reason,
-            "userEnteredFormat": { "backgroundColor": rgb(0xfde8c8), "wrapStrategy": "CLIP" } });
+            "userEnteredFormat": { "backgroundColor": rgb(KEPT_BG), "wrapStrategy": "CLIP" } });
         out[COL_TIME] = json!({ "userEnteredValue": { "stringValue": time_text } });
         out[COL_NAME] = json!({ "userEnteredValue": { "stringValue": name } });
         for (key, value) in cells {
-            if let Some(ci) = t.columns.iter().position(|c| &c.key == key) {
+            if let Some(ci) = FIXED_KEYS.iter().position(|k| k == key) {
+                out[ci] = json!({ "userEnteredValue": { "stringValue": value } });
+            } else if let Some(ci) = t.columns.iter().position(|c| &c.key == key) {
                 let member_name = t.columns[ci].targeted() && plan.members.iter().any(|m| &m.name == value);
                 out[FIXED_COLS + ci] = if value == "TRUE" {
                     boolean(true)
@@ -272,9 +300,9 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
                 };
             }
         }
-        rows.push(out);
+        put_row(&mut rows, tab.place(*row), out);
     }
-    reqs.push(write_rows(sheet, rows));
+    tab.write(rows, reqs);
 
     // 見出しの結合（固定列は縦に3行、メンバー名は横に）
     // 種類はアイコンとプルダウンの2列で1つの見出し
@@ -295,21 +323,21 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
             reqs.push(json!({ "updateBorders": {
                 "range": grid_range(sheet, 0, end, c0, c1),
                 "left": { "style": "SOLID_MEDIUM", "color": rgb(0x9aa3b2) } } }));
-            // チェックした行は濃く、効果が続く行は薄く塗る（条件付き書式。式は範囲の左上のセルを基準に書く）
+            // 使う行は濃く、効果が続く行は薄く塗る（条件付き書式。式は範囲の左上のセルを基準に書くので、
+            // 対象を選ぶ列とチェックの列で式を分け、同じ種類が並ぶところごとに付ける）
             let role = t.columns[start].role;
-            let tl = format!("{}{d0}", col_name(c0));
-            let colref = col_name(c0);
-            reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
-                "ranges": [grid_range(sheet, HEADER_ROWS, end, c0, c1)],
-                "booleanRule": {
-                    "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": format!("=AND({tl}<>\"\",{tl}<>FALSE)") }] },
-                    "format": { "backgroundColor": rgb(role_color(role)) } } } } }));
-            reqs.push(json!({ "addConditionalFormatRule": { "index": 1, "rule": {
-                "ranges": [grid_range(sheet, HEADER_ROWS, end, c0, c1)],
-                "booleanRule": {
-                    "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": format!(
-                        "=AND(${time_col}{d0}<>\"\",SUMPRODUCT(({colref}${d0}:{tl}<>\"\")*({colref}${d0}:{tl}<>FALSE)*(${time_col}${d0}:${time_col}{d0}>${time_col}{d0}-({colref}$5+{delay})/1440))>0)", delay = effect_delay()) }] },
-                    "format": { "backgroundColor": rgb(role_pastel(role)) } } } } }));
+            let mut c = c0;
+            for run in t.columns[start..i].chunk_by(|a, b| a.targeted() == b.targeted()) {
+                let (dark, light) = use_colors(&col_name(c), &time_col, d0, run[0].targeted().then_some(&plan.members));
+                for (at, formula, color) in [(0, dark, role_color(role)), (1, light, role_pastel(role))] {
+                    reqs.push(json!({ "addConditionalFormatRule": { "index": at, "rule": {
+                        "ranges": [grid_range(sheet, HEADER_ROWS, end, c, c + run.len())],
+                        "booleanRule": {
+                            "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": formula }] },
+                            "format": { "backgroundColor": rgb(color) } } } } }));
+                }
+                c += run.len();
+            }
             start = i;
         }
     }
@@ -319,7 +347,7 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
             "ranges": strong_rows.iter().map(|r| grid_range(sheet, *r, r + 1, COL_MITIGATION, COL_MITIGATION + 1)).collect::<Vec<_>>(),
             "booleanRule": {
                 "condition": { "type": "NUMBER_LESS", "values": [{ "userEnteredValue": raid_room_core::LOW_COVERAGE.to_string() }] },
-                "format": { "backgroundColor": rgb(0xf8d0d0), "textFormat": { "bold": true, "foregroundColor": rgb(0xb03030) } } } } } }));
+                "format": { "backgroundColor": rgb(LOW_BG), "textFormat": { "bold": true, "foregroundColor": rgb(LOW_TEXT) } } } } } }));
     }
     // フェーズの区切り線
     for r in phase_starts {
@@ -377,22 +405,49 @@ pub(super) fn main_tab_requests(plan: &Plan, sheet: i64, t: &Table, kept: &[Kept
     reqs.push(protect(grid_range(sheet, HEADER_ROWS, n_rows, COL_DAMAGE, FIXED_COLS), "ダメージと軽減率（アプリが管理します）"));
 }
 
-pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, reqs: &mut Vec<Value>) {
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, ..Default::default() };
+fn put_row(rows: &mut Vec<Vec<Value>>, at: usize, row: Vec<Value>) {
+    if rows.len() <= at {
+        rows.resize(at + 1, Vec::new());
+    }
+    rows[at] = row;
+}
+
+/// 読み取れなかった行（1行目が見出しのタブの、表の下。書く場所と中身）
+fn kept_lines(kept: &[Kept], tab: &Tab, name: &str, headers: &[&str]) -> Vec<(usize, Vec<Value>)> {
+    kept.iter()
+        .filter_map(|k| match k {
+            Kept::Line { row: at, tab: t, cells, reason } if *t == name => {
+                let mut row = vec![json!({}); headers.len()];
+                for (h, v) in cells {
+                    if let Some(c) = headers.iter().position(|x| x == h) {
+                        row[c] = kept_cell(v, reason);
+                    }
+                }
+                Some((tab.place(*at), row))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// コメントを、タブに書く順に: 時刻の順に並べ、返信は返信先のすぐ後ろに置く
+pub(super) fn comments_in_order<'a>(plan: &'a Plan, book: &SkillBook) -> Vec<&'a raid_room_core::Comment> {
+    let mut roots: Vec<_> = plan.comments.iter().filter(|c| c.reply_to.is_none()).collect();
+    let sort_time = |c: &&raid_room_core::Comment| crate::layout::parse_time(&comment_row(plan, book, c)[1]).unwrap_or(-1.0);
+    roots.sort_by(|a, b| sort_time(a).total_cmp(&sort_time(b)));
+    let replies = |id: &str| plan.comments.iter().filter(|c| c.reply_to.as_deref() == Some(id)).collect::<Vec<_>>();
+    roots.into_iter().flat_map(|r| std::iter::once(r).chain(replies(&r.id))).collect()
+}
+
+pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
+    let (sheet, end) = (tab.id, tab.end);
+    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, ..Default::default() };
     let mut rows = vec![COMMENT_HEADERS.iter().chain(COMMENT_SNAP_HEADERS.iter()).map(|h| cell(h, &head)).collect::<Vec<_>>()];
     rows[0][2]["note"] = json!("メンバー名か「全体」。新しい行を足すときは、時刻・メンバー・内容を書いてください。");
     rows[0][4]["note"] = json!(
         "新しいコメントは、空いている行に時刻・メンバー・内容を書きます（ID は空のまま）。\nメンバーを書くとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。\n行を消すとコメントも削除されます。"
     );
-    // 時刻の順に並べ、返信は返信先のすぐ後ろに置く
-    let mut roots: Vec<_> = plan.comments.iter().filter(|c| c.reply_to.is_none()).collect();
-    let sort_time = |c: &&raid_room_core::Comment| crate::layout::parse_time(&comment_row(plan, book, c)[1]).unwrap_or(-1.0);
-    roots.sort_by(|a, b| sort_time(a).total_cmp(&sort_time(b)));
-    let comments: Vec<_> = roots
-        .iter()
-        .flat_map(|r| std::iter::once(*r).chain(plan.comments.iter().filter(|c| c.reply_to.as_deref() == Some(r.id.as_str()))))
-        .collect();
-    for c in &comments {
+    for c in comments_in_order(plan, book) {
         let r = comment_row(plan, book, c);
         let row: Vec<Value> = vec![
             cell(&r[0], &Fmt { fg: Some(DIM_TEXT), ..Default::default() }),
@@ -410,9 +465,11 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, re
         ];
         rows.push(row);
     }
-    let n = rows.len();
-    reqs.push(write_rows(sheet, rows));
-    reqs.push(text_format(grid_range(sheet, 1, n + SPARE_ROWS, 1, 2)));
+    for (at, row) in kept_lines(kept, tab, IN_COMMENTS, &COMMENT_HEADERS) {
+        put_row(&mut rows, at, row);
+    }
+    tab.write(rows, reqs);
+    reqs.push(text_format(grid_range(sheet, 1, end, 1, 2)));
     reqs.push(col_width(sheet, 1, 2, 60));
     reqs.push(col_width(sheet, 2, 3, 80));
     reqs.push(col_width(sheet, 3, 4, 170));
@@ -422,16 +479,17 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, re
     reqs.push(hide(sheet, "COLUMNS", 6, 11));
     let mut names = vec![json!({ "userEnteredValue": EVERYONE })];
     names.extend(plan.members.iter().map(|m| json!({ "userEnteredValue": m.name })));
-    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, n + SPARE_ROWS, 2, 3),
+    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, 2, 3),
         "rule": { "condition": { "type": "ONE_OF_LIST", "values": names }, "strict": false, "showCustomUi": true } } }));
-    reqs.push(protect(grid_range(sheet, 0, n + SPARE_ROWS, 0, 1), "コメントのID（アプリが管理します）"));
-    reqs.push(protect(grid_range(sheet, 0, n + SPARE_ROWS, 3, 4), "対象（アプリが表示します）"));
-    reqs.push(protect(grid_range(sheet, 0, n + SPARE_ROWS, 6, 11), "返信先のID と書き出したときの値（アプリが管理します）"));
+    reqs.push(protect(grid_range(sheet, 0, end, 0, 1), "コメントのID（アプリが管理します）"));
+    reqs.push(protect(grid_range(sheet, 0, end, 3, 4), "対象（アプリが表示します）"));
+    reqs.push(protect(grid_range(sheet, 0, end, 6, 11), "返信先のID と書き出したときの値（アプリが管理します）"));
 }
 
 /// メンバーのタブ: 1行 = 1つの枠（名前とジョブ）
-pub(super) fn member_tab_requests(plan: &Plan, sheet: i64, kept: &[Kept], reqs: &mut Vec<Value>) {
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
+pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
+    let (sheet, end) = (tab.id, tab.end);
+    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = MEMBER_HEADERS.iter().map(|h| cell(h, &head)).collect();
     header[M_NAME]["note"] = json!(
         "名前は直せます。空いている行に名前を書くと枠が増え、名前を消すと枠が消えます（その枠のスキルとメモも消えます）。\n行の順が、軽減表の並び順になります。"
@@ -446,7 +504,7 @@ pub(super) fn member_tab_requests(plan: &Plan, sheet: i64, kept: &[Kept], reqs: 
         out[M_ID] = cell(&m.id, &dim);
         out[M_SNAP] = cell(&member_snapshot(i, m), &dim);
         out[M_NAME] =
-            cell(&m.name, &Fmt { bg: Some(role_color(m.role())), fg: Some(0xffffff), bold: true, center: true, ..Default::default() });
+            cell(&m.name, &Fmt { bg: Some(role_color(m.role())), fg: Some(WHITE), bold: true, center: true, ..Default::default() });
         out[M_JOB] = cell(&m.job_label(), &Fmt { bg: Some(role_pastel(m.role())), center: true, ..Default::default() });
         for k in kept {
             if let Kept::Cell { row_id, key, value, reason } = k
@@ -458,8 +516,10 @@ pub(super) fn member_tab_requests(plan: &Plan, sheet: i64, kept: &[Kept], reqs: 
         }
         rows.push(out);
     }
-    let end = rows.len() + MEMBER_SPARE_ROWS;
-    reqs.push(write_rows(sheet, rows));
+    for (at, row) in kept_lines(kept, tab, IN_MEMBERS, &MEMBER_HEADERS) {
+        put_row(&mut rows, at, row);
+    }
+    tab.write(rows, reqs);
     reqs.push(text_format(grid_range(sheet, 1, end, M_NAME, M_JOB + 1)));
     let jobs: Vec<Value> = job_choices().iter().map(|j| json!({ "userEnteredValue": j })).collect();
     reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, M_JOB, M_JOB + 1),
@@ -470,8 +530,9 @@ pub(super) fn member_tab_requests(plan: &Plan, sheet: i64, kept: &[Kept], reqs: 
     reqs.push(protect(grid_range(sheet, 0, end, M_ID, M_SNAP + 1), "枠の ID と書き出したときの値（アプリが管理します）"));
 }
 
-/// 担当タブ: メンバーごとに「時刻・スキル・攻撃」の3列を横に並べる（読むだけ。読み込みでは使わない）
-pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, reqs: &mut Vec<Value>) -> usize {
+/// 担当タブ: メンバーごとに「時刻・スキル・攻撃」の3列を横に並べる（読むだけ。読み込みでは使わない）。
+/// 毎回作り直すので、人が付けた色やメモ（`paints`）は、同じ担当の行に付け直す
+pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, paints: &DutyPaints, reqs: &mut Vec<Value>) -> usize {
     let duties = duty_rows(plan, book);
     let n_rows = duties.iter().map(|(_, r)| r.len()).max().unwrap_or(0);
     let mut grid: Vec<Vec<Value>> = vec![Vec::new(), Vec::new()];
@@ -481,7 +542,7 @@ pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, reqs:
     let sub = Fmt { fg: Some(DIM_TEXT), size: Some(9), ..Default::default() };
     for (mid, rows) in &duties {
         let role = plan.member(mid).and_then(|m| m.role());
-        let head = Fmt { bg: Some(role_color(role)), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
+        let head = Fmt { bg: Some(role_color(role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
         grid[0].push(cell(&member_label(plan, mid), &head));
         grid[0].push(cell("", &head));
         grid[0].push(cell("", &head));
@@ -495,6 +556,7 @@ pub(super) fn duty_tab_requests(plan: &Plan, book: &SkillBook, sheet: i64, reqs:
             grid[2 + i].push(cell(r.map(|r| r.attack.as_str()).unwrap_or(""), &Fmt { fg: Some(DIM_TEXT), ..Default::default() }));
         }
     }
+    paints.put_on(&mut grid);
     reqs.push(write_rows(sheet, grid));
     for (i, _) in duties.iter().enumerate() {
         let c = i * 3;
@@ -532,8 +594,9 @@ pub(super) fn canon_tab_requests(existing: Option<&Value>, title: &str, tab: &Ra
 }
 
 /// 「日程」タブの中身（docs/specs/schedule.md の 4）
-pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], sheet: i64, reqs: &mut Vec<Value>) {
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(0xffffff), bold: true, center: true, ..Default::default() };
+pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
+    let (sheet, end) = (tab.id, tab.end);
+    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = SCHEDULE_HEADERS.iter().map(|h| cell(h, &head)).chain(members.iter().map(|m| cell(m, &head))).collect();
     header[S_DATE]["note"] = json!(
         "空いている行に日付（例: 2027/1/8）を書くと、練習日が増えます。日付を消すと、その練習日は消えます。\n同期すると、日付の順に並べ直されます。"
@@ -549,8 +612,9 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], she
     let first_member = col_name(SCHEDULE_HEADERS.len());
     let date_col = col_name(S_DATE);
     let mut rows = vec![header];
-    let total = schedule.sessions.len() + SPARE_ROWS;
-    for i in 0..total {
+    let headers: Vec<&str> = SCHEDULE_HEADERS.iter().copied().chain(members.iter().map(String::as_str)).collect();
+    let lines: std::collections::HashMap<usize, Vec<Value>> = kept_lines(kept, tab, IN_SCHEDULE, &headers).into_iter().collect();
+    for i in 0..end - 1 {
         let r = i + 2;
         let mut out: Vec<Value> = (0..SCHEDULE_HEADERS.len() + members.len()).map(|_| json!({})).collect();
         out[S_WEEKDAY] = formula(
@@ -575,11 +639,22 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], she
                 out[SCHEDULE_HEADERS.len() + j] =
                     cell(&s.replies.get(m).map(reply_text).unwrap_or_default(), &Fmt { center: true, ..Default::default() });
             }
+            for k in kept {
+                if let Kept::Cell { row_id, key, value, reason } = k
+                    && *row_id == s.id
+                    && let Some(c) = headers.iter().position(|h| h == key)
+                {
+                    out[c] = kept_cell(value, reason);
+                }
+            }
+        } else if let Some(line) = lines.get(&(i + 1)) {
+            for (c, v) in line.iter().enumerate().filter(|(_, v)| v.get("userEnteredValue").is_some()) {
+                out[c] = v.clone();
+            }
         }
         rows.push(out);
     }
-    reqs.push(write_rows(sheet, rows));
-    let end = total + 1;
+    tab.write(rows, reqs);
     let ncols = SCHEDULE_HEADERS.len() + members.len();
     // 手で足す行の日付と時刻の書式（時刻は文字のまま。「21:00」が時刻の数にならないように）
     reqs.push(json!({ "repeatCell": { "range": grid_range(sheet, 1 + schedule.sessions.len(), end, S_DATE, S_DATE + 1),
@@ -591,7 +666,7 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], she
         let marks: Vec<Value> = ["○", "△", "×"].iter().map(|m| json!({ "userEnteredValue": m })).collect();
         reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, SCHEDULE_HEADERS.len(), ncols),
             "rule": { "condition": { "type": "ONE_OF_LIST", "values": marks }, "strict": false, "showCustomUi": true } } }));
-        for (mark, color) in [("○", 0xd8f1e3), ("△", 0xfff4d6), ("×", 0xf8dddd)] {
+        for (mark, color) in [("○", role_pastel(Some(Role::Healer))), ("△", RAIDWIDE_BG), ("×", role_pastel(Some(Role::Melee)))] {
             reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
                 "ranges": [grid_range(sheet, 1, end, SCHEDULE_HEADERS.len(), ncols)],
                 "booleanRule": { "condition": { "type": "TEXT_STARTS_WITH", "values": [{ "userEnteredValue": mark }] },
@@ -604,7 +679,7 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], she
         "ranges": [grid_range(sheet, 1, end, S_DATE, S_COUNT + 1)],
         "booleanRule": { "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue":
             format!("=AND({d}<>\"\",{d}>=TODAY(),{d}=MINIFS(${date_col}$2:${date_col}${end},${date_col}$2:${date_col}${end},\">=\"&TODAY()))") }] },
-            "format": { "backgroundColor": rgb(0xdde7fb), "textFormat": { "bold": true } } } } } }));
+            "format": { "backgroundColor": rgb(role_pastel(Some(Role::Tank))), "textFormat": { "bold": true } } } } } }));
     reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
         "ranges": [grid_range(sheet, 1, end, 0, ncols)],
         "booleanRule": { "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": format!("=AND({d}<>\"\",{d}<TODAY())") }] },
