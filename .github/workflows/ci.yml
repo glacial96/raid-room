@@ -33,7 +33,12 @@ jobs:
           git checkout --detach FETCH_HEAD
       - name: 環境の用意
         run: tools/setup.sh
+      # キャッシュを保存するのは main だけ。PR は main のものを読む。PR ごとに保存すると、1つ約2GBで上限の10GBをすぐ超える。
+      # Rust の新しい版が出たり、1週間ほど CI が動かなかったりして PR の確認が20分ほどになったら、main の最新の CI をやり直す。
+      # それが成功すると、ほかの PR も短くなる
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # 手元の確認と同じもの（構成の決まり・書式・clippy・すべてのテスト・Web 向けのコンパイル）
       - run: cargo xtask check
 
@@ -52,6 +57,8 @@ jobs:
           git -c "http.extraheader=$auth" fetch --depth=1 origin "$GITHUB_REF"
           git checkout --detach FETCH_HEAD
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: ビルド
         run: cargo build --release -p raid-room-app
         env:
