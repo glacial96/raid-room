@@ -33,9 +33,19 @@ impl PlannerView {
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
         self.left_behind.answered = true;
+        self.sheet_msg = None; // 「足せます」の案内が残らないように
         let sessions = std::mem::take(&mut self.left_behind.sessions);
         if add {
-            sessions.iter().for_each(|s| self.room.schedule.add_copy(s, &self.id_salt));
+            let mut kept = Vec::new();
+            for s in &sessions {
+                let names = self.room.schedule.add_copy(s, &self.id_salt);
+                if !names.is_empty() {
+                    kept.push(format!("{} {}", s.label(), names.join("・")));
+                }
+            }
+            if !kept.is_empty() {
+                self.status = format!("この部屋でもう答えているので、変えていません: {}", kept.join("、")).into();
+            }
             self.save_room();
         }
         cx.notify();

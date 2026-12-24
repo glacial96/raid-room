@@ -195,33 +195,38 @@ impl Schedule {
         changed
     }
 
-    /// `today` からの練習日のうち、`other` にないもの。同じ日付・開始の日があっても、そこにないメモや答えがあれば入れる
+    /// `today` からの練習日のうち、`other` にないもの。同じ日付・開始の日があっても、メモや答えが違えば入れる
     pub fn upcoming_not_in(&self, other: &Schedule, today: &str) -> Vec<Session> {
         let there = |s: &Session| {
             other.sessions.iter().any(|o| {
                 (&o.date, &o.start) == (&s.date, &s.start)
                     && o.memo.contains(&s.memo)
-                    && s.replies.keys().all(|n| o.replies.contains_key(n))
+                    && s.replies.iter().all(|(n, r)| o.replies.get(n) == Some(r))
             })
         };
         self.sessions.iter().filter(|s| *s.date >= *today && !there(s)).cloned().collect()
     }
 
-    /// 別の日程の練習日を、メモと出欠ごと写す。同じ日付・開始の日がもうあれば、そこにないメモと答えだけを足す（ある答えは変えない）
-    pub fn add_copy(&mut self, s: &Session, id_salt: &str) {
+    /// 別の日程の練習日を、メモと出欠ごと写す。同じ日付・開始の日がもうあれば、そこにないメモと答えだけを足す。
+    /// 違う答えがもうある人は変えずに、その名前を返す
+    pub fn add_copy(&mut self, s: &Session, id_salt: &str) -> Vec<String> {
         if let Some(o) = self.sessions.iter_mut().find(|o| (&o.date, &o.start) == (&s.date, &s.start)) {
             if !o.memo.contains(&s.memo) {
                 o.memo = if o.memo.is_empty() { s.memo.clone() } else { format!("{} / {}", o.memo, s.memo) };
             }
+            let mut kept = Vec::new();
             for (name, r) in &s.replies {
-                o.replies.entry(name.clone()).or_insert_with(|| r.clone());
+                if o.replies.entry(name.clone()).or_insert_with(|| r.clone()) != r {
+                    kept.push(name.clone());
+                }
             }
-            return;
+            return kept;
         }
         let id = self.add(&s.date, &s.start, &s.end, id_salt);
         if let Some(new) = self.get_mut(&id) {
             (new.memo, new.replies) = (s.memo.clone(), s.replies.clone());
         }
+        Vec::new()
     }
 
     pub fn get(&self, id: &str) -> Option<&Session> {
@@ -275,6 +280,8 @@ pub fn parse_date(s: &str) -> Option<(i32, u32, u32)> {
 /// 年がなければ、`today` 以降で最も近い日にする（過ぎて30日以内なら、その過ぎた日。終わった練習を直しているとみる）
 pub fn read_date(s: &str, today: &str) -> Option<String> {
     let s: String = s.trim().chars().map(half_width).collect();
+    // 画面に出している「1/22（金）」も読む
+    let s = s.split(['（', '(']).next().unwrap_or_default().trim_end();
     let s = s.trim_end_matches('日').replace(['年', '月'], "/");
     if let Some((y, m, d)) = parse_date(&s) {
         return (y >= 1000).then(|| format_date(y, m, d));
@@ -422,6 +429,7 @@ mod tests {
         // 年がなければ、今日以降で最も近い日
         assert_eq!(read("1/15", "2026-12-24"), "2027-01-15");
         assert_eq!(read("１／１６", "2026-12-24"), "2027-01-16");
+        assert_eq!(read("1/22（金）", "2026-12-24"), "2027-01-22");
         assert_eq!(read("8/1", "2027-01-10"), "2027-08-01");
         assert_eq!(read("12/24", "2026-12-24"), "2026-12-24");
         // 過ぎたばかりの日は、その日

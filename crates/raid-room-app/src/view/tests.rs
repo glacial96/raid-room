@@ -1186,13 +1186,15 @@ fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
 fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     let mut in_sheet = raid_room_core::Schedule::default();
-    in_sheet.add("2090-01-08", "21:00", "", "s");
+    let there = in_sheet.add("2090-01-08", "21:00", "", "s");
+    in_sheet.set_reply(&there, "MT", Some(raid_room_core::Attend::Yes));
     view.update(cx, |v, cx| {
         let id = v.room.schedule.add("2090-01-15", "22:00", "24:00", "t");
         v.room.schedule.set_reply(&id, "MT", Some(raid_room_core::Attend::Yes));
         // シートにもある日。メモと、シートにない人の答えだけを足す
         let same = v.room.schedule.add("2090-01-08", "21:00", "", "t");
         v.room.schedule.set_reply(&same, "ST", Some(raid_room_core::Attend::No));
+        v.room.schedule.set_reply(&same, "MT", Some(raid_room_core::Attend::No));
         v.room.schedule.get_mut(&same).unwrap().memo = "新年会".into();
         v.room.schedule.add("2020-01-08", "21:00", "", "t"); // 過ぎた
         v.save_room();
@@ -1212,6 +1214,8 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         assert_eq!((s.len(), s[1].date.as_str(), s[1].end.as_str()), (2, "2090-01-15", "24:00"));
         assert!(s[1].replies.contains_key("MT"));
         assert!(s[0].memo == "新年会" && s[0].replies.contains_key("ST"), "{:?}", s[0]);
+        assert_eq!(s[0].replies["MT"].status, raid_room_core::Attend::Yes);
+        assert!(v.status.contains("MT") && !v.status.contains("ST") && v.sheet_msg.is_none(), "{}", v.status);
         assert_eq!(v.storage.load_room(raid_room_store::LOCAL_ROOM).schedule.sessions.len(), 3, "元の部屋には残す");
         assert_eq!(v.storage.load_room("sheet").schedule, v.room.schedule);
     });
