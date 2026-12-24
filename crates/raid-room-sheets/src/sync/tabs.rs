@@ -56,6 +56,29 @@ pub(super) fn mitigation_formula(r: usize, first: &str, last: &str, tank: Option
     )
 }
 
+/// スキルの列の色の式（使う行, 効果が続く行）。`c` は範囲の左端の列、`d0` は最初の行。`names` は対象を選ぶ列のときのメンバー。
+/// 使うのは、チェックか、メンバーの名前のときだけ（読めない値には、残した印の色が見えるように塗らない）。
+/// 表の下に残した行は時刻の順でないので、効果が続くのは、その行の時刻までに使ったものだけ。
+/// 残した行の時間は文字なので、+0 で数にして比べる（文字のままだと、どの数よりも大きい）
+fn use_colors(c: &str, time_col: &str, d0: usize, names: Option<&Vec<raid_room_core::Member>>) -> (String, String) {
+    let used = |cells: &str| match names {
+        None => format!("({cells}=TRUE)"),
+        Some(ms) => {
+            let any: Vec<String> =
+                ms.iter().filter(|m| !m.name.is_empty()).map(|m| format!("({cells}=\"{}\")", m.name.replace('"', "\"\""))).collect();
+            format!("({}>0)", [vec![format!("({cells}=TRUE)")], any].concat().join("+"))
+        }
+    };
+    let (cell, now) = (format!("{c}{d0}"), format!("${time_col}{d0}"));
+    let times = format!("${time_col}${d0}:{now}");
+    let light = format!(
+        "=AND({now}<>\"\",OR({cell}=\"\",{cell}=FALSE),SUMPRODUCT({hit}*({times}<={now}+0)*({times}>{now}-({c}$5+{delay})/1440))>0)",
+        hit = used(&format!("{c}${d0}:{cell}")),
+        delay = effect_delay()
+    );
+    (format!("={}", used(&cell)), light)
+}
+
 /// 効果の終わりに足す秒数（シートの式用。`{:.2}` で書く）。
 /// 効果が付くまでの遅れ（アプリと同じ）から、効果が切れるのと同時の攻撃を数えないための少しを引く
 /// （アプリは「切れる時刻より前」だけを数える。シートの時刻は丸めの誤差があるので、ちょうどの攻撃が入ってしまう）
@@ -300,21 +323,21 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, kept: &[K
             reqs.push(json!({ "updateBorders": {
                 "range": grid_range(sheet, 0, end, c0, c1),
                 "left": { "style": "SOLID_MEDIUM", "color": rgb(0x9aa3b2) } } }));
-            // チェックした行は濃く、効果が続く行は薄く塗る（条件付き書式。式は範囲の左上のセルを基準に書く）
+            // 使う行は濃く、効果が続く行は薄く塗る（条件付き書式。式は範囲の左上のセルを基準に書くので、
+            // 対象を選ぶ列とチェックの列で式を分け、同じ種類が並ぶところごとに付ける）
             let role = t.columns[start].role;
-            let tl = format!("{}{d0}", col_name(c0));
-            let colref = col_name(c0);
-            reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
-                "ranges": [grid_range(sheet, HEADER_ROWS, end, c0, c1)],
-                "booleanRule": {
-                    "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": format!("=AND({tl}<>\"\",{tl}<>FALSE)") }] },
-                    "format": { "backgroundColor": rgb(role_color(role)) } } } } }));
-            reqs.push(json!({ "addConditionalFormatRule": { "index": 1, "rule": {
-                "ranges": [grid_range(sheet, HEADER_ROWS, end, c0, c1)],
-                "booleanRule": {
-                    "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": format!(
-                        "=AND(${time_col}{d0}<>\"\",SUMPRODUCT(({colref}${d0}:{tl}<>\"\")*({colref}${d0}:{tl}<>FALSE)*(${time_col}${d0}:${time_col}{d0}>${time_col}{d0}-({colref}$5+{delay})/1440))>0)", delay = effect_delay()) }] },
-                    "format": { "backgroundColor": rgb(role_pastel(role)) } } } } }));
+            let mut c = c0;
+            for run in t.columns[start..i].chunk_by(|a, b| a.targeted() == b.targeted()) {
+                let (dark, light) = use_colors(&col_name(c), &time_col, d0, run[0].targeted().then_some(&plan.members));
+                for (at, formula, color) in [(0, dark, role_color(role)), (1, light, role_pastel(role))] {
+                    reqs.push(json!({ "addConditionalFormatRule": { "index": at, "rule": {
+                        "ranges": [grid_range(sheet, HEADER_ROWS, end, c, c + run.len())],
+                        "booleanRule": {
+                            "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": formula }] },
+                            "format": { "backgroundColor": rgb(color) } } } } }));
+                }
+                c += run.len();
+            }
             start = i;
         }
     }

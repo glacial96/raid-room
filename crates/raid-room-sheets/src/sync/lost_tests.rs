@@ -382,3 +382,22 @@ fn warnings_are_short_and_grouped() {
     let note = b.tab("軽減表").paints[r].iter().filter_map(|p| p.cell()["note"].as_str().map(String::from)).collect::<String>();
     assert!(note.contains("使うスキルにチェックを入れるか"), "{note}");
 }
+
+/// 使う色は、チェックかメンバーの名前のときだけ。効果が続く色は、その行の時刻までに使ったものだけ
+/// （表の下に残した行は時刻の順でない。シートでの見え方は、本物で確かめた）
+#[test]
+fn only_real_uses_are_colored() {
+    let (s, _, _) = start();
+    let mut b = s.book();
+    let formulas: Vec<String> = b
+        .tab("軽減表")
+        .rules
+        .iter()
+        .filter_map(|r| r["booleanRule"]["condition"]["values"][0]["userEnteredValue"].as_str())
+        .filter(|f| f.starts_with('='))
+        .map(String::from)
+        .collect();
+    assert!(!formulas.is_empty() && formulas.iter().all(|f| f.contains("=TRUE)") && !f.contains("<>FALSE")), "{formulas:?}");
+    let light: Vec<_> = formulas.iter().filter(|f| f.contains("SUMPRODUCT")).collect();
+    assert!(light.len() * 2 == formulas.len() && light.iter().all(|f| f.contains("<=$D10+0)")), "{light:?}");
+}

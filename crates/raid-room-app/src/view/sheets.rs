@@ -228,7 +228,7 @@ impl PlannerView {
         self.sheet_choices.clear();
         // 待つあいだに、つなぐ前（またはつないだあと）の内容へ戻していた: 今のプランは別のものなので、混ぜない
         if self.history.link() != sent.link {
-            self.sheet_msg = Some("同期のあいだに「元に戻す」で別の内容になったので、同期の結果はアプリに取り込みませんでした。".into());
+            self.sheet_msg = Some("同期中に「元に戻す」をしたので、同期の結果は取り込みませんでした".into());
             return;
         }
         // 打ちかけの名前や時刻などを、取り込みで入れ直して消さないように
@@ -332,13 +332,12 @@ impl PlannerView {
         self.sheet_confirm = None;
         self.sheet_choices.clear();
         self.sheet_warnings.clear();
-        let text: SharedString = if linked {
-            "スプレッドシートとのつながりも戻しました".into()
+        self.sheet_msg = None;
+        if linked {
+            "シートとのつながりを戻しました".into()
         } else {
-            "スプレッドシートにつなぐ前の内容に戻したので、つながりを外しました（やり直すと、つながりも戻ります）".into()
-        };
-        self.sheet_msg = Some(text.to_string());
-        text
+            "シートとのつながりを外しました。やり直すと戻ります".into()
+        }
     }
 
     pub(super) fn set_synced(&mut self, spreadsheet_id: String, plan_json: String) {

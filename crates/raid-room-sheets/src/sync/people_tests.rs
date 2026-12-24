@@ -88,7 +88,8 @@ fn colors_and_notes_people_added_are_kept() {
         assert_eq!(counts, [3, 1, 1, 1, 1], "{:?}", b.tabs.iter().map(|t| &t.title).collect::<Vec<_>>());
         let rules = &b.tab("軽減表").rules;
         assert_eq!(rules.iter().filter(|r| r["booleanRule"]["format"]["backgroundColor"] == rgb(YELLOW)).count(), 1);
-        assert_eq!(rules.len(), 1 + 1 + 2 * 3, "アプリの条件付き書式は増えない");
+        // 人のもの、足りない攻撃、同じ種類の列が並ぶところ（9つ）ごとの濃い色と薄い色
+        assert_eq!(rules.len(), 1 + 1 + 2 * 9, "アプリの条件付き書式は増えない");
         // もう一度、別のところを変える
         a.plan.add_event("また足す攻撃", 1.0, DamageType::Magic);
     }
@@ -466,7 +467,7 @@ fn reasons_on_kept_copies_stay() {
             let b = s.book().tab(tab).clone();
             b.paints.iter().flatten().any(|p| p.cell()["note"].as_str().is_some_and(|n| n.contains(text)))
         };
-        assert!(has("軽減表", "0:20 でした") && has("日程", "2027-01-08 でした"));
+        assert!(has("軽減表", "元の時間 0:20") && has("日程", "元の日付 2027-01-08"));
         // 何も変えていないと書かないので、ほかのところを変える
         a.plan.add_event("足す攻撃", a.plan.events.len() as f32 * 100.0, DamageType::Magic);
         a.schedule.add(&format!("2027-02-0{}", a.schedule.sessions.len()), "21:00", "", "b");

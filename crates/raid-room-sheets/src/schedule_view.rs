@@ -166,7 +166,11 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
             if !snap.as_ref().is_some_and(|snap| moved(row, snap).contains(&true)) {
                 out.warnings.push(format!("{at}: 同じ練習日が2行あります。日付も開始も元の行と同じなので、足しませんでした"));
                 let was = date.clone().unwrap_or(date_text);
-                out.kept.extend(keep_undated(ri, row, &format!("コピーされた行です。元の行と日付も開始も同じだったので、足していません（日付は {was} でした）。別の練習日なら、日付を書いてください。いらなければ、この行を消してください")));
+                out.kept.extend(keep_undated(
+                    ri,
+                    row,
+                    &format!("元の行と同じなので、足していません（元の日付 {was}）。別の練習日なら、日付を書いてください"),
+                ));
                 continue;
             }
             // コピーして日付か開始を直した行は、新しい練習日
@@ -189,12 +193,8 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
         }
         seen.insert(id.clone());
         let Some(snap) = snap else {
-            out.warnings.push(format!("{at}: 隠し列の値が読めないので、この行は読みませんでした"));
-            out.kept.extend(keep_undated(
-                ri,
-                row,
-                "隠し列が壊れていて読めなかった行の写しです。直したところがあれば元の行に移して、この行を消してください",
-            ));
+            out.warnings.push(format!("{at}: この行は読めないので、取り込んでいません"));
+            out.kept.extend(keep_undated(ri, row, "読めなかった行です。直したところがあれば、元の行に書いてください"));
             continue;
         };
         if schedule.get(&id).is_none() {
@@ -292,7 +292,11 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str)
         let start = clock_value(row.get(c_start)).unwrap_or_default();
         if schedule.sessions.iter().any(|s| s.date == date && s.start == start) {
             out.warnings.push(format!("日程の {date}: 同じ日付・開始の練習日がもうあるので、足しませんでした"));
-            out.kept.extend(keep_undated(ri, &row, &format!("{date} の同じ時刻の練習日がもうあるので、足していません。出欠はその行に書いてください。いらなければ、この行を消してください")));
+            out.kept.extend(keep_undated(
+                ri,
+                &row,
+                &format!("{date} の同じ時刻の練習日がもうあるので、足していません。出欠はその行に書いてください"),
+            ));
             continue;
         }
         let end = clock_value(row.get(c_end)).unwrap_or_default();
