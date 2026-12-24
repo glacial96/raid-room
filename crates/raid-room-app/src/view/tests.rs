@@ -644,7 +644,7 @@ fn swapping_attacks_from_another_boss_asks_first(cx: &mut TestAppContext) {
     click(cx, window, "swap-anyway");
     view.read_with(cx, |v, _| {
         assert!(v.plan.comments.is_empty());
-        assert!(v.import_msg.as_ref().unwrap().contains("コメント 1件が消えました"));
+        assert!(v.import_msg.as_ref().unwrap().lost.as_ref().unwrap().contains("消えたコメント 1件"));
     });
     cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse("ctrl-z").unwrap());
     view.read_with(cx, |v, _| {

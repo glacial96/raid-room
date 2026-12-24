@@ -260,7 +260,7 @@ pub struct PlannerView {
     /// ライブログの直前の回（保存しない）
     live: live::LiveLog,
     importing: bool,
-    import_msg: Option<String>,
+    import_msg: Option<import::Note>,
     /// FF Logs の接続設定（Client ID / Secret の入力）
     ff_id_input: Entity<InputState>,
     ff_secret_input: Entity<InputState>,

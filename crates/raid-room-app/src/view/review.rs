@@ -2,7 +2,7 @@
 
 use raid_room_fflogs::Fetched;
 
-use super::import::{Ask, PickFor};
+use super::import::{Ask, PickFor, warn_line};
 use super::*;
 
 /// 照合の結果の1行
@@ -43,7 +43,7 @@ impl PlannerView {
                     Ok(Fetched::Done(night)) if this.plan_id == plan_id => this.set_night_review(night, cx),
                     Ok(Fetched::Choose(choices)) => this.import_ask = Some(Ask::Fight { choices, then: PickFor::Night }),
                     Ok(Fetched::Done(_)) => {}
-                    Err(e) => this.import_msg = Some(e.to_string()),
+                    Err(e) => this.import_msg = Some(e.to_string().into()),
                 }
                 cx.notify();
             })
@@ -54,7 +54,7 @@ impl PlannerView {
 
     /// 1晩ぶんの照合の結果を出して、次の練習日と比べるために控えを残す
     pub(super) fn set_night_review(&mut self, night: raid_room_fflogs::Night, cx: &mut Context<Self>) {
-        let label = format!("{}　{}回の戦闘", night.boss, night.pulls.len());
+        let label = format!("{}　{}戦", night.boss, night.pulls.len());
         self.set_review(label, night.pulls, true, cx);
         let mut days = self.storage.load_practice(&self.plan_id);
         let Some(log) = &mut self.review_log else { return };
@@ -147,30 +147,17 @@ impl PlannerView {
 
     /// 照合の結果。どのログとの結果かを先に出す
     pub(super) fn render_review_log(&self, log: &ReviewLog, cx: &mut Context<Self>) -> AnyElement {
-        let head = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().id("review-label").test_support().text_xs().font_weight(FontWeight::SEMIBOLD).child(log.label.clone()));
+        let deepest = match &log.result {
+            ReviewResult::Night(s) => s.deepest.map(|t| format!("（最長 {}）", format_time(t))).unwrap_or_default(),
+            ReviewResult::One(_) => String::new(),
+        };
+        let head = div().flex().flex_col().gap_1().child(
+            div().id("review-label").test_support().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{}{deepest}", log.label)),
+        );
         if !log.same_boss && !log.anyway {
             // 違うボスのログと比べると、全部が「未使用」になってしまう
             return head
-                .child(
-                    div()
-                        .id("review-other-boss")
-                        .test_support()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .text_color(warn())
-                        .child(Icon::new(Ic::TriangleAlert).size(px(15.0)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child("このログの攻撃は、開いているプランの攻撃と合いません。違うボスのログかもしれません"),
-                        ),
-                )
+                .child(warn_line("プランと攻撃が合いません。違うボスのログかもしれません").id("review-other-boss").test_support())
                 .child(div().flex().child(Button::new("review-anyway").xsmall().ghost().label("このまま照合の結果を見る").on_click(
                     cx.listener(|this, _, _, cx| {
                         if let Some(log) = &mut this.review_log {
@@ -325,9 +312,6 @@ impl PlannerView {
             Ok(h) => h,
             Err(e) => return e,
         };
-        let deepest = summary.deepest.map(|t| format!("（最長 {}）", format_time(t))).unwrap_or_default();
-        let head = head
-            .child(div().text_xs().text_color(text_faint()).child(format!("2回以上ずれた軽減。ずれた回数 / そこまで進んだ回数{deepest}")));
         let before = self.review_log.as_ref().and_then(|l| l.before.as_ref());
         let head = match before {
             Some(b) => head.child(self.render_since(b, summary, cx)),
@@ -336,6 +320,7 @@ impl PlannerView {
         if summary.habits.is_empty() {
             return head.child(Self::review_all_good("2回以上ずれた軽減はありません".into())).into_any_element();
         }
+        let head = head.child(div().text_xs().text_color(text_dim()).child("2回以上ずれた軽減（ずれた回数 / 進んだ回数）"));
         let mut list = div().flex().flex_col().gap_0p5();
         for (i, h) in summary.habits.iter().enumerate() {
             let (Some(skill), Some(member)) = (self.book.get(&h.skill_id), self.plan.member(&h.member_id)) else { continue };

@@ -21,22 +21,39 @@ pub(super) enum Ask {
     OtherBoss { label: String, log: Box<Plan> },
 }
 
-/// 「攻撃だけ差し替え」で起きたことの知らせ。なくなったものは必ず言う
-fn replaced_note(done: &raid_room_core::Replaced) -> String {
-    let mut parts = Vec::new();
-    if done.lost_comments > 0 {
-        parts.push(format!("なくなった攻撃のコメント {}件が消えました", done.lost_comments));
+/// アイコン付きの注意の1行
+pub(super) fn warn_line(text: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .text_xs()
+        .text_color(warn())
+        .child(Icon::new(Ic::TriangleAlert).size(px(13.0)))
+        .child(div().flex_1().min_w_0().child(text.into()))
+}
+
+/// 読んだ結果の知らせ
+pub(super) struct Note {
+    pub(super) text: String,
+    /// 失ったもの。目立たせる
+    pub(super) lost: Option<String>,
+}
+
+impl<T: Into<String>> From<T> for Note {
+    fn from(text: T) -> Self {
+        Self { text: text.into(), lost: None }
     }
-    if done.orphaned > 0 {
-        parts.push(format!("割り当て {}件は、受けていた攻撃がなくなりました", done.orphaned));
-    }
-    if !parts.is_empty() {
-        parts.push("Ctrl+Z で差し替える前に戻せます".to_string());
-    }
-    if done.moved > 0 {
-        parts.insert(0, format!("割り当て {}件を攻撃に合わせて動かしました", done.moved));
-    }
-    parts.join("。")
+}
+
+/// 「攻撃だけ差し替え」でなくなったもの
+fn lost_note(done: &raid_room_core::Replaced) -> Option<String> {
+    let parts: Vec<String> = [("攻撃がなくなった割り当て", done.orphaned), ("消えたコメント", done.lost_comments)]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(what, n)| format!("{what} {n}件"))
+        .collect();
+    (!parts.is_empty()).then(|| format!("{}（Ctrl+Z で戻せます）", parts.join("・")))
 }
 
 impl PlannerView {
@@ -102,7 +119,7 @@ impl PlannerView {
                 if raid_room_core::same_boss(&self.plan, &r.plan) == Some(false) {
                     self.import_ask = Some(Ask::OtherBoss { label: fight.label(), log: Box::new(r.plan) });
                 } else {
-                    self.swap_events(&fight.label(), r.plan, cx);
+                    self.swap_events(r.plan, cx);
                 }
             }
             Ok(Fetched::Done((fight, r))) => {
@@ -114,10 +131,10 @@ impl PlannerView {
                     r.matched_casts
                 );
                 self.apply_import(r.plan, mode, window, cx);
-                self.import_msg = Some(summary);
+                self.import_msg = Some(summary.into());
             }
             Ok(Fetched::Choose(choices)) => self.import_ask = Some(Ask::Fight { choices, then: PickFor::Import(mode) }),
-            Err(e) => self.import_msg = Some(e.to_string()),
+            Err(e) => self.import_msg = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -199,15 +216,13 @@ impl PlannerView {
             .gap_1()
             .text_xs()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(label.to_string()))
-            .child(div().text_color(warn()).child(
-                "プランの攻撃とほとんど合いません。違うボスのログかもしれません。差し替えると、合わない攻撃とそのコメントは消えます",
-            ))
+            .child(warn_line("プランと攻撃が合いません。違うボスのログかもしれません。差し替えると、合わない攻撃とコメントが消えます"))
             .child(div().flex().child(Button::new("swap-anyway").xsmall().danger().label("このまま差し替える").on_click(cx.listener(
                 |this, _, window, cx| {
-                    if let Some(Ask::OtherBoss { label, log }) = this.import_ask.take() {
+                    if let Some(Ask::OtherBoss { log, .. }) = this.import_ask.take() {
                         // 書きかけの欄に入力の位置が残っていても、Ctrl+Z がプランに効くように
                         this.focus.focus(window, cx);
-                        this.swap_events(&label, *log, cx);
+                        this.swap_events(*log, cx);
                         cx.notify();
                     }
                 },
@@ -216,12 +231,12 @@ impl PlannerView {
 
     /// 攻撃だけをログのものに差し替え、起きたことを知らせる。
     /// 知らせは、次の編集で消える `status` ではなく取り込みの欄に出す（保存の失敗の知らせも上書きしない）
-    fn swap_events(&mut self, label: &str, log: Plan, cx: &mut Context<Self>) {
-        let summary = format!("攻撃を差し替えました: {label}（攻撃 {}件）", log.events.len());
+    fn swap_events(&mut self, log: Plan, cx: &mut Context<Self>) {
+        let text = format!("攻撃を差し替えました（{}件）", log.events.len());
         let done = raid_room_core::replace_events(&mut self.plan, &self.book, log);
         self.names_stale();
         self.changed(cx);
-        self.import_msg = Some(format!("{summary}。{}", replaced_note(&done)));
+        self.import_msg = Some(Note { text, lost: lost_note(&done) });
     }
 
     /// 取り込んだプランを、選んだ方法で反映する
@@ -242,7 +257,7 @@ impl PlannerView {
             ImportMode::Compare => {
                 self.set_review(imported.title.clone(), vec![raid_room_core::Pull { plan: imported, downs: Vec::new() }], false, cx)
             }
-            ImportMode::EventsOnly => self.swap_events(&imported.title.clone(), imported, cx),
+            ImportMode::EventsOnly => self.swap_events(imported, cx),
         }
     }
 
@@ -413,7 +428,7 @@ impl PlannerView {
                         match self.import_mode {
                             ImportMode::NewPlan | ImportMode::Compare => None,
                             ImportMode::Replace => Some("今のプランは置き換わります（Ctrl+Z で戻せます）"),
-                            ImportMode::EventsOnly => Some("攻撃の行は置き換わり、なくなった攻撃へのコメントは消えます（Ctrl+Z で戻せます）"),
+                            ImportMode::EventsOnly => Some("なくなった攻撃のコメントは消えます"),
                         },
                         |d, warning| {
                             d.child(
@@ -430,7 +445,17 @@ impl PlannerView {
                         },
                     ),
             )
-            .when_some(self.import_msg.clone(), |d, m| d.child(div().text_xs().child(m)))
+            .when_some(self.import_msg.as_ref(), |d, note| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .text_xs()
+                        .child(note.text.clone())
+                        .when_some(note.lost.clone(), |d, lost| d.child(warn_line(lost))),
+                )
+            })
             // URL を貼り替えたら、前のレポートの一覧は出さない
             .when_some(self.import_ask.as_ref(), |d, ask| match ask {
                 Ask::Fight { choices, then } if self.url_report(cx).as_ref() == Some(&choices.report.code) => {

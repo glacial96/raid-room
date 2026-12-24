@@ -12,7 +12,7 @@ use raid_room_fflogs::{Client, Error, Night, Options, pulls_with};
 async fn fetch(url: &str) -> Result<Night, Error> {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     let client = Client::connect(raid_room_net::NativeHttp::shared(), &env("FFLOGS_CLIENT_ID"), &env("FFLOGS_CLIENT_SECRET")).await?;
-    let opts = Options { anonymize: true, include_casts: false };
+    let opts = Options { anonymize: true, include_casts: true };
     pulls_with(&client, url, &raid_room_core::SkillLibrary::bundled(), &opts).await?.done()
 }
 
