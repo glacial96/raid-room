@@ -37,14 +37,11 @@ pub(super) struct ScheduleHistory(HashMap<String, Steps>);
 fn apply(from: &Schedule, to: &Schedule, now: &Schedule) -> Moved {
     // ほかの人が消した練習日は、中身を戻すために生き返らせない
     let gone = |s: &Session| now.get(&s.id).is_none() && from.get(&s.id).is_some() && to.get(&s.id).is_some();
-    // 戻す練習日の ID が今もあるときは、足さない（同期で戻ったか、消したあとに足した日が同じ ID を使っている）
+    // 同期で戻ってきた練習日は、今のままにする
     let there = |s: &Session| from.get(&s.id).is_none() && now.get(&s.id).is_some();
     let rest = |x: &Schedule| Schedule { sessions: x.sessions.iter().filter(|s| !gone(s) && !there(s)).cloned().collect() };
     let (schedule, notes) = raid_room_sheets::rebase_schedule(&rest(from), now, &rest(to));
-    let lost = to.sessions.iter().any(|s| {
-        let other_day = |n: &Session| (&n.date, &n.start) != (&s.date, &s.start);
-        (gone(s) && from.get(&s.id) != Some(s)) || (there(s) && now.get(&s.id).is_some_and(other_day))
-    });
+    let lost = to.sessions.iter().any(|s| gone(s) && from.get(&s.id) != Some(s));
     Moved { schedule, blocked: lost || !notes.is_empty() }
 }
 
@@ -192,21 +189,6 @@ mod tests {
         now.set_reply(&id, "ST", Some(Attend::Yes));
         let m = h.undo(R, &now).unwrap();
         assert!(m.blocked && m.schedule.get(&id).is_some());
-    }
-
-    /// 消したあとに足した練習日は、同じ ID になることがある
-    #[test]
-    fn a_new_day_reusing_the_id_is_not_mixed_with_the_deleted_one() {
-        let (first, _, b) = days();
-        let (mut h, mut now) = (ScheduleHistory::default(), first.clone());
-        act(&mut h, &mut now, |s| s.remove(&b));
-        act(&mut h, &mut now, |s| assert_eq!(s.add("2030-02-01", "21:00", "", "x"), b));
-        let with_new = now.clone();
-        now = h.undo(R, &now).unwrap().schedule;
-        assert_eq!(h.undo(R, &now).unwrap().schedule, first);
-        // 足した日が残っているなら、混ぜない
-        let m = h.0.get(R).map(|s| apply(&s.redo[1].after, &s.redo[1].before, &with_new)).unwrap();
-        assert!(m.blocked && m.schedule == with_new);
     }
 
     #[test]

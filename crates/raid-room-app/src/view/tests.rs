@@ -1173,6 +1173,30 @@ fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(!v.plan.placements.is_empty()));
 }
 
+/// 消した練習日を足し直して、そこにほかの人が答えても、消した日の答えとは混ざらず、両方残せる
+#[gpui_kit::test]
+fn a_deleted_day_and_its_replacement_stay_apart(cx: &mut TestAppContext) {
+    let (_window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.set_mode(super::Mode::Schedule, cx);
+        v.add_session(cx);
+        let old = v.room.schedule.sessions[0].id.clone();
+        v.cycle_reply(&old, "MT", cx);
+        v.delete_session(&old, cx);
+        v.add_session(cx);
+        let new = v.room.schedule.sessions[0].id.clone();
+        assert_ne!(old, new);
+        // 同期で、足し直した日に ST が答えた
+        v.room.schedule.set_reply(&new, "ST", Some(raid_room_core::Attend::Yes));
+        v.save_room();
+        v.undo_schedule(cx); // 足した日は、答えがあるので残る
+        assert!(v.room.schedule.get(&new).is_some() && v.status.contains("ほかの人"), "{}", v.status);
+        v.undo_schedule(cx);
+        let names = |id: &str| v.room.schedule.get(id).unwrap().replies.keys().cloned().collect::<Vec<_>>();
+        assert_eq!((names(&old), names(&new)), (vec!["MT".to_string()], vec!["ST".to_string()]));
+    });
+}
+
 /// 年のない日付は、今日以降で最も近い日になり、どの年にしたかが欄に出る。Enter を押していないメモも、同期の前に入る
 #[gpui_kit::test]
 fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
