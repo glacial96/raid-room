@@ -238,12 +238,8 @@ impl PlannerView {
         } else if sent.had_base {
             // 「元に戻す」の記録にも、シートで直されたものを足す。
             // 同期の前の内容をそのまま戻すと、次の同期で、ほかの人の書いたものを消してしまう
-            for old in self.undo_stack.iter_mut().chain(self.redo_stack.iter_mut()) {
-                if let Ok((p, _)) = raid_room_sheets::rebase_plan(&self.skills, &sent.plan, old, &r.plan) {
-                    *old = p;
-                }
-            }
-            self.committed = plan.clone();
+            let skills = &self.skills;
+            self.history.rebase(&plan, |old| raid_room_sheets::rebase_plan(skills, &sent.plan, old, &r.plan).ok().map(|x| x.0));
             self.plan = plan;
             self.names_stale();
             self.lanes.clear();

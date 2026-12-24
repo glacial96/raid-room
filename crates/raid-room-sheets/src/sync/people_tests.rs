@@ -644,3 +644,92 @@ fn a_failed_check_after_writing_is_retried_and_reported() {
         assert_settled(&s, &mut a);
     }
 }
+
+/// 時刻だけの行の時間を直しても、行がなくなっても、人の列に書いたもの・色・読めなかった値は残る
+#[test]
+fn what_people_wrote_on_a_row_without_an_attack_follows_it() {
+    // 動かす先: 新しい時刻の行 / もうある時刻だけの行 / 攻撃の行にまとまる時刻。None はチェックを外す
+    for to in [Some(200.0), Some(59.0), Some(19.5), None] {
+        let (s, mut a, _) = start();
+        a.plan.events.iter_mut().for_each(|e| e.raidwide = true);
+        let id = a.plan.add_placement("m1", "rampart", 25.0);
+        a.plan.add_placement("m2", "vengeance", 59.0);
+        a.sync(&s);
+        s.edit(|b| {
+            let r = b.tab("軽減表").cells.iter().position(|r| r.first().is_some_and(|v| v == "t:25")).unwrap();
+            let t = b.tab("軽減表");
+            let end = t.cells[KEY_ROW].len();
+            t.resize(true, false, end, end + 1).unwrap();
+            t.put(r, end, json!("要確認"));
+            t.dress(r, end, bg(YELLOW));
+            let c = |k: &str| t.cells[KEY_ROW].iter().position(|v| v == k).unwrap();
+            let (odd, on) = (c("m2|reprisal"), c("m1|rampart"));
+            t.put(r, odd, json!("たぶん"));
+            match to {
+                Some(x) => t.put(r, COL_TIME, json!(x / 1440.0)),
+                None => t.put(r, on, json!(false)),
+            }
+        });
+        for _ in 0..3 {
+            a.sync(&s);
+            assert_eq!(a.plan.placement(&id).map(|p| p.time), to, "{to:?}");
+            let mut b = s.book();
+            for text in ["要確認", "たぶん"] {
+                let n = b.tab("軽減表").cells.iter().flatten().filter(|v| *v == text).count();
+                assert_eq!(n, 1, "{to:?} {text}");
+            }
+            let r = row_of(&mut b, "軽減表", "要確認");
+            let c = b.tab("軽減表").cells[r].iter().position(|v| v == "要確認").unwrap();
+            assert_eq!(mine(&mut b, "軽減表", r, c), json!({ "userEnteredFormat": bg(YELLOW) }));
+            if to == Some(200.0) {
+                assert_eq!(b.tab("軽減表").cells[r][0], "t:200", "動かした行のまま");
+            }
+            let new = a.plan.add_event("足す攻撃", 300.0 + a.plan.events.len() as f32, DamageType::Magic);
+            a.plan.event_mut(&new).unwrap().raidwide = true;
+        }
+    }
+}
+
+/// アプリで攻撃を消しても、その行の人の列に書いたものは残る
+#[test]
+fn notes_beside_a_removed_attack_are_kept() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let r = attack_row(b, "強攻撃");
+        let t = b.tab("軽減表");
+        let end = t.cells[KEY_ROW].len();
+        t.resize(true, false, end, end + 1).unwrap();
+        t.put(r, end, json!("要確認"));
+    });
+    let id = a.plan.events.iter().find(|e| e.name == "強攻撃").unwrap().id.clone();
+    a.plan.remove_event(&id);
+    for _ in 0..2 {
+        a.sync(&s);
+        assert!(!a.plan.events.iter().any(|e| e.name == "強攻撃"));
+        row_of(&mut s.book(), "軽減表", "要確認");
+        a.plan.add_event("足す攻撃", 300.0, DamageType::Magic);
+    }
+}
+
+/// 足さなかった2つ目の攻撃の行に、読めない値もあるとき、名前もその値も残る
+#[test]
+fn a_duplicate_attack_with_an_unreadable_value_keeps_both() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let r = b.tab("軽減表").below();
+        let t = b.tab("軽減表");
+        let c = t.cells[KEY_ROW].iter().position(|v| v == "m1|rampart").unwrap();
+        for k in 0..2 {
+            t.put(r + k, COL_NAME, json!("連続攻撃"));
+            t.put(r + k, COL_TIME, json!(120.0 / 1440.0));
+        }
+        t.put(r + 1, c, json!("たぶん"));
+    });
+    for _ in 0..2 {
+        a.sync(&s);
+        let mut b = s.book();
+        let r = row_of(&mut b, "軽減表", "たぶん");
+        assert_eq!(b.tab("軽減表").cells[r][COL_NAME], "連続攻撃");
+        assert_eq!(b.tab("軽減表").cells.iter().flatten().filter(|v| *v == "連続攻撃").count(), 2);
+    }
+}

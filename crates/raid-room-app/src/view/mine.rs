@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// 「自分」のパネルの状態（だれが自分かは設定 `UiSettings::me` に残る）
+#[derive(Default)]
+pub(super) struct Mine {
+    /// 選び直しているところ
+    picking: bool,
+}
+
 impl PlannerView {
     /// この部屋で選んだ自分の名前。シートとつなぐ前に選んだものは、つないだあとも使う
     pub(super) fn my_name(&self) -> Option<&str> {
@@ -21,7 +28,7 @@ impl PlannerView {
 
     fn set_me(&mut self, name: &str, cx: &mut Context<Self>) {
         self.ui.me.insert(self.room_id.clone(), name.to_string());
-        self.picking_me = false;
+        self.mine.picking = false;
         self.save_ui(cx);
         if self.mode == Mode::Plan {
             self.scroll_to_me();
@@ -67,7 +74,7 @@ impl PlannerView {
         let icon = Icon::new(Ic::User).when_some(self.my_member(), |i, m| i.text_color(member_color(m)));
         Button::new("open-mine").small().ghost().icon(icon).tooltip(tip).selected(self.selection == Selection::Mine).on_click(cx.listener(
             |this, _, _, cx| {
-                this.picking_me = false;
+                this.mine.picking = false;
                 if this.selection != Selection::Mine {
                     this.scroll_to_me();
                 }
@@ -80,7 +87,7 @@ impl PlannerView {
     pub(super) fn render_mine(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = self.my_member();
         match me {
-            Some(m) if !self.picking_me && self.mode == Mode::Plan => {
+            Some(m) if !self.mine.picking && self.mode == Mode::Plan => {
                 let empty = !self.plan.placements.iter().any(|p| p.member_id == m.id);
                 div()
                     .flex()
@@ -95,7 +102,7 @@ impl PlannerView {
                             .child(div().text_base().font_weight(FontWeight::BOLD).child(m.name.clone()))
                             .child(div().flex_1().text_xs().text_color(member_color(m)).child(m.job_label()))
                             .child(icon_btn("mine-change", Ic::Pencil, "自分を選び直す").on_click(cx.listener(|this, _, _, cx| {
-                                this.picking_me = true;
+                                this.mine.picking = true;
                                 cx.notify();
                             }))),
                     )

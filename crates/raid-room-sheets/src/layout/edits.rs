@@ -365,9 +365,8 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             });
             continue;
         };
-        for (key, value) in &odd {
-            out.kept.push(Kept::Cell { row_id: id.clone(), key: key.clone(), value: value.clone(), reason: ODD.into() });
-        }
+        // 書き出す行の ID（時刻だけの行の ID は時刻なので、時間を直すと変わる）
+        let mut written = id.clone();
         // 時刻だけの行: 時間を直したら、その行のスキルを動かす
         let mut free_time = id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok()).filter(|_| snap.event.is_none());
         if let Some(was) = free_time {
@@ -382,6 +381,9 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         ));
                     } else {
                         free_moves.push((snap.cells.values().map(|c| c.placement.clone()).collect(), t));
+                        // 人の列に書いたものと色を、動かした先の行に引き継ぐ
+                        written = free_row_id(t);
+                        out.adopted.push((IN_MITIGATION, ri, written.clone()));
                     }
                 }
                 Some(_) => {}
@@ -398,6 +400,9 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                     out.kept.push(unreadable_time(&id, &time_text));
                 }
             }
+        }
+        for (key, value) in &odd {
+            out.kept.push(Kept::Cell { row_id: written.clone(), key: key.clone(), value: value.clone(), reason: ODD.into() });
         }
         // 攻撃の項目
         let mut row_time = plan.event(&id).map(|e| e.time);
@@ -616,6 +621,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         }
     }
     plan.sort();
+    merge_rows(&mut out.kept);
     Ok(out)
 }
 

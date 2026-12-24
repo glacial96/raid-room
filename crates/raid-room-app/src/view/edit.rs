@@ -108,30 +108,14 @@ impl PlannerView {
 
     /// 変更を元に戻す記録に積んで、保存する。保存できたら true
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) -> bool {
-        // 変更前の状態を履歴に積む
-        let prev = std::mem::replace(&mut self.committed, self.plan.clone());
-        if prev.to_json() != self.plan.to_json() {
-            self.undo_stack.push(prev);
-            if self.undo_stack.len() > 200 {
-                self.undo_stack.remove(0);
-            }
-            self.redo_stack.clear();
-        }
+        self.history.record(&self.plan);
         self.persist(cx)
     }
 
     /// 画面の計算をやり直して保存する。保存できたら true
     pub(super) fn persist(&mut self, cx: &mut Context<Self>) -> bool {
         // 消えた配置・攻撃・メンバーを選択したままにしない（存在しないものへのコメントを作らないように）
-        let gone = match &self.selection {
-            Selection::Placement(id) => self.plan.placement(id).is_none(),
-            Selection::Event(id) => self.plan.event(id).is_none(),
-            Selection::Member(id) => self.plan.member(id).is_none(),
-            _ => false,
-        };
-        if gone {
-            self.selection = Selection::None;
-        }
+        self.drop_stale_selection();
         self.refresh();
         let mut saved = false;
         // ほかのウィンドウが同じプランを直していたら、読み直すまで保存しない（黙って上書きしない）
@@ -180,9 +164,8 @@ impl PlannerView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some(prev) = self.undo_stack.pop() else { return };
-        self.redo_stack.push(std::mem::replace(&mut self.plan, prev));
-        self.committed = self.plan.clone();
+        let Some(prev) = self.history.undo(&self.plan) else { return };
+        self.plan = prev;
         self.lanes.clear();
         self.names_stale();
         self.persist(cx);
@@ -190,9 +173,8 @@ impl PlannerView {
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        let Some(next) = self.redo_stack.pop() else { return };
-        self.undo_stack.push(std::mem::replace(&mut self.plan, next));
-        self.committed = self.plan.clone();
+        let Some(next) = self.history.redo(&self.plan) else { return };
+        self.plan = next;
         self.lanes.clear();
         self.names_stale();
         self.persist(cx);
@@ -359,95 +341,6 @@ impl PlannerView {
             | Selection::Mine
             | Selection::Session(_) => CommentTarget::Plan,
         }
-    }
-
-    /// 返信・編集の相手が、今表示しているコメントのものでなければ（選び直した・消えたなど）新しいコメントに戻す
-    pub(super) fn effective_comment_mode(&self) -> CommentMode {
-        let target = self.comment_target();
-        let ok = |id: &str| self.plan.comments.iter().any(|c| c.id == id && c.target == target);
-        match &self.comment_mode {
-            CommentMode::Reply(id) | CommentMode::Edit(id) if !ok(id) => CommentMode::New,
-            m => m.clone(),
-        }
-    }
-
-    pub(super) fn set_comment_mode(&mut self, mode: CommentMode, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match &mode {
-            CommentMode::Edit(id) => self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default(),
-            _ if matches!(self.effective_comment_mode(), CommentMode::Edit(_)) => String::new(),
-            _ => self.comment_input.read(cx).value().to_string(),
-        };
-        let placeholder = mode.placeholder();
-        self.comment_mode = mode;
-        self.comment_input.update(cx, |s, cx| {
-            s.set_placeholder(placeholder, window, cx);
-            s.set_value(text, window, cx);
-            s.focus(window, cx);
-        });
-        cx.notify();
-    }
-
-    /// コメント欄の入力を、選んでいるものに合わせて入れ替える（描画の最初と、送る前に呼ぶ）。
-    /// 書きかけは対象ごとに取っておく。別の攻撃や別のプランに付かないように、また、戻ってきたら続きを書けるように
-    pub(super) fn sync_comment_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = (self.plan_id.clone(), self.comment_target());
-        if self.comment_for == now {
-            return;
-        }
-        let body = self.comment_input.read(cx).value().to_string();
-        let left = std::mem::replace(&mut self.comment_for, now.clone());
-        let mode = std::mem::replace(&mut self.comment_mode, CommentMode::New);
-        if !body.trim().is_empty() {
-            self.comment_drafts.push((left, mode, body));
-        }
-        let draft = self.comment_drafts.iter().position(|d| d.0 == now).map(|i| self.comment_drafts.remove(i));
-        let (mode, body) = draft.map_or((CommentMode::New, String::new()), |(_, m, b)| (m, b));
-        let placeholder = mode.placeholder();
-        self.comment_mode = mode;
-        self.comment_input.update(cx, |s, cx| {
-            s.set_placeholder(placeholder, window, cx);
-            s.set_value(body, window, cx);
-        });
-    }
-
-    pub(super) fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_comment_draft(window, cx);
-        let body = self.comment_input.read(cx).value().trim().to_string();
-        let mode = self.effective_comment_mode();
-        // 書き直していたコメントから選び直した: 入力欄に残った古い本文を新しいコメントにしない
-        if matches!(self.comment_mode, CommentMode::Edit(_)) && mode == CommentMode::New {
-            self.set_comment_mode(CommentMode::New, window, cx);
-            return;
-        }
-        if body.is_empty() && !matches!(mode, CommentMode::Edit(_)) {
-            return;
-        }
-        let author = self.author.clone();
-        match &mode {
-            CommentMode::New => {
-                let target = self.comment_target();
-                self.plan.add_comment(target, &author, &body);
-            }
-            CommentMode::Reply(id) => {
-                self.plan.add_reply(id, &author, &body);
-            }
-            // 空にして確定したら、書き直しをやめる（消すのはごみ箱のボタンで）
-            CommentMode::Edit(id) => {
-                if !body.is_empty()
-                    && let Some(c) = self.plan.comments.iter_mut().find(|c| &c.id == id)
-                {
-                    c.body = body;
-                }
-            }
-        }
-        self.set_comment_mode(CommentMode::New, window, cx);
-        self.comment_input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.changed(cx);
-    }
-
-    pub(super) fn delete_comment(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.plan.remove_comment(id);
-        self.changed(cx);
     }
 
     /// 画面上の y 位置の時刻を動かさずにズームする
@@ -630,6 +523,20 @@ impl PlannerView {
             self.commit_plan_title(cx);
             let (id, title) = (self.plan_id.clone(), self.plan.title.clone());
             self.plan_title.bind(id, title, window, cx);
+        }
+    }
+
+    /// 選んでいたものがもうなければ、選択を外す（同期・元に戻す・読み直しで、ほかの人やほかのウィンドウが消したとき）
+    pub(super) fn drop_stale_selection(&mut self) {
+        let here = match &self.selection {
+            Selection::Slot { member_id: id, .. } | Selection::Member(id) => self.plan.member(id).is_some(),
+            Selection::Placement(id) => self.plan.placement(id).is_some(),
+            Selection::Event(id) => self.plan.event(id).is_some(),
+            Selection::Session(id) => self.room.schedule.get(id).is_some(),
+            _ => true,
+        };
+        if !here {
+            self.selection = Selection::None;
         }
     }
 

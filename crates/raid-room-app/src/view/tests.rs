@@ -319,7 +319,7 @@ fn undo_refreshes_the_name_field_without_writing_it_back(cx: &mut TestAppContext
     assert_eq!(view.read_with(cx, |v, cx| v.event_name.input.read(cx).value().to_string()), "全体攻撃");
     view.update(cx, |v, cx| v.commit_event_name(cx));
     assert_eq!(view.read_with(cx, |v, _| v.plan.event("e1").unwrap().name.clone()), "全体攻撃");
-    assert_eq!(view.read_with(cx, |v, _| v.redo_stack.len()), 1, "やり直しの履歴は残る");
+    assert!(view.read_with(cx, |v, _| v.history.can_redo()), "やり直しの履歴は残る");
 }
 
 #[gpui_kit::test]
@@ -350,10 +350,10 @@ fn moving_an_attack_moves_the_skills_placed_for_it(cx: &mut TestAppContext) {
 fn new_and_duplicated_plans_start_fresh(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.duplicate_plan(window, cx))).unwrap();
-    let (title, n_events, undo) = view.read_with(cx, |v, _| (v.plan.title.clone(), v.plan.events.len(), v.undo_stack.len()));
+    let (title, n_events, undo) = view.read_with(cx, |v, _| (v.plan.title.clone(), v.plan.events.len(), v.history.can_undo()));
     assert_eq!(title, "テスト（コピー）");
     assert_eq!(n_events, 2);
-    assert_eq!(undo, 0, "プランを開き直したら元に戻す履歴は空");
+    assert!(!undo, "プランを開き直したら元に戻す履歴は空");
     cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(8, window, cx))).unwrap();
     let (members, events) = view.read_with(cx, |v, _| (v.plan.members.len(), v.plan.events.len()));
     assert_eq!((members, events), (8, 0));
@@ -637,7 +637,7 @@ fn comments_reply_edit_delete(cx: &mut TestAppContext) {
     click(cx, window, ElementId::Name(format!("reply-{c}").into()));
     cx.update_window(window.into(), |_, w, cx| {
         view.update(cx, |v, cx| {
-            v.comment_input.update(cx, |s, cx| s.set_value("了解", w, cx));
+            v.comments.input.update(cx, |s, cx| s.set_value("了解", w, cx));
             v.submit_comment(w, cx);
         })
     })
@@ -649,10 +649,10 @@ fn comments_reply_edit_delete(cx: &mut TestAppContext) {
     // 書き直し
     frame(cx, window);
     click(cx, window, ElementId::Name(format!("edit-{c}").into()));
-    view.read_with(cx, |v, cx| assert_eq!(v.comment_input.read(cx).value(), "散開は南"));
+    view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "散開は南"));
     cx.update_window(window.into(), |_, w, cx| {
         view.update(cx, |v, cx| {
-            v.comment_input.update(cx, |s, cx| s.set_value("散開は北", w, cx));
+            v.comments.input.update(cx, |s, cx| s.set_value("散開は北", w, cx));
             v.submit_comment(w, cx);
         })
     })
@@ -988,7 +988,7 @@ fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {
     // サンプルは新しいプランとして開く
     cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.open_sample(w, cx))).unwrap();
     let sample = view.read_with(cx, |v, _| {
-        assert!(v.plan_id != first && v.undo_stack.is_empty());
+        assert!(v.plan_id != first && !v.history.can_undo());
         v.plan_id.clone()
     });
     reopen(cx, &first);
@@ -1004,7 +1004,7 @@ fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {
         v.storage.save_plan_file(&first, &p).unwrap();
     });
     reopen(cx, &first);
-    view.read_with(cx, |v, _| assert!(v.redo_stack.is_empty() && v.plan.title == "ほかで直した"));
+    view.read_with(cx, |v, _| assert!(!v.history.can_redo() && v.plan.title == "ほかで直した"));
 }
 
 /// 書きかけのコメントは、書いていた攻撃のもの。別の攻撃を選ぶと空になり、戻ると続きから書ける
@@ -1021,10 +1021,12 @@ fn a_comment_draft_stays_with_its_target(cx: &mut TestAppContext) {
         });
         frame(cx, window);
     };
-    let text = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.comment_input.read(cx).value().to_string());
+    let text = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.comments.input.read(cx).value().to_string());
     select(cx, &a);
-    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.comment_input.update(cx, |s, cx| s.set_value("書きかけ", w, cx))))
-        .unwrap();
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value("書きかけ", w, cx)))
+    })
+    .unwrap();
     select(cx, &b);
     assert_eq!(text(cx), "");
     cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
@@ -1102,6 +1104,35 @@ fn edits_made_while_waiting_for_the_sync_survive(cx: &mut TestAppContext) {
         assert_eq!(v.meta.synced.as_ref().unwrap().plan_json, synced.to_json());
         assert_eq!(v.storage.load_plan(&v.plan_id).unwrap().placements.len(), v.plan.placements.len(), "保存もしてある");
     });
+}
+
+/// 同期や「元に戻す」で、選んでいたものがなくなっても落ちず、選択が外れる
+#[gpui_kit::test]
+fn selections_of_removed_things_are_dropped(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let event = small_plan().events[0].id.clone();
+    let slot = Selection::Slot { member_id: "m2".into(), time: 30.0 };
+    for (i, selection) in [slot, Selection::Member("m2".into()), Selection::Event(event.clone())].into_iter().enumerate() {
+        view.update(cx, |v, cx| {
+            let sent = v.plan.clone();
+            v.selection = selection;
+            let mut synced = sent.clone();
+            if i == 2 {
+                synced.remove_event(&event);
+            } else {
+                synced.remove_member("m2");
+            }
+            finish_sync(v, &sent, Some(&sent), &synced, &Default::default(), cx);
+            cx.notify();
+        });
+        frame(cx, window);
+        assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::None);
+        view.update(cx, |v, cx| {
+            v.plan = small_plan();
+            v.changed(cx);
+        });
+        frame(cx, window);
+    }
 }
 
 /// 同期のあとに「元に戻す」と、自分の変更だけが戻る。ほかの人がシートで書いたものは残る

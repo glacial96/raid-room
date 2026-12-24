@@ -112,12 +112,12 @@ impl PlannerView {
             })
             .child(
                 icon_btn("undo", Ic::Undo2, "元に戻す（Ctrl+Z）")
-                    .disabled(self.undo_stack.is_empty())
+                    .disabled(!self.history.can_undo())
                     .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
             )
             .child(
                 icon_btn("redo", Ic::Redo2, "やり直し（Ctrl+Shift+Z / Ctrl+Y）")
-                    .disabled(self.redo_stack.is_empty())
+                    .disabled(!self.history.can_redo())
                     .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
             )
             .child(sep())

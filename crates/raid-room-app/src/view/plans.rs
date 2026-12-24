@@ -19,24 +19,13 @@ impl PlannerView {
         self.commit_member_name(cx);
         self.commit_plan_title(cx);
         self.commit_session_inputs(cx);
-        // 履歴はプランごとに持つ。別のプランを見て戻ってきても、元に戻せるように
-        let history = History {
-            undo: std::mem::take(&mut self.undo_stack),
-            redo: std::mem::take(&mut self.redo_stack),
-            left: saved_form(&self.plan),
-        };
-        self.histories.insert(std::mem::replace(&mut self.plan_id, id), history);
-        if let Some(h) = self.histories.remove(&self.plan_id)
-            && h.left == saved_form(&plan)
-        {
-            (self.undo_stack, self.redo_stack) = (h.undo, h.redo);
-        }
+        self.history.switch((&self.plan_id, &self.plan), (&id, &plan));
+        self.plan_id = id;
         self.meta = self.storage.load_meta(&self.plan_id);
         // プランの部屋（つないでいるシート）の日程
         let room_id =
             self.meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
         self.open_room(room_id);
-        self.committed = plan.clone();
         self.plan = plan;
         self.selection = Selection::None;
         self.names_stale();
@@ -122,7 +111,7 @@ impl PlannerView {
         self.commit_member_name(cx);
         self.commit_plan_title(cx);
         self.storage.delete_plan_file(&id);
-        self.histories.remove(&id);
+        self.history.forget(&id);
         if id != self.plan_id {
             self.refresh_plan_list();
             cx.notify();
@@ -350,11 +339,4 @@ impl PlannerView {
                     )
             })
     }
-}
-
-/// 保存して読み直したときと同じ形（読むときに時刻順に並ぶ）
-fn saved_form(plan: &Plan) -> String {
-    let mut plan = plan.clone();
-    plan.sort();
-    plan.to_json()
 }
