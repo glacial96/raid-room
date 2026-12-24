@@ -1,4 +1,4 @@
-//! 右パネル: ボスの攻撃（軽減の効き具合、HP の判定、足せる軽減）
+//! 右パネル: ボスの攻撃（軽減の効き具合、HP の判定、使える軽減）
 
 use super::side::stat;
 use super::*;
@@ -202,60 +202,91 @@ impl PlannerView {
                     .child(list),
             );
         }
-        // 軽減が足りない・倒れる見込みのときだけ、その場で足せる軽減を並べる（押すと攻撃の1秒前に置く。続けて足せる）
-        if self.shortfalls.iter().chain(self.lethal.iter()).any(|s| s == id) {
-            let cands = raid_room_core::candidates(&self.plan, &self.book, ev);
-            if !cands.is_empty() {
-                let mut row = div().flex().flex_wrap().gap_1();
-                for c in cands {
-                    let (Some(skill), Some(member)) = (self.book.get(&c.skill_id), self.plan.member(&c.member_id)) else { continue };
-                    let tip: SharedString = format!("{}: {}（{} に置く）", member.name, skill.name, format_time(c.time)).into();
-                    let color = member_color(member);
-                    let (mid, sid, t) = (c.member_id.clone(), c.skill_id.clone(), c.time);
-                    row = row.child(
-                        div()
-                            .id(ElementId::Name(format!("cand-{}-{}", c.member_id, c.skill_id).into()))
-                            .test_support()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap_0p5()
-                            .p_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(|d| d.bg(surface_hover()))
-                            .child(self.icon(skill, 28.0))
-                            .child(div().text_size(px(10.0)).text_color(color).font_weight(FontWeight::SEMIBOLD).child(member.name.clone()))
-                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.plan.add_placement(&mid, &sid, t);
-                                this.changed(cx);
-                            })),
-                    );
-                }
-                d = d.child(
+        // この攻撃に使える軽減を、人ごとに並べる（押すと攻撃の1秒前に置く。続けて足せる）。足りているかは見出しの色だけで分ける
+        let short = self.shortfalls.iter().chain(self.lethal.iter()).any(|s| s == id);
+        if (ev.raidwide || ev.tankbuster)
+            && let Some(list) = self.usable_skills(ev, short, cx)
+        {
+            d = d.child(list);
+        }
+        Some(d)
+    }
+
+    /// 攻撃に使える軽減の一覧（docs/specs/usable-skills.md）。使えるものがなければ None
+    fn usable_skills(&self, ev: &BossEvent, short: bool, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let cands = raid_room_core::candidates(&self.plan, &self.book, ev);
+        if cands.is_empty() {
+            return None;
+        }
+        let mut list = div().flex().flex_col().gap_1p5();
+        for member in &self.plan.members {
+            let mut chips = div().flex_1().min_w_0().flex().flex_wrap().gap_1();
+            let mut any = false;
+            for c in cands.iter().filter(|c| c.member_id == member.id) {
+                let Some(skill) = self.book.get(&c.skill_id) else { continue };
+                any = true;
+                let value = raid_room_core::mit_value(skill, ev.damage_type);
+                let effect = match skill.kind {
+                    Kind::Invuln => "無敵".to_string(),
+                    Kind::Mit if value > 0.0 => format!("{value:.0}%"),
+                    _ => String::new(),
+                };
+                let gcd = if skill.gcd { "。GCD を使います" } else { "" };
+                let note = skill.note.as_ref().map(|n| format!("\n{n}")).unwrap_or_default();
+                let tip: SharedString = format!("押すと {} に置く（効果 {:.0}秒{gcd}）{note}", format_time(c.time), skill.duration).into();
+                let (mid, sid, t) = (c.member_id.clone(), c.skill_id.clone(), c.time);
+                chips = chips.child(
+                    self.skill_chip(skill, skill.kind == Kind::Barrier)
+                        .id(ElementId::Name(format!("cand-{}-{}", c.member_id, c.skill_id).into()))
+                        .test_support()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(surface_hover()))
+                        .when(!effect.is_empty(), |d| d.child(div().text_color(text_dim()).child(effect)))
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.plan.add_placement(&mid, &sid, t);
+                            this.changed(cx);
+                        })),
+                );
+            }
+            if any {
+                list = list.child(
                     div()
                         .flex()
-                        .flex_col()
-                        .gap_1()
-                        .p_2()
-                        .rounded_md()
-                        .bg(warn().opacity(0.08))
+                        .gap_2()
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
+                                .w(px(28.0))
+                                .flex_none()
+                                .pt_0p5()
                                 .text_xs()
-                                .text_color(text_dim())
-                                .child(Icon::new(Ic::ShieldPlus).size(px(13.0)).text_color(warn()))
-                                .child("足せる軽減"),
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(member_color(member))
+                                .child(member.name.clone()),
                         )
-                        .child(row),
+                        .child(chips),
                 );
             }
         }
-        Some(d)
+        let mark = if short { warn() } else { text_dim() };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .when(short, |d| d.p_2().rounded_md().bg(warn().opacity(0.08)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(text_dim())
+                        .child(Icon::new(Ic::ShieldPlus).size(px(13.0)).text_color(mark))
+                        .child("この攻撃に使える軽減"),
+                )
+                .child(list),
+        )
     }
 }
 

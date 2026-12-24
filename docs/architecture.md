@@ -133,7 +133,6 @@
 | `edit.rs` | データの変更（refresh / changed / undo / redo / コメント）、列幅などの計算 |
 | `toolbar.rs`・`header.rs`・`body.rs`・`timeline.rs` | ツールバー、メンバーの見出し、時間軸（チップ・メモと横スクロールバーは body、背景の線・攻撃の行・目印は timeline） |
 | `side.rs`・`side_event.rs`・`side_member.rs`・`side_comments.rs` | 右パネル（概要と配置したスキル / ボスの攻撃と HP の判定 / スキルを置く一覧とメンバー / コメント） |
-| `fill.rs` | 足りない攻撃をまとめて埋めた結果の一覧 |
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
 | `sheets.rs`・`plans.rs` | スプレッドシート、プランの一覧 |
 | `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |

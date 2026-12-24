@@ -151,7 +151,7 @@ pub(super) fn is_short(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> bool {
     is_low(v) && !barrier
 }
 
-/// 攻撃に足せる軽減の候補（その場で置けるもの）
+/// 攻撃に使える軽減（その場で置けるもの）
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
     pub member_id: String,
@@ -167,7 +167,16 @@ fn unlocked(plan: &Plan, member_id: &str, skill: &crate::skill::Skill, time: f32
     })
 }
 
-/// 攻撃に足せる軽減の候補。全体攻撃はパーティ全体に効く軽減とバリア、T強（全体でない）はタンク本人の軽減・無敵・バリア。
+/// 攻撃の種類に効く軽減率（%）。種類が分からなければ、物理と魔法の低い方
+pub fn mit_value(s: &crate::skill::Skill, t: DamageType) -> f32 {
+    match t {
+        DamageType::Physical => s.physical,
+        DamageType::Magic => s.magic,
+        _ => s.physical.min(s.magic),
+    }
+}
+
+/// 攻撃に使える軽減。全体攻撃はパーティ全体に効く軽減とバリア、T強（全体でない）はタンク本人の軽減・無敵・バリア。
 /// その時刻に使えて（リキャストが間に合い、後ろの使用も崩さない）、まだ効いていないスキルだけ。効き目の大きい順
 pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidate> {
     let time = ((ev.time - 1.0) * 10.0).round() / 10.0;
@@ -186,6 +195,10 @@ pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidat
             } else {
                 s.target.is_party_wide() && matches!(s.kind, Kind::Mit | Kind::Barrier)
             };
+            // この攻撃の種類（物理 / 魔法）に効かない軽減
+            if s.kind == Kind::Mit && (s.physical > 0.0 || s.magic > 0.0) && mit_value(s, ev.damage_type) <= 0.0 {
+                continue;
+            }
             // 効果時間が攻撃まで届かないもの、すでに効いているもの（同じスキルは重ならない）、リミットブレイク、
             // 自分に使えないもの、先に使うスキルがまだ効いていないものは除く
             if !fits
@@ -204,14 +217,7 @@ pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidat
             let value = match s.kind {
                 Kind::Invuln => 2.0,
                 Kind::Barrier => 0.5,
-                _ => {
-                    let v = match ev.damage_type {
-                        DamageType::Physical => s.physical,
-                        DamageType::Magic => s.magic,
-                        _ => s.physical.min(s.magic),
-                    };
-                    v / 100.0
-                }
+                _ => mit_value(s, ev.damage_type) / 100.0,
             };
             out.push((Candidate { member_id: m.id.clone(), skill_id: s.id.clone(), time }, value));
         }

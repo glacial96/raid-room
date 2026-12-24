@@ -77,17 +77,6 @@ impl PlannerView {
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_next_event(false, cx))),
                 )
             })
-            // どちらかがあるときだけ、まとめて埋めるボタン
-            .when(!self.shortfalls.is_empty() || !self.lethal.is_empty(), |d| {
-                d.child(
-                    icon_btn(
-                        "fill-gaps",
-                        Ic::ShieldPlus,
-                        "足りない攻撃に、使える軽減をまとめて置く（下書き。今ある配置は動かしません。元に戻せます）",
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.fill_gaps(cx))),
-                )
-            })
             .child(div().flex_1())
             // 新しい版があるときだけ出す。押すとダウンロードのページを開く
             .when_some(self.update_available.clone(), |d, rel| {
