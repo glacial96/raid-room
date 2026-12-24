@@ -61,7 +61,10 @@ impl PlannerView {
     fn stash_comment(&mut self, cx: &App) {
         let body = self.comments.input.read(cx).value().to_string();
         let untouched = match &self.comments.mode {
-            CommentMode::Edit(id) => self.plan.comments.iter().any(|c| &c.id == id && c.body == body),
+            // プランを切り替えた直後は、元の本文がもう手元にない
+            CommentMode::Edit(id) if self.comments.owner.0 == self.plan_id => {
+                self.plan.comments.iter().any(|c| &c.id == id && c.body == body)
+            }
             _ => false,
         };
         if !body.trim().is_empty() && !untouched {
@@ -97,6 +100,7 @@ impl PlannerView {
             None => (CommentMode::New, String::new()),
         };
         self.show_comment_input(mode, body, window, cx);
+        cx.notify();
     }
 
     fn show_comment_input(&mut self, mode: CommentMode, body: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -146,7 +150,10 @@ impl PlannerView {
             }
         }
         self.resume_comment(window, cx);
-        self.comments.input.update(cx, |s, cx| s.focus(window, cx));
+        // 前の書きかけが戻ったら、入力欄から離れる。勢いで Enter を2度押しても、その書きかけまで送らないように
+        if !self.comments.input.read(cx).value().is_empty() {
+            window.focus(&self.focus, cx);
+        }
         self.changed(cx);
     }
 

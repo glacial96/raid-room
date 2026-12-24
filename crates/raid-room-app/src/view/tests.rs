@@ -1046,7 +1046,10 @@ fn comment_drafts_survive_replying_and_editing(cx: &mut TestAppContext) {
     set(cx, "了解");
     press(cx, "edit", &a);
     assert_eq!(text(cx), "散開は東", "直しかけの続きから");
-    submit(cx);
+    // Enter を2度押しても、送るのは1つだけ
+    cx.simulate_keystrokes(window.into(), "enter");
+    cx.simulate_keystrokes(window.into(), "enter");
+    frame(cx, window);
     assert_eq!(body(cx, &a).as_deref(), Some("散開は東"));
     assert_eq!(text(cx), "了解");
     submit(cx);
