@@ -456,3 +456,63 @@ fn habits_count_misses_over_pulls() {
     assert_eq!((h[0].reached, h[0].missing, h[0].late.len(), h[0].down), (4, 1, 1, 1));
     assert_eq!(h[0].off(), 2);
 }
+
+fn attack(id: &str, time: f32, raidwide: bool, damage: Option<u64>) -> BossEvent {
+    BossEvent {
+        id: id.into(),
+        time,
+        name: id.into(),
+        damage_type: DamageType::Magic,
+        raidwide,
+        tankbuster: !raidwide,
+        memo: String::new(),
+        hits: None,
+        max_damage: damage,
+        party_damage: damage,
+        tank_damage: damage,
+    }
+}
+
+#[test]
+fn exactly_fifteen_percent_is_enough() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    p.members.push(Member::with_job("m1", "D3", "BRD"));
+    p.events = vec![attack("a", 20.0, true, None)];
+    p.add_placement("m1", "brd_troubadour", 19.0);
+    assert!(shortfalls(&p, &book).is_empty());
+}
+
+#[test]
+fn candidates_respect_skills_that_need_another_skill_first() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    p.members.push(Member::with_job("m1", "MT", "PLD"));
+    p.members.push(Member::with_job("m2", "H1", "SCH"));
+    p.events = vec![attack("a", 60.0, true, None), attack("tb", 80.0, false, None)];
+    let ids = |p: &Plan, e: usize| candidates(p, &book, &p.events[e]).into_iter().map(|c| c.skill_id).collect::<Vec<_>>();
+    assert!(!ids(&p, 0).contains(&"sch_consolation".to_string()), "セラフィムを呼んでいない");
+    p.add_placement("m2", "sch_seraph", 45.0);
+    assert!(ids(&p, 0).contains(&"sch_consolation".to_string()));
+    assert!(!ids(&p, 1).contains(&"pld_intervention".to_string()), "自分には使えない");
+    p.events[0].damage_type = DamageType::Physical;
+    assert!(!ids(&p, 0).contains(&"sch_fey_illumination".to_string()), "魔法だけに効く軽減は、物理の攻撃には出さない");
+    for s in book.all().iter().filter_map(|s| s.after.as_ref()) {
+        assert!(book.get(&s.skill).is_some(), "先に使うスキルの ID が間違っている: {}", s.skill);
+    }
+}
+
+#[test]
+fn replacing_attacks_from_another_party_takes_hp_by_role() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    p.members.push(Member::with_job("m1", "MT", "PLD"));
+    p.members.push(Member::with_job("m2", "ST", "WAR"));
+    p.members.push(Member::with_job("m3", "H1", "WHM"));
+    let mut log = Plan::default();
+    log.members.push(Member { max_hp: Some(300_000), ..Member::with_job("a", "MT", "PLD") });
+    log.members.push(Member { max_hp: Some(290_000), ..Member::with_job("b", "ST", "DRK") });
+    replace_events(&mut p, &book, log);
+    let hp: Vec<_> = p.members.iter().map(|m| m.max_hp).collect();
+    assert_eq!(hp, vec![Some(300_000), Some(290_000), None], "同じジョブ、同じロール、手がかりなし");
+}

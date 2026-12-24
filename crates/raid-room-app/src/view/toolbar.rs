@@ -234,11 +234,17 @@ impl PlannerView {
     }
 
     /// 軽減が足りない攻撃（`lethal` なら倒れる見込みの攻撃）を選んで、そこまでスクロールする。
-    /// いま選んでいる攻撃の次へ（最後まで行ったら最初へ）
+    /// いま選んでいる攻撃の次へ（最後まで行ったら最初へ）。選んでいる攻撃が、足して一覧から外れていても、その続きから
     fn jump_to_next_event(&mut self, lethal: bool, cx: &mut Context<Self>) {
         let list = if lethal { &self.lethal } else { &self.shortfalls };
         let next = match &self.selection {
-            Selection::Event(cur) => list.iter().position(|id| id == cur).map(|i| (i + 1) % list.len()),
+            Selection::Event(cur) => match list.iter().position(|id| id == cur) {
+                Some(i) => Some((i + 1) % list.len()),
+                None => {
+                    let time = |id: &str| self.plan.event(id).map(|e| e.time);
+                    list.iter().position(|id| time(id) >= time(cur))
+                }
+            },
             _ => None,
         }
         .unwrap_or(0);

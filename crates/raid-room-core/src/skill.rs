@@ -90,9 +90,15 @@ pub struct Skill {
     pub magic: f32,
     #[serde(default)]
     pub gcd: bool,
-    /// リミットブレイク（パーティで共有のゲージを使う。リキャストの判定と「足せる軽減」の候補から外す）
+    /// リミットブレイク（パーティで共有のゲージを使う。リキャストの判定と「この攻撃に使える軽減」から外す）
     #[serde(default)]
     pub limit_break: bool,
+    /// 別のスキルを使ったあとだけ使えるスキル（例: コンソレイションはサモン・セラフィムの22秒の間だけ）。「この攻撃に使える軽減」に出す条件
+    #[serde(default)]
+    pub after: Option<After>,
+    /// 自分には使えない単体スキル（例: インターベンション）
+    #[serde(default)]
+    pub others_only: bool,
     /// バリアを張る別の名前（続けて押す技や、効果の名前）。FF Logs でバリアの量を測るときの照合に使う
     /// （例: インプロビゼーションのバリアは「インプロビゼーション・フィニッシュ」が張る）
     #[serde(default)]
@@ -108,6 +114,13 @@ pub struct Skill {
     /// 前のパッチでの ID（名前が変わった・まとめられたスキル）。パッチを変えるとき、古い ID の配置をこのスキルに移す
     #[serde(default)]
     pub replaces: Vec<String>,
+}
+
+/// 先に使うスキルと、そのあと使える秒数
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct After {
+    pub skill: String,
+    pub within: f32,
 }
 
 fn one() -> u32 {

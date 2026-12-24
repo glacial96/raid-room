@@ -73,7 +73,8 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> (usi
 }
 
 /// ログから取った最大 HP とバリアの量を、プランに入れる（攻撃だけ差し替えるとき）。
-/// 最大 HP は照合と同じ結び方でログのメンバーと結べた枠に。バリアの量はログにあったスキルだけ置き換える
+/// 最大 HP は照合と同じ結び方でログのメンバーと結べた枠に。結べず、まだ値もない枠（ログと編成が違うとき）には、
+/// ログの同じロールの人の値（いちばん低い人。`member_max_hp` と同じ目安）を入れる。バリアの量はログにあったスキルだけ置き換える
 fn take_hp_from_log(plan: &mut Plan, log_members: &[Member], barriers: std::collections::BTreeMap<String, u32>) {
     let log = Plan { members: log_members.to_vec(), ..Default::default() };
     for (pid, aid) in match_members(plan, &log) {
@@ -81,6 +82,9 @@ fn take_hp_from_log(plan: &mut Plan, log_members: &[Member], barriers: std::coll
         if let (Some(hp), Some(m)) = (hp, plan.members.iter_mut().find(|m| m.id == pid)) {
             m.max_hp = Some(hp);
         }
+    }
+    for m in plan.members.iter_mut().filter(|m| m.max_hp.is_none()) {
+        m.max_hp = member_max_hp(&log, m);
     }
     plan.barriers.extend(barriers);
 }
