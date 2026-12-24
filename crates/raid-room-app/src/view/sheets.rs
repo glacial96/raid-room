@@ -203,8 +203,9 @@ impl PlannerView {
                 .await;
             this.update(cx, |this, cx| {
                 this.sheet_busy = None;
+                let mut done = false;
                 match result {
-                    Ok((raid_room_sheets::SyncOutcome::Done(r), sent)) => this.sheet_synced(*r, sent, cx),
+                    Ok((raid_room_sheets::SyncOutcome::Done(r), sent)) => done = this.sheet_synced(*r, sent, cx),
                     Ok((raid_room_sheets::SyncOutcome::Conflicts(cs), _)) => {
                         this.sheet_confirm = Some(SheetConfirm::Conflicts(cs));
                     }
@@ -216,6 +217,7 @@ impl PlannerView {
                     }
                     Err(e) => this.sheet_msg = Some(this.explain_sheet_error(&e)),
                 }
+                this.tell_sheet_result(done);
                 cx.notify();
             })
             .ok();
@@ -223,14 +225,35 @@ impl PlannerView {
         .detach();
     }
 
-    /// 同期が終わった: 結果を取り込み、保存する
-    pub(super) fn sheet_synced(&mut self, r: raid_room_sheets::SyncReport, sent: Sent, cx: &mut Context<Self>) {
+    /// 同期の結果に気づけるようにする。シートのパネルを閉じていたら、下の帯とツールバーの印で知らせる（うまくいっただけなら何も出さない）
+    pub(super) fn tell_sheet_result(&mut self, done: bool) {
+        if self.selection == Selection::Sheets {
+            return;
+        }
+        let first = if self.sheet_confirm.is_some() {
+            "同期の前に、選ぶものがあります".to_string()
+        } else if let Some(w) = self.sheet_warnings.first() {
+            match self.sheet_warnings.len() - 1 {
+                0 => format!("同期: {w}"),
+                n => format!("同期: {w}（ほか {n}件）"),
+            }
+        } else if let Some(m) = self.sheet_msg.as_ref().filter(|_| !done) {
+            m.clone()
+        } else {
+            return;
+        };
+        self.status = first.into();
+        self.sheet_unread = true;
+    }
+
+    /// 同期が終わった: 結果を取り込み、保存する。取り込めなければ false（理由は `sheet_msg`）
+    pub(super) fn sheet_synced(&mut self, r: raid_room_sheets::SyncReport, sent: Sent, cx: &mut Context<Self>) -> bool {
         self.sheet_confirm = None;
         self.sheet_choices.clear();
         // 待つあいだに、つなぐ前（またはつないだあと）の内容へ戻していた: 今のプランは別のものなので、混ぜない
         if self.history.link() != sent.link {
             self.sheet_msg = Some("同期中に「元に戻す」をしたので、同期の結果は取り込みませんでした".into());
-            return;
+            return false;
         }
         // 打ちかけの名前や時刻などを、取り込みで入れ直して消さないように
         self.commit_inputs(cx);
@@ -240,7 +263,7 @@ impl PlannerView {
             Err(e) => {
                 // 控えを変えていないので、もう一度同期すればそろう
                 self.sheet_msg = Some(self.explain_sheet_error(&e));
-                return;
+                return false;
             }
         };
         let changed = plan.to_json() != self.plan.to_json();
@@ -325,7 +348,18 @@ impl PlannerView {
             msg.push(format!("つなぐ前の練習日 {n}件を、「日程」で足せます。"));
         }
         self.sheet_msg = Some(msg.join(""));
-        self.sheet_warnings = r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes).collect();
+        let moved = self.rehome_drafts(cx);
+        if moved > 0 {
+            notes.push(format!("書きかけのコメント {moved}件は、付ける先がなくなったので、プラン全体のコメントの欄に移しました"));
+        }
+        self.sheet_warnings = Vec::new();
+        for w in r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes) {
+            // 同期の最中に直したものを合わせたときに、同じ知らせがもう一度出る
+            if !self.sheet_warnings.contains(&w) {
+                self.sheet_warnings.push(w);
+            }
+        }
+        true
     }
 
     /// 今の、シートとのつながり
