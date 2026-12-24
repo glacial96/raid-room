@@ -26,4 +26,4 @@ cargo xtask check            # 書式・clippy・全テスト・Web 向け。PR 
 - **公開リポジトリ。** 実在のキャラクター名（MT / ST / H1 / D1… を使う）、レポートやシートの URL、メールアドレス、鍵・トークンをコミットしない。ビルドに入れる鍵は `secrets/` に置く
 - 保存形式（`Plan`・`Schedule` など）に項目を足すときは `#[serde(default)]`。名前・意味・形を変えるときは `FORMAT_VERSION` を上げ、`Plan::migrate` と古い版のテストを足す
 - 計算にはユニットテスト、画面の操作には `view/tests.rs` のテストを書く
-- コミットメッセージは英語で要点を1行、本文に理由。強制 push はしない。PR のマージとリリースは作者がする
+- コミットメッセージは英語で要点を1行、本文に理由。強制 push はしない。PR は評価を通ったら Claude がマージしてよい（`docs/runbooks/review-pr.md`）。リリースは作者がする
