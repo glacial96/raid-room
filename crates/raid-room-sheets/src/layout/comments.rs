@@ -47,7 +47,7 @@ pub const COMMENT_SNAP_HEADERS: [&str; 4] = ["書き出し:時刻", "書き出�
 /// コメントのタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2）。
 ///
 /// - ID のある行: 隠し列（書き出したときの値）と比べて、直したところだけ当てる。内容を空にしたら削除。時刻・メンバーを直したら対象を付け直す
-/// - ID のない行: 内容があれば新しいコメント
+/// - ID のない行と、行ごとコピーして直した行: 内容があれば新しいコメント
 /// - 正本にあるのに、タブから行ごと消えたコメント: 削除
 ///
 /// 列は1行目の名前で探す。見つからなければ Err（理由）
@@ -69,10 +69,26 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
     let tenth = |v: Option<f32>| v.map(|t| (t * 10.0).round() as i64);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // 書き出したときから直したところの数
+    let edits = |row: &Vec<serde_json::Value>| {
+        let time = |i: usize| tenth(row.get(i).and_then(time_value));
+        let text = [(c_member, s_member), (c_body, s_body), (c_author, s_author)];
+        usize::from(time(c_time) != time(s_time)) + text.iter().filter(|(a, b)| get(row, *a) != get(row, *b)).count()
+    };
+    let ids: Vec<String> = grid.iter().enumerate().map(|(r, x)| if r == 0 { String::new() } else { get(x, c_id) }).collect();
+    let copies = copied_rows(&ids, |r| edits(&grid[r]));
     let mut adds = Vec::new();
     let skip: Vec<&str> = [COMMENT_HEADERS[0], COMMENT_HEADERS[3], COMMENT_HEADERS[6]].into_iter().chain(COMMENT_SNAP_HEADERS).collect();
     for (ri, row) in grid.iter().enumerate().skip(1) {
-        let id = get(row, c_id);
+        let mut id = ids[ri].clone();
+        if copies.contains(&ri) {
+            if edits(row) == 0 {
+                out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。元の行と同じなので、足しませんでした", ri + 1));
+                continue;
+            }
+            // コピーして直した行は、新しいコメント
+            id.clear();
+        }
         let body = get(row, c_body);
         if id.is_empty() {
             if !body.is_empty() {
@@ -91,21 +107,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             }
             continue;
         }
-        if !seen.insert(id.clone()) {
-            out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。この行は読みませんでした", ri + 1));
-            // 元の行と違う内容が書かれていれば残す（ID のない行になるので、次の同期で新しいコメントになる）
-            if body != get(row, s_body) {
-                out.kept.extend(kept_line(
-                    IN_COMMENTS,
-                    &head,
-                    ri,
-                    row,
-                    &skip,
-                    "コピーされた行に書かれていた内容です。次の同期で新しいコメントとして足します",
-                ));
-            }
-            continue;
-        }
+        seen.insert(id.clone());
         if plan.comments.iter().all(|x| x.id != id) {
             continue; // ほかで消されたコメント
         }

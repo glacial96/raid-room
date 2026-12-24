@@ -284,7 +284,9 @@ impl Shape<'_> {
             table += 1;
         }
         let row = |r: usize| {
-            let id = if ids[r].is_empty() { adopted(r) } else { Some(&ids[r]) };
+            // 行ごとコピーされた行は ID が元の行と同じなので、付け直した ID で見る。取り込まなかったコピーは、下に写して消す
+            let copied = || self.kept.contains(&r) && ids.iter().filter(|x| **x == ids[r]).count() > 1;
+            let id = adopted(r).or((!copied()).then_some(&ids[r]));
             id.and_then(item).map_or(Now::Drop, Now::Item)
         };
         let rows: Vec<Now> = (self.head..table).map(row).collect();

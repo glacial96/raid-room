@@ -9,7 +9,7 @@ use raid_room_core::job::{all_jobs, job_name};
 use raid_room_core::{Member, Plan, SkillBook, SlotRole};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, IN_MEMBERS, Kept, SheetEdits, cell_str, kept_line};
+use crate::layout::{Grid, IN_MEMBERS, Kept, SheetEdits, cell_str, copied_rows, kept_line};
 
 /// 見出し。左の2列（枠の ID と書き出したときの値）は非表示
 pub const MEMBER_HEADERS: [&str; 4] = ["ID", "書き出し", "名前", "ジョブ"];
@@ -84,7 +84,7 @@ fn set_slot(plan: &mut Plan, book: &SkillBook, id: &str, slot: Slot) -> usize {
 ///
 /// - 名前・ジョブを直した: 枠を直す（新しいジョブで使えないスキルは外れる。アプリで変えたときと同じ）
 /// - 名前を消した: 枠を消す（その枠のスキルとメモも消える）。行ごと消したものは、攻撃の行と同じく戻す
-/// - 空いている行に名前を書いた: 枠を足す
+/// - 空いている行に名前を書いた・行ごとコピーして名前を直した: 枠を足す
 /// - 行を並べ替えた・間に足した: メンバーの並び順を変える
 ///
 /// ほかのタブは書き出したときの名前でメンバーを指すので、軽減表とコメントを読んだあとに当てる。
@@ -100,12 +100,31 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
     let keep = |ri: usize, row: &Vec<serde_json::Value>, reason: &str| {
         kept_line(IN_MEMBERS, &head, ri, row, &[MEMBER_HEADERS[M_ID], MEMBER_HEADERS[M_SNAP]], reason)
     };
-    let mut seen = HashSet::new();
+    // 書き出したときから直したところの数
+    let edits = |row: &Vec<serde_json::Value>| match serde_json::from_str::<MemberSnap>(&get(row, c[M_SNAP])) {
+        Ok(snap) => usize::from(get(row, c[M_NAME]) != snap.name) + usize::from(get(row, c[M_JOB]) != snap.job),
+        Err(_) => usize::MAX,
+    };
+    let ids: Vec<String> = grid.iter().enumerate().map(|(r, x)| if r == 0 { String::new() } else { get(x, c[M_ID]) }).collect();
+    let copies = copied_rows(&ids, |r| edits(&grid[r]));
     // タブの行の順（枠の ID と、書き出したときの並び順。足した枠は None）
     let mut order: Vec<(String, Option<usize>)> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let line = ri + 1;
-        let (id, name, job) = (get(row, c[M_ID]), get(row, c[M_NAME]), get(row, c[M_JOB]));
+        let (mut id, name, job) = (ids[ri].clone(), get(row, c[M_NAME]), get(row, c[M_JOB]));
+        if copies.contains(&ri) {
+            if edits(row) == 0 {
+                out.warnings.push(format!(
+                    "メンバーの {line}行目: 「{name}」の行がコピーされています。元の行と同じなので、足しませんでした（枠を足すときは、名前を変えてください）"
+                ));
+                continue;
+            }
+            if name.is_empty() {
+                continue; // コピーを消そうとしている
+            }
+            // コピーして名前を直した行は、新しい枠
+            id.clear();
+        }
         if id.is_empty() {
             if name.is_empty() {
                 if !job.is_empty() {
@@ -130,14 +149,6 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
             out.adopted.push((IN_MEMBERS, ri, new.clone()));
             order.push((new, None));
             out.added += 1;
-            continue;
-        }
-        if !seen.insert(id.clone()) {
-            out.warnings.push(format!("メンバーの {line}行目: 同じ枠が2行あります（行ごとコピーした？）。この行は読みませんでした。枠を足すときは、空いている行に名前を書いてください"));
-            // 名前を書き換えてあれば、枠を足すつもりの行なので残す（ID のない行になるので、次の同期で足す）
-            if plan.members.iter().all(|m| m.name != name) {
-                out.kept.extend(keep(ri, row, "コピーされた行に書かれていた枠です。次の同期で新しい枠として足します"));
-            }
             continue;
         }
         let Some(m) = plan.member(&id) else { continue }; // ほかで消された枠

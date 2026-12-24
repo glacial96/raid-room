@@ -700,7 +700,7 @@ mod tests {
         }
         let mut q = p.clone();
         assert_eq!(apply_grid_edits(&mut q, &grid).unwrap().removed, 0);
-        // 行ごとコピーして ID が2つ: 2つ目は読まない
+        // 行ごとコピーして ID が2つ: 直していなければ、足さずに知らせる
         let mut grid = to_grid(&t);
         let dup = grid[HEADER_ROWS + 1].clone();
         grid.push(dup);
@@ -761,7 +761,9 @@ mod tests {
             matches!(&e.kept[2], Kept::Row { time_text, cells, .. } if time_text.is_empty() && cells == &vec![("m2|whm_temperance".to_string(), "早め".to_string())])
         );
         // コピーの写しは時間を空にする（次の同期で足されないように）
-        assert!(matches!(&e.kept[3], Kept::Row { time_text, cells, .. } if time_text.is_empty() && cells.len() == 2));
+        let Kept::Row { time_text, name, cells, .. } = &e.kept[3] else { panic!() };
+        assert_eq!((time_text.as_str(), name), ("", &p.events[0].name));
+        assert_eq!(cells.iter().filter(|c| c.0.contains('|')).count(), 2, "チェック。ほかに種類");
     }
 
     /// 対象を選ぶ列: セルは対象の名前。選び直すと対象が変わり、外すと消える

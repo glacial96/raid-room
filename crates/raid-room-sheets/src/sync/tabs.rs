@@ -264,7 +264,9 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, kept: &[K
         out[COL_TIME] = json!({ "userEnteredValue": { "stringValue": time_text } });
         out[COL_NAME] = json!({ "userEnteredValue": { "stringValue": name } });
         for (key, value) in cells {
-            if let Some(ci) = t.columns.iter().position(|c| &c.key == key) {
+            if let Some(ci) = FIXED_KEYS.iter().position(|k| k == key) {
+                out[ci] = json!({ "userEnteredValue": { "stringValue": value } });
+            } else if let Some(ci) = t.columns.iter().position(|c| &c.key == key) {
                 let member_name = t.columns[ci].targeted() && plan.members.iter().any(|m| &m.name == value);
                 out[FIXED_COLS + ci] = if value == "TRUE" {
                     boolean(true)
