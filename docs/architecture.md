@@ -77,6 +77,7 @@
 |---|---|---|
 | プラン | `%LOCALAPPDATA%\RaidRoom\plans\<ID>.json` と `.meta.json` | 編集のたびに自動保存 |
 | 部屋（日程） | `%LOCALAPPDATA%\RaidRoom\rooms\<シートの ID>.json`（つないでいなければ `local.json`） | 編集のたびに自動保存 |
+| 練習日の控え | `%LOCALAPPDATA%\RaidRoom\practice\<プランの ID>.json` | 「まとめて照合」のたびに保存。共有しない（`specs/practice-review.md`） |
 | 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後に開いたプラン、部屋ごとの「自分」の名前 |
 | FF Logs の認証情報 | `%APPDATA%\RaidRoom\fflogs.toml` | アプリの画面から保存 |
 | Google のトークン | `%APPDATA%\RaidRoom\google_token.json` | リフレッシュトークンとスコープ |

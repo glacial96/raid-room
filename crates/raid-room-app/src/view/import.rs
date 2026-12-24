@@ -241,7 +241,7 @@ impl PlannerView {
                             .ghost()
                             .icon(Ic::Layers)
                             .label("まとめて照合")
-                            .tooltip("プランは変えずに、レポートの中の同じボスの戦闘すべてと照合して、何度もずれた軽減を多い順に並べます")
+                            .tooltip("プランは変えずに、レポートの中の同じボスの戦闘すべてと照合して、何度もずれた軽減を多い順に並べます。結果はこの PC に残り、次の練習日の照合で比べられます")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if !this.importing {
                                     this.start_night_review(window, cx);

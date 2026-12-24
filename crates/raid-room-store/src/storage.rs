@@ -130,6 +130,7 @@ impl Storage {
     pub fn delete_plan_file(&self, id: &str) {
         self.store.delete(Area::Data, &plan_key(id));
         self.store.delete(Area::Data, &meta_key(id));
+        self.store.delete(Area::Data, &practice_key(id));
     }
 
     /// 新しいプランの ID（作った時刻 `now_secs`（UNIX 秒）から）
@@ -168,6 +169,17 @@ impl Storage {
     pub fn save_meta(&self, id: &str, meta: &PlanMeta) {
         if let Ok(json) = serde_json::to_string(meta) {
             let _ = self.store.write(Area::Data, &meta_key(id), json.as_bytes());
+        }
+    }
+
+    /// プランの練習日の控え（docs/specs/practice-review.md の「前の練習日と比べる」）
+    pub fn load_practice(&self, id: &str) -> Vec<raid_room_core::PracticeDay> {
+        self.store.read_text(Area::Data, &practice_key(id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save_practice(&self, id: &str, days: &[raid_room_core::PracticeDay]) {
+        if let Ok(json) = serde_json::to_string(days) {
+            let _ = self.store.write(Area::Data, &practice_key(id), json.as_bytes());
         }
     }
 
@@ -222,6 +234,10 @@ fn plan_key(id: &str) -> String {
 
 fn meta_key(id: &str) -> String {
     format!("plans/{id}.meta.json")
+}
+
+fn practice_key(id: &str) -> String {
+    format!("practice/{id}.json")
 }
 
 /// プラン一覧の1件
@@ -386,9 +402,12 @@ mod tests {
         let list = s.list_plans();
         assert_eq!((list[0].title.as_str(), list[0].room_title.as_str()), ("1層", "固定A"), "付属情報のファイルはプランとして出さない");
 
+        s.save_practice(&id, &[raid_room_core::PracticeDay { report: "a".into(), ..Default::default() }]);
+        assert_eq!(s.load_practice(&id).len(), 1);
         s.delete_plan_file(&id);
         assert!(s.list_plans().is_empty());
         assert!(s.load_meta(&id).synced.is_none(), "付属情報も消える");
+        assert!(s.load_practice(&id).is_empty(), "練習日の控えも消える");
     }
 
     #[test]

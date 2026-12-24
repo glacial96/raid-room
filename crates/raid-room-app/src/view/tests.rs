@@ -567,6 +567,40 @@ fn reviewing_a_night_lists_repeated_deviations(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "habit-0"));
 }
 
+/// 練習日ごとに控えが残り、次の練習日には、直った軽減と前回の回数が出る
+#[gpui_kit::test]
+fn reviewing_the_next_night_shows_what_was_fixed(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let member = plan.placements[0].member_id.clone();
+    let skill = plan.placements[0].skill_id.clone();
+    plan.placements[0].time = 10.0;
+    plan.add_placement(&member, &skill, 100.0);
+    let (window, view) = open(cx, plan.clone());
+    // どの回も、1つ目と2つ目の使用が決めた秒数だけ遅れる
+    let night = |report: &str, day: f64, late: [f32; 2]| {
+        let mut log = plan.clone();
+        for (p, s) in log.placements.iter_mut().zip(late) {
+            p.time += s;
+        }
+        let pull = raid_room_core::Pull { plan: log, downs: vec![] };
+        raid_room_fflogs::Night { report: report.into(), start_ms: day * 86_400_000.0, pulls: vec![pull; 3] }
+    };
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Import;
+        v.set_night_review(night("a", 1.0, [5.0, 5.0]), cx);
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "habit-1") && !has(cx, window, "fixed-0"), "はじめての日は、比べる相手がない");
+    view.update(cx, |v, cx| v.set_night_review(night("b", 3.0, [0.0, 5.0]), cx));
+    frame(cx, window);
+    assert!(!has(cx, window, "fixed-0"), "直ったものはたたんである");
+    click(cx, window, "toggle-fixed");
+    frame(cx, window);
+    assert!(has(cx, window, "fixed-0") && !has(cx, window, "fixed-1"));
+    assert!(has(cx, window, "habit-0") && !has(cx, window, "habit-1"));
+    view.read_with(cx, |v, _| assert_eq!(v.storage.load_practice(&v.plan_id).len(), 2));
+}
+
 /// コメントに返信・書き直し・削除ができ、表の中のコメントは表示を切り替えられる
 #[gpui_kit::test]
 fn comments_reply_edit_delete(cx: &mut TestAppContext) {

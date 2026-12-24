@@ -184,6 +184,8 @@ pub struct PracticeSummary {
     pub unmatched_members: Vec<String>,
     /// 2回以上ずれた配置（ずれた回数の多い順）
     pub habits: Vec<Habit>,
+    /// そこまで進んだ配置すべての回数。次の練習日と比べるために残す
+    pub counts: Vec<PlacementCount>,
 }
 
 /// 何回かの練習を通して、2回以上ずれた配置を、ずれた回数の多い順に並べる。
@@ -232,9 +234,81 @@ pub fn summarize_practice(plan: &Plan, pulls: &[Pull]) -> PracticeSummary {
             h.reached += 1;
         }
     }
-    out.retain(|h| h.off() >= 2);
+    let counts = out
+        .iter()
+        .filter(|h| h.reached > 0)
+        .map(|h| PlacementCount { placement_id: h.placement_id.clone(), off: h.off(), reached: h.reached })
+        .collect();
+    out.retain(|h| h.off() >= HABIT);
     out.sort_by(|a, b| b.off().cmp(&a.off()).then(a.reached.cmp(&b.reached)).then(a.time.total_cmp(&b.time)));
-    PracticeSummary { pulls: pulls.len(), deepest, unmatched_members: unmatched, habits: out }
+    PracticeSummary { pulls: pulls.len(), deepest, unmatched_members: unmatched, habits: out, counts }
+}
+
+/// これ以上ずれたら「よくずれる」とみなす回数
+const HABIT: usize = 2;
+
+/// 1つの配置の、1晩での「ずれた回数 / そこまで進んだ回数」
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PlacementCount {
+    pub placement_id: String,
+    pub off: usize,
+    pub reached: usize,
+}
+
+/// 1日の練習の控え。次の練習日と比べるために残す。その日のプランと比べた回数なので、あとでプランを直しても変えない
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PracticeDay {
+    /// レポートのコード（同じレポートをもう一度照合したときに見分ける）
+    pub report: String,
+    /// レポートの始まった時刻（UNIX ミリ秒）
+    pub start_ms: f64,
+    pub pulls: usize,
+    pub counts: Vec<PlacementCount>,
+}
+
+impl PracticeDay {
+    pub fn count(&self, placement_id: &str) -> Option<&PlacementCount> {
+        self.counts.iter().find(|c| c.placement_id == placement_id)
+    }
+}
+
+/// 残しておく練習日の数
+const KEEP_DAYS: usize = 20;
+/// これより近いレポートは、同じ日の続き（ログを取り直した）とみなす（12時間）
+const SAME_DAY_MS: f64 = 12.0 * 3_600_000.0;
+
+/// 練習日の控えを足す（古い順）。同じレポートは、戦闘が増えたとき（練習の途中で照合したあと）だけ入れ替える。
+/// 増えていないのに入れ替えると、直したあとのプランとの比較になって、その日に何がずれていたかが消える
+pub fn record_practice(days: &mut Vec<PracticeDay>, day: PracticeDay) {
+    match days.iter_mut().find(|d| d.report == day.report) {
+        Some(old) if day.pulls > old.pulls => *old = day,
+        Some(_) => return,
+        None => days.push(day),
+    }
+    days.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
+    let extra = days.len().saturating_sub(KEEP_DAYS);
+    days.drain(..extra);
+}
+
+/// `start_ms` に始まったレポートの、前の練習日
+pub fn previous_practice(days: &[PracticeDay], start_ms: f64) -> Option<&PracticeDay> {
+    days.iter().filter(|d| d.start_ms + SAME_DAY_MS <= start_ms).max_by(|a, b| a.start_ms.total_cmp(&b.start_ms))
+}
+
+/// 前の練習日によくずれていて（2回以上で、4回に1回以上）、今回は直った配置（時刻順）。
+/// 14回中2回が20回中1回になったようなものは、たまたまの差なので数えない。
+/// 直ったとみなすのは、2回以上そこまで進んで一度もずれなかったとき。4回以上進んだなら1回のずれは許す
+pub fn fixed_since(plan: &Plan, before: &PracticeDay, now: &PracticeSummary) -> Vec<PlacementCount> {
+    let mut out: Vec<(f32, PlacementCount)> = now
+        .counts
+        .iter()
+        .filter(|c| before.count(&c.placement_id).is_some_and(|b| b.off >= HABIT && b.off * 4 >= b.reached))
+        .filter(|c| (c.off == 0 && c.reached >= 2) || (c.off == 1 && c.reached >= 4))
+        .filter_map(|c| Some((plan.placements.iter().find(|p| p.id == c.placement_id)?.time, c.clone())))
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.into_iter().map(|(_, c)| c).collect()
 }
 
 /// メンバーはジョブで対応づける（同じジョブが2人なら名前が同じ人、なければ順番に）。

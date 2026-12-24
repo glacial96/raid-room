@@ -113,6 +113,8 @@ enum ImportMode {
 struct ReviewLog {
     pulls: Vec<raid_room_core::Pull>,
     result: ReviewResult,
+    /// 前の練習日の控え（1晩ぶんの照合で、残っているとき）
+    before: Option<raid_room_core::PracticeDay>,
 }
 
 enum ReviewResult {
@@ -252,6 +254,8 @@ pub struct PlannerView {
     import_mode: ImportMode,
     /// 今のプランを照合したログ（別のプランを開くと消す）
     review_log: Option<ReviewLog>,
+    /// 前の練習日から直った軽減の一覧を開いている
+    show_fixed: bool,
     importing: bool,
     import_msg: Option<String>,
     /// FF Logs の接続設定（Client ID / Secret の入力）
@@ -451,6 +455,7 @@ impl PlannerView {
             import_casts: true,
             import_mode: ImportMode::NewPlan,
             review_log: None,
+            show_fixed: false,
             importing: false,
             import_msg: None,
             ff_id_input,
