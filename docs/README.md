@@ -24,6 +24,7 @@
 | [specs/sheet-sync.md](specs/sheet-sync.md) | スプレッドシートの正本・同期・合わせ方を変える |
 | [specs/sheet-layout.md](specs/sheet-layout.md) | 「軽減表」タブの見た目・列・行を変える |
 | [specs/schedule.md](specs/schedule.md) | 部屋・日程・出欠を変える、部屋に1つのデータを足す |
+| [specs/mine.md](specs/mine.md) | 「自分」の選び方・目立たせ方を変える |
 | [specs/party-slots.md](specs/party-slots.md) | 枠（ジョブ未定・空き・人数）を変える |
 | [specs/hp-check.md](specs/hp-check.md) | HP・バリアの判定を変える |
 | [specs/usable-skills.md](specs/usable-skills.md) | 攻撃のパネルの「この攻撃に使える軽減」の中身・見せ方を変える |
@@ -44,6 +45,8 @@
 | 文書 | いつ読むか |
 |---|---|
 | [runbooks/verify-ui.md](runbooks/verify-ui.md) | 画面を変えたので、動かして確かめる |
+| [runbooks/play-as-user.md](runbooks/play-as-user.md) | 使う人になりきって触り倒し、崩れるところ・戸惑うところを探す |
+| [runbooks/review-pr.md](runbooks/review-pr.md) | PR を評価してマージする（使う人3役とアーキテクト） |
 | [runbooks/dev-tools.md](runbooks/dev-tools.md) | 実際のログやシートで、計算・取り込み・同期を確かめる（CLI） |
 | [runbooks/skills-update.md](runbooks/skills-update.md) | ゲームのパッチでスキルの数値・名前が変わった |
 | [runbooks/release.md](runbooks/release.md) | ログイン用のクライアントを用意する、新しい版を出す |

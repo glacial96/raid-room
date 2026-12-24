@@ -35,6 +35,7 @@ impl PlannerView {
                 .bg(panel())
                 .child(div().min_w_0().mr_1().child(self.render_plan_menu(cx)))
                 .child(div().flex_1())
+                .child(self.mine_button(cx))
                 .child(
                     icon_btn("open-sheets", Ic::Sheet, "Google スプレッドシート（日程も、開いているプランと一緒に同期します）")
                         .selected(sel == Selection::Sheets)
@@ -120,6 +121,7 @@ impl PlannerView {
                     .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
             )
             .child(sep())
+            .child(self.mine_button(cx))
             .child(
                 icon_btn(
                     "fit-all",
@@ -227,7 +229,7 @@ impl PlannerView {
     }
 
     /// 右パネルの切り替え。同じボタンをもう一度押すと閉じる（概要に戻る）。
-    fn toggle_panel(&mut self, panel: Selection, cx: &mut Context<Self>) {
+    pub(super) fn toggle_panel(&mut self, panel: Selection, cx: &mut Context<Self>) {
         self.selection = if self.selection == panel { Selection::None } else { panel };
         cx.notify();
     }
@@ -429,21 +431,15 @@ impl PlannerView {
                     .child(div().h(px(1.0)).bg(line()))
                     .child(
                         div().flex().justify_end().child(
-                            Button::new("reset-sample")
+                            Button::new("open-sample")
                                 .xsmall()
                                 .ghost()
-                                .icon(Ic::RotateCcw)
-                                .label("サンプルに戻す")
-                                .tooltip("今のプランをサンプルに置き換えます（元に戻すで戻せます）")
+                                .icon(Ic::FilePlus)
+                                .label("サンプルを開く")
+                                .tooltip("見本のプランを新しく開きます（今のプランはそのまま残ります）")
                                 .on_click({
                                     let v = view.clone();
-                                    move |_, _, cx| {
-                                        v.update(cx, |this, cx| {
-                                            this.plan = raid_room_store::sample_plan();
-                                            this.selection = Selection::None;
-                                            this.changed(cx);
-                                        })
-                                    }
+                                    move |_, window, cx| v.update(cx, |this, cx| this.open_sample(window, cx))
                                 }),
                         ),
                     )

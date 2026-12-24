@@ -11,8 +11,14 @@ impl PlannerView {
         let mut cols = div().absolute().top_0().left(px(-self.h_off)).h_full().flex();
         for m in self.visible_members() {
             let color = member_color(m);
+            let me = self.is_me(m);
             let lanes = if self.compact() { Vec::new() } else { self.lanes.get(&m.id).cloned().unwrap_or_default() };
             let job = m.job_label();
+            // ジョブの名前は、途中で切れるなら出さない（ツールチップには出す）。幅は全角 12・半角 9 で見積もる
+            let text_w = |s: &str| s.chars().map(|c| if c.is_ascii() { 9.0 } else { 12.0 }).sum::<f32>();
+            let need = text_w(&m.name) * 1.17 + text_w(&job) + 26.0 + if me { 19.0 } else { 0.0 };
+            let job_fits = need <= self.column_width(&m.id);
+            let tip = format!("{}（{job}）: 名前・ジョブ・並び順を変える", m.name);
             let lane_row = div().flex().px(px(COL_PAD)).children(lanes.iter().filter_map(|sid| self.book.get(sid)).map(|sk| {
                 let cell = div()
                     .id(ElementId::Name(format!("lane-{}-{}", m.id, sk.id).into()))
@@ -45,17 +51,17 @@ impl PlannerView {
                     div()
                         .size_full()
                         .rounded_t_lg()
-                        .bg(column())
+                        .bg(if me { my_column(color) } else { column() })
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(div().h(px(3.0)).w_full().bg(color))
+                        .child(div().h(px(if me { 5.0 } else { 3.0 })).w_full().bg(color))
                         .child(
                             div()
                                 .id(ElementId::Name(format!("mhead-{}", m.id).into()))
                                 .test_support()
                                 .flex()
-                                .items_baseline()
+                                .items_center()
                                 .gap_1p5()
                                 .px_2()
                                 .h(px(22.0))
@@ -64,7 +70,7 @@ impl PlannerView {
                                 .cursor_pointer()
                                 .hover(|d| d.bg(surface_hover()))
                                 .when(self.selection == Selection::Member(m.id.clone()), |d| d.bg(surface_hover()))
-                                .tooltip(|window, cx| Tooltip::new("名前・ジョブ・並び順を変える").build(window, cx))
+                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                                 .on_click({
                                     let mid = m.id.clone();
                                     cx.listener(move |this, _, _, cx| {
@@ -72,8 +78,9 @@ impl PlannerView {
                                         cx.notify();
                                     })
                                 })
+                                .when(me, |d| d.child(Icon::new(Ic::User).size(px(13.0)).text_color(color)))
                                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(text_main()).child(m.name.clone()))
-                                .child(div().text_xs().text_color(color).child(job)),
+                                .when(job_fits, |d| d.child(div().text_xs().text_color(color).child(job))),
                         )
                         .child(lane_row),
                 ),

@@ -567,6 +567,63 @@ fn reviewing_a_night_lists_repeated_deviations(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "habit-0"));
 }
 
+/// 練習日ごとに控えが残り、次の練習日には、直った軽減と前回の回数が出る
+#[gpui_kit::test]
+fn reviewing_the_next_night_shows_what_was_fixed(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let member = plan.placements[0].member_id.clone();
+    let skill = plan.placements[0].skill_id.clone();
+    plan.placements[0].time = 10.0;
+    plan.add_placement(&member, &skill, 100.0);
+    let (window, view) = open(cx, plan.clone());
+    // どの回も、1つ目と2つ目の使用が決めた秒数だけ遅れる
+    let night = |report: &str, day: f64, late: [f32; 2]| {
+        let mut log = plan.clone();
+        for (p, s) in log.placements.iter_mut().zip(late) {
+            p.time += s;
+        }
+        let pull = raid_room_core::Pull { plan: log, downs: vec![] };
+        raid_room_fflogs::Night { report: report.into(), start_ms: day * 86_400_000.0, pulls: vec![pull; 3] }
+    };
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Import;
+        v.set_night_review(night("a", 1.0, [5.0, 5.0]), cx);
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "habit-1") && !has(cx, window, "fixed-0"), "はじめての日は、比べる相手がない");
+    view.update(cx, |v, cx| v.set_night_review(night("b", 3.0, [0.0, 5.0]), cx));
+    frame(cx, window);
+    assert!(!has(cx, window, "fixed-0"), "直ったものはたたんである");
+    click(cx, window, "toggle-fixed");
+    frame(cx, window);
+    assert!(has(cx, window, "fixed-0") && !has(cx, window, "fixed-1"));
+    assert!(has(cx, window, "habit-0") && !has(cx, window, "habit-1"));
+    view.read_with(cx, |v, _| assert_eq!(v.storage.load_practice(&v.plan_id).len(), 2));
+}
+
+/// いつも同じだけ遅れる軽減は、押すと予定のほうが動いて一覧から消える。元に戻せる
+#[gpui_kit::test]
+fn a_steady_delay_can_be_moved_into_the_plan(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.events.clear();
+    let (window, view) = open(cx, plan.clone());
+    let mut log = plan.clone();
+    log.placements[0].time += 5.0;
+    let pull = raid_room_core::Pull { plan: log, downs: vec![] };
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Import;
+        v.set_review(vec![pull; 3], true, cx);
+    });
+    frame(cx, window);
+    let p = plan.placements[0].clone();
+    click(cx, window, ElementId::Name(format!("retime-{}", p.id).into()));
+    frame(cx, window);
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&p.id).unwrap().time), p.time + 5.0);
+    assert!(!has(cx, window, "habit-0"));
+    view.update(cx, |v, cx| v.undo(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&p.id).unwrap().time), p.time);
+}
+
 /// コメントに返信・書き直し・削除ができ、表の中のコメントは表示を切り替えられる
 #[gpui_kit::test]
 fn comments_reply_edit_delete(cx: &mut TestAppContext) {
@@ -883,9 +940,99 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert!(v.room.schedule.sessions.len() == 1 && v.room.schedule.get(&sid).is_none() && v.selection == Selection::None)
     });
+    // 消した練習日は、出欠ごと戻せる
+    let gone = "session-restore";
+    click(cx, window, gone);
+    frame(cx, window);
+    view.read_with(cx, |v, _| {
+        let s = v.room.schedule.get(&sid).expect("戻る");
+        assert_eq!((s.date.as_str(), s.memo.as_str()), ("2030-01-15", "零式4層"));
+        assert_eq!(v.room.schedule.sessions[0].id, sid, "日付の順に入る");
+    });
+    assert!(!has(cx, window, gone));
+    // 消したあとに足した練習日が同じ ID になっても、両方残る
+    view.update(cx, |v, cx| {
+        let id = v.room.schedule.sessions[1].id.clone();
+        v.delete_session(&id, cx);
+        v.add_session(cx);
+        v.restore_session(cx);
+        let mut ids: Vec<_> = v.room.schedule.sessions.iter().map(|s| s.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 3);
+    });
     // 軽減表に戻る
     click(cx, window, "mode-plan");
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));
+}
+
+/// 別のプランを見て戻ってきても、元に戻せる。ほかで直されていたら、古い履歴で上書きしない
+#[gpui_kit::test]
+fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let reopen = |cx: &mut TestAppContext, id: &str| {
+        cx.update_window(window.into(), |_, w, cx| {
+            view.update(cx, |v, cx| {
+                let plan = v.storage.load_plan(id).unwrap();
+                v.open_plan(id.to_string(), plan, w, cx)
+            })
+        })
+        .unwrap()
+    };
+    let first = view.read_with(cx, |v, _| v.plan_id.clone());
+    let before = view.read_with(cx, |v, _| v.plan.placements.len());
+    view.update(cx, |v, cx| {
+        v.plan.placements.clear();
+        v.changed(cx);
+    });
+    // サンプルは新しいプランとして開く
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.open_sample(w, cx))).unwrap();
+    let sample = view.read_with(cx, |v, _| {
+        assert!(v.plan_id != first && v.undo_stack.is_empty());
+        v.plan_id.clone()
+    });
+    reopen(cx, &first);
+    view.update(cx, |v, cx| {
+        assert!(v.plan.placements.is_empty());
+        v.undo(cx);
+        assert_eq!(v.plan.placements.len(), before);
+    });
+    reopen(cx, &sample);
+    view.update(cx, |v, _| {
+        let mut p = v.storage.load_plan(&first).unwrap();
+        p.title = "ほかで直した".into();
+        v.storage.save_plan_file(&first, &p).unwrap();
+    });
+    reopen(cx, &first);
+    view.read_with(cx, |v, _| assert!(v.redo_stack.is_empty() && v.plan.title == "ほかで直した"));
+}
+
+/// 書きかけのコメントは、書いていた攻撃のもの。別の攻撃を選ぶと空になり、戻ると続きから書ける
+#[gpui_kit::test]
+fn a_comment_draft_stays_with_its_target(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let a = plan.add_event("攻撃A", 40.0, raid_room_core::DamageType::Magic);
+    let b = plan.add_event("攻撃B", 50.0, raid_room_core::DamageType::Magic);
+    let (window, view) = open(cx, plan);
+    let select = |cx: &mut TestAppContext, id: &str| {
+        view.update(cx, |v, cx| {
+            v.selection = Selection::Event(id.to_string());
+            cx.notify();
+        });
+        frame(cx, window);
+    };
+    let text = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.comment_input.read(cx).value().to_string());
+    select(cx, &a);
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.comment_input.update(cx, |s, cx| s.set_value("書きかけ", w, cx))))
+        .unwrap();
+    select(cx, &b);
+    assert_eq!(text(cx), "");
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
+    view.read_with(cx, |v, _| assert!(v.plan.comments.is_empty()));
+    select(cx, &a);
+    assert_eq!(text(cx), "書きかけ");
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
+    view.read_with(cx, |v, _| assert_eq!(v.plan.comments[0].target, raid_room_core::CommentTarget::Event(a.clone())));
 }
 
 /// 部屋の名前: シートとつないでいなければ「この PC」。メンバーの名前を変えると、出欠の名前も変わる
@@ -1069,6 +1216,45 @@ fn shortfall_badge_continues_after_the_attack_just_fixed(cx: &mut TestAppContext
     frame(cx, window);
     click(cx, window, "shortfalls");
     assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("e4".into()), "飛ばした e1 に戻らず、続きへ");
+}
+
+#[gpui_kit::test]
+fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members.extend((3..=8).map(|i| Member::with_job(format!("m{i}"), format!("D{i}"), "SAM")));
+    let mine = plan.add_placement("m8", "feint", 19.0);
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    click(cx, window, "open-mine");
+    frame(cx, window);
+    click(cx, window, "me-m8");
+    frame(cx, window);
+    assert_eq!(view.read_with(cx, |v, _| v.my_member().map(|m| m.id.clone())), Some("m8".to_string()));
+    assert!(has(cx, window, format!("duty-{mine}")), "担当が並ぶ");
+    assert!(!has(cx, window, "duty-p1"), "ほかの人の担当は出ない");
+    assert!(view.read_with(cx, |v, _| v.h_off > 0.0), "右の端にある自分の列まで動く");
+    click(cx, window, format!("duty-{mine}"));
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Mine, "押しても一覧は残る");
+    // 名前を変えても自分のまま。選んだことは設定に残り、プランは変わらない
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.selection = Selection::Member("m8".into());
+            v.sync_name_inputs(window, cx);
+            v.member_name.input.update(cx, |s, cx| s.set_value("D4", window, cx));
+            v.commit_member_name(cx);
+        })
+    })
+    .unwrap();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.my_member().map(|m| m.name.as_str()), Some("D4"));
+        assert_eq!(v.storage.load_ui_settings().me.values().next().map(String::as_str), Some("D4"));
+    });
+    // 日程の画面からは、選び直しだけ
+    click(cx, window, "mode-schedule");
+    click(cx, window, "open-mine");
+    frame(cx, window);
+    click(cx, window, "me-m1");
+    assert_eq!(view.read_with(cx, |v, _| v.my_name().map(str::to_string)), Some("MT".to_string()));
 }
 
 /// ライブログの直前の回。`names`: ログの攻撃の名前（20秒と60秒）

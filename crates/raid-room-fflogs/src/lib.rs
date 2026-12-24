@@ -46,16 +46,23 @@ pub async fn import_with(client: &Client, url: &str, skills: &raid_room_core::Sk
     Ok(report)
 }
 
+/// 1つのレポートの、同じボスの戦闘すべて
+#[derive(Debug, Clone, Default)]
+pub struct Night {
+    /// レポートのコード
+    pub report: String,
+    /// レポートの始まった時刻（UNIX ミリ秒）
+    pub start_ms: f64,
+    pub pulls: Vec<raid_room_core::Pull>,
+}
+
 /// URL が指す戦闘と同じボスの、レポートの中の全部の戦闘を読む（1晩の練習をまとめて照合するため）。
 /// 最大 HP・バリアの量・被弾のない詠唱は、照合に使わないので取らない
-pub async fn pulls_with(
-    client: &Client,
-    url: &str,
-    skills: &raid_room_core::SkillLibrary,
-    opts: &Options,
-) -> Result<Vec<raid_room_core::Pull>, Error> {
-    let raws = client.fetch_pulls(&ReportRef::parse(url)?).await?;
-    Ok(raws
+pub async fn pulls_with(client: &Client, url: &str, skills: &raid_room_core::SkillLibrary, opts: &Options) -> Result<Night, Error> {
+    let r = ReportRef::parse(url)?;
+    let raws = client.fetch_pulls(&r).await?;
+    let start_ms = raws.first().map_or(0.0, |raw| raw.report_start_ms);
+    let pulls = raws
         .iter()
         .map(|raw| {
             let book = skills.for_date(&utc_date(raw.report_start_ms));
@@ -63,7 +70,8 @@ pub async fn pulls_with(
             report.plan.game_version = book.game_version.clone();
             raid_room_core::Pull { plan: report.plan, downs: report.downs }
         })
-        .collect())
+        .collect();
+    Ok(Night { report: r.code, start_ms, pulls })
 }
 
 /// ライブログの直前の回

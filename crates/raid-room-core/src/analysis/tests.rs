@@ -457,6 +457,75 @@ fn habits_count_misses_over_pulls() {
     assert_eq!(h[0].off(), 2);
 }
 
+#[test]
+fn suggests_moving_the_plan_only_when_it_still_covers_the_attack() {
+    let book = SkillBook::bundled();
+    let mut plan = Plan::default();
+    plan.members.push(Member::with_job("m1", "MT", "PLD"));
+    boss(&mut plan, "全体", 30.0);
+    plan.events[0].raidwide = true;
+    let id = plan.add_placement("m1", "reprisal", 20.0);
+    let habit = |early: Vec<f32>, late: Vec<f32>, missing: usize, reached: usize| Habit {
+        placement_id: id.clone(),
+        member_id: "m1".into(),
+        skill_id: "reprisal".into(),
+        time: 20.0,
+        reached,
+        missing,
+        early,
+        late,
+        down: 0,
+    };
+    let times = |plan: &Plan, h: Habit| suggest_times(plan, &book, &[h]).into_iter().map(|r| (r.time, r.on_time)).collect::<Vec<_>>();
+    // 5回中4回が5秒ほど遅い。25秒なら30秒の攻撃にまだ間に合う
+    assert_eq!(times(&plan, habit(vec![], vec![5.0, 4.5, 5.5, 5.0], 0, 5)), [(25.0, 4)]);
+    // 遅れて攻撃の後になっている・ばらばら・ほとんど使っていないときは、予定のほうを動かさない
+    assert!(times(&plan, habit(vec![], vec![12.0, 12.0, 12.0], 0, 3)).is_empty());
+    assert!(times(&plan, habit(vec![9.0, 4.0], vec![3.0, 8.0], 0, 4)).is_empty());
+    assert!(times(&plan, habit(vec![], vec![5.0, 5.0], 4, 6)).is_empty());
+    // 動かすと次の使用のリキャストが間に合わなくなる
+    let recast = book.get("reprisal").unwrap().recast;
+    plan.add_placement("m1", "reprisal", 20.0 + recast);
+    assert!(times(&plan, habit(vec![], vec![5.0; 5], 0, 5)).is_empty());
+}
+
+#[test]
+fn practice_days_compare_with_the_day_before() {
+    const DAY: f64 = 86_400_000.0;
+    let mut plan = Plan::default();
+    plan.members.push(Member::with_job("m1", "MT", "PLD"));
+    let ids: Vec<String> = [10.0, 70.0, 130.0, 190.0].iter().map(|t| plan.add_placement("m1", "rampart", *t)).collect();
+    let counts = |v: [(usize, usize); 4]| -> Vec<PlacementCount> {
+        ids.iter().zip(v).map(|(id, (off, reached))| PlacementCount { placement_id: id.clone(), off, reached }).collect()
+    };
+    let day = |report: &str, start_ms: f64, pulls: usize, v| PracticeDay { report: report.into(), start_ms, pulls, counts: counts(v) };
+
+    let mut days = Vec::new();
+    record_practice(&mut days, day("b", 3.0 * DAY, 10, [(5, 10), (5, 10), (5, 10), (0, 10)]));
+    record_practice(&mut days, day("a", DAY, 5, [(1, 5); 4]));
+    assert_eq!(days.iter().map(|d| d.report.as_str()).collect::<Vec<_>>(), ["a", "b"], "あとから古い日を足しても、日付の順");
+    // 同じレポートは、戦闘が増えたときだけ入れ替える
+    record_practice(&mut days, day("b", 3.0 * DAY, 10, [(0, 10); 4]));
+    assert_eq!(days[1].counts[0].off, 5);
+    record_practice(&mut days, day("b", 3.0 * DAY, 12, [(6, 12), (6, 12), (6, 12), (0, 12)]));
+    assert_eq!((days.len(), days[1].counts[0].off), (2, 6));
+
+    let before = previous_practice(&days, 5.0 * DAY).unwrap();
+    assert_eq!(before.report, "b");
+    // 同じ日に取り直したレポートとは比べず、その前の日と比べる
+    assert_eq!(previous_practice(&days, 3.0 * DAY + 3_600_000.0).unwrap().report, "a");
+    assert!(previous_practice(&days, DAY).is_none());
+
+    // 直った（1回だけのずれは、4回以上進んでいれば許す）・1回しか進まず分からない・まだずれる・前からずれていない
+    let now = |v| PracticeSummary { counts: counts(v), ..Default::default() };
+    let fixed = |v| fixed_since(&plan, before, &now(v)).into_iter().map(|c| c.placement_id).collect::<Vec<_>>();
+    assert_eq!(fixed([(1, 8), (0, 1), (3, 8), (0, 8)]), [ids[0].clone()]);
+    assert_eq!(fixed([(1, 3), (0, 2), (2, 9), (0, 8)]), [ids[1].clone()]);
+    // 前の日のずれが14回中2回だけなら、もともとの癖とは言えない
+    let rare = day("c", 4.0 * DAY, 14, [(2, 14); 4]);
+    assert!(fixed_since(&plan, &rare, &now([(0, 20); 4])).is_empty());
+}
+
 fn attack(id: &str, time: f32, raidwide: bool, damage: Option<u64>) -> BossEvent {
     BossEvent {
         id: id.into(),

@@ -258,12 +258,13 @@ impl PlannerView {
                         }),
                 )
                 .child(div().h(px(1.0)).bg(line()))
-                .child(self.render_duties(id, cx)),
+                .child(self.render_duties(id, false, cx)),
         )
     }
 
-    /// メンバーの使用順（当日に自分の担当を見る用）。押すとそのスキルを選んで、そこまでスクロールする
-    pub(super) fn render_duties(&self, member_id: &str, cx: &mut Context<Self>) -> impl IntoElement {
+    /// メンバーの使用順（当日に自分の担当を見る用）。押すとそこまでスクロールする。
+    /// `keep` なら一覧を残したまま、そうでなければスキルを選ぶ
+    pub(super) fn render_duties(&self, member_id: &str, keep: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let mut uses: Vec<_> = self.plan.placements.iter().filter(|p| p.member_id == member_id).collect();
         uses.sort_by(|a, b| a.time.total_cmp(&b.time));
         let mut list = div().flex().flex_col().gap_0p5();
@@ -305,7 +306,9 @@ impl PlannerView {
                     )
                     .when(conflict, |d| d.child(Icon::new(Ic::TriangleAlert).size(px(13.0)).text_color(danger())))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selection = Selection::Placement(pid.clone());
+                        if !keep {
+                            this.selection = Selection::Placement(pid.clone());
+                        }
                         this.scroll_to_time(t);
                         cx.notify();
                     })),
