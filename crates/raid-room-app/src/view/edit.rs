@@ -337,6 +337,7 @@ impl PlannerView {
             | Selection::Import
             | Selection::Sheets
             | Selection::Patch
+            | Selection::Mine
             | Selection::Session(_) => CommentTarget::Plan,
         }
     }
@@ -357,11 +358,7 @@ impl PlannerView {
             _ if matches!(self.effective_comment_mode(), CommentMode::Edit(_)) => String::new(),
             _ => self.comment_input.read(cx).value().to_string(),
         };
-        let placeholder = match &mode {
-            CommentMode::New => "コメント",
-            CommentMode::Reply(_) => "返信",
-            CommentMode::Edit(_) => "コメントを書き直す",
-        };
+        let placeholder = mode.placeholder();
         self.comment_mode = mode;
         self.comment_input.update(cx, |s, cx| {
             s.set_placeholder(placeholder, window, cx);
@@ -371,7 +368,31 @@ impl PlannerView {
         cx.notify();
     }
 
+    /// コメント欄の入力を、選んでいるものに合わせて入れ替える（描画の最初と、送る前に呼ぶ）。
+    /// 書きかけは対象ごとに取っておく。別の攻撃や別のプランに付かないように、また、戻ってきたら続きを書けるように
+    pub(super) fn sync_comment_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = (self.plan_id.clone(), self.comment_target());
+        if self.comment_for == now {
+            return;
+        }
+        let body = self.comment_input.read(cx).value().to_string();
+        let left = std::mem::replace(&mut self.comment_for, now.clone());
+        let mode = std::mem::replace(&mut self.comment_mode, CommentMode::New);
+        if !body.trim().is_empty() {
+            self.comment_drafts.push((left, mode, body));
+        }
+        let draft = self.comment_drafts.iter().position(|d| d.0 == now).map(|i| self.comment_drafts.remove(i));
+        let (mode, body) = draft.map_or((CommentMode::New, String::new()), |(_, m, b)| (m, b));
+        let placeholder = mode.placeholder();
+        self.comment_mode = mode;
+        self.comment_input.update(cx, |s, cx| {
+            s.set_placeholder(placeholder, window, cx);
+            s.set_value(body, window, cx);
+        });
+    }
+
     pub(super) fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_comment_draft(window, cx);
         let body = self.comment_input.read(cx).value().trim().to_string();
         let mode = self.effective_comment_mode();
         // 書き直していたコメントから選び直した: 入力欄に残った古い本文を新しいコメントにしない
@@ -510,6 +531,7 @@ impl PlannerView {
             // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）
             let old = std::mem::replace(&mut m.name, name.clone());
             self.rename_in_schedule(&old, &name);
+            self.rename_me(&old, &name);
             self.changed(cx);
         }
     }
@@ -584,6 +606,7 @@ impl PlannerView {
             self.member_name.bind(id, name, window, cx);
         }
         self.sync_session_inputs(window, cx);
+        self.sync_comment_draft(window, cx);
         if !self.plan_title.is_bound_to(&self.plan_id.clone()) {
             self.commit_plan_title(cx);
             let (id, title) = (self.plan_id.clone(), self.plan.title.clone());

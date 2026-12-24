@@ -31,6 +31,7 @@ mod fflogs_login;
 mod header;
 mod import;
 mod live;
+mod mine;
 mod patch;
 mod plans;
 mod review;
@@ -83,6 +84,8 @@ enum Selection {
     Patch,
     /// 日程の練習日（ID）
     Session(String),
+    /// 自分の担当（選んでいなければ、だれが自分かを選ぶ）
+    Mine,
 }
 
 /// 左端の列で選ぶ機能（docs/specs/schedule.md の 3）
@@ -113,6 +116,10 @@ enum ImportMode {
 struct ReviewLog {
     pulls: Vec<raid_room_core::Pull>,
     result: ReviewResult,
+    /// 前の練習日の控え（1晩ぶんの照合で、残っているとき）
+    before: Option<raid_room_core::PracticeDay>,
+    /// 予定のほうを動かす案（いつも同じだけずれている軽減）
+    retimes: Vec<raid_room_core::Retime>,
 }
 
 enum ReviewResult {
@@ -120,6 +127,14 @@ enum ReviewResult {
     One(raid_room_core::Review),
     /// 1晩の練習をまとめた照合
     Night(raid_room_core::PracticeSummary),
+}
+
+/// 1つのプランの、元に戻す / やり直しの履歴
+struct History {
+    undo: Vec<Plan>,
+    redo: Vec<Plan>,
+    /// 離れたときのプラン（保存した形）。開き直したときに同じでなければ（ほかのウィンドウで直されたなど）履歴は使わない
+    left: String,
 }
 
 /// コメント欄の入力の使い道
@@ -130,6 +145,17 @@ pub(crate) enum CommentMode {
     Reply(String),
     /// このコメントを書き直す
     Edit(String),
+}
+
+impl CommentMode {
+    /// 空の入力欄に出す文字
+    fn placeholder(&self) -> &'static str {
+        match self {
+            CommentMode::New => "コメント",
+            CommentMode::Reply(_) => "返信",
+            CommentMode::Edit(_) => "コメントを書き直す",
+        }
+    }
 }
 
 /// スプレッドシートの処理中の操作
@@ -185,6 +211,8 @@ pub struct PlannerView {
     /// 元に戻す / やり直し（変更前のプランを積む）
     undo_stack: Vec<Plan>,
     redo_stack: Vec<Plan>,
+    /// 開いていないプランの履歴（アプリを閉じるまで）。戻ってきたときに、続きから元に戻せる
+    histories: HashMap<String, History>,
     /// 最後に確定した状態（次の変更で undo_stack に積む）
     committed: Plan,
     pps: f32,
@@ -208,6 +236,10 @@ pub struct PlannerView {
     comment_input: Entity<InputState>,
     /// コメント欄の入力が、新しいコメント・返信・編集のどれか
     comment_mode: CommentMode,
+    /// コメント欄の入力がどれのものか（プランの ID と対象）。選び直したら入れ替える
+    comment_for: (String, CommentTarget),
+    /// ほかの対象に書きかけたコメント
+    comment_drafts: Vec<((String, CommentTarget), CommentMode, String)>,
     /// 選んでいる攻撃の名前
     event_name: bound::BoundInput,
     /// 選んでいる練習日の日付・開始・終了・メモ
@@ -217,6 +249,10 @@ pub struct PlannerView {
     /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `raid_room_store::LOCAL_ROOM`）と、その控え
     room_id: String,
     room: raid_room_store::Room,
+    /// 最後に消した練習日（部屋の ID と中身）。戻せるように覚えておく
+    deleted_session: Option<(String, raid_room_core::Session)>,
+    /// 「自分」を選び直しているところ
+    picking_me: bool,
     /// 日程で、過ぎた練習日をすべて出すか
     show_past: bool,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
@@ -250,6 +286,8 @@ pub struct PlannerView {
     import_mode: ImportMode,
     /// 今のプランを照合したログ（別のプランを開くと消す）
     review_log: Option<ReviewLog>,
+    /// 前の練習日から直った軽減の一覧を開いている
+    show_fixed: bool,
     /// ライブログの直前の回（保存しない）
     live: live::LiveLog,
     importing: bool,
@@ -407,6 +445,7 @@ impl PlannerView {
             packed: HashMap::new(),
             packed_lanes: HashMap::new(),
             undo_stack: Vec::new(),
+            histories: HashMap::new(),
             redo_stack: Vec::new(),
             committed,
             pps: 7.0,
@@ -423,11 +462,15 @@ impl PlannerView {
             update_available: None,
             comment_input,
             comment_mode: CommentMode::New,
+            comment_for: (String::new(), CommentTarget::Plan),
+            comment_drafts: Vec::new(),
+            deleted_session: None,
             event_name: bound::BoundInput::new(event_name_input),
             session_inputs: session_inputs.map(bound::BoundInput::new),
             mode: Mode::Plan,
             room_id: room_id.clone(),
             room: storage.load_room(&room_id),
+            picking_me: false,
             show_past: false,
             window_title: String::new(),
             event_move_group: None,
@@ -450,6 +493,7 @@ impl PlannerView {
             import_casts: true,
             import_mode: ImportMode::NewPlan,
             review_log: None,
+            show_fixed: false,
             live: live::LiveLog::new(window, cx),
             importing: false,
             import_msg: None,

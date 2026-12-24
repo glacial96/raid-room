@@ -19,7 +19,18 @@ impl PlannerView {
         self.commit_member_name(cx);
         self.commit_plan_title(cx);
         self.commit_session_inputs(cx);
-        self.plan_id = id;
+        // 履歴はプランごとに持つ。別のプランを見て戻ってきても、元に戻せるように
+        let history = History {
+            undo: std::mem::take(&mut self.undo_stack),
+            redo: std::mem::take(&mut self.redo_stack),
+            left: saved_form(&self.plan),
+        };
+        self.histories.insert(std::mem::replace(&mut self.plan_id, id), history);
+        if let Some(h) = self.histories.remove(&self.plan_id)
+            && h.left == saved_form(&plan)
+        {
+            (self.undo_stack, self.redo_stack) = (h.undo, h.redo);
+        }
         self.meta = self.storage.load_meta(&self.plan_id);
         // プランの部屋（つないでいるシート）の日程
         let room_id =
@@ -30,8 +41,6 @@ impl PlannerView {
         }
         self.committed = plan.clone();
         self.plan = plan;
-        self.undo_stack.clear();
-        self.redo_stack.clear();
         self.selection = Selection::None;
         self.names_stale();
         self.confirm_delete = None;
@@ -87,6 +96,14 @@ impl PlannerView {
         self.open_plan(self.storage.new_plan_id(platform::now_secs()), plan, window, cx);
     }
 
+    /// サンプルを新しいプランとして開く（今のプランは残す）
+    pub(super) fn open_sample(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy_with_plan(cx) {
+            return;
+        }
+        self.open_plan(self.storage.new_plan_id(platform::now_secs()), raid_room_store::sample_plan(), window, cx);
+    }
+
     /// 今のプランを複製する（スプレッドシートとの結び付きは引き継がない）
     pub(super) fn duplicate_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy_with_plan(cx) {
@@ -108,6 +125,7 @@ impl PlannerView {
         self.commit_member_name(cx);
         self.commit_plan_title(cx);
         self.storage.delete_plan_file(&id);
+        self.histories.remove(&id);
         if id != self.plan_id {
             self.refresh_plan_list();
             cx.notify();
@@ -335,4 +353,11 @@ impl PlannerView {
                     )
             })
     }
+}
+
+/// 保存して読み直したときと同じ形（読むときに時刻順に並ぶ）
+fn saved_form(plan: &Plan) -> String {
+    let mut plan = plan.clone();
+    plan.sort();
+    plan.to_json()
 }
