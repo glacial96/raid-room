@@ -190,6 +190,31 @@ fn a_late_phase_keeps_all_its_attacks() {
     }
 }
 
+/// 同じ攻撃がフェーズの境目をまたいで続いても、隣と結ばない
+#[test]
+fn repeats_across_a_phase_change_keep_their_partners() {
+    let plan_at = |late: f32| {
+        let mut p = plan_with("PLD");
+        p.phases = vec![
+            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0 },
+            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: 98.0 + late },
+        ];
+        for i in 0..8 {
+            p.add_event("波", 80.0 + 5.0 * i as f32 + if i < 4 { 0.0 } else { late }, DamageType::Magic);
+        }
+        p
+    };
+    for late in [4.0, 5.0, 7.0] {
+        let mut p = plan_at(0.0);
+        let ids: Vec<_> = p.events.iter().map(|e| e.id.clone()).collect();
+        let log = plan_at(late);
+        replace_events(&mut p, &SkillBook::bundled(), log.clone());
+        for (id, e) in ids.iter().zip(&log.events) {
+            assert_eq!(p.event(id).map(|e| e.time), Some(e.time), "{late}秒");
+        }
+    }
+}
+
 /// 7秒おきに続く攻撃がログで1回多くても、時刻の近いものどうしを結ぶ（先に来たものが隣の相手を取らない）
 #[test]
 fn an_extra_repeat_does_not_shift_the_others() {

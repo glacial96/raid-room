@@ -635,11 +635,19 @@ fn swapping_attacks_from_another_boss_asks_first(cx: &mut TestAppContext) {
     import_done(cx, window, &view, super::ImportMode::EventsOnly, Ok(Fetched::Done(log)));
     assert!(has(cx, window, "swap-other-boss"));
     assert_eq!(view.read_with(cx, |v, _| v.plan.to_json()), plan.to_json(), "確かめるまで変えない");
+    // 確かめているあいだに別の欄を触っても、差し替えのあとの Ctrl+Z はプランに効く
+    cx.update_window(window.into(), |_, window, cx| {
+        let input = gpui_kit::Focusable::focus_handle(view.read(cx).url_input.read(cx), cx);
+        input.focus(window, cx);
+    })
+    .unwrap();
     click(cx, window, "swap-anyway");
-    view.update(cx, |v, cx| {
+    view.read_with(cx, |v, _| {
         assert!(v.plan.comments.is_empty());
         assert!(v.import_msg.as_ref().unwrap().contains("コメント 1件が消えました"));
-        v.undo(cx);
+    });
+    cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse("ctrl-z").unwrap());
+    view.read_with(cx, |v, _| {
         assert_eq!((v.plan.comments.len(), v.import_msg.is_none()), (1, true));
     });
 }

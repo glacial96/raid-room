@@ -18,7 +18,7 @@ pub(super) enum Ask {
     /// URL だけでは戦闘が決まらなかったので、選んでもらう
     Fight { choices: raid_room_fflogs::Choices, then: PickFor },
     /// 違うボスのログらしいので、攻撃を差し替える前に確かめる
-    OtherBoss { label: String, log: Box<Plan>, note: String },
+    OtherBoss { label: String, log: Box<Plan> },
 }
 
 /// 「攻撃だけ差し替え」で起きたことの知らせ。なくなったものは必ず言う
@@ -28,7 +28,7 @@ fn replaced_note(done: &raid_room_core::Replaced) -> String {
         parts.push(format!("なくなった攻撃のコメント {}件が消えました", done.lost_comments));
     }
     if done.orphaned > 0 {
-        parts.push(format!("割り当て {}件は、受けていた攻撃がなくなったので、近くの攻撃に合わせて動かしました", done.orphaned));
+        parts.push(format!("割り当て {}件は、受けていた攻撃がなくなりました", done.orphaned));
     }
     if !parts.is_empty() {
         parts.push("Ctrl+Z で差し替える前に戻せます".to_string());
@@ -67,7 +67,9 @@ impl PlannerView {
     pub(super) fn start_import(&mut self, mode: ImportMode, window: &mut Window, cx: &mut Context<Self>) {
         let Some((url, auth)) = self.begin_log(window, cx) else { return };
         let book = self.skills.clone();
-        let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts: self.ui.import_casts };
+        // 照合では、プランに入れるかどうかの設定によらず、詠唱も時刻を合わせる手がかりにする
+        let include_casts = self.ui.import_casts || mode == ImportMode::Compare;
+        let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts };
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -98,12 +100,7 @@ impl PlannerView {
             }
             Ok(Fetched::Done((fight, r))) if mode == ImportMode::EventsOnly => {
                 if raid_room_core::same_boss(&self.plan, &r.plan) == Some(false) {
-                    let done = raid_room_core::replace_events(&mut self.plan.clone(), &self.book, r.plan.clone());
-                    let note = format!(
-                        "差し替えると、コメント {}件が消え、割り当て {}件は受ける攻撃がなくなります",
-                        done.lost_comments, done.orphaned
-                    );
-                    self.import_ask = Some(Ask::OtherBoss { label: fight.label(), log: Box::new(r.plan), note });
+                    self.import_ask = Some(Ask::OtherBoss { label: fight.label(), log: Box::new(r.plan) });
                 } else {
                     self.swap_events(&fight.label(), r.plan, cx);
                 }
@@ -193,7 +190,7 @@ impl PlannerView {
     }
 
     /// 違うボスのログらしいときに、差し替える前に確かめる
-    fn render_other_boss(&self, label: &str, note: &str, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_other_boss(&self, label: &str, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("swap-other-boss")
             .test_support()
@@ -203,12 +200,13 @@ impl PlannerView {
             .text_xs()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(label.to_string()))
             .child(div().text_color(warn()).child(
-                "このログの攻撃は、開いているプランの攻撃とほとんど合わないので、まだ差し替えていません。違うボスのログか、攻撃を自分で並べたプランだと、こうなります",
+                "プランの攻撃とほとんど合いません。違うボスのログかもしれません。差し替えると、合わない攻撃とそのコメントは消えます",
             ))
-            .child(note.to_string())
             .child(div().flex().child(Button::new("swap-anyway").xsmall().danger().label("このまま差し替える").on_click(cx.listener(
-                |this, _, _, cx| {
-                    if let Some(Ask::OtherBoss { label, log, .. }) = this.import_ask.take() {
+                |this, _, window, cx| {
+                    if let Some(Ask::OtherBoss { label, log }) = this.import_ask.take() {
+                        // 書きかけの欄に入力の位置が残っていても、Ctrl+Z がプランに効くように
+                        this.focus.focus(window, cx);
                         this.swap_events(&label, *log, cx);
                         cx.notify();
                     }
@@ -439,7 +437,7 @@ impl PlannerView {
                     d.child(self.render_fight_pick(choices, *then, cx))
                 }
                 Ask::Fight { .. } => d,
-                Ask::OtherBoss { label, note, .. } => d.child(self.render_other_boss(label, note, cx)),
+                Ask::OtherBoss { label, .. } => d.child(self.render_other_boss(label, cx)),
             })
             .when_some(self.review_log.as_ref(), |d, log| d.child(self.render_review_log(log, cx)))
             .into_any_element()

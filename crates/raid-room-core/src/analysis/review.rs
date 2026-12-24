@@ -142,8 +142,9 @@ pub(super) fn match_events(plan: &Plan, actual: &Plan) -> Vec<(usize, usize, f32
         }
         let mut run = vec![(*li, e.time)];
         for (i, o) in log[n + 1..].iter().filter(|(_, o)| o.name == e.name) {
-            // 同じ相手を取り合うのは、幅の2倍まで離れたものどうし
-            if o.time - run.last().map_or(e.time, |r| r.1) > ALIGN_SEC * 2.0 {
+            // 同じ相手を取り合うのは、幅の2倍まで離れたものどうし。フェーズをまたぐとずれが変わるので、そこで切る
+            let far = o.time - run.last().map_or(e.time, |r| r.1) > ALIGN_SEC * 2.0;
+            if far || actual.phases.iter().any(|p| p.start > e.time && p.start <= o.time) {
                 break;
             }
             run.push((*i, o.time));

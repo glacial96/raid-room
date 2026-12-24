@@ -438,7 +438,7 @@ impl Client {
         Ok(Fetched::Done((info, raw)))
     }
 
-    /// URL が指す戦闘と同じボスの、レポートの中の全部の戦闘と、ボスの名前。照合に要るもの（使用・被弾・倒れた記録）だけを、まとめて取る
+    /// URL が指す戦闘と同じボスの、レポートの中の全部の戦闘と、ボスの名前。照合に要るもの（使用・被弾・ボスの詠唱・倒れた記録）だけを、まとめて取る
     pub async fn fetch_pulls(&self, r: &ReportRef) -> Result<Fetched<(String, Vec<RawFight>)>, Error> {
         let meta = self.fetch_meta(r).await?;
         // 番号がなくても、ボスが1種類だけなら聞かない
@@ -459,11 +459,13 @@ impl Client {
         let start = raws.iter().map(|r| r.start).fold(f64::INFINITY, f64::min);
         let end = raws.iter().map(|r| r.end).fold(0.0, f64::max);
         let casts = self.events(r, &ids, start, end, "Casts", "Friendlies").await?;
+        let enemy_casts = self.events(r, &ids, start, end, "Casts", "Enemies").await?;
         let damage = self.events(r, &ids, start, end, "DamageTaken", "Friendlies").await?;
         let deaths = self.events(r, &ids, start, end, "Deaths", "Friendlies").await?;
         for (raw, id) in raws.iter_mut().zip(&ids) {
             let of = |all: &[Value]| all.iter().filter(|e| e["fight"].as_u64() == Some(*id)).cloned().collect();
             raw.player_casts = of(&casts);
+            raw.enemy_casts = of(&enemy_casts);
             raw.damage_taken = of(&damage);
             raw.deaths = of(&deaths);
         }
