@@ -301,15 +301,17 @@ fn schedule_items(s: &raid_room_core::Schedule) -> (Items, Items) {
     let mut sessions = Vec::new();
     let mut replies = Vec::new();
     for x in &s.sessions {
-        let m: Map<String, Value> = [("date", &x.date), ("start", &x.start), ("end", &x.end), ("memo", &x.memo)]
+        // 項目を足したら、ここでコンパイルが止まる（書き忘れると、合わせるたびにその項目が消える）
+        let raid_room_core::Session { id, date, start, end, memo, replies: answers } = x;
+        let m: Map<String, Value> = [("date", date), ("start", start), ("end", end), ("memo", memo)]
             .iter()
             .map(|(k, v)| (k.to_string(), Value::from(v.as_str())))
             .collect();
-        sessions.push((x.id.clone(), m));
-        for (name, r) in &x.replies {
+        sessions.push((id.clone(), m));
+        for (name, r) in answers {
             // 印と一言はひと組。別々に合わせると、アプリの △ にシートの「行けます」が付く
             let v = serde_json::to_value(r).unwrap_or_default();
-            replies.push((format!("{}|{name}", x.id), Map::from_iter([("answer".to_string(), v)])));
+            replies.push((format!("{id}|{name}"), Map::from_iter([("answer".to_string(), v)])));
         }
     }
     (sessions, replies)

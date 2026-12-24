@@ -309,6 +309,7 @@ impl PlannerView {
         let (mut base, mut mine) = (base, mine);
         base.rename_members(&renames);
         mine.rename_members(&renames);
+        self.days.history.rename_members(&sent.sheet, &renames);
         let (schedule, more) = raid_room_sheets::rebase_schedule(&base, &mine, &r.schedule);
         notes.extend(more);
         if self.room_id != sent.sheet {
