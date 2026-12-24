@@ -138,13 +138,14 @@
 | `toolbar.rs`・`header.rs`・`body.rs`・`timeline.rs` | ツールバー、メンバーの見出し、時間軸（チップ・メモと横スクロールバーは body、背景の線・攻撃の行・目印は timeline） |
 | `side.rs`・`side_event.rs`・`side_member.rs`・`side_comments.rs` | 右パネル（概要と配置したスキル / ボスの攻撃と HP の判定 / スキルを置く一覧とメンバー / コメント） |
 | `history.rs` | 元に戻す / やり直しの履歴（プランごと。画面に依存しない） |
+| `time_input.rs` | 選んでいる攻撃・スキルの時刻を打ち込む欄 |
 | `mine.rs` | 「自分」を選ぶ、自分の担当 |
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
 | `sheets.rs`・`plans.rs` | スプレッドシート、プランの一覧 |
 | `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |
 | `live.rs` | ライブログの「直前の回」（保存しない） |
 | `patch.rs` | スキル定義のパッチを見る・変える |
-| `bound.rs` | 入力欄と、選んでいるものの名前の結び付け |
+| `bound.rs` | 入力欄と、選んでいるものの名前の結び付け。書いて確定する欄は `bound_field` で出し、`commit_inputs` で確定する |
 | `tests.rs` | ヘッドレスのウィンドウでクリックして確かめるテスト |
 
 - `PlannerView` は、共通の状態と、機能ごとの構造体を持つ（「機能を足すときの型」）。プランの変更は `changed()` を通し、そこで保存・元に戻す用の記録・分析の再計算をする

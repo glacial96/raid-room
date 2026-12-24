@@ -107,7 +107,7 @@ impl PlannerView {
             .when(barrier, |d| d.child(Icon::new(Ic::ShieldPlus).size(px(11.0)).text_color(accent())))
     }
 
-    /// 時刻と、ずらすボタン（«  ‹  時刻  ›  »）。選んでいる配置・攻撃に効く
+    /// 時刻（打ち込める）と、ずらすボタン（«  ‹  時刻  ›  »）。選んでいる配置・攻撃に効く
     pub(super) fn time_row(&self, time: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let phase = self.plan.phase_at(time).map(|ph| (ph.name.clone(), time - ph.start));
         let mv = |key: &'static str, icon: Ic, tip: &'static str, delta: f32, cx: &mut Context<Self>| {
@@ -125,7 +125,7 @@ impl PlannerView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(format_time(time)))
+                    .child(div().w(px(88.0)).font_weight(FontWeight::SEMIBOLD).child(self.bound_field(self.time_input.field(), cx)))
                     .when_some(phase.filter(|(_, rel)| (rel - time).abs() > 0.05), |d, (name, rel)| {
                         d.child(div().text_xs().text_color(text_faint()).child(format!("{name} {}", format_time(rel))))
                     }),

@@ -1200,3 +1200,169 @@ fn watching_for_new_pulls_stops_when_idle_or_failing(cx: &mut TestAppContext) {
     .unwrap();
     assert!(view.read_with(cx, |v, _| v.ff_setup_open && v.selection == Selection::Import && !v.live.watching));
 }
+
+/// 「この攻撃に使える軽減」を素早く2回押しても、置くのは押した1つだけ（置くと一覧が詰まり、別の人のスキルが同じ場所に来る）
+#[gpui_kit::test]
+fn double_clicking_a_usable_skill_places_only_that_one(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    // 押したスキルが一覧から消えると、同じ場所に次のスキルが来る
+    let (first, before) = view.read_with(cx, |v, _| {
+        let c = raid_room_core::candidates(&v.plan, &v.book, v.plan.event("e2").unwrap());
+        (c[0].clone(), v.plan.placements.len())
+    });
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e2".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    let id = ElementId::Name(format!("cand-{}-{}", first.member_id, first.skill_id).into());
+    cx.update_window(window.into(), |_, window, cx| window.double_click(id, cx)).unwrap();
+    let placed = view.read_with(cx, |v, _| v.plan.placements[before..].iter().map(|p| p.skill_id.clone()).collect::<Vec<_>>());
+    assert_eq!(placed, vec![first.skill_id]);
+}
+
+fn type_time(cx: &mut TestAppContext, window: WindowHandle<Root>, view: &Entity<PlannerView>, text: &str) {
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.time_input.input().clone().update(cx, |s, cx| s.set_value(text.to_string(), window, cx)));
+    })
+    .unwrap();
+}
+
+fn shown_time(cx: &mut TestAppContext, view: &Entity<PlannerView>) -> String {
+    view.read_with(cx, |v, cx| v.time_input.input().read(cx).value().to_string())
+}
+
+/// 攻撃の時刻を打ち込める。矢印と同じように、合わせて置いたスキルも一緒に動く
+#[gpui_kit::test]
+fn typing_a_time_moves_the_attack_and_its_skills(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let with_it = plan.add_placement("m1", "reprisal", 19.0);
+    let (window, view) = open(cx, plan);
+    let times = |cx: &mut TestAppContext, view: &Entity<PlannerView>| {
+        view.read_with(cx, |v, _| (v.plan.event("e1").unwrap().time, v.plan.placement(&with_it).unwrap().time))
+    };
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    type_time(cx, window, &view, "0:23.4");
+    view.update(cx, |v, cx| v.commit_time(cx));
+    assert_eq!(times(cx, &view), (23.4, 22.4));
+    // 読めないもの・遠すぎる時刻では動かさず、元の時刻に戻して知らせる
+    for text in ["あとで", "99:00:00", "9999:00", "inf"] {
+        type_time(cx, window, &view, text);
+        view.update(cx, |v, cx| v.commit_time(cx));
+        frame(cx, window);
+        assert_eq!(times(cx, &view), (23.4, 22.4), "{text}");
+        assert_eq!(shown_time(cx, &view), "0:23.4");
+        assert!(view.read_with(cx, |v, _| v.status.contains("1:23")));
+    }
+    // 空にしただけなら、元の時刻に戻る
+    type_time(cx, window, &view, "");
+    view.update(cx, |v, cx| v.commit_time(cx));
+    frame(cx, window);
+    assert_eq!(shown_time(cx, &view), "0:23.4");
+    // 打ちかけで矢印を押したら、打った時刻から動かす
+    type_time(cx, window, &view, "0:30");
+    click(cx, window, "mv+1");
+    assert_eq!(times(cx, &view), (31.0, 30.0));
+    frame(cx, window);
+    assert_eq!(shown_time(cx, &view), "0:31");
+    // 打ちかけで別の攻撃を選んでも、打った時刻は前の攻撃のもの
+    type_time(cx, window, &view, "0:40");
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e2".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    assert_eq!(times(cx, &view), (40.0, 39.0));
+    assert_eq!(shown_time(cx, &view), "1:00");
+    assert_eq!(view.read_with(cx, |v, _| v.plan.event("e2").unwrap().time), 60.0);
+    click(cx, window, "undo");
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    assert_eq!(times(cx, &view), (31.0, 30.0));
+    assert_eq!(shown_time(cx, &view), "0:31");
+    // スキルの時刻も同じ欄
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Placement(with_it.clone());
+        cx.notify();
+    });
+    type_time(cx, window, &view, "-0:05");
+    view.update(cx, |v, cx| v.commit_time(cx));
+    assert_eq!(times(cx, &view), (31.0, -5.0));
+}
+
+/// 名前を書いて Enter を押さずに、何もないところを押しても、書いた名前になる
+#[gpui_kit::test]
+fn clicking_an_empty_place_commits_what_was_typed(cx: &mut TestAppContext) {
+    use gpui_kit::{Focusable, point};
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        let input = view.read(cx).event_name.input.clone();
+        input.focus_handle(cx).focus(window, cx);
+        window.render_frame(cx);
+        window.input("改", cx);
+        assert_eq!(view.read(cx).plan.event("e1").unwrap().name, "全体攻撃", "打っているあいだは決めない");
+        // 右のパネルの下の、何もないところ
+        let side = window.find("side").bounds().size;
+        window.click_at("side", point(side.width / 2.0, side.height - px(20.0)), cx);
+        window.render_frame(cx);
+        assert!(!input.focus_handle(cx).is_focused(window));
+    })
+    .unwrap();
+    let name = view.read_with(cx, |v, _| v.plan.event("e1").unwrap().name.clone());
+    assert!(name.contains("改") && name.contains("全体攻撃"), "{name}");
+}
+
+/// 書きかけのまま閉じても、書いたものが保存される
+#[gpui_kit::test]
+fn closing_the_window_saves_what_was_typed(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    type_time(cx, window, &view, "0:22");
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("新しい名前", window, cx)));
+    })
+    .unwrap();
+    assert!(gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close());
+    view.read_with(cx, |v, _| {
+        let saved = v.storage.load_plan(&v.plan_id).unwrap();
+        let e = saved.event("e1").unwrap();
+        assert_eq!((e.name.as_str(), e.time), ("新しい名前", 22.0));
+    });
+}
+
+/// 名前を書きかけたままプランを複製しても、コピーにも元のプランにも書いた名前が付く
+#[gpui_kit::test]
+fn duplicating_a_plan_takes_what_was_typed(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let original = view.read_with(cx, |v, _| v.plan_id.clone());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("新しい名前", window, cx)));
+        view.update(cx, |v, cx| v.duplicate_plan(window, cx));
+    })
+    .unwrap();
+    view.read_with(cx, |v, _| {
+        assert_ne!(v.plan_id, original);
+        assert_eq!(v.plan.event("e1").unwrap().name, "新しい名前");
+        assert_eq!(v.storage.load_plan(&original).unwrap().event("e1").unwrap().name, "新しい名前");
+    });
+}
