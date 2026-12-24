@@ -56,6 +56,10 @@ impl PlannerView {
 
     /// 取り込んだプランを、選んだ方法で反映する
     pub(super) fn apply_import(&mut self, imported: Plan, mode: ImportMode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode != ImportMode::Compare {
+            // 取り込みを待つ間に書いたものは、今のプランに確定する（同じ ID が別の攻撃を指す、新しいプランに書かないように）
+            self.commit_inputs(cx);
+        }
         match mode {
             ImportMode::Replace => {
                 self.review_log = None;
