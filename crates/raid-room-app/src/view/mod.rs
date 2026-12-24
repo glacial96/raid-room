@@ -362,8 +362,14 @@ impl PlannerView {
         // 書きかけのまま閉じても、書いたものを残す
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            closing.update(cx, |this, cx| this.commit_inputs(cx)).ok();
-            true
+            closing
+                .update(cx, |this, cx| {
+                    let known = this.disk_changed;
+                    this.commit_inputs(cx);
+                    // ほかのウィンドウの編集とぶつかって保存できなかったら、1度は閉じずに知らせを見せる
+                    known || !this.disk_changed
+                })
+                .unwrap_or(true)
         });
         let room_id = meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
         let event_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("攻撃の名前"));

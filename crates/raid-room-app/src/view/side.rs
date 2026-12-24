@@ -113,25 +113,28 @@ impl PlannerView {
         let mv = |key: &'static str, icon: Ic, tip: &'static str, delta: f32, cx: &mut Context<Self>| {
             icon_btn(key, icon, tip).on_click(cx.listener(move |this, _, _, cx| this.move_selected(delta, cx)))
         };
+        let refused = self.time_input.refusal(&self.selection);
+        let phase = phase.filter(|(_, rel)| (rel - time).abs() > 0.05);
         div()
             .flex()
+            .flex_col()
             .items_center()
-            .gap_0p5()
-            .child(mv("mv-5", Ic::ChevronsLeft, "5秒早める（Shift+↑）", -5.0, cx))
-            .child(mv("mv-1", Ic::ChevronLeft, "1秒早める（↑）", -1.0, cx))
+            .gap_1()
             .child(
                 div()
-                    .flex_1()
                     .flex()
-                    .flex_col()
                     .items_center()
-                    .child(div().w(px(88.0)).font_weight(FontWeight::SEMIBOLD).child(self.bound_field(self.time_input.field(), cx)))
-                    .when_some(phase.filter(|(_, rel)| (rel - time).abs() > 0.05), |d, (name, rel)| {
-                        d.child(div().text_xs().text_color(text_faint()).child(format!("{name} {}", format_time(rel))))
-                    }),
+                    .gap_0p5()
+                    .child(mv("mv-5", Ic::ChevronsLeft, "5秒早める（Shift+↑）", -5.0, cx))
+                    .child(mv("mv-1", Ic::ChevronLeft, "1秒早める（↑）", -1.0, cx))
+                    .child(div().w(px(76.0)).font_weight(FontWeight::SEMIBOLD).child(self.bound_field(self.time_input.field(), cx)))
+                    .child(mv("mv+1", Ic::ChevronRight, "1秒遅らせる（↓）", 1.0, cx))
+                    .child(mv("mv+5", Ic::ChevronsRight, "5秒遅らせる（Shift+↓）", 5.0, cx)),
             )
-            .child(mv("mv+1", Ic::ChevronRight, "1秒遅らせる（↓）", 1.0, cx))
-            .child(mv("mv+5", Ic::ChevronsRight, "5秒遅らせる（Shift+↓）", 5.0, cx))
+            .when_some(phase, |d, (name, rel)| {
+                d.child(div().text_xs().text_color(text_faint()).child(format!("{name} {}", format_time(rel))))
+            })
+            .when_some(refused, |d, text| d.child(div().text_xs().text_color(danger()).child(text)))
     }
 
     pub(super) fn render_placement_detail(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {

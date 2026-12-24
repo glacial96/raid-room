@@ -1256,13 +1256,19 @@ fn typing_a_time_moves_the_attack_and_its_skills(cx: &mut TestAppContext) {
         frame(cx, window);
         assert_eq!(times(cx, &view), (23.4, 22.4), "{text}");
         assert_eq!(shown_time(cx, &view), "0:23.4");
-        assert!(view.read_with(cx, |v, _| v.status.contains("1:23")));
+        assert!(view.read_with(cx, |v, _| v.time_input.refusal(&v.selection).is_some_and(|t| t.contains(text))));
     }
-    // 空にしただけなら、元の時刻に戻る
+    // 読めないまま矢印を押したら、動かさずに知らせる
+    type_time(cx, window, &view, "あとで");
+    click(cx, window, "mv+1");
+    assert_eq!(times(cx, &view), (23.4, 22.4));
+    assert!(view.read_with(cx, |v, _| v.time_input.refusal(&v.selection).is_some()));
+    // 空にしただけなら、元の時刻に戻る（知らせも消える）
     type_time(cx, window, &view, "");
     view.update(cx, |v, cx| v.commit_time(cx));
     frame(cx, window);
     assert_eq!(shown_time(cx, &view), "0:23.4");
+    assert!(view.read_with(cx, |v, _| v.time_input.refusal(&v.selection).is_none()));
     // 打ちかけで矢印を押したら、打った時刻から動かす
     type_time(cx, window, &view, "0:30");
     click(cx, window, "mv+1");
@@ -1365,4 +1371,71 @@ fn duplicating_a_plan_takes_what_was_typed(cx: &mut TestAppContext) {
         assert_eq!(v.plan.event("e1").unwrap().name, "新しい名前");
         assert_eq!(v.storage.load_plan(&original).unwrap().event("e1").unwrap().name, "新しい名前");
     });
+}
+
+/// 取り込みを待つ間に書いたものは、取り込む前のプランのもの。同じ ID の別の攻撃には書かない
+#[gpui_kit::test]
+fn importing_does_not_write_typed_text_into_the_new_plan(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    type_time(cx, window, &view, "0:44");
+    let mut imported = small_plan();
+    imported.events[0].name = "別の攻撃".into();
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("書きかけ", window, cx)));
+        view.update(cx, |v, cx| v.apply_import(imported, super::ImportMode::Replace, window, cx));
+    })
+    .unwrap();
+    frame(cx, window);
+    let e1 = |cx: &mut TestAppContext| {
+        view.read_with(cx, |v, _| {
+            let e = v.plan.event("e1").unwrap();
+            (e.name.clone(), e.time)
+        })
+    };
+    assert_eq!(e1(cx), ("別の攻撃".into(), 20.0));
+    // 元に戻すと、書いたものは前のプランに入っている
+    view.update(cx, |v, cx| v.undo(cx));
+    assert_eq!(e1(cx), ("書きかけ".into(), 44.0));
+}
+
+/// 同期などでプランが入れ替わっても、同じ攻撃に打ちかけた時刻は残る
+#[gpui_kit::test]
+fn a_typed_time_survives_the_plan_being_replaced(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    type_time(cx, window, &view, "0:44");
+    view.update(cx, |v, cx| {
+        v.plan.event_mut("e2").unwrap().name = "シートで直した名前".into();
+        v.names_stale();
+        v.changed(cx);
+    });
+    frame(cx, window);
+    assert_eq!(view.read_with(cx, |v, _| v.plan.event("e1").unwrap().time), 44.0);
+    assert_eq!(shown_time(cx, &view), "0:44");
+}
+
+/// 閉じるときの保存が、ほかのウィンドウの編集とぶつかったら、1度は閉じずに知らせる
+#[gpui_kit::test]
+fn closing_shows_a_save_that_did_not_go_through(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    type_time(cx, window, &view, "0:22");
+    view.update(cx, |v, _| {
+        let mut other = v.plan.clone();
+        other.title = "ほかのウィンドウで直した".into();
+        v.storage.save_plan_file(&v.plan_id, &other).unwrap();
+    });
+    let close = || gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close();
+    assert!(!close());
+    assert!(close());
 }

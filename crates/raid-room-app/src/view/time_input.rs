@@ -11,6 +11,8 @@ pub(super) struct TimeInput {
     field: BoundInput,
     /// 欄が結び付いているもの（選び直したあとに確定しても、取り違えないように）
     of: Selection,
+    /// 読めなかったものと、書いた文字（欄の下で知らせる）
+    refused: Option<(Selection, String)>,
     _sub: Subscription,
 }
 
@@ -22,7 +24,7 @@ impl TimeInput {
                 this.commit_time(cx);
             }
         });
-        Self { field: BoundInput::new(input), of: Selection::None, _sub: sub }
+        Self { field: BoundInput::new(input), of: Selection::None, refused: None, _sub: sub }
     }
 
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
@@ -32,6 +34,12 @@ impl TimeInput {
     /// プラン側が入れ替わった（元に戻すなど）ので、次の描画で入れ直す
     pub fn mark_stale(&mut self) {
         self.field.mark_stale();
+    }
+
+    /// 選んでいるものの時刻として読めなかったときの知らせ
+    pub fn refusal(&self, selection: &Selection) -> Option<String> {
+        let (of, text) = self.refused.as_ref()?;
+        (of == selection).then(|| format!("「{text}」は読めません。1:23.5 の形で"))
     }
 
     pub fn field(&self) -> &BoundInput {
@@ -54,39 +62,44 @@ impl PlannerView {
     }
 
     /// 打ち込んだ時刻を確定する（Enter か、欄から離れたとき、別のものを選んだとき）。
-    /// 攻撃なら、矢印で動かすのと同じように、合わせて置いたスキルも一緒に動く
-    pub(super) fn commit_time(&mut self, cx: &mut Context<Self>) {
-        let Some((_, text)) = self.time_input.field.edit_allow_empty(cx) else { return };
+    /// 攻撃なら、矢印で動かすのと同じように、合わせて置いたスキルも一緒に動く。読めなかったら false
+    pub(super) fn commit_time(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((_, text)) = self.time_input.field.edit_allow_empty(cx) else { return true };
+        cx.notify();
+        self.time_input.refused = None;
         // 打ったものは確定したとみなし、次の描画でプランの値に入れ直す（読めなかったときは元の時刻に戻る）
         self.time_input.field.committed(text.clone());
         self.time_input.field.mark_stale();
         let of = self.time_input.of.clone();
-        let Some(old) = self.time_of(&of) else { return };
+        let Some(old) = self.time_of(&of) else { return true };
         if text.is_empty() {
-            return cx.notify();
+            return true;
         }
         match raid_room_core::parse_time(&text).filter(|t| RANGE.contains(t)) {
-            Some(new) if (new - old).abs() >= 0.05 => self.move_by(&of, new - old, cx),
-            Some(_) => cx.notify(),
+            Some(new) if (new - old).abs() >= 0.05 => {
+                self.move_by(&of, new - old, cx);
+                if self.selection == of {
+                    self.show_time(new);
+                }
+                true
+            }
+            Some(_) => true,
             None => {
-                self.status = format!("「{text}」は時刻として読めませんでした。1:23 や 1:23.5 のように書いてください").into();
-                cx.notify();
+                self.time_input.refused = Some((of, text));
+                false
             }
         }
     }
 
     /// 時刻の欄を、選んでいるものの今の時刻に合わせる（描画の最初に呼ぶ）
     pub(super) fn sync_time_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(time) = self.time_of(&self.selection) else {
-            // 攻撃・スキル以外を選んだ・消した。打ちかけは前のものに確定しておく
-            return self.commit_time(cx);
-        };
-        let key = format!("{:?}@{}", self.selection, format_time(time));
-        if !self.time_input.field.is_bound_to(&key) {
-            // 矢印や同期で時刻が変わったときは、打ちかけより今の時刻を出す
-            if self.time_input.of != self.selection {
-                self.commit_time(cx);
-            }
+        let bound = |v: &Self| v.time_of(&v.selection).map(|t| (format!("{:?}@{}", v.selection, format_time(t)), t));
+        if bound(self).is_some_and(|(key, _)| self.time_input.field.is_bound_to(&key)) {
+            return;
+        }
+        // 選び直した・同期などでプランが変わった。入れ直す前に、打ちかけは前のものに確定しておく
+        self.commit_time(cx);
+        if let Some((key, time)) = bound(self) {
             self.time_input.of = self.selection.clone();
             self.time_input.field.bind(key, format_time(time), window, cx);
         }

@@ -349,6 +349,14 @@ impl PlannerView {
         self.scroll.set_offset(point(px(0.0), px(-y)));
     }
 
+    /// 時刻が画面の外なら、見えるところまで動かす（打ち込んで遠くへ動かしたものを見失わないように）
+    pub(super) fn show_time(&mut self, t: f32) {
+        let y = self.y_of(t) + f32::from(self.scroll.offset().y);
+        if !(0.0..f32::from(self.scroll.bounds().size.height)).contains(&y) {
+            self.scroll_to_time(t);
+        }
+    }
+
     pub(super) fn scroll_to_time(&mut self, t: f32) {
         let y = (self.y_of(t) - 200.0).max(0.0);
         self.scroll.set_offset(point(px(0.0), px(-y)));
@@ -356,7 +364,9 @@ impl PlannerView {
 
     pub(super) fn move_selected(&mut self, delta: f32, cx: &mut Context<Self>) {
         // 時刻の欄に打ちかけがあれば、それを確定してから動かす
-        self.commit_time(cx);
+        if !self.commit_time(cx) {
+            return;
+        }
         self.move_by(&self.selection.clone(), delta, cx);
     }
 
