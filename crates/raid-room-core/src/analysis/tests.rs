@@ -97,12 +97,70 @@ fn replacing_events_moves_assignments_with_their_attack() {
     // 取り直したログ: 全体A は2秒遅く、全体B はなくなった
     let mut new = Plan::default();
     new.events.push(ev("x1", "全体A", 22.0));
-    let (moved, orphaned) = replace_events(&mut p, &book, new);
-    assert_eq!((moved, orphaned), (1, 1));
+    let done = replace_events(&mut p, &book, new);
+    assert_eq!(done, Replaced { moved: 2, orphaned: 1, lost_comments: 0 });
     assert_eq!(p.placement(&a).unwrap().time, 20.0, "ずれ（-2秒）を保って動く");
-    assert_eq!(p.placement(&b).unwrap().time, 59.0, "攻撃が消えた割り当てはそのまま");
+    assert_eq!(p.placement(&b).unwrap().time, 61.0, "攻撃が消えた割り当ては、近くの攻撃と同じだけ動く");
     assert_eq!(p.events.len(), 1);
     assert_eq!(p.events[0].id, "e1", "ID を引き継ぐ");
+}
+
+/// 差し替えたあとに同じログと照合して、ずれが出ないこと（U13）
+#[test]
+fn replaced_attacks_line_up_with_the_same_log() {
+    let book = SkillBook::bundled();
+    let plan_of = |attacks: &[(&str, f32)], phase: f32, uses: &[f32]| {
+        let mut p = plan_with("PLD");
+        for (name, t) in attacks {
+            let id = p.add_event(name, *t, DamageType::Magic);
+            p.event_mut(&id).unwrap().raidwide = true;
+        }
+        p.phases = vec![
+            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0 },
+            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: phase },
+        ];
+        for t in uses {
+            p.add_placement("m1", "reprisal", *t);
+        }
+        p
+    };
+    // 差し替えるログでは、「波」が1回多く（12秒）、P2 が 9秒遅く始まり、その前の「終わり」はなくなった
+    let mut p = plan_of(&[("波", 15.0), ("終わり", 90.0), ("嵐", 110.0), ("嵐", 113.0)], 100.0, &[14.0, 89.0, 109.0, 180.0]);
+    let wave = p.events[0].id.clone();
+    let log = plan_of(&[("波", 12.0), ("波", 15.2), ("嵐", 119.0), ("嵐", 122.0)], 109.0, &[14.2, 118.0, 189.0]);
+    let orphaned = replace_events(&mut p, &book, log.clone()).orphaned;
+    assert_eq!(p.event(&wave).unwrap().time, 15.2, "増えた攻撃ではなく、時刻の近い方が同じ攻撃");
+    assert_eq!(orphaned, 1, "「終わり」を受けていたもの");
+    let r = compare_with_log(&p, &log);
+    let off: Vec<_> = r.deviations.iter().filter(|d| d.kind != DeviationKind::Missing).collect();
+    assert!(off.is_empty(), "{off:?}");
+    assert_eq!(r.deviations.len(), 1, "「終わり」に使っていたものだけが未使用");
+}
+
+/// 同じ回数だけ続く攻撃は、全部が少し早くても、1つずつずれて結ばない（ずれて結ぶと、最後の攻撃とコメントが消える）
+#[test]
+fn repeated_attacks_are_matched_in_order() {
+    let book = SkillBook::bundled();
+    let plan_at = |times: [f32; 3]| {
+        let mut p = plan_with("PLD");
+        for t in times {
+            p.add_event("連撃", t, DamageType::Magic);
+        }
+        p.add_placement("m1", "reprisal", times[0] - 1.0);
+        p
+    };
+    let mut p = plan_at([12.0, 15.0, 18.0]);
+    let last = p.events[2].id.clone();
+    p.add_comment(crate::plan::CommentTarget::Event(last.clone()), "MT", "ここで無敵");
+    let log = plan_at([10.0, 13.0, 16.0]);
+    assert!(compare_with_log(&p, &log).deviations.is_empty());
+    // なくなった攻撃のコメントは消えるので、数を返す
+    let mut gone = p.clone();
+    let mut short = log.clone();
+    short.events.iter_mut().for_each(|e| e.name = "別の攻撃".into());
+    assert_eq!(replace_events(&mut gone, &book, short).lost_comments, 1);
+    assert_eq!(replace_events(&mut p, &book, log), Replaced { moved: 1, orphaned: 0, lost_comments: 0 });
+    assert_eq!(p.event(&last).unwrap().time, 16.0);
 }
 
 #[test]

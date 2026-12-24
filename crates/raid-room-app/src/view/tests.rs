@@ -540,6 +540,132 @@ fn comparing_with_a_log_lists_deviations_without_changing_the_plan(cx: &mut Test
     assert!(view.read_with(cx, |v, _| v.review_log.is_none()));
 }
 
+/// FF Logs とつながっていて、取り込みのパネルを開いた画面（通信はしない）
+fn open_import(cx: &mut TestAppContext, plan: Plan) -> (WindowHandle<Root>, Entity<PlannerView>) {
+    let (window, view) = open(cx, plan);
+    view.update(cx, |v, cx| {
+        v.storage.save_fflogs_credentials("id", "secret").unwrap();
+        v.selection = Selection::Import;
+        cx.notify();
+    });
+    frame(cx, window);
+    (window, view)
+}
+
+/// ログの1つの戦闘の見出し
+fn fight(id: u64, number: usize) -> raid_room_fflogs::Fight {
+    raid_room_fflogs::Fight { id, boss: "ボス".into(), number, secs: 65.0, kill: false, remaining: Some(41.0) }
+}
+
+/// 読んだログの結果を渡す（通信の代わり）
+fn import_done(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    view: &Entity<PlannerView>,
+    mode: super::ImportMode,
+    result: Result<raid_room_fflogs::Fetched<Plan>, raid_room_fflogs::Error>,
+) {
+    use raid_room_fflogs::{Fetched, Report};
+    let result = result.map(|f| match f {
+        Fetched::Done(plan) => Fetched::Done((fight(3, 2), Report { plan, ..Default::default() })),
+        Fetched::Choose(c) => Fetched::Choose(c),
+    });
+    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.import_done(result, mode, window, cx))).unwrap();
+    frame(cx, window);
+}
+
+/// URL に戦闘の番号がなければ、勝手に決めずに一覧から選んでもらう。選んだ戦闘は URL に入る
+#[gpui_kit::test]
+fn a_url_without_a_fight_asks_which_one(cx: &mut TestAppContext) {
+    use raid_room_fflogs::{Choices, Fetched, ReportRef};
+    let (window, view) = open_import(cx, small_plan());
+    let before = view.read_with(cx, |v, _| v.plan.to_json());
+    let report = ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight: Some(99) };
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.url_input.update(cx, |s, cx| s.set_value(report.url(), window, cx)))
+    })
+    .unwrap();
+    let choices = Choices { report, fights: vec![fight(7, 2), fight(3, 1)] };
+    import_done(cx, window, &view, super::ImportMode::Replace, Ok(Fetched::Choose(choices)));
+    assert!(has(cx, window, "fight-7") && has(cx, window, "fight-3"));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.to_json()), before, "選ぶまで何も変えない");
+    click(cx, window, "fight-7");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.url_input.read(cx).value().to_string(), "https://ja.fflogs.com/reports/abc?fight=7");
+        assert!(v.fight_pick.is_none());
+    });
+}
+
+/// 照合に失敗したら、前の結果を残さない。違うボスのログは、全部「未使用」と出さずに知らせる
+#[gpui_kit::test]
+fn a_failed_or_unrelated_log_does_not_look_like_a_result(cx: &mut TestAppContext) {
+    use super::ImportMode::Compare;
+    use raid_room_fflogs::{Error, Fetched};
+    let (window, view) = open_import(cx, small_plan());
+    let mut log = small_plan();
+    log.placements[0].time += 5.0;
+    import_done(cx, window, &view, Compare, Ok(Fetched::Done(log.clone())));
+    assert!(has(cx, window, "review-label") && has(cx, window, "rev-0"));
+    import_done(cx, window, &view, Compare, Err(Error::Api("読めません".into())));
+    assert!(!has(cx, window, "review-label") && !has(cx, window, "rev-0"));
+    // 違うボスのログ
+    for e in &mut log.events {
+        e.name = format!("別の{}", e.name);
+    }
+    log.placements.clear();
+    import_done(cx, window, &view, Compare, Ok(Fetched::Done(log)));
+    assert!(has(cx, window, "review-other-boss") && !has(cx, window, "rev-0"));
+    click(cx, window, "review-anyway");
+    frame(cx, window);
+    assert!(has(cx, window, "rev-0"), "攻撃の名前を自分で付けたプランのために、見ることはできる");
+}
+
+/// 取り込みを押したら、Ctrl+Z は URL の欄ではなくプランに効く
+#[gpui_kit::test]
+fn undo_after_an_import_restores_the_plan(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable;
+    let (window, view) = open_import(cx, small_plan());
+    cx.update_window(window.into(), |_, window, cx| {
+        let input = view.read(cx).url_input.focus_handle(cx);
+        input.focus(window, cx);
+    })
+    .unwrap();
+    click(cx, window, "do-import");
+    let mut log = small_plan();
+    log.title = "取り込んだもの".into();
+    import_done(cx, window, &view, super::ImportMode::Replace, Ok(raid_room_fflogs::Fetched::Done(log)));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.title.clone()), "取り込んだもの");
+    cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse("ctrl-z").unwrap());
+    assert_eq!(view.read_with(cx, |v, _| v.plan.title.clone()), "テスト");
+}
+
+/// 照合の行を押すと、その人の列まで横に動き、その軽減に印が付く
+#[gpui_kit::test]
+fn pressing_a_deviation_shows_whose_and_which(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members.extend((3..=8).map(|i| Member::with_job(format!("m{i}"), format!("D{i}"), "SAM")));
+    let far = plan.add_placement("m8", "feint", 19.0);
+    let (window, view) = open(cx, plan.clone());
+    view.update(cx, |v, _| v.selection = Selection::Import);
+    plan.placement_mut(&far).unwrap().time += 5.0;
+    import_done(cx, window, &view, super::ImportMode::Compare, Ok(raid_room_fflogs::Fetched::Done(plan)));
+    assert_eq!(view.read_with(cx, |v, _| v.h_off), 0.0);
+    click(cx, window, "rev-0");
+    view.read_with(cx, |v, _| {
+        assert!(v.h_off > 0.0, "右の端の人の列まで動く");
+        assert_eq!(v.review_log.as_ref().unwrap().pointed.as_ref().unwrap().1.as_ref(), Some(&far));
+        assert_eq!(v.selection, Selection::Import, "一覧は残る");
+    });
+}
+
+/// 「役割名で表示」は、アプリを開き直しても残る
+#[gpui_kit::test]
+fn import_options_are_remembered(cx: &mut TestAppContext) {
+    let (window, view) = open_import(cx, small_plan());
+    click(cx, window, "imp-anon");
+    assert!(view.read_with(cx, |v, _| v.storage.load_ui_settings().import_anonymize));
+}
+
 /// 1晩ぶんの照合は、2回以上ずれた軽減だけを並べ、プランを直すと更新される
 #[gpui_kit::test]
 fn reviewing_a_night_lists_repeated_deviations(cx: &mut TestAppContext) {
@@ -552,7 +678,7 @@ fn reviewing_a_night_lists_repeated_deviations(cx: &mut TestAppContext) {
     let before = view.read_with(cx, |v, _| v.plan.to_json());
     view.update(cx, |v, cx| {
         v.selection = Selection::Import;
-        v.set_review(vec![pull(5.0), pull(5.0), pull(0.0)], true, cx);
+        v.set_review("ボス".into(), vec![pull(5.0), pull(5.0), pull(0.0)], true, cx);
     });
     frame(cx, window);
     assert!(has(cx, window, "habit-0"));
@@ -583,7 +709,7 @@ fn reviewing_the_next_night_shows_what_was_fixed(cx: &mut TestAppContext) {
             p.time += s;
         }
         let pull = raid_room_core::Pull { plan: log, downs: vec![] };
-        raid_room_fflogs::Night { report: report.into(), start_ms: day * 86_400_000.0, pulls: vec![pull; 3] }
+        raid_room_fflogs::Night { report: report.into(), start_ms: day * 86_400_000.0, boss: "ボス".into(), pulls: vec![pull; 3] }
     };
     view.update(cx, |v, cx| {
         v.selection = Selection::Import;
@@ -612,7 +738,7 @@ fn a_steady_delay_can_be_moved_into_the_plan(cx: &mut TestAppContext) {
     let pull = raid_room_core::Pull { plan: log, downs: vec![] };
     view.update(cx, |v, cx| {
         v.selection = Selection::Import;
-        v.set_review(vec![pull; 3], true, cx);
+        v.set_review("ボス".into(), vec![pull; 3], true, cx);
     });
     frame(cx, window);
     let p = plan.placements[0].clone();
@@ -1125,17 +1251,13 @@ fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppCont
 }
 
 /// ライブログの直前の回。`names`: ログの攻撃の名前（20秒と60秒）
-fn live_pull(fight: u64, names: [&str; 2]) -> raid_room_fflogs::LatestPull {
+fn live_pull(id: u64, names: [&str; 2]) -> raid_room_fflogs::LatestPull {
     let mut log = small_plan();
     log.placements.clear();
     for (e, n) in log.events.iter_mut().zip(names) {
         e.name = n.into();
     }
-    raid_room_fflogs::LatestPull {
-        info: raid_room_fflogs::LatestInfo { fight, number: 3, kill: false, remaining: Some(41.0) },
-        pull: raid_room_core::Pull { plan: log, downs: Vec::new() },
-        secs: 65.0,
-    }
+    raid_room_fflogs::LatestPull { fight: fight(id, 3), pull: raid_room_core::Pull { plan: log, downs: Vec::new() } }
 }
 
 fn live_report() -> raid_room_fflogs::ReportRef {

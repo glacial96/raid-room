@@ -1,22 +1,35 @@
 //! 練習のログとの照合（1つの戦闘・1晩ぶん）と、その結果の表示。docs/specs/practice-review.md
 
+use raid_room_fflogs::Fetched;
+
+use super::import::{FightPick, PickFor};
 use super::*;
+
+/// 照合の結果の1行
+struct ReviewRow<'a> {
+    id: String,
+    icon: Ic,
+    color: Hsla,
+    time: f32,
+    member: &'a raid_room_core::Member,
+    skill: &'a Skill,
+    /// 予定の軽減（予定にない使用なら None）
+    placement: Option<String>,
+    label: String,
+    tip: String,
+    /// 前の練習日の回数
+    before: Option<&'a raid_room_core::PlacementCount>,
+    /// 予定のほうを動かす案
+    retime: Option<&'a raid_room_core::Retime>,
+}
 
 impl PlannerView {
     /// URL の戦闘と同じボスの、レポートの中の全部の戦闘と照合する（1晩の練習の振り返り）
     pub(super) fn start_night_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let url = self.url_input.read(cx).value().trim().to_string();
-        let Some(auth) = self.fflogs_auth() else {
-            self.ff_setup_open = true;
-            cx.notify();
-            return;
-        };
+        let Some((url, auth)) = self.begin_log(window, cx) else { return };
         let book = self.skills.clone();
-        let opts = raid_room_fflogs::Options { anonymize: self.import_anonymize, include_casts: false };
+        let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts: false };
         let plan_id = self.plan_id.clone();
-        self.importing = true;
-        self.import_msg = None;
-        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -24,10 +37,12 @@ impl PlannerView {
                 .await;
             this.update_in(cx, |this, _, cx| {
                 this.importing = false;
+                this.review_log = None;
                 match result {
                     // 読んでいる間に別のプランを開いたら、そのプランの結果にはしない
-                    Ok(night) if this.plan_id == plan_id => this.set_night_review(night, cx),
-                    Ok(_) => {}
+                    Ok(Fetched::Done(night)) if this.plan_id == plan_id => this.set_night_review(night, cx),
+                    Ok(Fetched::Choose(choices)) => this.fight_pick = Some(FightPick { choices, then: PickFor::Night }),
+                    Ok(Fetched::Done(_)) => {}
                     Err(e) => this.import_msg = Some(e.to_string()),
                 }
                 cx.notify();
@@ -39,14 +54,15 @@ impl PlannerView {
 
     /// 1晩ぶんの照合の結果を出して、次の練習日と比べるために控えを残す
     pub(super) fn set_night_review(&mut self, night: raid_room_fflogs::Night, cx: &mut Context<Self>) {
-        self.set_review(night.pulls, true, cx);
+        let label = format!("{}　{}回の戦闘", night.boss, night.pulls.len());
+        self.set_review(label, night.pulls, true, cx);
         let mut days = self.storage.load_practice(&self.plan_id);
         let Some(log) = &mut self.review_log else { return };
         log.before = raid_room_core::previous_practice(&days, night.start_ms).cloned();
         let ReviewResult::Night(summary) = &log.result else { return };
         // 別のボスのレポートを照合したときは残さない（次の日に、関係のない回数と比べてしまう）
         let same_boss = log.pulls.iter().flat_map(|p| &p.plan.events).any(|e| self.plan.events.iter().any(|x| x.name == e.name));
-        if same_boss && !summary.counts.is_empty() {
+        if same_boss && log.same_boss && !summary.counts.is_empty() {
             let day = raid_room_core::PracticeDay {
                 report: night.report,
                 start_ms: night.start_ms,
@@ -58,8 +74,8 @@ impl PlannerView {
         }
     }
 
-    /// 照合するログを入れて、結果を出す（プランは変えない）。`night`: 1晩ぶんをまとめる
-    pub(super) fn set_review(&mut self, pulls: Vec<raid_room_core::Pull>, night: bool, cx: &mut Context<Self>) {
+    /// 照合するログ（`label` は画面に出す名前）を入れて、結果を出す（プランは変えない）。`night`: 1晩ぶんをまとめる
+    pub(super) fn set_review(&mut self, label: String, pulls: Vec<raid_room_core::Pull>, night: bool, cx: &mut Context<Self>) {
         // ログとプランでパッチが違うと、スキルの ID が違って照合できないものがある
         let log_patch = pulls.first().and_then(|p| self.skills.for_plan(&p.plan)).map(|b| b.game_version.clone());
         let plan_patch = self.plan_patch();
@@ -67,7 +83,8 @@ impl PlannerView {
             self.status = format!("ログはパッチ {lp}、プランはパッチ {plan_patch} です。パッチで変わったスキルは照合できません").into();
         }
         let result = if night { ReviewResult::Night(Default::default()) } else { ReviewResult::One(Default::default()) };
-        self.review_log = Some(ReviewLog { pulls, result, before: None, retimes: Vec::new() });
+        self.review_log =
+            Some(ReviewLog { label, pulls, result, before: None, retimes: Vec::new(), same_boss: true, anyway: false, pointed: None });
         self.refresh_review();
         cx.notify();
     }
@@ -75,6 +92,13 @@ impl PlannerView {
     /// 照合の結果を、今のプランで計算し直す
     pub(super) fn refresh_review(&mut self) {
         let Some(log) = &mut self.review_log else { return };
+        // 行の印は並びの番号なので、作り直したら外す（軽減表の枠は残す）
+        if let Some((row, _)) = &mut log.pointed {
+            row.clear();
+        }
+        // どれか1回でも合えば同じボス。どの回でも分からなければ（全体攻撃の前に終わったなど）、疑わない
+        let same: Vec<bool> = log.pulls.iter().filter_map(|p| raid_room_core::same_boss(&self.plan, &p.plan)).collect();
+        log.same_boss = same.is_empty() || same.contains(&true);
         log.result = match &log.result {
             ReviewResult::Night(_) => {
                 let summary = raid_room_core::summarize_practice(&self.plan, &log.pulls);
@@ -121,22 +145,70 @@ impl PlannerView {
         ))
     }
 
-    /// 照合の結果の1行（印・時刻・だれが・何を・どうずれたか）。押すとその時刻へスクロールする
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn review_row(
-        &self,
-        id: String,
-        icon: Ic,
-        color: Hsla,
-        t: f32,
-        member: &raid_room_core::Member,
-        skill: &Skill,
-        label: String,
-        before: Option<&raid_room_core::PlacementCount>,
-        tip: String,
-        retime: Option<&raid_room_core::Retime>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// 照合の結果。どのログとの結果かを先に出す
+    pub(super) fn render_review_log(&self, log: &ReviewLog, cx: &mut Context<Self>) -> AnyElement {
+        let head = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().id("review-label").test_support().text_xs().font_weight(FontWeight::SEMIBOLD).child(log.label.clone()));
+        if !log.same_boss && !log.anyway {
+            // 違うボスのログと比べると、全部が「未使用」になってしまう
+            return head
+                .child(
+                    div()
+                        .id("review-other-boss")
+                        .test_support()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_color(warn())
+                        .child(Icon::new(Ic::TriangleAlert).size(px(15.0)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child("このログの攻撃は、開いているプランの攻撃と合いません。違うボスのログかもしれません"),
+                        ),
+                )
+                .child(div().flex().child(Button::new("review-anyway").xsmall().ghost().label("このまま照合の結果を見る").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(log) = &mut this.review_log {
+                            log.anyway = true;
+                        }
+                        cx.notify();
+                    }),
+                )))
+                .into_any_element();
+        }
+        head.child(match &log.result {
+            ReviewResult::One(r) => self.render_review(r, cx),
+            ReviewResult::Night(s) => self.render_night(s, cx),
+        })
+        .into_any_element()
+    }
+
+    /// 一覧の行を押したとき: その人の列とその時刻まで動き、軽減表のその軽減に枠を付ける。
+    /// 一覧を残したまま見られるよう、選択は変えない
+    fn point_at(&mut self, row: String, member: &str, placement: Option<String>, t: f32, cx: &mut Context<Self>) {
+        self.scroll_to_time(t);
+        if self.meta.hidden_members.iter().any(|m| m == member) {
+            let name = self.plan.member(member).map(|m| m.name.clone()).unwrap_or_default();
+            self.status = format!("{name} の列は隠しています（右上の「表示」で出せます）").into();
+        } else {
+            self.scroll_to_member(member);
+        }
+        if let Some(log) = &mut self.review_log {
+            log.pointed = Some((row, placement));
+        }
+        cx.notify();
+    }
+
+    /// 照合の結果の1行（印・時刻・だれが・何を・どうずれたか）
+    fn review_row(&self, row: ReviewRow, cx: &mut Context<Self>) -> impl IntoElement {
+        let ReviewRow { id, icon, color, time: t, member, skill, placement, label, tip, before, retime } = row;
+        let pointed = self.review_log.as_ref().and_then(|l| l.pointed.as_ref()).is_some_and(|(row, _)| *row == id);
+        let (row_id, member_id) = (id.clone(), member.id.clone());
         div()
             .id(ElementId::Name(id.into()))
             .test_support()
@@ -148,6 +220,7 @@ impl PlannerView {
             .rounded_md()
             .cursor_pointer()
             .hover(|d| d.bg(surface_hover()))
+            .when(pointed, |d| d.bg(surface_hover()))
             .child(Icon::new(icon).size(px(14.0)).text_color(color))
             .child(div().w(px(50.0)).flex_none().text_right().text_xs().child(format_time(t)))
             .child(
@@ -192,11 +265,7 @@ impl PlannerView {
                 },
             ))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            // 一覧を残したまま見られるよう、選択は変えずにその時刻へスクロールするだけ
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.scroll_to_time(t);
-                cx.notify();
-            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.point_at(row_id.clone(), &member_id, placement.clone(), t, cx)))
     }
 
     /// ずれがなかったとき
@@ -230,7 +299,22 @@ impl PlannerView {
                 DeviationKind::Down => (Ic::Skull, text_dim(), "倒れていた".to_string(), "倒れていて使えなかった"),
             };
             let t = d.planned.or(d.actual).unwrap_or(0.0);
-            list = list.child(self.review_row(format!("rev-{i}"), icon, color, t, member, skill, label, None, tip.to_string(), None, cx));
+            list = list.child(self.review_row(
+                ReviewRow {
+                    id: format!("rev-{i}"),
+                    icon,
+                    color,
+                    time: t,
+                    member,
+                    skill,
+                    placement: d.placement_id.clone(),
+                    label,
+                    tip: tip.to_string(),
+                    before: None,
+                    retime: None,
+                },
+                cx,
+            ));
         }
         head.child(list).into_any_element()
     }
@@ -242,12 +326,7 @@ impl PlannerView {
             Err(e) => return e,
         };
         let deepest = summary.deepest.map(|t| format!("（最長 {}）", format_time(t))).unwrap_or_default();
-        let head = head.child(
-            div()
-                .text_xs()
-                .text_color(text_faint())
-                .child(format!("{}回の戦闘と照合{deepest}。ずれた回数 / そこまで進んだ回数", summary.pulls)),
-        );
+        let head = head.child(div().text_xs().text_color(text_faint()).child(format!("ずれた回数 / そこまで進んだ回数{deepest}")));
         let before = self.review_log.as_ref().and_then(|l| l.before.as_ref());
         let head = match before {
             Some(b) => head.child(self.render_since(b, summary, cx)),
@@ -263,16 +342,19 @@ impl PlannerView {
             let color = if h.off() * 2 >= h.reached { danger() } else { warn() };
             let icon = if h.missing * 2 >= h.off() { Ic::CircleX } else { Ic::Clock };
             list = list.child(self.review_row(
-                format!("habit-{i}"),
-                icon,
-                color,
-                h.time,
-                member,
-                skill,
-                format!("{} / {}", h.off(), h.reached),
-                before.and_then(|b| b.count(&h.placement_id)),
-                habit_detail(h),
-                self.review_log.as_ref().and_then(|l| l.retimes.iter().find(|r| r.placement_id == h.placement_id)),
+                ReviewRow {
+                    id: format!("habit-{i}"),
+                    icon,
+                    color,
+                    time: h.time,
+                    member,
+                    skill,
+                    placement: Some(h.placement_id.clone()),
+                    label: format!("{} / {}", h.off(), h.reached),
+                    tip: habit_detail(h),
+                    before: before.and_then(|b| b.count(&h.placement_id)),
+                    retime: self.review_log.as_ref().and_then(|l| l.retimes.iter().find(|r| r.placement_id == h.placement_id)),
+                },
                 cx,
             ));
         }
@@ -314,16 +396,19 @@ impl PlannerView {
             let label = format!("{} / {}", c.off, c.reached);
             let tip = format!("前回は {}回中 {}回、今回は {}回中 {}回ずれた", b.reached, b.off, c.reached, c.off);
             out = out.child(self.review_row(
-                format!("fixed-{i}"),
-                Ic::CircleCheck,
-                good(),
-                p.time,
-                member,
-                skill,
-                label,
-                Some(b),
-                tip,
-                None,
+                ReviewRow {
+                    id: format!("fixed-{i}"),
+                    icon: Ic::CircleCheck,
+                    color: good(),
+                    time: p.time,
+                    member,
+                    skill,
+                    placement: Some(p.id.clone()),
+                    label,
+                    tip,
+                    before: Some(b),
+                    retime: None,
+                },
                 cx,
             ));
         }

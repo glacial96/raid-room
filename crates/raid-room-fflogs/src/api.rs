@@ -17,11 +17,17 @@ pub struct ReportRef {
     /// "ja.fflogs.com" など。API もこのホストに投げる。
     pub host: String,
     pub code: String,
-    /// 省略時は最後の撃破（無ければ最後の戦闘）
-    pub fight: Option<u32>,
+    /// 戦闘の番号。URL になければ None（どれのことか分からないので、選んでもらう）
+    pub fight: Option<u64>,
 }
 
 impl ReportRef {
+    /// この戦闘を指す URL
+    pub fn url(&self) -> String {
+        let fight = self.fight.map(|n| format!("?fight={n}")).unwrap_or_default();
+        format!("https://{}/reports/{}{fight}", self.host, self.code)
+    }
+
     pub fn parse(url: &str) -> Result<Self, Error> {
         let rest =
             url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://")).ok_or_else(|| Error::BadUrl(url.into()))?;
@@ -35,7 +41,9 @@ impl ReportRef {
             None => (path, ""),
         };
         let code = code.trim_end_matches('/');
-        if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+        // 名前を伏せたレポートは、番号の前に「a:」が付く
+        let bare = code.strip_prefix("a:").unwrap_or(code);
+        if bare.is_empty() || !bare.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(Error::BadUrl(url.into()));
         }
         let fight = query.split(['&', '#', '?']).find_map(|kv| kv.strip_prefix("fight=")).and_then(|v| v.parse().ok());
@@ -78,14 +86,28 @@ impl Meta {
         self.0["fights"].as_array().map_or(&[], Vec::as_slice)
     }
 
-    /// URL が指す戦闘。指定がなければ最後の撃破、それもなければ最後の戦闘
-    fn chosen(&self, r: &ReportRef) -> Result<&Value, Error> {
-        let fights = self.fights();
-        match r.fight {
-            Some(id) => fights.iter().find(|f| f["id"].as_u64() == Some(id as u64)),
-            None => fights.iter().rfind(|f| f["kill"].as_bool() == Some(true)).or_else(|| fights.last()),
+    /// URL が指す戦闘。番号がない・その番号の戦闘がないなら None
+    fn chosen(&self, r: &ReportRef) -> Option<&Value> {
+        self.fights().iter().find(|f| f["id"].as_u64().is_some() && f["id"].as_u64() == r.fight)
+    }
+
+    /// どの戦闘のことかを選んでもらうための一覧
+    fn choices(&self, r: &ReportRef) -> Result<Choices, Error> {
+        let fights: Vec<Fight> = {
+            // 同じボスをまとめる（最後に挑んだボスから。中は新しい順）
+            let mut groups: Vec<Vec<&Value>> = Vec::new();
+            for f in finished(self.fights()).rev() {
+                match groups.iter_mut().find(|g| is_same_boss(g[0], f)) {
+                    Some(g) => g.push(f),
+                    None => groups.push(vec![f]),
+                }
+            }
+            groups.into_iter().flatten().filter_map(|f| fight_of(&self.0, f)).collect()
+        };
+        if fights.is_empty() {
+            return Err(Error::Api("このレポートには、終わったボスとの戦闘がありません".into()));
         }
-        .ok_or_else(|| Error::Api("指定の戦闘が見つかりません".into()))
+        Ok(Choices { report: r.clone(), fights })
     }
 
     /// イベントをまだ入れていない1戦闘
@@ -128,22 +150,37 @@ const MIN_PULL_MS: f64 = 30_000.0;
 fn same_boss<'a>(fights: &'a [Value], chosen: &Value) -> Vec<&'a Value> {
     fights
         .iter()
-        .filter(|f| f["encounterID"] == chosen["encounterID"] && f["difficulty"] == chosen["difficulty"])
+        .filter(|f| is_same_boss(f, chosen))
         .filter(|f| f["endTime"].as_f64().unwrap_or(0.0) - f["startTime"].as_f64().unwrap_or(0.0) >= MIN_PULL_MS)
         .collect()
 }
 
-/// いちばん多く挑んだボスの戦闘（同じ回数なら、あとに出てくる方）
-fn most_tried(fights: &[Value]) -> Vec<&Value> {
-    fights
-        .iter()
-        .filter(|f| f["encounterID"].as_i64().unwrap_or(0) != 0)
-        .map(|f| same_boss(fights, f))
-        .max_by_key(Vec::len)
-        .unwrap_or_default()
+/// 同じボス・同じ難度か（前半と後半で名前が同じボスも、番号は違う）
+fn is_same_boss(a: &Value, b: &Value) -> bool {
+    a["encounterID"] == b["encounterID"] && a["difficulty"] == b["difficulty"]
 }
 
-/// これより短い戦闘は、すぐやり直したものとして「直前の回」にしない（ミリ秒）
+/// 番号のない URL で、レポートのボスが1種類だけなら、その戦闘。何種類もあれば None（どれのことか分からない）
+fn only_boss(fights: &[Value]) -> Option<Vec<&Value>> {
+    let mut bosses = fights.iter().filter(|f| f["encounterID"].as_i64().unwrap_or(0) != 0);
+    let first = bosses.next()?;
+    bosses.all(|f| is_same_boss(f, first)).then(|| same_boss(fights, first))
+}
+
+/// ボスの名前。前半・後半と難度は、戦闘の名前では分からないので、レポートのコンテンツの一覧から付ける
+fn boss_name(report: &Value, f: &Value) -> String {
+    let named = |list: &Value, id: &Value| list.as_array()?.iter().find(|e| e["id"] == *id)?["name"].as_str().map(str::to_string);
+    let zone = &report["zone"];
+    match named(&zone["encounters"], &f["encounterID"]) {
+        Some(name) => match named(&zone["difficulties"], &f["difficulty"]) {
+            Some(d) if zone["difficulties"].as_array().is_some_and(|d| d.len() > 1) => format!("{name}（{d}）"),
+            _ => name,
+        },
+        None => crate::convert::clean_fight_name(f["name"].as_str().unwrap_or_default()),
+    }
+}
+
+/// これより短い戦闘は、すぐやり直したものとして「直前の回」や戦闘の一覧に出さない（ミリ秒）
 const MIN_LATEST_MS: f64 = 10_000.0;
 
 /// ログがすべて上がった、ボスとの戦闘（戦っている最中のものを除く）
@@ -154,27 +191,86 @@ fn finished(fights: &[Value]) -> impl DoubleEndedIterator<Item = &Value> {
         .filter(|f| f["endTime"].as_f64().unwrap_or(0.0) - f["startTime"].as_f64().unwrap_or(0.0) >= MIN_LATEST_MS)
 }
 
-/// 直前の回の見出し
+/// 1つの戦闘の見出し
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct LatestInfo {
+pub struct Fight {
     /// 戦闘の番号（URL の `fight`）
-    pub fight: u64,
+    pub id: u64,
+    /// ボスの名前
+    pub boss: String,
     /// 同じボス・同じ難度の何回目か
     pub number: usize,
+    /// 戦闘の長さ（秒）
+    pub secs: f32,
     pub kill: bool,
     /// 残りの割合（%）。撃破なら 0 に近い
     pub remaining: Option<f32>,
 }
 
-fn latest_info(fights: &[Value]) -> Option<LatestInfo> {
-    let f = finished(fights).next_back()?;
-    let same = |o: &&Value| o["encounterID"] == f["encounterID"] && o["difficulty"] == f["difficulty"];
-    Some(LatestInfo {
-        fight: f["id"].as_u64()?,
-        number: finished(fights).filter(same).count(),
+impl Fight {
+    /// 「ボスの名前　3回目　5:20　残り 41.0%」
+    pub fn label(&self) -> String {
+        format!("{}　{}", self.boss, self.short_label())
+    }
+
+    /// ボスの名前を除いた見出し
+    pub fn short_label(&self) -> String {
+        let result = match (self.kill, self.remaining) {
+            (true, _) => "撃破".to_string(),
+            (false, Some(r)) => format!("残り {r:.1}%"),
+            (false, None) => "ワイプ".to_string(),
+        };
+        format!("{}回目　{}　{result}", self.number, raid_room_core::format_time(self.secs))
+    }
+}
+
+/// `f` の見出し（`report` は、全部の戦闘とコンテンツの一覧の入ったレポート）
+fn fight_of(report: &Value, f: &Value) -> Option<Fight> {
+    let fights = report["fights"].as_array().map_or(&[][..], Vec::as_slice);
+    let id = f["id"].as_u64()?;
+    let same = |o: &&Value| is_same_boss(o, f) && o["id"].as_u64() < Some(id);
+    Some(Fight {
+        id,
+        boss: boss_name(report, f),
+        number: finished(fights).filter(same).count() + 1,
+        secs: ((f["endTime"].as_f64().unwrap_or(0.0) - f["startTime"].as_f64().unwrap_or(0.0)) / 1000.0) as f32,
         kill: f["kill"].as_bool() == Some(true),
         remaining: f["fightPercentage"].as_f64().map(|v| v as f32),
     })
+}
+
+fn latest_fight(report: &Value) -> Option<Fight> {
+    let fights = report["fights"].as_array()?;
+    fight_of(report, finished(fights).next_back()?)
+}
+
+/// どの戦闘のことか分からないときに、選んでもらう一覧（新しい順）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choices {
+    /// URL が指していたもの。`fight` があれば、その番号の戦闘がなかった
+    pub report: ReportRef,
+    pub fights: Vec<Fight>,
+}
+
+/// URL から読んだ結果
+#[derive(Debug, Clone)]
+pub enum Fetched<T> {
+    Done(T),
+    /// URL だけでは、どの戦闘か決められなかった（勝手に決めると、関係のない戦闘を読んでしまう）
+    Choose(Choices),
+}
+
+impl<T> Fetched<T> {
+    /// 選んでもらえない場面（コマンド）では、番号の一覧をエラーにする
+    pub fn done(self) -> Result<T, Error> {
+        match self {
+            Fetched::Done(v) => Ok(v),
+            Fetched::Choose(c) => {
+                let list: Vec<String> = c.fights.iter().map(|f| format!("  fight={} {} {}回目", f.id, f.boss, f.number)).collect();
+                Err(Error::Api(format!("URL に戦闘の番号（?fight=N）を付けてください\n{}", list.join("\n"))))
+            }
+        }
+    }
 }
 
 /// 直前の回を確かめた結果
@@ -233,6 +329,9 @@ fn explain_errors(errs: &Value) -> String {
     }
     if msgs.iter().any(|m| m.contains("permission") || m.contains("private")) {
         return "このレポートを読む権限がありません（非公開のレポートは、FF Logs でログインして、読める人のアカウントで取り込んでください）".into();
+    }
+    if msgs.iter().any(|m| m.contains("does not exist")) {
+        return "そのレポートはありません。URL が途中で切れていないか確かめてください".into();
     }
     if msgs.is_empty() { errs.to_string() } else { msgs.join(" / ") }
 }
@@ -304,9 +403,11 @@ impl Client {
         Ok(out)
     }
 
-    pub async fn fetch_fight(&self, r: &ReportRef) -> Result<RawFight, Error> {
+    pub async fn fetch_fight(&self, r: &ReportRef) -> Result<Fetched<(Fight, RawFight)>, Error> {
         let meta = self.fetch_meta(r).await?;
-        let fight = meta.chosen(r)?;
+        let Some((fight, info)) = meta.chosen(r).and_then(|f| Some((f, fight_of(&meta.0, f)?))) else {
+            return meta.choices(r).map(Fetched::Choose);
+        };
         let ids = [fight["id"].as_u64().unwrap_or(0)];
         let mut raw = meta.raw(fight);
         let (start, end) = (raw.start, raw.end);
@@ -317,20 +418,20 @@ impl Client {
             self.events_with(r, &ids, start, end, "Buffs", "Friendlies", false, Some(r#"type in ("applybuff", "refreshbuff")"#)).await?;
         raw.barrier_absorbs = self.events_with(r, &ids, start, end, "Healing", "Friendlies", false, Some(r#"type = "absorbed""#)).await?;
         raw.deaths = self.events(r, &ids, start, end, "Deaths", "Friendlies").await?;
-        Ok(raw)
+        Ok(Fetched::Done((info, raw)))
     }
 
-    /// URL が指す戦闘と同じボスの、レポートの中の全部の戦闘。照合に要るもの（使用・被弾・倒れた記録）だけを、まとめて取る
-    pub async fn fetch_pulls(&self, r: &ReportRef) -> Result<Vec<RawFight>, Error> {
+    /// URL が指す戦闘と同じボスの、レポートの中の全部の戦闘と、ボスの名前。照合に要るもの（使用・被弾・倒れた記録）だけを、まとめて取る
+    pub async fn fetch_pulls(&self, r: &ReportRef) -> Result<Fetched<(String, Vec<RawFight>)>, Error> {
         let meta = self.fetch_meta(r).await?;
-        // 戦闘の指定がなければ、いちばん多く挑んだボス（最後に倒したボスだと、練習したいボスと違うことがある）
-        let fights = match r.fight {
-            Some(_) => same_boss(meta.fights(), meta.chosen(r)?),
-            None => most_tried(meta.fights()),
-        };
+        // 番号がなくても、ボスが1種類だけなら聞かない
+        let chosen = meta.chosen(r);
+        let same = chosen.map(|f| same_boss(meta.fights(), f)).or_else(|| only_boss(meta.fights()).filter(|_| r.fight.is_none()));
+        let Some(fights) = same else { return meta.choices(r).map(Fetched::Choose) };
         if fights.is_empty() {
             return Err(Error::Api("30秒以上の戦闘がありません".into()));
         }
+        let boss = boss_name(&meta.0, fights[0]);
         let ids: Vec<u64> = fights.iter().filter_map(|f| f["id"].as_u64()).collect();
         let mut raws: Vec<RawFight> = fights.iter().map(|f| meta.raw(f)).collect();
         let start = raws.iter().map(|r| r.start).fold(f64::INFINITY, f64::min);
@@ -344,16 +445,17 @@ impl Client {
             raw.damage_taken = of(&damage);
             raw.deaths = of(&deaths);
         }
-        Ok(raws)
+        Ok(Fetched::Done((boss, raws)))
     }
 
     /// レポートの中で、いちばん新しい終わった戦闘。`known` と同じなら中身は取らない（繰り返し確かめるので、軽い問い合わせを先にする）
-    pub async fn fetch_latest(&self, r: &ReportRef, known: Option<u64>) -> Result<Latest<(LatestInfo, RawFight)>, Error> {
+    pub async fn fetch_latest(&self, r: &ReportRef, known: Option<u64>) -> Result<Latest<(Fight, RawFight)>, Error> {
         let rep = self
             .gql(
                 &r.host,
                 r#"query($code:String) { reportData { report(code:$code) {
-                    fights { id startTime endTime kill encounterID difficulty inProgress fightPercentage }
+                    fights { id name startTime endTime kill encounterID difficulty inProgress fightPercentage }
+                    zone { difficulties { id name } encounters { id name } }
                 }}}"#,
                 json!({ "code": r.code }),
             )
@@ -361,18 +463,18 @@ impl Client {
         if rep.is_null() {
             return Err(Error::Api("レポートが見つかりません（非公開の可能性があります）".into()));
         }
-        let Some(info) = latest_info(rep["fights"].as_array().map_or(&[], Vec::as_slice)) else { return Ok(Latest::None) };
-        if known == Some(info.fight) {
+        let Some(info) = latest_fight(&rep) else { return Ok(Latest::None) };
+        if known == Some(info.id) {
             return Ok(Latest::Same);
         }
         let meta = self.fetch_meta(r).await?;
         let fight = meta
             .fights()
             .iter()
-            .find(|f| f["id"].as_u64() == Some(info.fight))
+            .find(|f| f["id"].as_u64() == Some(info.id))
             .ok_or_else(|| Error::Api("指定の戦闘が見つかりません".into()))?;
         let mut raw = meta.raw(fight);
-        let (ids, start, end) = ([info.fight], raw.start, raw.end);
+        let (ids, start, end) = ([info.id], raw.start, raw.end);
         raw.player_casts = self.events(r, &ids, start, end, "Casts", "Friendlies").await?;
         raw.damage_taken = self.events(r, &ids, start, end, "DamageTaken", "Friendlies").await?;
         raw.deaths = self.events(r, &ids, start, end, "Deaths", "Friendlies").await?;
@@ -386,7 +488,8 @@ impl Client {
                 r#"query($code:String) { reportData { report(code:$code) {
                 title
                 startTime
-                fights { id name startTime endTime kill encounterID difficulty friendlyPlayers phaseTransitions { id startTime } }
+                zone { difficulties { id name } encounters { id name } }
+                fights { id name startTime endTime kill encounterID difficulty inProgress fightPercentage friendlyPlayers phaseTransitions { id startTime } }
                 phases { encounterID phases { id name } }
                 masterData { actors { id name type subType petOwner } abilities { gameID name type } }
             }}}"#,
@@ -417,17 +520,46 @@ mod tests {
         let fights = [f(1, 5, 101, 90), f(2, 5, 101, 12), f(3, 5, 100, 90), f(4, 0, 101, 90), f(5, 5, 101, 300)];
         let ids: Vec<_> = same_boss(&fights, &fights[4]).iter().map(|f| f["id"].as_u64().unwrap()).collect();
         assert_eq!(ids, vec![1, 5]);
-        // 指定がなければ、いちばん多く挑んだボス（ボスでない敵は数えない）
-        assert_eq!(most_tried(&fights).len(), 2);
-        assert!(most_tried(&fights[3..4]).is_empty());
+        // 番号のない URL でも、ボスが1種類だけなら決められる
+        assert!(only_boss(&fights).is_none());
+        assert_eq!(only_boss(&fights[3..]).unwrap().len(), 1, "ボスでない敵は数えない");
     }
 
     #[test]
     fn latest_skips_fights_still_going_and_quick_resets() {
-        let f = |id: u64, boss: i64, secs: i64, going: bool| json!({ "id": id, "encounterID": boss, "difficulty": 101, "startTime": 0, "endTime": secs * 1000, "inProgress": going, "kill": false, "fightPercentage": 42.5 });
+        let f = |id: u64, boss: i64, secs: i64, going: bool| json!({ "id": id, "name": "ボス", "encounterID": boss, "difficulty": 101, "startTime": 0, "endTime": secs * 1000, "inProgress": going, "kill": false, "fightPercentage": 42.5 });
         let fights = [f(1, 5, 90, false), f(2, 6, 90, false), f(3, 5, 95, false), f(4, 5, 4, false), f(5, 0, 60, false), f(6, 5, 60, true)];
-        assert_eq!(latest_info(&fights), Some(LatestInfo { fight: 3, number: 2, kill: false, remaining: Some(42.5) }));
-        assert_eq!(latest_info(&fights[5..]), None, "戦っている最中のものしかない");
+        let latest = Fight { id: 3, boss: "ボス".into(), number: 2, secs: 95.0, kill: false, remaining: Some(42.5) };
+        assert_eq!(latest_fight(&json!({ "fights": fights })), Some(latest));
+        assert_eq!(latest_fight(&json!({ "fights": fights[5..] })), None, "戦っている最中のものしかない");
+    }
+
+    #[test]
+    fn halves_of_a_boss_have_different_names() {
+        let zone = json!({ "difficulties": [{ "id": 101, "name": "零式" }, { "id": 100, "name": "ノーマル" }], "encounters": [{ "id": 5, "name": "ボス 前半" }, { "id": 6, "name": "ボス 後半" }] });
+        let f = |boss: i64| json!({ "id": 1, "name": "ボス", "encounterID": boss, "difficulty": 101 });
+        let name = |boss| boss_name(&json!({ "zone": zone }), &f(boss));
+        assert_eq!((name(5), name(6), name(7)), ("ボス 前半（零式）".into(), "ボス 後半（零式）".into(), "ボス".to_string()));
+    }
+
+    #[test]
+    fn unclear_urls_offer_the_fights_instead_of_guessing() {
+        let f = |id: u64, boss: i64, secs: i64, kill: bool| json!({ "id": id, "name": format!("ボス{boss}"), "encounterID": boss, "difficulty": 101, "startTime": 0, "endTime": secs * 1000, "kill": kill });
+        let meta =
+            Meta(json!({ "fights": [f(1, 5, 90, false), f(2, 5, 4, false), f(3, 6, 300, true), f(4, 0, 60, true), f(5, 5, 120, false)] }));
+        let at = |fight| ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight };
+        assert_eq!(meta.chosen(&at(Some(3))).unwrap()["id"], 3);
+        assert!(meta.chosen(&at(None)).is_none(), "倒した戦闘があっても、勝手に決めない");
+        assert!(meta.chosen(&at(Some(9))).is_none());
+        let c = meta.choices(&at(Some(9))).unwrap();
+        let ids: Vec<_> = c.fights.iter().map(|f| (f.id, f.number, f.boss.as_str())).collect();
+        assert_eq!(
+            ids,
+            vec![(5, 2, "ボス5"), (1, 1, "ボス5"), (3, 1, "ボス6")],
+            "同じボスをまとめて新しい順。短すぎるもの・ボスでない敵は出さない"
+        );
+        assert_eq!(at(Some(5)).url(), "https://ja.fflogs.com/reports/abc?fight=5");
+        assert!(Meta(json!({ "fights": [] })).choices(&at(None)).is_err());
     }
 
     #[test]
@@ -438,6 +570,8 @@ mod tests {
         assert_eq!(r.fight, None);
         let r = ReportRef::parse("https://www.fflogs.com/reports/abc?type=x&fight=12").unwrap();
         assert_eq!(r.fight, Some(12));
+        let r = ReportRef::parse("https://ja.fflogs.com/reports/a:AbCd1234?fight=2").unwrap();
+        assert_eq!((r.code.as_str(), r.fight), ("a:AbCd1234", Some(2)));
         assert!(ReportRef::parse("https://example.com/reports/abc").is_err());
     }
 }

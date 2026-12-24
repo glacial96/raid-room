@@ -45,6 +45,10 @@ impl PlannerView {
         self.names_stale();
         self.confirm_delete = None;
         self.review_log = None;
+        self.fight_pick = None;
+        // 前のプランについての知らせを残さない
+        self.import_msg = None;
+        self.status = SharedString::default();
         self.sheet_msg = None;
         self.sheet_confirm = None;
         self.sheet_choices.clear();

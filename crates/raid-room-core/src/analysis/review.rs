@@ -25,7 +25,7 @@ pub struct Deviation {
     /// 予定の配置（Missing・Early・Late のとき）
     pub placement_id: Option<String>,
     pub planned: Option<f32>,
-    /// 使った時刻。プランの時間軸に合わせたもの（`align_log`）
+    /// 使った時刻。プランの時間軸に合わせたもの（`shifts`）
     pub actual: Option<f32>,
     pub kind: DeviationKind,
 }
@@ -121,47 +121,137 @@ pub fn match_members(plan: &Plan, actual: &Plan) -> Vec<(String, String)> {
 /// ログの攻撃をプランの同じ攻撃とみなす幅（秒）。直前までのずれを引いたあとで比べる
 const ALIGN_SEC: f32 = 6.0;
 
-/// ログの攻撃とプランの攻撃を、名前と時刻の近さで結ぶ（ログの番号, プランの番号, 時刻の差）。ログの時刻順
+/// ログの攻撃とプランの攻撃を、名前と時刻の近さで結ぶ（ログの番号, プランの番号, 時刻の差）。ログの時刻順。
+///
+/// 時刻は、直前までのずれを引いて比べる。フェーズが変わるとずれが急に変わるので、変わった直後はフェーズの始まりの差も試す。
+/// 続けて来る同じ名前の攻撃は、まとめて順番を保って結ぶ（`pair_run`）
 pub(super) fn match_events(plan: &Plan, actual: &Plan) -> Vec<(usize, usize, f32)> {
     let mut log: Vec<(usize, &BossEvent)> = actual.events.iter().enumerate().collect();
     log.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
+    let mut planned: Vec<(usize, &BossEvent)> = plan.events.iter().enumerate().collect();
+    planned.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
+    let mut done = vec![false; actual.events.len()];
     let mut used = vec![false; plan.events.len()];
     let mut raw: Vec<(usize, usize, f32)> = Vec::new();
-    for (li, e) in log {
-        let recent = median(raw.iter().rev().take(5).map(|(_, _, d)| *d)).unwrap_or(0.0);
-        let near = plan
-            .events
-            .iter()
-            .enumerate()
-            .filter(|(i, p)| !used[*i] && p.name == e.name)
-            .map(|(i, p)| (i, e.time - p.time))
-            .filter(|(_, d)| (d - recent).abs() <= ALIGN_SEC)
-            .min_by(|a, b| (a.1 - recent).abs().total_cmp(&(b.1 - recent).abs()));
-        if let Some((i, d)) = near {
-            used[i] = true;
-            raw.push((li, i, d));
+    // 結んだ攻撃のうち、数の合うところのもの（時刻, ずれ）
+    let mut sure: Vec<(f32, f32)> = Vec::new();
+    for (n, (li, e)) in log.iter().enumerate() {
+        if done[*li] {
+            continue;
+        }
+        let mut run = vec![(*li, e.time)];
+        for (i, o) in log[n + 1..].iter().filter(|(_, o)| o.name == e.name) {
+            if o.time - run.last().map_or(e.time, |r| r.1) > ALIGN_SEC {
+                break;
+            }
+            run.push((*i, o.time));
+        }
+        run.iter().for_each(|(i, _)| done[*i] = true);
+        let recent = median(sure.iter().rev().take(5).map(|(_, d)| *d)).unwrap_or(0.0);
+        let phase = phase_shift(plan, actual, e.time).filter(|(start, _)| sure.last().is_none_or(|(t, _)| t < start)).map(|(_, d)| d);
+        let pairs = phase.into_iter().chain([recent]).find_map(|base| {
+            let near = |t: f32| run.iter().any(|r| (r.1 - t - base).abs() <= ALIGN_SEC);
+            let cands: Vec<(usize, f32)> =
+                planned.iter().filter(|(i, p)| !used[*i] && p.name == e.name && near(p.time)).map(|(i, p)| (*i, p.time)).collect();
+            let pairs = pair_run(&run, &cands, base);
+            (!pairs.is_empty()).then_some(pairs)
+        });
+        for (li, pi) in pairs.unwrap_or_default() {
+            used[pi] = true;
+            let (l, p) = (&actual.events[li], &plan.events[pi]);
+            raw.push((li, pi, l.time - p.time));
+            if same_count(plan, actual, p, l) {
+                sure.push((l.time, l.time - p.time));
+            }
         }
     }
+    raw.sort_by(|a, b| actual.events[a.0].time.total_cmp(&actual.events[b.0].time));
     raw
 }
 
-/// ログの時刻をプランの時刻に直すためのずれ（ログの時刻, その攻撃でのずれ）。
-/// フェーズの移る早さは練習ごとに違い、絶では後半が数秒ずれる。攻撃どうしを名前で結んで、その差を測る。
-/// 結び違いに引っぱられないよう、前後をあわせた5件の中央値にする
-fn align_log(plan: &Plan, actual: &Plan) -> Vec<(f32, f32)> {
-    let raw = match_events(plan, actual);
-    (0..raw.len())
-        .map(|i| {
-            let around = &raw[i.saturating_sub(2)..(i + 3).min(raw.len())];
-            (actual.events[raw[i].0].time, median(around.iter().map(|(_, _, d)| *d)).unwrap_or(0.0))
-        })
-        .collect()
+/// 続けて来る同じ名前の攻撃どうし（番号, 時刻。時刻順）を、順番を保って結ぶ。ずれ（`base` を引いたあと）の合計が
+/// いちばん小さくなる組み方にし、相手がないものは1つにつき ALIGN_SEC の半分のずれと数える。
+/// 近い順に決めると、全部が少し早いときに1つずつずれ、数が増減しているときは隣と結んでしまう
+fn pair_run(log: &[(usize, f32)], plan: &[(usize, f32)], base: f32) -> Vec<(usize, usize)> {
+    const ALONE: f32 = ALIGN_SEC / 2.0;
+    let gap = |l: usize, p: usize| (log[l].1 - plan[p].1 - base).abs();
+    // cost[l][p]: ログの l 番目から、プランの p 番目からの残りを結んだときの、いちばん小さい合計
+    let mut cost = vec![vec![0.0f32; plan.len() + 1]; log.len() + 1];
+    for l in (0..=log.len()).rev() {
+        for p in (0..=plan.len()).rev() {
+            cost[l][p] = match (l < log.len(), p < plan.len()) {
+                (true, true) => (gap(l, p) + cost[l + 1][p + 1]).min(ALONE + cost[l + 1][p]).min(ALONE + cost[l][p + 1]),
+                (true, false) => ALONE + cost[l + 1][p],
+                (false, true) => ALONE + cost[l][p + 1],
+                (false, false) => 0.0,
+            };
+        }
+    }
+    let (mut l, mut p, mut out) = (0, 0, Vec::new());
+    while l < log.len() && p < plan.len() {
+        if cost[l][p] == gap(l, p) + cost[l + 1][p + 1] {
+            out.push((log[l].0, plan[p].0));
+            (l, p) = (l + 1, p + 1);
+        } else if cost[l][p] == ALONE + cost[l + 1][p] {
+            l += 1;
+        } else {
+            p += 1;
+        }
+    }
+    out
+}
+
+/// ログのその時刻のフェーズの始まりと、プランの同じ名前のフェーズの始まりとの差
+fn phase_shift(plan: &Plan, actual: &Plan, t: f32) -> Option<(f32, f32)> {
+    let ph = actual.phases.iter().filter(|p| p.start <= t).max_by(|a, b| a.start.total_cmp(&b.start))?;
+    let planned = plan.phases.iter().find(|p| p.name == ph.name)?;
+    Some((ph.start, ph.start - planned.start))
+}
+
+/// 前後に同じ名前の攻撃が、ログとプランで同じ数だけあるか。数が違う（人の立ち位置で当たる回数が変わるものなど）と、
+/// どれとどれが同じか決められず、ずれを測る手がかりにならない
+fn same_count(plan: &Plan, actual: &Plan, planned: &BossEvent, logged: &BossEvent) -> bool {
+    let near = |p: &Plan, e: &BossEvent| p.events.iter().filter(|o| o.name == e.name && (o.time - e.time).abs() <= ALIGN_SEC).count();
+    near(plan, planned) == near(actual, logged)
+}
+
+/// ある攻撃での、プランとログの時刻のずれ
+pub(super) struct Shift {
+    pub planned: f32,
+    pub logged: f32,
+    /// プランの時刻に足すと、ログの時刻になる
+    pub by: f32,
+}
+
+/// ログの時刻とプランの時刻を行き来するためのずれ。
+/// フェーズの移る早さは練習ごとに違い、絶では後半が数秒ずれる。攻撃どうしを名前で結んで（`match_events`）、その差を測る。
+/// 結び違いに引っぱられないよう、数の合う攻撃だけを使い（1つもなければ全部）、前後をあわせた5件の中央値にする
+pub(super) fn shifts(plan: &Plan, actual: &Plan, pairs: &[(usize, usize, f32)]) -> Vec<Shift> {
+    let pick = |all: bool| -> Vec<Shift> {
+        pairs
+            .iter()
+            .map(|(li, pi, d)| (&actual.events[*li], &plan.events[*pi], *d))
+            .filter(|(l, p, _)| all || same_count(plan, actual, p, l))
+            .map(|(l, p, by)| Shift { planned: p.time, logged: l.time, by })
+            .collect()
+    };
+    let mut raw = pick(false);
+    if raw.is_empty() {
+        raw = pick(true);
+    }
+    let smooth: Vec<f32> =
+        (0..raw.len()).map(|i| median(raw[i.saturating_sub(2)..(i + 3).min(raw.len())].iter().map(|s| s.by)).unwrap_or(0.0)).collect();
+    raw.into_iter().zip(smooth).map(|(s, by)| Shift { by, ..s }).collect()
 }
 
 /// ログの時刻を、いちばん近い攻撃でのずれを引いてプランの時刻に直す
-fn to_plan_time(shifts: &[(f32, f32)], t: f32) -> f32 {
-    let d = shifts.iter().min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs())).map_or(0.0, |(_, d)| *d);
-    t - d
+fn to_plan_time(shifts: &[Shift], t: f32) -> f32 {
+    t - shifts.iter().min_by(|a, b| (a.logged - t).abs().total_cmp(&(b.logged - t).abs())).map_or(0.0, |s| s.by)
+}
+
+/// プランの時刻を、いちばん近い攻撃と同じだけ動かしてログの時刻に直す
+pub(super) fn to_log_time(shifts: &[Shift], t: f32) -> f32 {
+    t + shifts.iter().min_by(|a, b| (a.planned - t).abs().total_cmp(&(b.planned - t).abs())).map_or(0.0, |s| s.by)
 }
 
 fn median(values: impl Iterator<Item = f32>) -> Option<f32> {
@@ -358,10 +448,10 @@ pub fn fixed_since(plan: &Plan, before: &PracticeDay, now: &PracticeSummary) -> 
 
 /// メンバーはジョブで対応づける（同じジョブが2人なら名前が同じ人、なければ順番に）。
 /// ジョブが決まっていない枠は、残っている同じロールの人と対応づける（docs/specs/party-slots.md）。
-/// ログの時刻は、攻撃を手がかりにプランの時間軸に直してから比べる（`align_log`）。
+/// ログの時刻は、攻撃を手がかりにプランの時間軸に直してから比べる（`shifts`）。
 /// スキルごとに、時刻の近いものから対応づけ、ずれが ON_TIME_SEC を超えたら早い・遅い、対応がなければ未使用・予定外。時刻順
 fn compare(plan: &Plan, actual: &Plan, downs: &[Down]) -> Review {
-    let shifts = align_log(plan, actual);
+    let shifts = shifts(plan, actual, &match_events(plan, actual));
     let until = actual.events.iter().map(|e| e.time).chain(actual.placements.iter().map(|p| p.time)).reduce(f32::max);
     let until = until.map(|t| to_plan_time(&shifts, t));
     let map = match_members(plan, actual);

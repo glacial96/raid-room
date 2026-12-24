@@ -36,7 +36,7 @@ fn main() {
     let log = &latest.pull.plan;
     let (book, log_book) = (skills.for_plan(&plan).unwrap_or(skills.latest()), skills.for_plan(log).unwrap_or(skills.latest()));
     let table = pull_table(&plan, book, &latest.pull, log_book);
-    println!("{} {}回目 {} 比較: {}", log.title, latest.info.number, format_time(latest.secs), table.compared);
+    println!("{} 比較: {}", latest.fight.label(), table.compared);
     for row in &table.rows {
         match &row.attack {
             Some(a) => println!("{:>6} {} {:.0}%", format_time(row.time), a.event.name, a.coverage * 100.0),

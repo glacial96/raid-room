@@ -2,40 +2,45 @@
 
 use super::*;
 
+/// 攻撃を差し替えた結果
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Replaced {
+    /// 動かした割り当ての数
+    pub moved: usize,
+    /// 受けていた攻撃がなくなった割り当ての数
+    pub orphaned: usize,
+    /// 攻撃がなくなって、いっしょに消えたコメントの数
+    pub lost_comments: usize,
+}
+
 /// 攻撃とフェーズだけを、取り込んだものに差し替える（ログを取り直したとき用）。メンバー・割り当て・コメントは残す。
 ///
-/// - 名前が同じで時刻が近い（5秒以内）攻撃は同じ攻撃とみなして ID を引き継ぐ（その攻撃へのコメントも残る）
+/// - 同じ攻撃（照合と同じ結び方。`match_events`）は ID を引き継ぐ（その攻撃へのコメントも残る）
 /// - 割り当ては、受けていた攻撃（attack_for）からのずれを保ったまま、攻撃の新しい時刻に合わせて動かす
-/// - 対応する攻撃がない古い攻撃はコメントごと消え、その攻撃を受けていた割り当ては動かさない
-///
-/// 戻り値は（動かした割り当ての数, 対応する攻撃がなくて動かさなかった数）
-pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> (usize, usize) {
+/// - 対応する攻撃がない古い攻撃はコメントごと消える。その攻撃を受けていた割り当てと、どの攻撃も受けていなかった割り当ては、
+///   いちばん近い攻撃と同じだけ動かす（古い時刻に残すと、まわりの攻撃とずれていく）
+pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Replaced {
     // 差し替える前に、各割り当てが受けていた攻撃とずれを覚える
     // 前後1秒にいちばん近い攻撃があればそれ（攻撃に合わせて置いたもの）、なければ効果中に受ける攻撃
-    let anchors: Vec<(String, String, f32)> = plan
+    let anchors: Vec<(String, Option<(String, f32)>)> = plan
         .placements
         .iter()
-        .filter_map(|p| {
+        .map(|p| {
             let near = plan
                 .events
                 .iter()
                 .filter(|e| (e.time - p.time).abs() <= 1.05)
                 .min_by(|a, b| (a.time - p.time).abs().total_cmp(&(b.time - p.time).abs()));
-            near.or_else(|| attack_for(plan, book, p)).map(|e| (p.id.clone(), e.id.clone(), p.time - e.time))
+            (p.id.clone(), near.or_else(|| attack_for(plan, book, p)).map(|e| (e.id.clone(), p.time - e.time)))
         })
         .collect();
-    let mut unmatched: Vec<String> = plan.events.iter().map(|e| e.id.clone()).collect();
-    for e in imported.events {
-        let best = unmatched
-            .iter()
-            .filter_map(|id| {
-                plan.event(id).filter(|o| o.name == e.name && (o.time - e.time).abs() <= 5.0).map(|o| (id.clone(), (o.time - e.time).abs()))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id);
-        match best {
+    let pairs = match_events(plan, &imported);
+    let shifts = shifts(plan, &imported, &pairs);
+    let mut same: HashMap<usize, String> = pairs.iter().map(|(li, pi, _)| (*li, plan.events[*pi].id.clone())).collect();
+    let unmatched: Vec<String> = plan.events.iter().map(|e| e.id.clone()).filter(|id| !same.values().any(|s| s == id)).collect();
+    for (li, e) in imported.events.into_iter().enumerate() {
+        match same.remove(&li) {
             Some(id) => {
-                unmatched.retain(|u| *u != id);
                 if let Some(o) = plan.event_mut(&id) {
                     *o = BossEvent { id: id.clone(), memo: std::mem::take(&mut o.memo), ..e };
                 }
@@ -48,28 +53,28 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> (usi
             }
         }
     }
+    let comments = plan.comments.len();
     for id in &unmatched {
         plan.remove_event(id);
     }
+    let lost_comments = comments - plan.comments.len();
     plan.phases = imported.phases;
     plan.sort();
     take_hp_from_log(plan, &imported.members, imported.barriers);
     let (mut moved, mut orphaned) = (0, 0);
-    for (pid, eid, offset) in anchors {
-        match plan.event(&eid).map(|e| e.time) {
-            Some(t) => {
-                if let Some(p) = plan.placement_mut(&pid) {
-                    let new = ((t + offset) * 10.0).round() / 10.0;
-                    if (new - p.time).abs() > 0.05 {
-                        p.time = new;
-                        moved += 1;
-                    }
-                }
-            }
-            None => orphaned += 1,
+    for (pid, anchor) in anchors {
+        let attack = anchor.as_ref().and_then(|(eid, offset)| Some(plan.event(eid)?.time + offset));
+        if anchor.is_some() && attack.is_none() {
+            orphaned += 1;
+        }
+        let Some(p) = plan.placement_mut(&pid) else { continue };
+        let new = ((attack.unwrap_or_else(|| to_log_time(&shifts, p.time))) * 10.0).round() / 10.0;
+        if (new - p.time).abs() > 0.05 {
+            p.time = new;
+            moved += 1;
         }
     }
-    (moved, orphaned)
+    Replaced { moved, orphaned, lost_comments }
 }
 
 /// ログから取った最大 HP とバリアの量を、プランに入れる（攻撃だけ差し替えるとき）。

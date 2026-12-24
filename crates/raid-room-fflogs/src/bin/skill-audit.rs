@@ -21,7 +21,7 @@ fn main() {
         let client = Client::connect(http, &id, &secret).await?;
         let mut audit = Audit::default();
         for url in &urls {
-            let raw = client.fetch_fight(&ReportRef::parse(url)?).await?;
+            let (_, raw) = client.fetch_fight(&ReportRef::parse(url)?).await?.done()?;
             eprintln!("読みました: {}", raw.fight_name);
             audit.add(&raw, &book);
         }
