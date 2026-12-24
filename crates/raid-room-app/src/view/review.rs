@@ -67,7 +67,7 @@ impl PlannerView {
             self.status = format!("ログはパッチ {lp}、プランはパッチ {plan_patch} です。パッチで変わったスキルは照合できません").into();
         }
         let result = if night { ReviewResult::Night(Default::default()) } else { ReviewResult::One(Default::default()) };
-        self.review_log = Some(ReviewLog { pulls, result, before: None });
+        self.review_log = Some(ReviewLog { pulls, result, before: None, retimes: Vec::new() });
         self.refresh_review();
         cx.notify();
     }
@@ -76,7 +76,11 @@ impl PlannerView {
     pub(super) fn refresh_review(&mut self) {
         let Some(log) = &mut self.review_log else { return };
         log.result = match &log.result {
-            ReviewResult::Night(_) => ReviewResult::Night(raid_room_core::summarize_practice(&self.plan, &log.pulls)),
+            ReviewResult::Night(_) => {
+                let summary = raid_room_core::summarize_practice(&self.plan, &log.pulls);
+                log.retimes = raid_room_core::suggest_times(&self.plan, &self.book, &summary.habits);
+                ReviewResult::Night(summary)
+            }
             ReviewResult::One(_) => {
                 ReviewResult::One(log.pulls.first().map(|p| raid_room_core::compare_pull(&self.plan, p)).unwrap_or_default())
             }
@@ -130,6 +134,7 @@ impl PlannerView {
         label: String,
         before: Option<&raid_room_core::PlacementCount>,
         tip: String,
+        retime: Option<&raid_room_core::Retime>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
@@ -137,7 +142,7 @@ impl PlannerView {
             .test_support()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_1p5()
             .px_1p5()
             .py_0p5()
             .rounded_md()
@@ -147,7 +152,7 @@ impl PlannerView {
             .child(div().w(px(50.0)).flex_none().text_right().text_xs().child(format_time(t)))
             .child(
                 div()
-                    .w(px(56.0))
+                    .w(px(48.0))
                     .flex_none()
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -158,15 +163,34 @@ impl PlannerView {
                     .child(member.name.clone()),
             )
             .child(self.icon(skill, 20.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_xs()
-                    .child(skill.name.clone())
-                    .when_some(before, |d, b| d.child(div().text_color(text_faint()).child(format!("前回 {} / {}", b.off, b.reached)))),
-            )
-            .child(div().flex_none().text_xs().text_color(color).child(label))
+            .child(div().flex_1().min_w_0().text_xs().child(skill.name.clone()).when_some(before, |d, b| {
+                d.child(div().whitespace_nowrap().text_color(text_faint()).child(format!("前回 {}/{}", b.off, b.reached)))
+            }))
+            .child(div().flex_none().flex().flex_col().items_end().child(div().text_xs().text_color(color).child(label)).when_some(
+                retime.cloned(),
+                |d, r| {
+                    let tip = format!(
+                        "予定を {} に動かします（{}回が予定どおりになり、受ける攻撃は変わりません）",
+                        format_time(r.time),
+                        r.on_time
+                    );
+                    d.child(
+                        Button::new(SharedString::from(format!("retime-{}", r.placement_id)))
+                            .xsmall()
+                            .ghost()
+                            .icon(Ic::Timer)
+                            .label(format_time(r.time))
+                            .tooltip(tip)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(p) = this.plan.placement_mut(&r.placement_id) {
+                                    p.time = r.time;
+                                }
+                                this.changed(cx);
+                            })),
+                    )
+                },
+            ))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             // 一覧を残したまま見られるよう、選択は変えずにその時刻へスクロールするだけ
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -206,7 +230,7 @@ impl PlannerView {
                 DeviationKind::Down => (Ic::Skull, text_dim(), "倒れていた".to_string(), "倒れていて使えなかった"),
             };
             let t = d.planned.or(d.actual).unwrap_or(0.0);
-            list = list.child(self.review_row(format!("rev-{i}"), icon, color, t, member, skill, label, None, tip.to_string(), cx));
+            list = list.child(self.review_row(format!("rev-{i}"), icon, color, t, member, skill, label, None, tip.to_string(), None, cx));
         }
         head.child(list).into_any_element()
     }
@@ -248,6 +272,7 @@ impl PlannerView {
                 format!("{} / {}", h.off(), h.reached),
                 before.and_then(|b| b.count(&h.placement_id)),
                 habit_detail(h),
+                self.review_log.as_ref().and_then(|l| l.retimes.iter().find(|r| r.placement_id == h.placement_id)),
                 cx,
             ));
         }
@@ -288,7 +313,19 @@ impl PlannerView {
             };
             let label = format!("{} / {}", c.off, c.reached);
             let tip = format!("前回は {}回中 {}回、今回は {}回中 {}回ずれた", b.reached, b.off, c.reached, c.off);
-            out = out.child(self.review_row(format!("fixed-{i}"), Ic::CircleCheck, good(), p.time, member, skill, label, Some(b), tip, cx));
+            out = out.child(self.review_row(
+                format!("fixed-{i}"),
+                Ic::CircleCheck,
+                good(),
+                p.time,
+                member,
+                skill,
+                label,
+                Some(b),
+                tip,
+                None,
+                cx,
+            ));
         }
         out
     }

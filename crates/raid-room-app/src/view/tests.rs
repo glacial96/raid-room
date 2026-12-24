@@ -601,6 +601,29 @@ fn reviewing_the_next_night_shows_what_was_fixed(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.storage.load_practice(&v.plan_id).len(), 2));
 }
 
+/// いつも同じだけ遅れる軽減は、押すと予定のほうが動いて一覧から消える。元に戻せる
+#[gpui_kit::test]
+fn a_steady_delay_can_be_moved_into_the_plan(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.events.clear();
+    let (window, view) = open(cx, plan.clone());
+    let mut log = plan.clone();
+    log.placements[0].time += 5.0;
+    let pull = raid_room_core::Pull { plan: log, downs: vec![] };
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Import;
+        v.set_review(vec![pull; 3], true, cx);
+    });
+    frame(cx, window);
+    let p = plan.placements[0].clone();
+    click(cx, window, ElementId::Name(format!("retime-{}", p.id).into()));
+    frame(cx, window);
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&p.id).unwrap().time), p.time + 5.0);
+    assert!(!has(cx, window, "habit-0"));
+    view.update(cx, |v, cx| v.undo(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&p.id).unwrap().time), p.time);
+}
+
 /// コメントに返信・書き直し・削除ができ、表の中のコメントは表示を切り替えられる
 #[gpui_kit::test]
 fn comments_reply_edit_delete(cx: &mut TestAppContext) {

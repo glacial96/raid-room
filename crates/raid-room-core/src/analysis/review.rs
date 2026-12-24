@@ -244,6 +244,45 @@ pub fn summarize_practice(plan: &Plan, pulls: &[Pull]) -> PracticeSummary {
     PracticeSummary { pulls: pulls.len(), deepest, unmatched_members: unmatched, habits: out, counts }
 }
 
+/// 予定の時刻を、実際に使っている時刻へ動かす案
+#[derive(Debug, Clone, PartialEq)]
+pub struct Retime {
+    pub placement_id: String,
+    /// 動かした後の時刻
+    pub time: f32,
+    /// その時刻なら予定どおりになる回数
+    pub on_time: usize,
+}
+
+/// いつも同じだけずれている配置について、予定のほうを動かす案。動かすかは人が決める。
+/// 出すのは、進んだ回の半分より多くが同じ時刻の近くで使っていて、動かしても受ける攻撃が減らず、リキャストの競合も増えないとき
+/// （遅れて攻撃に間に合っていないものは、予定ではなく使い方を直すところなので出さない）
+pub fn suggest_times(plan: &Plan, book: &SkillBook, habits: &[Habit]) -> Vec<Retime> {
+    let conflicting = |p: &Plan| -> HashSet<String> { conflicts(p, book).into_iter().map(|c| c.placement_id).collect() };
+    let already = conflicting(plan);
+    habits
+        .iter()
+        .filter(|h| h.reached >= 3)
+        .filter_map(|h| {
+            let used: Vec<f32> = h.early.iter().map(|s| -s).chain(h.late.iter().copied()).collect();
+            let shift = median(used.iter().copied())?;
+            let on_time = used.iter().filter(|s| (*s - shift).abs() <= ON_TIME_SEC).count();
+            if on_time * 2 <= h.reached {
+                return None;
+            }
+            let time = ((h.time + shift) * 10.0).round() / 10.0;
+            let skill = book.get(&h.skill_id)?;
+            let after = attacks_covered(plan, skill, time);
+            if !attacks_covered(plan, skill, h.time).iter().all(|e| after.contains(e)) {
+                return None;
+            }
+            let mut moved = plan.clone();
+            moved.placement_mut(&h.placement_id)?.time = time;
+            conflicting(&moved).is_subset(&already).then(|| Retime { placement_id: h.placement_id.clone(), time, on_time })
+        })
+        .collect()
+}
+
 /// これ以上ずれたら「よくずれる」とみなす回数
 const HABIT: usize = 2;
 

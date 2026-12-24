@@ -458,6 +458,38 @@ fn habits_count_misses_over_pulls() {
 }
 
 #[test]
+fn suggests_moving_the_plan_only_when_it_still_covers_the_attack() {
+    let book = SkillBook::bundled();
+    let mut plan = Plan::default();
+    plan.members.push(Member::with_job("m1", "MT", "PLD"));
+    boss(&mut plan, "全体", 30.0);
+    plan.events[0].raidwide = true;
+    let id = plan.add_placement("m1", "reprisal", 20.0);
+    let habit = |early: Vec<f32>, late: Vec<f32>, missing: usize, reached: usize| Habit {
+        placement_id: id.clone(),
+        member_id: "m1".into(),
+        skill_id: "reprisal".into(),
+        time: 20.0,
+        reached,
+        missing,
+        early,
+        late,
+        down: 0,
+    };
+    let times = |plan: &Plan, h: Habit| suggest_times(plan, &book, &[h]).into_iter().map(|r| (r.time, r.on_time)).collect::<Vec<_>>();
+    // 5回中4回が5秒ほど遅い。25秒なら30秒の攻撃にまだ間に合う
+    assert_eq!(times(&plan, habit(vec![], vec![5.0, 4.5, 5.5, 5.0], 0, 5)), [(25.0, 4)]);
+    // 遅れて攻撃の後になっている・ばらばら・ほとんど使っていないときは、予定のほうを動かさない
+    assert!(times(&plan, habit(vec![], vec![12.0, 12.0, 12.0], 0, 3)).is_empty());
+    assert!(times(&plan, habit(vec![9.0, 4.0], vec![3.0, 8.0], 0, 4)).is_empty());
+    assert!(times(&plan, habit(vec![], vec![5.0, 5.0], 4, 6)).is_empty());
+    // 動かすと次の使用のリキャストが間に合わなくなる
+    let recast = book.get("reprisal").unwrap().recast;
+    plan.add_placement("m1", "reprisal", 20.0 + recast);
+    assert!(times(&plan, habit(vec![], vec![5.0; 5], 0, 5)).is_empty());
+}
+
+#[test]
 fn practice_days_compare_with_the_day_before() {
     const DAY: f64 = 86_400_000.0;
     let mut plan = Plan::default();

@@ -115,6 +115,8 @@ struct ReviewLog {
     result: ReviewResult,
     /// 前の練習日の控え（1晩ぶんの照合で、残っているとき）
     before: Option<raid_room_core::PracticeDay>,
+    /// 予定のほうを動かす案（いつも同じだけずれている軽減）
+    retimes: Vec<raid_room_core::Retime>,
 }
 
 enum ReviewResult {

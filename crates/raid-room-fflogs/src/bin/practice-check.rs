@@ -4,7 +4,9 @@
 //! プランを省くと、いちばん長い戦闘を予定とみなす。名前は出さない（役割名にする）。
 //! 認証情報は環境変数 FFLOGS_CLIENT_ID / FFLOGS_CLIENT_SECRET から読む。
 
-use raid_room_core::{DeviationKind, Plan, PracticeDay, Pull, SkillBook, compare_pull, fixed_since, format_time, summarize_practice};
+use raid_room_core::{
+    DeviationKind, Plan, PracticeDay, Pull, SkillBook, compare_pull, fixed_since, format_time, suggest_times, summarize_practice,
+};
 use raid_room_fflogs::{Client, Error, Night, Options, pulls_with};
 
 async fn fetch(url: &str) -> Result<Night, Error> {
@@ -61,6 +63,15 @@ fn main() {
             h.late.len(),
             h.down
         );
+    }
+    let retimes = suggest_times(&plan, &book, &summary.habits);
+    println!("よくずれる {}件のうち、予定のほうを動かせるもの {}件", summary.habits.len(), retimes.len());
+    for r in &retimes {
+        let Some((p, h)) = plan.placement(&r.placement_id).zip(summary.habits.iter().find(|h| h.placement_id == r.placement_id)) else {
+            continue;
+        };
+        let skill = book.get(&p.skill_id).map(|s| s.name.as_str()).unwrap_or("?");
+        println!("{:>8} → {:>8} {skill}  {}/{}回が予定どおりになる", format_time(p.time), format_time(r.time), r.on_time, h.reached);
     }
     // 前の練習日と比べる（同じプランで両方を数える）
     let Some(before) = args.get(2) else { return };
