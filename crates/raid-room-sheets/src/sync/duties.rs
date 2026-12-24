@@ -19,8 +19,18 @@ pub(super) struct Written {
     /// 書かれていたセル（「B5」）
     pub(super) cell: String,
     pub(super) text: String,
-    /// 書かれた行が、アプリの書いた表（`expected`）のどのセルにあたるか（0始まり）。どの行でもなければ、その人の見出し
-    pub(super) at: (usize, usize),
+    pub(super) place: Place,
+}
+
+/// 書かれたものが、アプリの書いたもののどこにあたるか
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Place {
+    /// 表（`expected`）のセル（0始まり）。どの行でもなければ、その人の見出し
+    Table(usize, usize),
+    /// 左の名前の列の、この行（タブの行。0始まり）
+    Margin(usize),
+    /// 上の案内
+    Guide,
 }
 
 /// 書くセル（API の形）の文字
@@ -72,11 +82,11 @@ pub(super) fn read(expected: &Text, frame: &[((usize, usize), String)], now: &Gr
             if text.is_empty() || frame.iter().any(|f| f.1 == *text) {
                 continue;
             }
-            // 名前を書き換えたなら、その人の見出しへ
+            // 名前を書き換えたなら、元の名前に戻す
             let was = frame.iter().find(|f| f.0 == (r, c) && corner == usual).map(|f| f.1.clone()).unwrap_or_default();
-            let member = if c < left { r.saturating_sub(top + DUTY_TABLE_HEAD) * DUTY_WIDTH } else { 0 };
-            let at = (0, if expected.first().is_some_and(|h| member < h.len()) { member } else { 0 });
-            written.push(Written { cell: format!("{}{}", a1_col(c), r + 1), text: std::mem::replace(text, was), at });
+            // メモは書いたセルに付ける。挿入した行や列なら、その端に
+            let place = if r < top { Place::Guide } else { Place::Margin(r) };
+            written.push(Written { cell: format!("{}{}", a1_col(c), r + 1), text: std::mem::replace(text, was), place });
         }
     }
     clean.resize(clean.len().max(top + table.len()), Vec::new());
@@ -145,7 +155,11 @@ fn written(expected: &Text, mut now: Text, corner: (usize, usize)) -> (Vec<Writt
                     fixes.push(((r, c0 + i), app));
                 }
                 if !text.is_empty() && fixes.last().is_some_and(|f| f.0 == (r, c0 + i)) {
-                    out.push(Written { cell: name(r, c0 + i), text, at: e.map_or((0, home), |e| (e, home + i)) });
+                    out.push(Written {
+                        cell: name(r, c0 + i),
+                        text,
+                        place: e.map_or(Place::Table(0, home), |e| Place::Table(e, home + i)),
+                    });
                 }
             }
         }
@@ -154,7 +168,7 @@ fn written(expected: &Text, mut now: Text, corner: (usize, usize)) -> (Vec<Writt
     let last = heads.last().map_or(0, |h| h.0);
     for (r, row) in now.iter().enumerate() {
         for (c, text) in row.iter().enumerate().filter(|(c, v)| !v.is_empty() && !seen.contains(&(r, *c))) {
-            out.push(Written { cell: name(r, c), text: text.clone(), at: (0, last) });
+            out.push(Written { cell: name(r, c), text: text.clone(), place: Place::Table(0, last) });
         }
     }
     for ((r, c), app) in fixes {
@@ -184,8 +198,15 @@ mod tests {
         rows.iter().map(|r| r.iter().map(|v| v.to_string()).collect()).collect()
     }
 
+    fn at(place: Place) -> (usize, usize) {
+        match place {
+            Place::Table(r, c) => (r, c),
+            _ => panic!("表の外: {place:?}"),
+        }
+    }
+
     fn found(now: &Grid) -> Vec<(String, String, (usize, usize))> {
-        read(&table(), &[], now, "", 1).written.into_iter().map(|w| (w.cell, w.text, w.at)).collect()
+        read(&table(), &[], now, "", 1).written.into_iter().map(|w| (w.cell, w.text, at(w.place))).collect()
     }
 
     #[test]

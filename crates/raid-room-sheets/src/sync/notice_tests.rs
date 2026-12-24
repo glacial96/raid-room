@@ -186,14 +186,18 @@ fn text_written_around_the_duty_table_is_kept_as_a_note() {
         t.put(0, 0, json!("集合21時"));
         t.put(0, 1, json!("案内を書き換えた"));
         t.put(DUTY_HEAD_ROWS + 1, 0, json!("ST さん"));
+        t.put(DUTY_HEAD_ROWS + 2, 0, json!("名前の下"));
     });
     let r = a.sync(&s);
-    let texts = [("A1", "集合21時"), ("B1", "案内を書き換えた"), ("A5", "ST さん")];
-    assert_eq!(r.sheet_edits.warnings.len(), 3, "{:?}", r.sheet_edits.warnings);
+    let texts = [("A1", "集合21時"), ("B1", "案内を書き換えた"), ("A5", "ST さん"), ("A6", "名前の下")];
+    assert_eq!(r.sheet_edits.warnings.len(), 4, "{:?}", r.sheet_edits.warnings);
     for (cell, text) in texts {
         assert!(r.sheet_edits.warnings.iter().any(|w| w.contains(&format!("{cell}: 「{text}」"))), "{:?}", r.sheet_edits.warnings);
         assert!(noted(&mut s.book(), "担当", text), "{text}");
     }
+    let note = |r: usize| s.book().tab("担当").paint(r, 0).cell()["note"].as_str().unwrap_or_default().to_string();
+    assert!(note(DUTY_HEAD_ROWS + 1).contains("ST さん"), "書いたセルに付く");
+    assert!((DUTY_HEAD_ROWS..DUTY_HEAD_ROWS + 3).any(|r| note(r).contains("名前の下")), "名前の列に付く");
     assert!(a.sync(&s).sheet_edits.warnings.is_empty());
 }
 

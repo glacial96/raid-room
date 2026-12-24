@@ -737,9 +737,12 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     let read = duties::read(&table, &frame, grid, wrote, version(existing).unwrap_or(VIEW_VERSION));
                     paints = DutyPaints::read(&read.clean, p, read.corner);
                     for w in read.written {
-                        paints.add_written(&table, w.at, &w.text);
+                        paints.add_written(&table, &read.clean, read.corner, &w);
                         edits.warnings.push(format!("「{title}」の {}: 「{}」は取り込めないので、セルのメモに移しました", w.cell, w.text));
                     }
+                }
+                if let Some(before) = &before {
+                    paints.follow_members(before, &merged);
                 }
                 let cells = frame_duties(&merged, id, table);
                 let look = duties::digest(&duties::text_of(&cells));
