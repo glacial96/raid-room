@@ -1255,6 +1255,8 @@ fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppCont
     frame(cx, window);
     click(cx, window, "me-m1");
     assert_eq!(view.read_with(cx, |v, _| v.my_name().map(str::to_string)), Some("MT".to_string()));
+}
+
 /// ライブログの直前の回。`names`: ログの攻撃の名前（20秒と60秒）
 fn live_pull(fight: u64, names: [&str; 2]) -> raid_room_fflogs::LatestPull {
     let mut log = small_plan();
