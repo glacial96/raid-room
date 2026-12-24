@@ -1535,6 +1535,40 @@ fn undo_after_a_sync_keeps_what_others_wrote(cx: &mut TestAppContext) {
     });
 }
 
+/// シートで自分の名前が直されても、「自分」は付いてきて、同期を待つあいだに答えた出欠も1人分のまま
+#[gpui_kit::test]
+fn being_renamed_on_the_sheet_keeps_me_and_my_answers(cx: &mut TestAppContext) {
+    use raid_room_core::Attend;
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        let sent = v.plan.clone();
+        finish_sync(v, &sent, Some(&sent), &sent, &Default::default(), cx);
+        let (old, day) = (sent.members[0].name.clone(), v.room.schedule.add("2090-01-08", "21:00", "", "t"));
+        v.room.schedule.set_reply(&day, &old, Some(Attend::Yes));
+        v.ui.me.insert(v.room_id.clone(), old.clone());
+        let before = v.room.schedule.clone();
+        // 待つあいだに、答えを変えた
+        v.room.schedule.set_reply(&day, &old, Some(Attend::Maybe));
+        let (mut synced, mut schedule) = (sent.clone(), before.clone());
+        synced.members[0].name = "新しい名前".into();
+        schedule.rename_members(&[(old, "新しい名前".into())]);
+        let report = raid_room_sheets::SyncReport {
+            plan_id: "pa".into(),
+            plan: synced,
+            sheet_edits: Default::default(),
+            notes: Vec::new(),
+            schedule,
+            sheet_title: String::new(),
+        };
+        let link = v.history.link();
+        let sent = super::sheets::Sent { sheet: "sheet".into(), plan: sent, schedule: before, had_base: true, joined: false, link };
+        v.sheet_synced(report, sent, cx);
+        assert_eq!(v.my_name(), Some("新しい名前"));
+        let replies: Vec<_> = v.room.schedule.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
+        assert_eq!(replies, [("新しい名前", Attend::Maybe)]);
+    });
+}
+
 /// 初めての同期でシートのプランに置き換わったあと、その前まで戻すと、内容は崩れず、シートとのつながりも外れる。やり直すと戻る
 #[gpui_kit::test]
 fn undoing_past_the_first_sync_unlinks_the_sheet(cx: &mut TestAppContext) {

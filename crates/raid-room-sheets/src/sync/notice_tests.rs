@@ -48,6 +48,27 @@ fn comments_with_an_unreadable_member_or_time_wait_for_a_fix() {
     assert!(a.plan.comments.iter().any(|c| c.body == "メモ0" && c.target == CommentTarget::Member { member: "m2".into(), time: 20.0 }));
 }
 
+/// 文を隣の「対象」の列に書いても、消さずに残して、書く列を知らせる。「内容」に書き直せば取り込む
+#[test]
+fn a_comment_written_in_the_wrong_column_stays() {
+    let (s, mut a, _) = start();
+    s.edit(|b| b.tab("コメント").type_row(0, &[(1, "0:20"), (2, "ST"), (3, "ここで使う")]));
+    for _ in 0..2 {
+        let r = a.sync(&s);
+        assert_eq!((a.plan.comments.len(), r.sheet_edits.warnings.len()), (0, 1), "{:?}", r.sheet_edits.warnings);
+        let mut b = s.book();
+        assert_eq!(b.tab("コメント").cells[1][3], "ここで使う");
+        assert!(noted(&mut b, "コメント", "「内容」の列に"));
+    }
+    s.edit(|b| {
+        b.tab("コメント").put(1, 3, json!(""));
+        b.tab("コメント").put(1, 4, json!("ここで使う"));
+    });
+    a.sync(&s);
+    assert_eq!(a.plan.comments[0].body, "ここで使う");
+    assert_settled(&s, &mut a);
+}
+
 /// 今あるコメントのメンバー・時刻を読めない値にしても、あて先は変わらず、ほかの直しは入る
 #[test]
 fn an_unreadable_target_does_not_move_an_existing_comment() {

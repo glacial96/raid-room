@@ -95,6 +95,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     };
     let (c_id, c_time, c_member, c_body, c_author, c_reply) = (c[0], c[1], c[2], c[3], c[4], c[5]);
     let (s_time, s_member, s_body, s_author) = (c[6], c[7], c[8], c[9]);
+    let c_target = find(COMMENT_HEADERS[3]).unwrap_or(usize::MAX);
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
     let tenth = |v: Option<f32>| v.map(|t| (t * 10.0).round() as i64);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -145,14 +146,15 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                 }
             } else {
                 // 書きかけの行（時刻やメンバーだけ）。消さずに残し、内容が書かれたら取り込む
-                out.kept.extend(kept_line(
-                    IN_COMMENTS,
-                    &head,
-                    ri,
-                    row,
-                    &skip,
-                    "内容がまだないので、取り込んでいません。内容を書いてください",
-                ));
+                let mut why = "内容がまだないので、取り込んでいません。内容を書いてください";
+                let mut skip = skip.clone();
+                if row.get(c_target).is_some_and(|v| !cell_str(v).is_empty()) {
+                    // 隣の「対象」に書いた。アプリが書く列だが、書いた文が消えないように残す
+                    skip.retain(|h| *h != COMMENT_HEADERS[3]);
+                    why = "取り込んでいません。文は「内容」の列に書いてください";
+                    out.warnings.push(format!("コメントの {}行目: 内容がないので、取り込んでいません", ri + 1));
+                }
+                out.kept.extend(kept_line(IN_COMMENTS, &head, ri, row, &skip, why));
             }
             continue;
         }

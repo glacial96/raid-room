@@ -305,6 +305,11 @@ impl PlannerView {
                 None => (sent.schedule, now),
             }
         };
+        // シートで名前が変わった人は、同期を待つあいだに答えた出欠と「自分」も、新しい名前にする
+        let renames = if sent.had_base { sent.plan.renames_to(&r.plan) } else { Vec::new() };
+        let (mut base, mut mine) = (base, mine);
+        base.rename_members(&renames);
+        mine.rename_members(&renames);
         let (schedule, more) = raid_room_sheets::rebase_schedule(&base, &mine, &r.schedule);
         notes.extend(more);
         if self.room_id != sent.sheet {
@@ -312,6 +317,10 @@ impl PlannerView {
         }
         self.room = raid_room_store::Room { title: r.sheet_title, schedule, synced_schedule: Some(r.schedule) };
         self.save_room();
+        let me = self.my_name().and_then(|me| renames.iter().find(|r| r.0 == me)).cloned();
+        if let Some((old, new)) = me {
+            self.rename_me(&old, &new);
+        }
         if let Some(n) = before.map(|b| self.offer_left_behind(&b)).filter(|n| *n > 0) {
             notes.push(format!("つなぐ前の練習日 {n}件を、「日程」で足せます"));
         }

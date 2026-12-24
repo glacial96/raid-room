@@ -170,11 +170,15 @@ impl Schedule {
     }
 
     /// メンバーの名前が変わったので、出欠の名前も変える（(前の名前, 新しい名前)。入れ替えもできるように、まとめて変える）。
-    /// 新しい名前の答えがもうあれば、変えない。変わったら true
+    /// 新しい名前の答えがもうある・2人が同じ名前になるなら、答えが1つに重なってしまうので、変えない。変わったら true
     pub fn rename_members(&mut self, renames: &[(String, String)]) -> bool {
         let mut changed = false;
         for s in &mut self.sessions {
             let mut moves: Vec<&(String, String)> = renames.iter().filter(|(old, _)| s.replies.contains_key(old)).collect();
+            let twice = |(_, new): &(String, String)| moves.iter().filter(|r| r.1 == *new).count() > 1;
+            let clash: Vec<bool> = moves.iter().map(|r| twice(r)).collect();
+            let mut clash = clash.into_iter();
+            moves.retain(|_| !clash.next().unwrap_or(false));
             // 行き先に、ここで動かない答えがあるものは外す（外すと、そこへ動くはずだったものも外れる）
             loop {
                 let leaving: Vec<&String> = moves.iter().map(|r| &r.0).collect();
@@ -270,11 +274,11 @@ pub fn read_date(s: &str, today: &str) -> Option<String> {
 }
 
 /// スプレッドシートに「1/15」と書くと、シートがその年の 1/15 にする。12月に書いたのなら次の年のこと。
-/// 今年の日付で、半年より前なら、次の年の同じ日を返す
+/// 半年より前で、次の年にすると最近か先の日になるなら、次の年の同じ日を返す（年末に書いて、年明けに同期したときも）
 pub fn next_year_if_long_past(date: &str, today: &str) -> Option<String> {
-    let ((y, m, d), (this_year, ..)) = (parse_date(date)?, parse_date(today)?);
+    let (y, m, d) = parse_date(date)?;
     let next = format_date(y + 1, m, d);
-    (y == this_year && *date < *add_days(today, -183)? && parse_date(&next).is_some()).then_some(next)
+    (*date < *add_days(today, -183)? && next >= add_days(today, -30)? && parse_date(&next).is_some()).then_some(next)
 }
 
 /// 全角の数字と記号を半角に
@@ -421,6 +425,7 @@ mod tests {
         }
         // シートが今年にした日付
         assert_eq!(next_year_if_long_past("2026-01-15", "2026-12-24").as_deref(), Some("2027-01-15"));
+        assert_eq!(next_year_if_long_past("2026-01-15", "2027-01-02").as_deref(), Some("2027-01-15"));
         for keep in ["2026-10-01", "2025-01-15", "2027-01-15"] {
             assert_eq!(next_year_if_long_past(keep, "2026-12-24"), None, "{keep}");
         }
@@ -478,6 +483,9 @@ mod tests {
         assert!(!s.rename_members(&pairs(&[("a", "b"), ("b", "c"), ("いない", "d")])));
         assert_eq!(s, was);
         assert!(s.rename_members(&pairs(&[("a", "b"), ("b", "d")])));
+        let was_two = s.clone();
+        assert!(!s.rename_members(&pairs(&[("b", "同じ"), ("d", "同じ")])));
+        assert_eq!(s, was_two);
         let got: Vec<_> = s.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
         assert_eq!(got, [("b", Attend::Yes), ("c", Attend::Maybe), ("d", Attend::No)]);
     }
