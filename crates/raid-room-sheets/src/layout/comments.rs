@@ -2,13 +2,23 @@
 
 use super::*;
 
-pub const COMMENT_HEADERS: [&str; 7] = ["ID", "時刻", "メンバー", "対象", "内容", "書いた人", "返信先"];
+pub const COMMENT_HEADERS: [&str; 8] = ["ID", "時刻", "メンバー", "対象", "内容", "書いた人", "返信", "返信先"];
+pub const C_ID: usize = 0;
+pub const C_TIME: usize = 1;
+pub const C_MEMBER: usize = 2;
+pub const C_TARGET: usize = 3;
+pub const C_BODY: usize = 4;
+pub const C_AUTHOR: usize = 5;
+/// 人が返信を書く欄。いつも空で書き出し、書かれたものは次の同期で返信の行になる
+pub const C_REPLY: usize = 6;
+/// 返信先のコメントの ID（非表示）
+pub const C_REPLY_TO: usize = 7;
 pub const EVERYONE: &str = "全体";
 /// 「書いた人」が空のコメントの書き手
 pub(super) const SHEET_AUTHOR: &str = "スプレッドシート";
 
-/// コメントの表の1行（ID列を含む7列。最後の列は返信先のコメントの ID）
-pub fn comment_row(plan: &Plan, book: &SkillBook, c: &Comment) -> [String; 7] {
+/// コメントの表の1行（[`COMMENT_HEADERS`] の列）
+pub fn comment_row(plan: &Plan, book: &SkillBook, c: &Comment) -> [String; 8] {
     let member_name = |id: &str| plan.member(id).map(|m| m.name.clone()).unwrap_or_default();
     let (time, member, target) = match &c.target {
         CommentTarget::Event(id) => match plan.event(id) {
@@ -24,7 +34,7 @@ pub fn comment_row(plan: &Plan, book: &SkillBook, c: &Comment) -> [String; 7] {
         CommentTarget::Plan => (String::new(), EVERYONE.to_string(), "プラン全体".into()),
     };
     let target = if c.reply_to.is_some() { format!("↳ 返信（{target}）") } else { target };
-    [c.id.clone(), time, member, target, c.body.clone(), c.author.clone(), c.reply_to.clone().unwrap_or_default()]
+    [c.id.clone(), time, member, target, c.body.clone(), c.author.clone(), String::new(), c.reply_to.clone().unwrap_or_default()]
 }
 
 /// コメントの行の「時刻」「メンバー」から、コメントの対象を決める。
@@ -48,6 +58,7 @@ pub const COMMENT_SNAP_HEADERS: [&str; 4] = ["書き出し:時刻", "書き出�
 ///
 /// - ID のある行: 隠し列（書き出したときの値）と比べて、直したところだけ当てる。内容を空にしたら削除。時刻・メンバーを直したら対象を付け直す
 /// - ID のない行と、行ごとコピーして直した行: 内容があれば新しいコメント
+/// - 「返信」の欄に書いた: その行のコメントへの返信を足す
 /// - 正本にあるのに、タブから行ごと消えたコメント: 削除
 ///
 /// 列は1行目の名前で探す。見つからなければ Err（理由）
@@ -55,16 +66,18 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let mut out = SheetEdits::default();
     let head: Vec<String> = grid.first().map(|r| r.iter().map(cell_str).collect()).unwrap_or_default();
     let find = |h: &str| head.iter().position(|x| x == h);
-    let cols: Option<Vec<usize>> =
-        [COMMENT_HEADERS[0], COMMENT_HEADERS[1], COMMENT_HEADERS[2], COMMENT_HEADERS[4], COMMENT_HEADERS[5], COMMENT_HEADERS[6]]
-            .iter()
-            .chain(COMMENT_SNAP_HEADERS.iter())
-            .map(|h| find(h))
-            .collect();
+    let cols: Option<Vec<usize>> = [C_ID, C_TIME, C_MEMBER, C_BODY, C_AUTHOR, C_REPLY_TO]
+        .iter()
+        .map(|i| &COMMENT_HEADERS[*i])
+        .chain(COMMENT_SNAP_HEADERS.iter())
+        .map(|h| find(h))
+        .collect();
     let Some(c) = cols else {
         return Err("コメントのタブの見出しが見つかりません".into());
     };
     let (c_id, c_time, c_member, c_body, c_author, c_reply) = (c[0], c[1], c[2], c[3], c[4], c[5]);
+    // 返信を書く欄は、前の版が書いた表にはない
+    let c_answer = find(COMMENT_HEADERS[C_REPLY]);
     let (s_time, s_member, s_body, s_author) = (c[6], c[7], c[8], c[9]);
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
     let tenth = |v: Option<f32>| v.map(|t| (t * 10.0).round() as i64);
@@ -80,12 +93,17 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let owners = whose(&lines, 0);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_COMMENTS, r, id)));
     let mut adds = Vec::new();
-    let skip: Vec<&str> = [COMMENT_HEADERS[0], COMMENT_HEADERS[3], COMMENT_HEADERS[6]].into_iter().chain(COMMENT_SNAP_HEADERS).collect();
+    let skip: Vec<&str> = [C_ID, C_TARGET, C_REPLY_TO].map(|i| COMMENT_HEADERS[i]).into_iter().chain(COMMENT_SNAP_HEADERS).collect();
+    let mut answers: Vec<Answer> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let owner = owners[ri];
         // 隠し列（書き出したときの値と返信先）のある行
         let hidden = &grid[owner.from.unwrap_or(ri)];
         let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
+        let answer = c_answer.map(|c| get(row, c)).unwrap_or_default();
+        if !id.is_empty() && !answer.is_empty() {
+            answers.push(Answer { row: ri, to: id.clone(), body: answer.clone() });
+        }
         if owner.copy {
             if lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now) {
                 out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。元の行と同じなので、足しませんでした", ri + 1));
@@ -101,14 +119,12 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                 adds.push((ri, row.get(c_time).and_then(time_value), get(row, c_member), body, get(row, c_author), reply));
             } else {
                 // 書きかけの行（時刻やメンバーだけ）。消さずに残し、内容が書かれたら取り込む
-                out.kept.extend(kept_line(
-                    IN_COMMENTS,
-                    &head,
-                    ri,
-                    row,
-                    &skip,
-                    "内容がまだないので、取り込んでいません。内容を書いてください",
-                ));
+                let reason = if answer.is_empty() {
+                    "内容がまだないので、取り込んでいません。内容を書いてください"
+                } else {
+                    "どのコメントへの返信か分からないので、取り込んでいません。返信したいコメントの行の「返信」の欄に書いてください"
+                };
+                out.kept.extend(kept_line(IN_COMMENTS, &head, ri, row, &skip, reason));
             }
             continue;
         }
@@ -160,5 +176,36 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         out.added += 1;
     }
     plan.fix_replies();
+    add_answers(plan, answers, &head, grid, &mut out);
     Ok(out)
+}
+
+/// 「返信」の欄に書かれたもの
+struct Answer {
+    /// 書かれた行
+    row: usize,
+    /// その行のコメントの ID
+    to: String,
+    body: String,
+}
+
+/// 「返信」の欄に書かれたものを、その行のコメントへの返信として足す（欄は、書き出すときに空に戻る）。
+/// 返信先が消されていたら、書いたものを表の下に残す
+fn add_answers(plan: &mut Plan, answers: Vec<Answer>, head: &[String], grid: &Grid, out: &mut SheetEdits) {
+    let mut done: Vec<(String, String)> = Vec::new();
+    for Answer { row, to, body } in answers {
+        // 行ごとコピーすると、同じ返信が2つになる
+        if done.contains(&(to.clone(), body.clone())) {
+            continue;
+        }
+        if plan.add_reply(&to, SHEET_AUTHOR, &body).is_some() {
+            out.added += 1;
+        } else {
+            out.warnings.push(format!("コメントの {}行目: 返信先のコメントが消されているので、返信「{body}」は足しませんでした", row + 1));
+            let others: Vec<&str> = head.iter().map(String::as_str).filter(|h| *h != COMMENT_HEADERS[C_REPLY]).collect();
+            let reason = "返信先のコメントが消されているので、取り込んでいません。残すなら「内容」の欄に移すと、新しいコメントになります";
+            out.kept.extend(kept_line(IN_COMMENTS, head, row, &grid[row], &others, reason));
+        }
+        done.push((to, body));
+    }
 }

@@ -367,7 +367,7 @@ fn sorting_only_the_visible_columns_changes_nothing() {
             b.tab("軽減表").dress(r, COL_NAME, bg(YELLOW));
             let (rows, cols) = (b.tab("軽減表").below(), b.tab("軽減表").cells[KEY_ROW].len());
             sort_visible(b, "軽減表", HEADER_ROWS..rows, 2..cols, COL_NAME, down);
-            sort_visible(b, "コメント", 1..10, 1..6, 1, down);
+            sort_visible(b, "コメント", 1..10, 1..7, 1, down);
             let end = b.tab("日程").cells[0].len();
             sort_visible(b, "日程", 1..10, 2..end, S_DATE, down);
         });
@@ -507,7 +507,7 @@ fn tabs_from_the_previous_version_are_brought_up_to_date() {
         b.tab("担当").dress(r, 1, bg(YELLOW));
         for t in &mut b.tabs {
             for m in &mut t.metadata {
-                m.2 = m.2.replace("|2|", "|1|");
+                m.2 = m.2.replace("|3|", "|1|");
             }
         }
         b.tabs.sort_by_key(|t| ["軽減表", "コメント", "担当", "メンバー", "日程"].iter().position(|x| *x == t.title));
@@ -558,4 +558,79 @@ fn paint_on_the_duty_tab_survives_edited_headers_and_reordered_members() {
     assert_eq!(me["note"], "わたし", "並べ替えた先の行");
     assert!(me["userEnteredFormat"]["backgroundColor"].is_object());
     assert_eq!(mine(&mut b, "担当", 0, DUTY_INDEX_COLS)["note"], "読んだ");
+}
+
+// ─── コメントへの返信 ───
+
+/// 「返信」の欄に書いたものは、その行のコメントへの返信になり、欄は空に戻る
+#[test]
+fn answers_become_replies_under_their_comment() {
+    use crate::layout::{C_BODY, C_REPLY};
+    let (s, mut a, _) = start();
+    a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "散開は北");
+    let gone = a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "消す");
+    a.sync(&s);
+    let answer = |b: &mut Book, to: &str, text: &str| {
+        let r = row_of(b, "コメント", to);
+        b.tab("コメント").put(r, C_REPLY, json!(text));
+    };
+    let threads = |p: &Plan| -> Vec<(String, bool)> {
+        p.comment_threads(&raid_room_core::CommentTarget::Plan).iter().map(|(c, r)| (c.body.clone(), *r)).collect()
+    };
+    s.edit(|b| {
+        answer(b, "散開は北", "了解");
+        answer(b, "消す", "どうして？");
+        // どのコメントの行でもないところに書いた
+        b.tab("コメント").type_row(1, &[(C_REPLY, "だれへの返信？")]);
+    });
+    a.plan.remove_comment(&gone);
+    let r = a.sync(&s);
+    assert_eq!(r.sheet_edits.added, 2, "{r:?}");
+    let want = |items: &[(&str, bool)]| items.iter().map(|(t, r)| (t.to_string(), *r)).collect::<Vec<_>>();
+    // アプリで消したコメントへの返信も、消えない
+    assert!(threads(&a.plan).starts_with(&want(&[("散開は北", false), ("了解", true)])), "{:?}", threads(&a.plan));
+    assert!(a.plan.comments.iter().any(|c| c.body == "どうして？"), "{:?}", threads(&a.plan));
+    let mut b = s.book();
+    let filled = |b: &mut Book| -> Vec<String> {
+        b.tab("コメント")
+            .cells
+            .iter()
+            .skip(1)
+            .filter_map(|r| r.get(C_REPLY)?.as_str().map(str::to_string))
+            .filter(|t| !t.is_empty())
+            .collect()
+    };
+    assert_eq!(filled(&mut b), ["だれへの返信？"], "取り込んだ欄は空、分からないものは残す");
+    // 返信への返信は、元のコメントに並ぶ
+    s.edit(|b| answer(b, "了解", "ありがとう"));
+    a.sync(&s);
+    assert!(threads(&a.plan).starts_with(&want(&[("散開は北", false), ("了解", true), ("ありがとう", true)])));
+    // 内容を消した行に書いた返信は、表の下に残す
+    s.edit(|b| {
+        let r = row_of(b, "コメント", "どうして？");
+        b.tab("コメント").put(r, C_BODY, json!(""));
+        b.tab("コメント").put(r, C_REPLY, json!("やっぱりいい"));
+    });
+    let r = a.sync(&s);
+    assert!(r.sheet_edits.warnings.iter().any(|w| w.contains("やっぱりいい")), "{r:?}");
+    assert!(filled(&mut s.book()).contains(&"やっぱりいい".to_string()));
+    assert_settled(&s, &mut a);
+}
+
+/// 「返信」の欄がない前の版の表も読め、次の同期で欄ができる
+#[test]
+fn comments_from_the_previous_version_get_the_answer_column() {
+    use crate::layout::{C_BODY, C_REPLY};
+    let (s, mut a, _) = start();
+    a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "散開は北");
+    a.sync(&s);
+    s.edit(|b| {
+        b.tab("コメント").resize(false, false, C_REPLY, C_REPLY + 1).unwrap();
+        b.tab("コメント").put(1, C_BODY, json!("散開は南"));
+    });
+    assert_eq!(a.sync(&s).sheet_edits.changed, 1);
+    assert_eq!(a.plan.comments[0].body, "散開は南");
+    let head: Vec<Value> = COMMENT_HEADERS.iter().chain(&COMMENT_SNAP_HEADERS).map(|h| json!(h)).collect();
+    assert_eq!(s.book().tab("コメント").cells[0], head);
+    assert_settled(&s, &mut a);
 }
