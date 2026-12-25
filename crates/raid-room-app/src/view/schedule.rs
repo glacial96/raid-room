@@ -10,8 +10,6 @@ use super::calendar::Calendar;
 use super::schedule_history::{Moved, ScheduleHistory};
 use super::*;
 
-/// 過ぎた練習日を、畳まずに出す数
-const RECENT_PAST: usize = 2;
 /// 行がずれてから、この秒数のうちに押したものは、続けて押した分とみる
 const REPEAT: f64 = 0.7;
 
@@ -358,8 +356,7 @@ impl PlannerView {
         let members = self.schedule_members();
         let sessions = &self.room.schedule.sessions;
         let next_id = self.room.schedule.next(&today).map(|s| s.id.clone());
-        let past: Vec<&Session> = sessions.iter().filter(|s| s.date < today).collect();
-        let hidden_past = if self.days.show_past { 0 } else { past.len().saturating_sub(RECENT_PAST) };
+        let hidden_past = if self.days.show_past { 0 } else { self.room.schedule.folded(&today) };
         let col_w = 52.0;
         let date_w = 196.0;
         let count_w = 64.0;
