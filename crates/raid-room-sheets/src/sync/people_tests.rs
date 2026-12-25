@@ -508,7 +508,7 @@ fn tabs_from_the_previous_version_are_brought_up_to_date() {
         b.tab("担当").dress(r, 1, bg(YELLOW));
         for t in &mut b.tabs {
             for m in &mut t.metadata {
-                m.2 = m.2.replace("|3|", "|1|");
+                m.2 = m.2.replace("|4|", "|1|");
                 if t.title == "担当" {
                     // 前の版は、書いたときの要約を残していない
                     m.2 = format!("{}|", m.2.rsplit_once('|').unwrap().0);

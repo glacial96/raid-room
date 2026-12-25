@@ -21,6 +21,8 @@ mod people_tests;
 mod race_tests;
 mod request;
 mod tabs;
+#[cfg(test)]
+mod time_tests;
 
 use std::collections::HashMap;
 
@@ -51,7 +53,8 @@ const VIEW_META_KEY: &str = "raid-room-view";
 /// - 1: 最初の版
 /// - 2: 初めて開いた人への案内。タブの並びを変え、「担当」の上に案内の行、左に自分の列へのリンクの列を足した
 /// - 3: 「コメント」に、返信を書く欄を足した
-const VIEW_VERSION: u32 = 3;
+/// - 4: 軽減表に、書き出したときの時間の隠し列を足した
+const VIEW_VERSION: u32 = 4;
 /// 同期中の印の有効な長さ（秒）
 const LOCK_SECS: f64 = 30.0;
 /// 書いたあとの確かめで読めなかったとき、読み直すまでに待つ秒数（API の回数の上限は1分ごと）
@@ -1098,7 +1101,7 @@ mod tests {
         assert_eq!(w.report.schedule, mine);
         assert!(w.requests.iter().any(|r| r["addSheet"]["properties"]["title"] == "日程"));
         assert!(w.requests.iter().any(|r| {
-            r["createDeveloperMetadata"]["developerMetadata"]["metadataValue"].as_str().is_some_and(|v| v.starts_with("_room|schedule|3|"))
+            r["createDeveloperMetadata"]["developerMetadata"]["metadataValue"].as_str().is_some_and(|v| v.starts_with("_room|schedule|4|"))
         }));
         // シートの正本では ST が不参加、アプリでは MT が参加: 両方取る
         let mut canon = Canon::default();

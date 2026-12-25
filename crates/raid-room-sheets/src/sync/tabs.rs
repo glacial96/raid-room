@@ -14,10 +14,10 @@ use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
     C_AUTHOR, C_BODY, C_ID, C_MEMBER, C_REPLY, C_REPLY_TO, C_TARGET, C_TIME, COL_DAMAGE, COL_ID, COL_MITIGATION, COL_NAME, COL_PHASE,
-    COL_SNAP, COL_TAG, COL_TIME, COL_TYPE, COL_TYPE_ICON, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS, FIXED_KEYS,
-    HEADER_ROWS, IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL, KEY_ROW, Kept, REACH_PARTY, REACH_SELF, REACH_TARGET,
-    RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row, damage_type_key,
-    duty_rows, free_label, member_label, tag_text,
+    COL_SNAP, COL_TAG, COL_TIME, COL_TIME_WAS, COL_TYPE, COL_TYPE_ICON, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS,
+    FIXED_KEYS, HEADER_ROWS, IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL, KEY_ROW, Kept, REACH_PARTY, REACH_SELF,
+    REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row,
+    damage_type_key, duty_rows, free_label, member_label, tag_text,
 };
 use crate::member_view::{M_ID, M_JOB, M_NAME, M_SNAP, MEMBER_HEADERS, job_choices, snapshot as member_snapshot};
 use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
@@ -32,6 +32,20 @@ pub(super) const HOW_TO_FILL: &str = "対象を選ぶスキル（インターベ
 pub(super) const ICON_BASE: &str = "https://assets.rpglogs.com/img/ff/abilities/";
 pub(super) const PHYSICAL_ICON: &str = "https://xivapi.com/i/060000/060011.png";
 pub(super) const MAGIC_ICON: &str = "https://xivapi.com/i/060000/060012.png";
+
+/// 式で使う、行の時間。時間の欄が読めない字（「0:2b」）や空なら、書き出したときの時間を使う（取り込みでも時間は変えない）。
+/// 字のまま比べると、どの数よりも大きいので、その行のスキルが後ろの攻撃すべてに効いて見える。
+/// 書き出していない行（人が足した行）の時間が読めなければ `unknown`。`cells` は列の名前から番地を作る
+fn shown_time(cells: impl Fn(&str) -> String, unknown: &str) -> String {
+    let (time, was) = (cells(&col_name(COL_TIME)), cells(&col_name(COL_TIME_WAS)));
+    format!("IF(ISNUMBER({time}),{time},IF(ISNUMBER({was}),{was},{unknown}))")
+}
+
+/// `times` に使ったスキル（効果時間 `dur` 秒）が、`now` に効いているか。あとの時間に使ったものは効かない
+/// （時間を大きく直した行は、次の同期まで元の場所に残る）。同じ時刻のものが丸めの誤差で外れないよう、少しゆるめる
+fn in_effect(times: &str, now: &str, dur: &str) -> String {
+    format!("({times}<={now}+0.05/1440)*({times}>{now}-({dur}+{})/1440)", effect_delay())
+}
 
 /// 軽減率の式（その行の攻撃に、効果中の軽減を掛け合わせる。先頭の `=` は付けない）。
 /// `tank`（メンバーID, 名前）があれば、そのタンク自身のスキルと、そのタンクを対象にした単体のスキルも数える（T強の行）。
@@ -48,24 +62,25 @@ pub(super) fn mitigation_formula(r: usize, first: &str, last: &str, tank: Option
     };
     // 列ごとの効いている軽減率（効いていなければ 0）と、列のスキル（列キーの「|」のあと）
     format!(
-        "LET(v,BYCOL({first}$4:{last}{r},LAMBDA(c,LET(dur,INDEX(c,2),\
+        "LET(times,ARRAYFORMULA({times}),cur,{cur},v,BYCOL({first}$4:{last}{r},LAMBDA(c,LET(dur,INDEX(c,2),\
          rate,IF(${ty}{r}=\"{TYPE_MAGIC}\",INDEX(c,4),IF(${ty}{r}=\"{TYPE_PHYSICAL}\",INDEX(c,3),MIN(INDEX(c,3),INDEX(c,4))))/100,\
          reach,INDEX(c,5),ck,CHOOSEROWS(c,SEQUENCE(ROWS(c)-6,1,7)),\
-         act,SUMPRODUCT({hit}*(${tc}${d0}:${tc}{r}>${tc}{r}-(dur+{delay})/1440))>0,\
+         act,SUMPRODUCT({hit}*{active})>0,\
          IF(act,rate,0)))),\
          k,BYCOL({first}$4:{last}$4,LAMBDA(c,REGEXEXTRACT(c,\"[^|]*$\"))),\
          IFERROR(1-PRODUCT(MAP(UNIQUE(TOCOL(FILTER(k,v>0))),LAMBDA(s,1-MAX(FILTER(v,k=s))))),0))",
         ty = col_name(COL_TYPE),
-        tc = col_name(COL_TIME),
-        delay = effect_delay(),
+        times = shown_time(|c| format!("${c}${d0}:${c}{r}"), "-1"),
+        cur = shown_time(|c| format!("${c}{r}"), "-1"),
+        active = in_effect("times", "cur", "dur"),
     )
 }
 
 /// スキルの列の色の式（使う行, 効果が続く行）。`c` は範囲の左端の列、`d0` は最初の行。`names` は対象を選ぶ列のときのメンバー。
 /// 使うのは、チェックか、メンバーの名前のときだけ（読めない値には、残した印の色が見えるように塗らない）。
 /// 表の下に残した行は時刻の順でないので、効果が続くのは、その行の時刻までに使ったものだけ。
-/// 残した行の時間は文字なので、+0 で数にして比べる（文字のままだと、どの数よりも大きい）
-fn use_colors(c: &str, time_col: &str, d0: usize, names: Option<&Vec<raid_room_core::Member>>) -> (String, String) {
+/// 残した行の時間は文字なので、+0 で数にして比べる
+fn use_colors(c: &str, d0: usize, names: Option<&Vec<raid_room_core::Member>>) -> (String, String) {
     let used = |cells: &str| match names {
         None => format!("({cells}=TRUE)"),
         Some(ms) => {
@@ -74,12 +89,14 @@ fn use_colors(c: &str, time_col: &str, d0: usize, names: Option<&Vec<raid_room_c
             format!("({}>0)", [vec![format!("({cells}=TRUE)")], any].concat().join("+"))
         }
     };
-    let (cell, now) = (format!("{c}{d0}"), format!("${time_col}{d0}"));
-    let times = format!("${time_col}${d0}:{now}");
+    let cell = format!("{c}{d0}");
+    let (time, was) = (col_name(COL_TIME), col_name(COL_TIME_WAS));
+    let times = shown_time(|c| format!("${c}${d0}:${c}{d0}"), "-1");
+    let now = shown_time(|c| format!("${c}{d0}"), &format!("${time}{d0}+0"));
     let light = format!(
-        "=AND({now}<>\"\",OR({cell}=\"\",{cell}=FALSE),SUMPRODUCT({hit}*({times}<={now}+0)*({times}>{now}-({c}$5+{delay})/1440))>0)",
+        "=AND(${time}{d0}&${was}{d0}<>\"\",OR({cell}=\"\",{cell}=FALSE),SUMPRODUCT({hit}*{active})>0)",
         hit = used(&format!("{c}${d0}:{cell}")),
-        delay = effect_delay()
+        active = in_effect(&times, &now, &format!("{c}$5")),
     );
     (format!("={}", used(&cell)), light)
 }
@@ -210,6 +227,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         let mut out: Vec<Value> = (0..FIXED_COLS).map(|_| cell("", &base)).collect();
         out[COL_ID] = cell(&row.id, &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
         out[COL_SNAP] = cell(&t.snapshots[ri], &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
+        out[COL_TIME_WAS] = number(sheet_time(row.time), json!({ "textFormat": { "foregroundColor": rgb(DIM_TEXT) } }));
         out[COL_PHASE] = cell(&phase.name, &Fmt { bold: true, ..base.clone() });
         let mut tfmt = json!({ "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE", "numberFormat": { "type": "TIME", "pattern": "[h]:mm" }, "textFormat": { "foregroundColor": rgb(DIM_TEXT) } });
         if let Some(b) = bg {
@@ -337,7 +355,6 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         let c1 = if c == COL_TYPE_ICON { COL_TYPE + 1 } else { c + 1 };
         reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 0, VISIBLE_HEADER_ROWS, c, c1), "mergeType": "MERGE_ALL" } }));
     }
-    let time_col = col_name(COL_TIME);
     let d0 = HEADER_ROWS + 1;
     let mut start = 0;
     for i in 1..=t.columns.len() {
@@ -355,7 +372,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
             let role = t.columns[start].role;
             let mut c = c0;
             for run in t.columns[start..i].chunk_by(|a, b| a.targeted() == b.targeted()) {
-                let (dark, light) = use_colors(&col_name(c), &time_col, d0, run[0].targeted().then_some(&plan.members));
+                let (dark, light) = use_colors(&col_name(c), d0, run[0].targeted().then_some(&plan.members));
                 for (at, formula, color) in [(0, dark, role_color(role)), (1, light, role_pastel(role))] {
                     reqs.push(json!({ "addConditionalFormatRule": { "index": at, "rule": {
                         "ranges": [grid_range(sheet, HEADER_ROWS, end, c, c + run.len())],
@@ -419,10 +436,10 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     reqs.push(col_width(sheet, FIXED_COLS, n_cols, 28));
     reqs.push(row_height(sheet, 1, 2, 28));
     reqs.push(row_height(sheet, 2, 3, 150));
-    reqs.push(hide(sheet, "COLUMNS", COL_ID, COL_SNAP + 1));
+    reqs.push(hide(sheet, "COLUMNS", COL_ID, COL_TIME_WAS + 1));
     reqs.push(hide(sheet, "ROWS", KEY_ROW, HEADER_ROWS));
     // アプリが管理する部分は、編集時に警告を出す
-    reqs.push(protect(grid_range(sheet, 0, end, COL_ID, COL_SNAP + 1), "行のID と書き出したときの値（アプリが管理します）"));
+    reqs.push(protect(grid_range(sheet, 0, end, COL_ID, COL_TIME_WAS + 1), "行のID と書き出したときの値（アプリが管理します）"));
     reqs.push(protect(grid_range(sheet, 0, HEADER_ROWS, 0, n_cols), "見出し（アプリが管理します）"));
     // フェーズ、攻撃の名前・時間・種類・区分は直せる。ダメージ・軽減率はアプリが管理する
     reqs.push(protect(

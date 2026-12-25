@@ -373,8 +373,8 @@ fn warnings_are_short_and_grouped() {
     assert_eq!(
         crate::notice_texts(&r.sheet_edits.warnings),
         [
-            format!("D{}・D{}: 時間だけの行なので、取り込んでいません", first + 1, first + 2),
-            format!("D{}: 時間が読めないので、この行は読みませんでした", first + 3),
+            format!("E{}・E{}: 時間だけの行なので、取り込んでいません", first + 1, first + 2),
+            format!("E{}: 時間が読めないので、この行は読みませんでした", first + 3),
         ]
     );
     let mut b = s.book();
@@ -399,5 +399,5 @@ fn only_real_uses_are_colored() {
         .collect();
     assert!(!formulas.is_empty() && formulas.iter().all(|f| f.contains("=TRUE)") && !f.contains("<>FALSE")), "{formulas:?}");
     let light: Vec<_> = formulas.iter().filter(|f| f.contains("SUMPRODUCT")).collect();
-    assert!(light.len() * 2 == formulas.len() && light.iter().all(|f| f.contains("<=$D10+0)")), "{light:?}");
+    assert!(light.len() * 2 == formulas.len() && light.iter().all(|f| f.contains("<=IF(ISNUMBER($E10),")), "{light:?}");
 }
