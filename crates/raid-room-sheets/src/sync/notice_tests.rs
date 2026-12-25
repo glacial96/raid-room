@@ -7,7 +7,7 @@ use super::fake::Book;
 use super::people_tests::row_of;
 use super::race_tests::{assert_settled, attack_row, start};
 use super::*;
-use crate::layout::{COL_PHASE, COL_TIME};
+use crate::layout::{COL_NAME, COL_PHASE, COL_TIME, KEY_ROW, a1_col};
 use crate::member_view::M_NAME;
 
 /// タブのどこかのセルのメモに、この文がある
@@ -347,4 +347,54 @@ fn a_row_that_is_gone_has_no_number() {
     e.warnings.push(crate::layout::Notice::row(crate::layout::IN_COMMENTS, 3, "読めません"));
     e.follow(crate::layout::IN_MITIGATION, |_| None, Some);
     assert_eq!(crate::notice_texts(&e.warnings), ["軽減表: 読めません", "コメントの 4行目: 読めません"]);
+}
+
+/// 同期をやり直して同じ知らせが2度来ても、番地は1度だけ言う
+#[test]
+fn the_same_cell_is_named_once() {
+    let odd = |r| crate::layout::Notice::cell(crate::layout::IN_MITIGATION, r, COL_TIME, "読めません");
+    assert_eq!(crate::notice_texts(&[odd(12), odd(14), odd(12)]), ["D13・D15: 読めません"]);
+}
+
+/// どんな直し方をしても、知らせの番地のセルに、知らせた値がある
+#[test]
+fn a_noticed_cell_holds_the_value_it_is_about() {
+    type Change = fn(&mut Book, usize);
+    let cases: [(&str, Change); 4] = [
+        ("攻撃の行", |b, col| {
+            let r = attack_row(b, "強攻撃");
+            b.tab("軽減表").put(r, col, json!("目印"));
+        }),
+        ("足した攻撃の行", |b, col| {
+            let r = b.tab("軽減表").below();
+            [(COL_TIME, json!("0:50")), (COL_NAME, json!("新しい攻撃")), (col, json!("目印"))]
+                .into_iter()
+                .for_each(|(c, v)| b.tab("軽減表").put(r, c, v));
+        }),
+        ("離れた空行に足した攻撃", |b, col| {
+            let r = b.tab("軽減表").below() + 2;
+            [(COL_TIME, json!("0:50")), (COL_NAME, json!("新しい攻撃")), (col, json!("目印"))]
+                .into_iter()
+                .for_each(|(c, v)| b.tab("軽減表").put(r, c, v));
+        }),
+        ("時間の読めない足した行", |b, col| {
+            let r = b.tab("軽減表").below();
+            [(COL_TIME, json!("あとで")), (col, json!("目印"))].into_iter().for_each(|(c, v)| b.tab("軽減表").put(r, c, v));
+        }),
+    ];
+    for (case, change) in cases {
+        let (s, mut a, _) = start();
+        a.plan.add_event("開幕", 5.0, DamageType::Magic);
+        s.edit(|b| {
+            let col = b.tab("軽減表").cells[KEY_ROW].iter().position(|v| v == "m1|rampart").unwrap();
+            change(b, col);
+        });
+        let texts = crate::notice_texts(&a.sync(&s).sheet_edits.warnings);
+        let cell = texts[0].split(": ").next().unwrap();
+        let cells = s.book().tab("軽減表").cells.clone();
+        let said =
+            cells.iter().enumerate().flat_map(|(r, row)| row.iter().enumerate().map(move |(c, v)| (format!("{}{}", a1_col(c), r + 1), v)));
+        let value = said.into_iter().find(|x| x.0 == cell).unwrap().1;
+        assert!(value == "目印" || value == "あとで", "{case}: {texts:?} {value}");
+    }
 }

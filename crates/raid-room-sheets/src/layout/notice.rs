@@ -49,7 +49,8 @@ impl Spot {
             IN_COMMENTS => "コメント",
             IN_MEMBERS => "メンバー",
             IN_SCHEDULE => "日程",
-            _ => "軽減表",
+            IN_MITIGATION => "軽減表",
+            other => other,
         };
         let of = if self.tab == IN_MITIGATION { String::new() } else { format!("{tab}の ") };
         match (self.row, self.col) {
@@ -89,6 +90,8 @@ pub fn notice_texts(notices: &[Notice]) -> Vec<String> {
             !g.0.is_empty() && g.1.why == w.why && tab(g.1) == tab(w)
         };
         match (cell, groups.iter_mut().find(same)) {
+            // 同期をやり直すと、同じ知らせがもう一度出る
+            (Some(s), Some(g)) if g.0.contains(&s.name()) => {}
             (Some(s), Some(g)) => g.0.push(s.name()),
             _ => groups.push((cell.map(Spot::name).into_iter().collect(), w)),
         }
