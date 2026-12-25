@@ -25,7 +25,7 @@ FF Logs のクライアントは入れません（作者の決定、2026-12-25�
 - ログインのとき「このアプリは Google で確認されていません」の画面が出ます。「詳細」→「（アプリ名）に移動」で進めます
 - 許可できる人は、プロジェクトを通して**累計100人まで**です（人を減らしても、作り直さないかぎり戻りません）。達すると、新しい人がログインできなくなります。70〜80人になったら、審査（プライバシーポリシーのページなど）の準備を始めます
 
-デスクトップアプリのクライアントシークレットは、Google の仕様でも「秘密にできないもの」として扱われます。exe に入っていても、それだけで誰かのデータが読めるわけではありません（ログインした本人が許可した、そのアプリで作ったファイルだけ）。
+デスクトップアプリのクライアントシークレットは、Google の仕様でも「秘密にできないもの」として扱われます。exe に入っていても、それだけで誰かのデータが読めるわけではありません（読み書きできるのは、ログインした本人が許可したときの、本人が開けるスプレッドシートだけで、結果は本人の PC にしか返りません）。
 
 ## GitHub に登録する
 
@@ -50,20 +50,20 @@ FF Logs のクライアントは入れません（作者の決定、2026-12-25�
 
 1. 版を上げる PR をマージする: `crates/raid-room-app/Cargo.toml` の `version` と、`CHANGELOG.md` の `## <版>`（この見出しの下が、リリースのページに載る）
 2. CI が作った exe を落とす: [main の CI](https://github.com/glacial96/raid-room/actions/workflows/ci.yml?query=branch%3Amain) のいちばん上を開き、緑になっていたら、下の Artifacts の `raid-room-windows` を落として展開する。
+   画面に出ている**コミットの番号**（`8dc060e` のような英数字）を控える（4 で使う）。
    Secrets を登録・変更したあとなら、先に右上の「Re-run jobs」→「Re-run all jobs」で作り直す
 3. その exe で [Windows で確認すること](windows-check.md)を確かめる
-4. タグを push する（版が 0.1.0 のとき）。GitHub の「Draft a new release」からは作らない（CI がリリースを作るので、ぶつかって失敗する）
+4. 確かめた exe と同じコミットに、タグを付けて push する（版が 0.1.0 のとき。`<コミットの番号>` は 2 で控えたもの。そのあとに main に入った、確かめていない変更を混ぜないため）。GitHub の「Draft a new release」からは作らない（CI がリリースを作るので、ぶつかって失敗する）
 
    ```bash
-   git switch main
-   git pull
-   git tag v0.1.0
+   git fetch origin
+   git tag v0.1.0 <コミットの番号>
    git push origin v0.1.0
    ```
 
 5. 10〜20分ほどで [Releases](https://github.com/glacial96/raid-room/releases) に出る。`raid-room.exe` を落として起動し、右上の「?」の下の版が合っていれば、[最新版のページ](https://github.com/glacial96/raid-room/releases/latest)のリンクをメンバーに送る
 
-CI が途中で失敗したら、その画面の「Re-run failed jobs」でやり直せます。「タグとアプリの版が違います」で止まったら、リリースは作られていないので、`git push --delete origin v0.1.0` と `git tag -d v0.1.0` でタグを消し、版を直してからやり直します。
+「Secrets に…がありません」で止まったら、登録してから、その画面の「Re-run failed jobs」を押します。ほかの理由で CI が途中で失敗したときも、その画面の「Re-run failed jobs」でやり直せます。「タグとアプリの版が違います」で止まったら、リリースは作られていないので、`git push --delete origin v0.1.0` と `git tag -d v0.1.0` でタグを消し、版を直してからやり直します。
 
 ### 新しい版の知らせ
 

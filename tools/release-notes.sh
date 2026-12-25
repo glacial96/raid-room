@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # リリースのページに載せる文を出す（CI の「リリース」が使う）。
-#   tools/release-notes.sh v0.1.0
+#   tools/release-notes.sh [v0.1.0]   タグを省くと、今のアプリの版
 # タグとアプリの版が違う、CHANGELOG.md にその版がないときは、何も出さずに失敗する（間違った版を配らないように）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-tag=${1:?タグ（例: v0.1.0）}
-version=${tag#v}
 app=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/raid-room-app/Cargo.toml | head -1)
+tag=${1:-v$app}
+version=${tag#v}
 [ "$version" = "$app" ] || { echo "タグ $tag とアプリの版 $app が違います（crates/raid-room-app/Cargo.toml）" >&2; exit 1; }
 notes=$(awk -v h="## $version" '/^## /{on = ($0 == h); next} on' CHANGELOG.md)
 [ -n "${notes//[[:space:]]/}" ] || { echo "CHANGELOG.md に「## $version」がないか、中身が空です" >&2; exit 1; }
