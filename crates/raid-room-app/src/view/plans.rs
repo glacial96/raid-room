@@ -6,7 +6,7 @@ impl PlannerView {
     /// プランを開く（今のプランは変更のたびに保存済み）。元に戻す履歴と選択は、プランごとにリセットする
     /// 取り込みや同期の途中は、プランを切り替えない（結果が別のプランに入ってしまうので）
     fn busy_with_plan(&mut self, cx: &mut Context<Self>) -> bool {
-        let busy = self.importing || self.sheet_busy.is_some();
+        let busy = self.importing || self.sheets.busy.is_some();
         if busy {
             self.status = "取り込み・同期が終わるまで、プランは切り替えられません".into();
             cx.notify();
@@ -32,13 +32,9 @@ impl PlannerView {
         // 前のプランについての知らせを残さない
         self.import_msg = None;
         self.status = SharedString::default();
-        self.sheet_msg = None;
-        self.sheet_confirm = None;
-        self.sheet_choices.clear();
-        self.sheet_warnings.clear();
-        self.sheet_unread = false;
+        self.sheets.forget();
         let url = self.meta.sheet_url.clone();
-        self.sheet_input.update(cx, |s, cx| s.set_value(url, window, cx));
+        self.sheets.input.update(cx, |s, cx| s.set_value(url, window, cx));
         self.lanes.clear();
         self.h_off = 0.0;
         self.refresh();

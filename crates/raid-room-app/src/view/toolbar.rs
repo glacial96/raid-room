@@ -208,7 +208,7 @@ impl PlannerView {
 
     /// シートのパネルを開くボタン。点は、赤がまだ見ていない同期の知らせ、黄色が書き出していない変更
     fn sheets_button(&self, tip: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
-        let (tip, dot) = if self.sheet_unread {
+        let (tip, dot) = if self.sheets.unread {
             ("Google スプレッドシート（同期の知らせがあります）", Some(danger()))
         } else if self.mode == Mode::Plan && self.sheet_dirty() {
             ("Google スプレッドシート（書き出していない変更があります）", Some(warn()))

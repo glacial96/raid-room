@@ -955,12 +955,12 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
         remote: "南".into(),
     };
     view.update(cx, |v, cx| {
-        v.google = Some(Ok(crate::platform::google::GoogleAuth::Service(
+        v.sheets.google = Some(Ok(crate::platform::google::GoogleAuth::Service(
             std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())),
             String::new(),
         )));
         v.selection = Selection::Sheets;
-        v.sheet_confirm = Some(super::SheetConfirm::Conflicts(vec![
+        v.sheets.confirm = Some(super::sheets::SheetConfirm::Conflicts(vec![
             conflict("comments:c1:body", "コメント「散開」の内容"),
             conflict("events:e1:name", "攻撃「全体攻撃」の名前"),
         ]));
@@ -971,14 +971,14 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
     click(cx, window, "pick-remote-0");
     click(cx, window, "pick-local-1");
     view.read_with(cx, |v, _| {
-        assert_eq!(v.sheet_choices.get("comments:c1:body"), Some(&raid_room_sheets::Choice::Remote));
-        assert_eq!(v.sheet_choices.get("events:e1:name"), Some(&raid_room_sheets::Choice::Local));
+        assert_eq!(v.sheets.choices.get("comments:c1:body"), Some(&raid_room_sheets::Choice::Remote));
+        assert_eq!(v.sheets.choices.get("events:e1:name"), Some(&raid_room_sheets::Choice::Local));
     });
     click(cx, window, "conflicts-cancel");
-    view.read_with(cx, |v, _| assert!(v.sheet_confirm.is_none() && v.sheet_choices.is_empty()));
+    view.read_with(cx, |v, _| assert!(v.sheets.confirm.is_none() && v.sheets.choices.is_empty()));
     // シートにプランがあるときは、どれと同期するか選んでもらう
     view.update(cx, |v, cx| {
-        v.sheet_confirm = Some(super::SheetConfirm::ChoosePlan(vec![raid_room_sheets::PlanSummary {
+        v.sheets.confirm = Some(super::sheets::SheetConfirm::ChoosePlan(vec![raid_room_sheets::PlanSummary {
             id: "pa".into(),
             title: "1層".into(),
             short: "1層".into(),
@@ -1286,7 +1286,7 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         let sent = v.plan.clone();
         finish_sync(v, &sent, None, &sent, &in_sheet, cx);
         assert_eq!(v.room.schedule, in_sheet, "聞くまでは足さない");
-        assert!(v.sheet_msg.as_ref().is_some_and(|m| m.contains("練習日 2件")), "{:?}", v.sheet_msg);
+        assert!(v.sheets.msg.as_ref().is_some_and(|m| m.contains("練習日 2件")), "{:?}", v.sheets.msg);
     });
     click(cx, window, "mode-schedule");
     frame(cx, window);
@@ -1300,13 +1300,32 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         assert!(s[1].replies.contains_key("MT"));
         assert!(s[0].memo == "新年会" && s[0].replies.contains_key("ST"), "{:?}", s[0]);
         assert_eq!(s[0].replies["MT"].status, raid_room_core::Attend::Yes);
-        assert!(v.status.contains("MT") && !v.status.contains("ST") && v.sheet_msg.is_none(), "{}", v.status);
+        assert!(v.status.contains("MT") && !v.status.contains("ST") && v.sheets.msg.is_none(), "{}", v.status);
         assert_eq!(v.storage.load_room(raid_room_store::LOCAL_ROOM).schedule.sessions.len(), 3, "元の部屋には残す");
         assert_eq!(v.storage.load_room("sheet").schedule, v.room.schedule);
     });
 }
 
 /// 枠がほかの人に消されて同期で外れたものは、シートのパネルを開いていなくても分かり、書きかけのコメントも残る
+/// 前のプランの同期の知らせや確認を、別のプランに持ち越さない
+#[gpui_kit::test]
+fn opening_another_plan_forgets_the_last_sync(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.sheets.msg = Some("同期しました".into());
+            v.sheets.warnings = vec!["取り込んでいません".into()];
+            v.sheets.unread = true;
+            v.sheets.confirm = Some(super::sheets::SheetConfirm::ChoosePlan(Vec::new()));
+            v.sheets.choices.insert("events:e1:name".into(), raid_room_sheets::Choice::Local);
+            v.open_plan("other".into(), small_plan(), w, cx);
+            let s = &v.sheets;
+            assert!(s.msg.is_none() && s.warnings.is_empty() && !s.unread && s.confirm.is_none() && s.choices.is_empty());
+        })
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppContext) {
     let mut plan = small_plan();
@@ -1324,13 +1343,13 @@ fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppConte
         let mut synced = plan.clone();
         synced.remove_member(&member.id);
         finish_sync(v, &plan, Some(&plan), &synced, &Default::default(), cx);
-        assert!(v.sheet_unread && v.status.as_ref() == "同期の知らせが 1件あります", "{}", v.status);
-        assert_eq!(v.sheet_warnings.len(), 1, "{:?}", v.sheet_warnings);
+        assert!(v.sheets.unread && v.status.as_ref() == "同期の知らせが 1件あります", "{}", v.status);
+        assert_eq!(v.sheets.warnings.len(), 1, "{:?}", v.sheets.warnings);
     });
     frame(cx, window);
     click(cx, window, "open-sheets");
     frame(cx, window);
-    view.read_with(cx, |v, _| assert!(!v.sheet_unread && v.status.is_empty()));
+    view.read_with(cx, |v, _| assert!(!v.sheets.unread && v.status.is_empty()));
     click(cx, window, "open-notes");
     frame(cx, window);
     view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "書きかけ"));

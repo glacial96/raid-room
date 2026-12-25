@@ -140,25 +140,6 @@ enum ReviewResult {
     Night(raid_room_core::PracticeSummary),
 }
 
-/// スプレッドシートの処理中の操作
-#[derive(Clone, Copy, PartialEq)]
-enum SheetBusy {
-    /// ブラウザでのログイン待ち
-    Login,
-    Sync,
-    /// 新しいスプレッドシートを作っている
-    Create,
-}
-
-/// 書き出し・読み込みで確認が必要な状態
-#[derive(Clone)]
-enum SheetConfirm {
-    /// アプリとシートで同じところを違う内容に直している。1つずつ選んでもらう
-    Conflicts(Vec<raid_room_sheets::Conflict>),
-    /// シートにプランがあり、どれと同期するか選んでもらう
-    ChoosePlan(Vec<raid_room_sheets::PlanSummary>),
-}
-
 struct Drag {
     id: String,
     start_y: f32,
@@ -239,16 +220,7 @@ pub struct PlannerView {
     /// 削除の確認を出しているプランの ID
     confirm_delete: Option<String>,
     url_input: Entity<InputState>,
-    sheet_input: Entity<InputState>,
-    google: Option<Result<platform::google::GoogleAuth, String>>,
-    sheet_busy: Option<SheetBusy>,
-    sheet_msg: Option<String>,
-    sheet_warnings: Vec<String>,
-    /// 同期の結果に、まだ見ていない知らせがある（シートのパネルを開くと消える）
-    sheet_unread: bool,
-    sheet_confirm: Option<SheetConfirm>,
-    /// ぶつかりの選んだ結果（次の同期に渡す）
-    sheet_choices: HashMap<String, raid_room_sheets::Choice>,
+    sheets: sheets::SheetPanel,
     /// ID の末尾に付ける、この起動だけの文字列（ほかの PC とぶつからないように。テストでは空）
     id_salt: String,
     /// 開いているプランの ID と、その付属情報（スプレッドシートの URL・同期の記録）
@@ -391,12 +363,7 @@ impl PlannerView {
         let url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://ja.fflogs.com/reports/...?fight=6"));
         let ff_id_input = cx.new(|cx| InputState::new(window, cx).placeholder("Client ID"));
         let ff_secret_input = cx.new(|cx| InputState::new(window, cx).placeholder("Client Secret").masked(true));
-        let saved_sheet = meta.sheet_url.clone();
-        let sheet_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("https://docs.google.com/spreadsheets/d/...");
-            s.set_value(saved_sheet, window, cx);
-            s
-        });
+        let sheets = sheets::SheetPanel::new(&meta.sheet_url, window, cx);
         let mut this = Self {
             history: history::History::new(&plan),
             plan,
@@ -440,14 +407,7 @@ impl PlannerView {
             plan_list: Vec::new(),
             confirm_delete: None,
             url_input,
-            sheet_input,
-            google: None,
-            sheet_busy: None,
-            sheet_msg: None,
-            sheet_warnings: Vec::new(),
-            sheet_unread: false,
-            sheet_confirm: None,
-            sheet_choices: HashMap::new(),
+            sheets,
             id_salt: if offline { String::new() } else { platform::random_token(3) },
             plan_id,
             meta,
@@ -584,7 +544,7 @@ impl Render for PlannerView {
             self.focus.focus(window, cx);
         }
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
-        let input_focused = [&self.comments.input, &self.url_input, &self.sheet_input, &self.live.url]
+        let input_focused = [&self.comments.input, &self.url_input, &self.sheets.input, &self.live.url]
             .iter()
             .any(|i| i.focus_handle(cx).is_focused(window))
             || [&self.event_name, &self.member_name, &self.plan_title].into_iter().any(|b| b.is_focused(window, cx))
