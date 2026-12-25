@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName as Ic;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::popover::Popover;
+use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable, Sizable, checkbox};
@@ -39,6 +39,7 @@ mod mine;
 mod patch;
 mod plans;
 mod review;
+mod room;
 mod schedule;
 mod schedule_history;
 mod sheets;
@@ -46,10 +47,14 @@ mod side;
 mod side_comments;
 mod side_event;
 mod side_member;
+mod sidebar;
+mod start;
 mod time_input;
 mod timeline;
 mod toolbar;
 
+#[cfg(test)]
+mod room_tests;
 #[cfg(test)]
 mod tests;
 
@@ -84,7 +89,7 @@ enum Selection {
     Member(String),
     /// FF Logs から取り込み
     Import,
-    /// Google スプレッドシートとの同期
+    /// 部屋の同期
     Sheets,
     /// スキル定義のパッチを変える
     Patch,
@@ -96,15 +101,30 @@ enum Selection {
     Mine,
 }
 
-/// 左端の列で選ぶ機能（docs/specs/schedule.md の 3）
+/// 見ている画面（docs/specs/rooms.md）
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
+    /// 部屋に入る・作る
+    Start,
     /// 軽減表（プラン）
     Plan,
+    /// 開いている軽減表の予定と、練習のログの最新の回を比べる（docs/specs/live-review.md）
+    Review,
     /// 部屋の日程と出欠
     Schedule,
-    /// ライブログの直前の回（docs/specs/live-review.md）
-    Live,
+    /// 部屋や軽減表と関係なく、ログに入っていた軽減を見る
+    Log,
+}
+
+impl Mode {
+    /// 開いている軽減表の画面か
+    fn has_plan(self) -> bool {
+        matches!(self, Mode::Plan | Mode::Review)
+    }
+
+    fn shows_log(self) -> bool {
+        matches!(self, Mode::Review | Mode::Log)
+    }
 }
 
 /// FF Logs から取り込んだプランの反映のしかた
@@ -208,13 +228,20 @@ pub struct PlannerView {
     time_input: time_input::TimeInput,
     /// 日程の画面
     days: schedule::Days,
-    /// 左端の列で選んでいる機能
     mode: Mode,
-    /// 開いているプランの部屋（スプレッドシートの ID。つないでいなければ `raid_room_store::LOCAL_ROOM`）と、その控え
+    /// いる部屋（スプレッドシートの ID。入っていなければ `raid_room_store::LOCAL_ROOM`）と、その控え。
+    /// 開いているプランの部屋とは限らない（部屋にいるまま「自分だけ」のプランも開ける。`plan_is_in_room`）
     room_id: String,
     room: raid_room_store::Room,
     /// 最後に読んだ・保存した部屋のファイルの中身（ほかのウィンドウが書いたかを見分ける）
     room_seen: raid_room_store::Room,
+    /// 部屋の名前の欄（部屋のメニューの中）
+    room_name: bound::BoundInput,
+    /// 部屋の、開いていないプランのメンバーの名前（「自分だけ」のプランを開いているあいだ、日程に出す）
+    room_people: Vec<String>,
+    /// 招待のリンクをコピーしたことを、少しのあいだ見せる
+    invite_copied: bool,
+    start: start::StartForm,
     mine: mine::Mine,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
     window_title: String,
@@ -224,15 +251,15 @@ pub struct PlannerView {
     member_name: bound::BoundInput,
     /// プランの名前（プランのメニューの中）
     plan_title: bound::BoundInput,
-    /// プランのメニューに出す一覧（開いたときに読み直す）
+    /// 左の列に出す一覧（プランを開く・同期するたびに読み直す）
     plan_list: Vec<raid_room_store::PlanEntry>,
-    /// 削除の確認を出しているプランの ID
-    confirm_delete: Option<String>,
+    /// 開いているプランの削除の確認を出している
+    confirm_delete: bool,
     url_input: Entity<InputState>,
     sheets: sheets::SheetPanel,
     /// ID の末尾に付ける、この起動だけの文字列（ほかの PC とぶつからないように。テストでは空）
     id_salt: String,
-    /// 開いているプランの ID と、その付属情報（スプレッドシートの URL・同期の記録）
+    /// 開いているプランの ID（なければ空）と、その付属情報（部屋・同期の記録）
     plan_id: String,
     meta: raid_room_store::PlanMeta,
     import_mode: ImportMode,
@@ -242,8 +269,9 @@ pub struct PlannerView {
     review_log: Option<ReviewLog>,
     /// 前の練習日から直った軽減の一覧を開いている
     show_fixed: bool,
-    /// ライブログの直前の回（保存しない）
-    live: live::LiveLog,
+    /// 「振り返り」と「ログから軽減を見る」のログ（どちらも保存しない）
+    review: live::LiveLog,
+    log: live::LiveLog,
     importing: bool,
     import_msg: Option<import::Note>,
     /// FF Logs へのログイン（ID を保存してあるとき）
@@ -269,9 +297,9 @@ pub struct PlannerView {
 /// 起動時に読み込む材料。テストでは保存先やネットワークに触れない形で作る。
 pub struct Startup {
     pub plan: Plan,
-    /// 開いているプランの ID（保存先のファイル名）
+    /// 開いているプランの ID（保存先のファイル名）。空なら、まだプランがないので初めの画面を出す
     pub plan_id: String,
-    /// プランごとの付属情報（スプレッドシートの URL と同期の記録）
+    /// プランごとの付属情報（部屋と同期の記録）
     pub meta: raid_room_store::PlanMeta,
     pub skills: SkillLibrary,
     pub ui: UiSettings,
@@ -289,18 +317,13 @@ impl Startup {
         let (skills, skill_msg) = storage.load_skills();
         let mut ui = storage.load_ui_settings();
         let plans = storage.list_plans();
-        // 前回開いていたプラン → いちばん最近のプラン → なければサンプルから作る
-        let id =
-            Some(ui.current_plan.clone()).filter(|id| plans.iter().any(|p| &p.id == id)).or_else(|| plans.first().map(|p| p.id.clone()));
-        let (plan_id, plan) = match id.and_then(|id| storage.load_plan_file(&id).map(|p| (id, p))) {
-            Some(x) => x,
-            None => {
-                let id = storage.new_plan_id(platform::now_secs());
-                let plan = raid_room_store::sample_plan();
-                let _ = storage.save_plan_file(&id, &plan);
-                (id, plan)
-            }
-        };
+        room::first_room(&storage, &mut ui, &plans);
+        // 前回開いていたプラン → 部屋のプランで最近のもの → どれか最近のもの。1つもなければ初めの画面
+        let mut ids: Vec<(bool, bool, &str)> =
+            plans.iter().map(|p| (p.id != ui.current_plan, p.room != ui.current_room, p.id.as_str())).collect();
+        ids.sort_by_key(|p| (p.0, p.1));
+        let found = ids.into_iter().find_map(|(.., id)| storage.load_plan_file(id).map(|p| (id.to_string(), p)));
+        let (plan_id, plan) = found.unwrap_or_default();
         if ui.current_plan != plan_id {
             ui.current_plan = plan_id.clone();
             storage.save_ui_settings(&ui);
@@ -338,8 +361,12 @@ impl PlannerView {
         let days = schedule::Days::new(window, cx);
         // 書きかけのまま閉じても、書いたものを残す
         let closing = cx.weak_entity();
-        window.on_window_should_close(cx, move |window, cx| closing.update(cx, |this, cx| this.ready_to_close(window, cx)).unwrap_or(true));
-        let room_id = meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
+        window.on_window_should_close(cx, move |_, cx| closing.update(cx, |this, cx| this.ready_to_close(cx)).unwrap_or(true));
+        // 開くプランが部屋のものなら、その部屋にいる
+        let room_id = match meta.room_id() {
+            raid_room_store::LOCAL_ROOM if !ui.current_room.is_empty() => ui.current_room.clone(),
+            room => room.to_string(),
+        };
         let event_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("攻撃の名前"));
         let sub_ev = cx.subscribe_in(&event_name_input, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -352,10 +379,16 @@ impl PlannerView {
                 this.commit_member_name(cx);
             }
         });
-        let plan_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("プランの名前"));
+        let plan_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("軽減表の名前"));
         let sub_t = cx.subscribe_in(&plan_title_input, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit_plan_title(cx);
+            }
+        });
+        let room_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("部屋の名前"));
+        let sub_r = cx.subscribe_in(&room_name_input, window, |this, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.commit_room_name(cx);
             }
         });
         let url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://ja.fflogs.com/reports/...?fight=6"));
@@ -367,7 +400,6 @@ impl PlannerView {
                 this.fflogs_login_start(cx);
             }
         });
-        let sheets = sheets::SheetPanel::new(&meta.sheet_url, window, cx);
         let mut this = Self {
             history: history::History::new(&plan),
             plan,
@@ -401,19 +433,23 @@ impl PlannerView {
             event_name: bound::BoundInput::new(event_name_input),
             time_input: time_input::TimeInput::new(window, cx),
             days,
-            mode: Mode::Plan,
+            mode: if plan_id.is_empty() { Mode::Start } else { Mode::Plan },
             room_id: room_id.clone(),
             room: storage.load_room(&room_id),
             room_seen: storage.load_room(&room_id),
+            room_name: bound::BoundInput::new(room_name_input),
+            room_people: Vec::new(),
+            invite_copied: false,
+            start: start::StartForm::new(window, cx),
             mine: mine::Mine::default(),
             window_title: String::new(),
             event_move_group: None,
             member_name: bound::BoundInput::new(member_name_input),
             plan_title: bound::BoundInput::new(plan_title_input),
             plan_list: Vec::new(),
-            confirm_delete: None,
+            confirm_delete: false,
             url_input,
-            sheets,
+            sheets: sheets::SheetPanel::new(),
             id_salt: if offline { String::new() } else { platform::random_token(3) },
             plan_id,
             meta,
@@ -421,7 +457,8 @@ impl PlannerView {
             import_ask: None,
             review_log: None,
             show_fixed: false,
-            live: live::LiveLog::new(window, cx),
+            review: live::LiveLog::new(true, window, cx),
+            log: live::LiveLog::new(false, window, cx),
             importing: false,
             import_msg: None,
             ff_login,
@@ -436,8 +473,9 @@ impl PlannerView {
             offline,
             storage,
             focus: cx.focus_handle(),
-            _subs: vec![sub_ev, sub_m, sub_t, sub_ff],
+            _subs: vec![sub_ev, sub_m, sub_t, sub_r, sub_ff],
         };
+        this.refresh_plan_list();
         this.refresh();
         if !this.offline {
             this.load_icons(cx);
@@ -548,15 +586,22 @@ impl Render for PlannerView {
         if self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_) | Selection::NewSessions) {
             self.focus.focus(window, cx);
         }
+        if self.start.is_focused(window, cx) && self.mode != Mode::Start {
+            self.focus.focus(window, cx);
+        }
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
-        let input_focused = [&self.comments.input, &self.url_input, &self.sheets.input, &self.live.url, &self.ff_id_input]
+        let input_focused = [&self.comments.input, &self.url_input, &self.review.url, &self.log.url, &self.ff_id_input]
             .iter()
             .any(|i| i.focus_handle(cx).is_focused(window))
-            || [&self.event_name, &self.member_name, &self.plan_title].into_iter().any(|b| b.is_focused(window, cx))
+            || [&self.event_name, &self.member_name, &self.plan_title, &self.room_name].into_iter().any(|b| b.is_focused(window, cx))
             || self.days.is_focused(window, cx)
-            || self.time_input.is_focused(window, cx);
+            || self.time_input.is_focused(window, cx)
+            || self.start.is_focused(window, cx);
         // ウィンドウのタイトルに部屋の名前
-        let title = format!("{} — レイドルーム", self.room_title());
+        let title = match self.room_title() {
+            "" => "レイドルーム".to_string(),
+            room => format!("{room} — レイドルーム"),
+        };
         if title != self.window_title {
             window.set_window_title(&title);
             self.window_title = title;
@@ -615,29 +660,47 @@ impl Render for PlannerView {
                     }
                 }),
             )
-            .child(self.render_toolbar(cx))
-            .when(self.disk_changed, |d| d.child(self.render_disk_changed(cx)))
             .child(
                 div()
                     .flex_1()
                     .flex()
                     .min_h_0()
-                    .child(self.render_rail(cx))
-                    .child(match self.mode {
-                        Mode::Plan => div()
+                    // 部屋の列は、画面の上端から（軽減表の名前や道具は、部屋の中のもの）
+                    .when(self.mode != Mode::Start || self.room_sheet().is_some() || !self.plan_list.is_empty(), |d| {
+                        d.child(self.render_sidebar(cx))
+                    })
+                    .child(
+                        div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(self.render_header(cx))
-                            .child(self.render_body(window, cx))
-                            .children(self.render_hbar(cx))
-                            .into_any_element(),
-                        Mode::Schedule => self.render_schedule(cx).into_any_element(),
-                        Mode::Live => self.render_live(cx).into_any_element(),
-                    })
-                    .when(self.side_visible(), |d| d.child(self.render_side(cx))),
+                            .child(self.render_toolbar(cx))
+                            .when(self.disk_changed, |d| d.child(self.render_disk_changed(cx)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .min_h_0()
+                                    .child(match self.mode {
+                                        Mode::Plan => div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child(self.render_header(cx))
+                                            .child(self.render_body(window, cx))
+                                            .children(self.render_hbar(cx))
+                                            .into_any_element(),
+                                        Mode::Schedule => self.render_schedule(cx).into_any_element(),
+                                        Mode::Review | Mode::Log => self.render_live(cx).into_any_element(),
+                                        Mode::Start => self.render_start(cx).into_any_element(),
+                                    })
+                                    .when(self.side_visible(), |d| d.child(self.render_side(cx))),
+                            ),
+                    ),
             )
             .when(!self.status.is_empty(), |d| {
                 d.child(

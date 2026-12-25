@@ -101,6 +101,11 @@ pub(super) fn commit_on_click_out(view: Entity<PlannerView>, input: &Entity<Inpu
     })
 }
 
+/// メニューの中の、書いて確定する欄。外を押すとメニューごと閉じ、先に欄から離れるので、選ばれているかを見ずに確定する
+pub(super) fn menu_field(view: Entity<PlannerView>, field: impl IntoElement) -> Div {
+    div().child(field).on_mouse_down_out(move |_, _, cx| view.update(cx, |v, cx| v.commit_inputs(cx)))
+}
+
 impl PlannerView {
     /// 名前などの入力欄
     pub(super) fn bound_field(&self, b: &BoundInput, cx: &Context<Self>) -> Div {
@@ -114,6 +119,7 @@ impl PlannerView {
         self.commit_time(cx);
         self.commit_member_name(cx);
         self.commit_plan_title(cx);
+        self.commit_room_name(cx);
         self.commit_session_inputs(cx);
     }
 }

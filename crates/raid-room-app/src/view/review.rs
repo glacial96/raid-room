@@ -80,7 +80,7 @@ impl PlannerView {
         let log_patch = pulls.first().and_then(|p| self.skills.for_plan(&p.plan)).map(|b| b.game_version.clone());
         let plan_patch = self.plan_patch();
         if let Some(lp) = log_patch.filter(|lp| *lp != plan_patch) {
-            self.status = format!("ログはパッチ {lp}、プランはパッチ {plan_patch} です。パッチで変わったスキルは照合できません").into();
+            self.status = format!("ログはパッチ {lp}、軽減表はパッチ {plan_patch} です。パッチで変わったスキルは照合できません").into();
         }
         let result = if night { ReviewResult::Night(Default::default()) } else { ReviewResult::One(Default::default()) };
         self.review_log =
@@ -157,7 +157,7 @@ impl PlannerView {
         if !log.same_boss && !log.anyway {
             // 違うボスのログと比べると、全部が「未使用」になってしまう
             return head
-                .child(warn_line("プランと攻撃が合いません。違うボスのログかもしれません").id("review-other-boss").test_support())
+                .child(warn_line("軽減表と攻撃が合いません。違うボスのログかもしれません").id("review-other-boss").test_support())
                 .child(div().flex().child(Button::new("review-anyway").xsmall().ghost().label("このまま照合の結果を見る").on_click(
                     cx.listener(|this, _, _, cx| {
                         if let Some(log) = &mut this.review_log {

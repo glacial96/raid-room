@@ -45,6 +45,10 @@ pub fn surface() -> Hsla {
 pub fn surface_hover() -> Hsla {
     pick(0x262b35, 0xcbd0d8)
 }
+/// 部屋の枠・カードの地。まわりの `bg` から浮いて見えるように
+pub fn frame() -> Hsla {
+    pick(0x1c2028, 0xeceef1)
+}
 /// 区切り線（最小限にしか使わない）
 pub fn line() -> Hsla {
     pick(0x22262e, 0xc5cad2)

@@ -1,4 +1,4 @@
-//! Google スプレッドシートとの同期
+//! 部屋（Google スプレッドシート）の同期と、そのパネル。部屋に入る・作るのは [`super::room`]
 
 use super::*;
 
@@ -8,24 +8,23 @@ pub(super) enum SheetBusy {
     /// ブラウザでのログイン待ち
     Login,
     Sync,
-    /// 新しいスプレッドシートを作っている
+    /// 新しい部屋（スプレッドシート）を作っている
     Create,
+    /// リンクをもらった部屋に入ろうとしている
+    Join,
 }
 
 /// 書き出し・読み込みで確認が必要な状態
 #[derive(Clone)]
 pub(super) enum SheetConfirm {
-    /// アプリとシートで同じところを違う内容に直している。1つずつ選んでもらう
-    Conflicts(Vec<raid_room_sheets::Conflict>),
+    /// `key` の軽減表（か日程）で、アプリとシートで同じところを違う内容に直している。1つずつ選んでもらう
+    Conflicts { key: String, title: String, conflicts: Vec<raid_room_sheets::Conflict> },
     /// ほかの人が作ったシートを、アプリで使えるようにブラウザで選んでもらう（シートの ID）
     Allow(String),
-    /// シートにプランがあり、どれと同期するか選んでもらう
-    ChoosePlan(Vec<raid_room_sheets::PlanSummary>),
 }
 
-/// スプレッドシートとのつながりと、同期のパネルの状態。つなぐ先の URL の控えと同期の記録は `PlannerView::meta` にある
+/// 同期のパネルの状態。同期の記録は、軽減表は `PlannerView::meta`、日程は `PlannerView::room` にある
 pub(super) struct SheetPanel {
-    pub(super) input: Entity<InputState>,
     pub(super) google: Option<Result<platform::google::GoogleAuth, String>>,
     pub(super) busy: Option<SheetBusy>,
     /// ブラウザから戻るのを待つあいだ、やめるための印
@@ -42,14 +41,8 @@ pub(super) struct SheetPanel {
 }
 
 impl SheetPanel {
-    pub(super) fn new(url: &str, window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
-        let input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("https://docs.google.com/spreadsheets/d/...");
-            s.set_value(url.to_string(), window, cx);
-            s
-        });
+    pub(super) fn new() -> Self {
         Self {
-            input,
             google: None,
             busy: None,
             cancel: None,
@@ -63,7 +56,7 @@ impl SheetPanel {
     }
 
     /// 前の同期の知らせを消す
-    fn clear_notices(&mut self) {
+    pub(super) fn clear_notices(&mut self) {
         self.msg = None;
         self.warnings.clear();
         self.unread = false;
@@ -75,7 +68,7 @@ impl SheetPanel {
         self.choices.clear();
     }
 
-    /// 別のプランを開いた・「元に戻す」でつながりが変わった: 前の同期についてのものを何も残さない
+    /// 別の部屋に移った: 前の部屋の同期についてのものを何も残さない
     pub(super) fn forget(&mut self) {
         self.clear_notices();
         self.clear_confirm();
@@ -86,14 +79,39 @@ impl SheetPanel {
 pub(super) struct Sent {
     /// スプレッドシートの ID
     pub(super) sheet: String,
-    pub(super) plan: Plan,
     pub(super) schedule: raid_room_core::Schedule,
+    pub(super) plans: Vec<SentPlan>,
+}
+
+pub(super) struct SentPlan {
+    /// ファイルの ID
+    pub(super) id: String,
+    pub(super) plan: Plan,
     /// 前回の同期の控えがあったか
     pub(super) had_base: bool,
-    /// シートにあるプランと、初めてつないだか（アプリのプランは、シートの内容に置き換わる）
-    pub(super) joined: bool,
-    /// 出したときの、つながりの番号（[`super::history::History::link`]）
-    pub(super) link: u32,
+}
+
+/// 同期の結果を取り込むあいだに集めた、知らせること
+#[derive(Default)]
+struct Taken {
+    added: usize,
+    changed: usize,
+    removed: usize,
+    warnings: Vec<String>,
+    /// シートで名前が変わった人（前, 今）
+    renames: Vec<(String, String)>,
+}
+
+impl Taken {
+    /// 途中で直したものを合わせたときに同じ知らせがもう一度出るので、重ねない
+    fn warn(&mut self, about: &str, notes: impl IntoIterator<Item = String>) {
+        for n in notes {
+            let n = if about.is_empty() { n } else { format!("「{about}」: {n}") };
+            if !self.warnings.contains(&n) {
+                self.warnings.push(n);
+            }
+        }
+    }
 }
 
 impl PlannerView {
@@ -106,35 +124,24 @@ impl PlannerView {
         self.sheets.google.as_ref().expect("set").as_ref().map_err(|e| e.clone())
     }
 
-    pub(super) fn sheet_id(&self, cx: &App) -> Option<String> {
-        raid_room_sheets::spreadsheet_id(&self.sheets.input.read(cx).value())
+    /// 今いる部屋のスプレッドシートの ID（部屋に入っていなければ None）
+    pub(super) fn room_sheet(&self) -> Option<&str> {
+        Some(self.room_id.as_str()).filter(|id| *id != raid_room_store::LOCAL_ROOM)
     }
 
-    /// 最後の同期から、アプリ側で変更したか
+    /// 開いている軽減表に、まだ同期していない変更がある
     pub(super) fn sheet_dirty(&self) -> bool {
-        match &self.meta.synced {
-            Some(s) => s.plan_json != self.plan.to_json(),
-            None => false,
-        }
+        self.meta.unsynced(&self.plan.to_json())
     }
 
-    /// 通信に使う接続を作る（URLの保存も行う）
-    pub(super) fn sheets_client(&mut self, cx: &mut Context<Self>) -> Option<raid_room_sheets::Sheets> {
-        let Some(id) = self.sheet_id(cx) else {
-            self.sheets.msg = Some("スプレッドシートのURLを貼ってください".into());
-            return None;
-        };
-        let url = self.sheets.input.read(cx).value().to_string();
-        if self.meta.sheet_url != url {
-            self.meta.sheet_url = url;
-            self.storage.save_meta(&self.plan_id, &self.meta);
-        }
-        let auth = self.sheets_auth()?;
-        Some(raid_room_sheets::Sheets::new(id, auth, platform::http()))
+    /// 部屋に、まだ同期していない変更がある
+    pub(super) fn room_dirty(&self) -> bool {
+        let others = || self.plan_list.iter().any(|p| p.unsynced && p.room == self.room_id && p.id != self.plan_id);
+        self.room_sheet().is_some() && (self.sheet_dirty() || self.room.unsynced() || others())
     }
 
     /// 通信に使う認証（ログインしていなければ、その旨をメッセージに出して None）
-    fn sheets_auth(&mut self) -> Option<std::sync::Arc<dyn raid_room_sheets::TokenSource>> {
+    pub(super) fn sheets_auth(&mut self) -> Option<std::sync::Arc<dyn raid_room_sheets::TokenSource>> {
         match self.google_auth().and_then(|g| g.token_source()) {
             Ok(src) => Some(src),
             Err(e) => {
@@ -144,51 +151,15 @@ impl PlannerView {
         }
     }
 
-    /// 新しいスプレッドシートを作って（リンクを知っている全員が編集できる）、今のプランを入れる
-    pub(super) fn sheet_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(auth) = self.sheets_auth() else {
-            cx.notify();
-            return;
-        };
-        let title = format!("レイドルーム - {}", self.plan.title);
-        self.sheets.busy = Some(SheetBusy::Create);
-        self.sheets.confirm = None;
-        self.sheets.msg = None;
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { raid_room_sheets::Sheets::create_shared(auth, platform::http(), &title).await.map(|s| s.url()) })
-                .await;
-            this.update_in(cx, |this, window, cx| {
-                this.sheets.busy = None;
-                match result {
-                    Ok(url) => {
-                        this.sheets.input.update(cx, |s, cx| s.set_value(url.clone(), window, cx));
-                        this.meta.sheet_url = url;
-                        this.meta.sheet_plan = None;
-                        this.sheet_sync_with(raid_room_sheets::PlanChoice::New(platform::random_token(8)), cx);
-                    }
-                    Err(e) => this.sheets.msg = Some(this.explain_sheet_error(&e)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+    /// 今いる部屋を同期する
+    pub(super) fn room_sync(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.room_sheet().map(str::to_string) {
+            self.sync_sheet(id, SheetBusy::Sync, cx);
+        }
     }
 
-    /// 同期する（docs/specs/sheet-sync.md の 5.1）。このシートのどのプランと同期するかは、前回の同期の記録から
-    pub(super) fn sheet_sync(&mut self, cx: &mut Context<Self>) {
-        let same_sheet = self.meta.synced.as_ref().is_some_and(|s| Some(&s.spreadsheet_id) == self.sheet_id(cx).as_ref());
-        let choice = match (&self.meta.sheet_plan, same_sheet) {
-            (Some(id), true) => raid_room_sheets::PlanChoice::Existing(id.clone()),
-            _ => raid_room_sheets::PlanChoice::Unknown(platform::random_token(8)),
-        };
-        self.sheet_sync_with(choice, cx);
-    }
-
-    pub(super) fn sheet_sync_with(&mut self, choice: raid_room_sheets::PlanChoice, cx: &mut Context<Self>) {
+    /// 部屋 `id` の軽減表すべてと日程を同期する（docs/specs/sheet-sync.md の 5.11）。まだ入っていない部屋なら、終わったら入る
+    pub(super) fn sync_sheet(&mut self, id: String, busy: SheetBusy, cx: &mut Context<Self>) {
         // 書きかけの名前やメモも、この同期で書く
         self.commit_inputs(cx);
         // ほかのウィンドウで直される前の古い中身を、シートに書かない
@@ -197,69 +168,61 @@ impl PlannerView {
             cx.notify();
             return;
         }
-        let Some(sheets) = self.sheets_client(cx) else {
+        let Some(auth) = self.sheets_auth() else {
             cx.notify();
             return;
         };
-        let local = self.plan.clone();
-        let book = self.skills.clone();
-        // 前回の同期の控え（このシートの、このプランと同期したときだけ）
-        let base = match &choice {
-            raid_room_sheets::PlanChoice::Existing(id) if self.meta.sheet_plan.as_ref() == Some(id) => {
-                self.meta.synced.as_ref().filter(|s| s.spreadsheet_id == sheets.id()).and_then(|s| Plan::from_json(&s.plan_json).ok())
-            }
+        let here = id == self.room_id;
+        if here {
+            // ほかのウィンドウで直された日程も、一緒に同期する
+            self.save_room();
+        }
+        let room = if here { self.room.clone() } else { self.storage.load_room(&id) };
+        let plans = self.plans_to_sync(&id);
+        let sent = Sent {
+            sheet: id.clone(),
+            schedule: room.schedule.clone(),
+            plans: plans.iter().map(|p| SentPlan { id: p.key.clone(), plan: p.plan.clone(), had_base: p.base.is_some() }).collect(),
+        };
+        // 選んでもらった結果は、そのぶつかりにだけ使う
+        let choices = match &self.sheets.confirm {
+            Some(SheetConfirm::Conflicts { key, .. }) => Some((key.clone(), self.sheets.choices.clone())),
             _ => None,
         };
-        let had_base = base.is_some();
-        let joined = !had_base && matches!(choice, raid_room_sheets::PlanChoice::Existing(_));
-        let link = self.history.link();
-        // ほかのウィンドウで直された日程も、一緒に同期する
-        self.save_room();
-        // 部屋の日程と、その控え（このシートの部屋と同期したことがあるときだけ）
-        let schedule = self.room.schedule.clone();
-        let schedule_base = if self.room_id == sheets.id() { self.room.synced_schedule.clone() } else { None };
-        let choices = self.sheets.choices.clone();
-        let client = self.id_salt.clone();
-        let sheet = sheets.id().to_string();
-        self.sheets.busy = Some(SheetBusy::Sync);
+        let removed = room.removed.iter().filter_map(|r| Some((r.id.clone(), Plan::from_json(&r.plan_json).ok()?))).collect();
+        let sheets = raid_room_sheets::Sheets::new(id.clone(), auth, platform::http());
+        let (book, client) = (self.skills.clone(), self.id_salt.clone());
+        self.sheets.busy = Some(busy);
         self.sheets.clear_notices();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let req = raid_room_sheets::SyncRequest {
-                        local: &local,
-                        base: base.as_ref(),
-                        plan: choice,
-                        choices: &choices,
+                    let req = raid_room_sheets::RoomRequest {
+                        plans,
+                        removed,
+                        title: room.new_title.clone(),
+                        choices,
+                        schedule: &room.schedule,
+                        schedule_base: room.synced_schedule.as_ref(),
+                        id_salt: &client,
                         client: &client,
-                        now: platform::now_secs(),
+                        now: platform::now_secs,
                         today: &platform::today(),
-                        schedule: &schedule,
-                        schedule_base: schedule_base.as_ref(),
                     };
-                    raid_room_sheets::sync(&sheets, &book, &req)
-                        .await
-                        .map(|o| (o, Sent { sheet: sheets.id().to_string(), plan: local, schedule, had_base, joined, link }))
+                    raid_room_sheets::sync_room(&sheets, &book, &req).await
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.sheets.busy = None;
-                let mut done = false;
-                match result {
-                    Ok((raid_room_sheets::SyncOutcome::Done(r), sent)) => done = this.sheet_synced(*r, sent, cx),
-                    Ok((raid_room_sheets::SyncOutcome::Conflicts(cs), _)) => {
-                        this.sheets.confirm = Some(SheetConfirm::Conflicts(cs));
+                let done = match result {
+                    Ok(report) => this.room_synced(report, sent, cx),
+                    Err(e) => {
+                        this.sheet_failed(&id, &e);
+                        false
                     }
-                    Ok((raid_room_sheets::SyncOutcome::ChoosePlan(ps), _)) => {
-                        this.sheets.confirm = Some(SheetConfirm::ChoosePlan(ps));
-                    }
-                    Ok((raid_room_sheets::SyncOutcome::Busy(who), _)) => {
-                        this.sheets.msg = Some(format!("ほかの人（{who}）が同期しています。少し待ってから、もう一度同期してください。"));
-                    }
-                    Err(e) => this.sheet_failed(&sheet, &e),
-                }
+                };
                 this.tell_sheet_result(done);
                 cx.notify();
             })
@@ -268,9 +231,41 @@ impl PlannerView {
         .detach();
     }
 
+    /// 部屋 `room` の手元の軽減表。開いているものを先に（見ているものから済むように）
+    fn plans_to_sync(&mut self, room: &str) -> Vec<raid_room_sheets::RoomPlan> {
+        self.refresh_plan_list();
+        let mut ids: Vec<String> = raid_room_store::plans_in(&self.plan_list, room).iter().map(|p| p.id.clone()).collect();
+        ids.sort_by_key(|id| *id != self.plan_id);
+        let mut plans = Vec::new();
+        for id in ids {
+            let open = id == self.plan_id;
+            let file = if open { Some(self.plan.clone()) } else { self.storage.load_plan_file(&id) };
+            let Some(plan) = file else { continue };
+            let mut meta = if open { self.meta.clone() } else { self.storage.load_meta(&id) };
+            let base = meta.synced.as_ref().filter(|s| s.spreadsheet_id == room).and_then(|s| Plan::from_json(&s.plan_json).ok());
+            if meta.sheet_plan.is_none() {
+                // 先に覚えておく。同期の途中で終わっても、次の同期で二重に足さないように
+                meta.sheet_plan = Some(platform::random_token(8));
+                self.storage.save_meta(&id, &meta);
+                if open {
+                    self.meta = meta.clone();
+                }
+            }
+            let sheet_plan = meta.sheet_plan.unwrap_or_default();
+            plans.push(raid_room_sheets::RoomPlan { key: id, plan: plan.with_id_salt(self.id_salt.clone()), base, id: sheet_plan });
+        }
+        plans
+    }
+
     /// 同期の結果に気づけるようにする。シートのパネルを閉じていたら、下の帯とツールバーの印で知らせる（うまくいっただけなら何も出さない）
     pub(super) fn tell_sheet_result(&mut self, done: bool) {
-        if self.selection == Selection::Sheets || (done && self.sheets.warnings.is_empty()) {
+        // 初めの画面では、その場に出る
+        if self.mode == Mode::Start || self.selection == Selection::Sheets || (done && self.sheets.warnings.is_empty()) {
+            return;
+        }
+        // 選んでもらうまで進まないので、ほかを見ていなければ開く
+        if self.sheets.confirm.is_some() && self.selection == Selection::None {
+            self.selection = Selection::Sheets;
             return;
         }
         let Some(notice) = self.sheet_notice() else { return };
@@ -300,18 +295,107 @@ impl PlannerView {
         }
     }
 
-    /// 同期が終わった: 結果を取り込み、保存する。取り込めなければ false（理由は `SheetPanel::msg`）
-    pub(super) fn sheet_synced(&mut self, r: raid_room_sheets::SyncReport, sent: Sent, cx: &mut Context<Self>) -> bool {
+    /// 同期が終わった（途中で止まったときも、済んだところまで）: 結果を取り込み、保存する。全部済んだら true
+    pub(super) fn room_synced(&mut self, r: raid_room_sheets::RoomReport, sent: Sent, cx: &mut Context<Self>) -> bool {
         self.sheets.clear_confirm();
-        // 待つあいだに、つなぐ前（またはつないだあと）の内容へ戻していた: 今のプランは別のものなので、混ぜない
-        if self.history.link() != sent.link {
-            self.sheets.msg = Some("同期中に「元に戻す」をしたので、同期の結果は取り込みませんでした".into());
-            return false;
-        }
         // 打ちかけの名前や時刻などを、取り込みで入れ直して消さないように
         self.commit_inputs(cx);
+        let here = sent.sheet == self.room_id;
+        let mut taken = Taken::default();
+        let several = sent.plans.len().max(r.plans.len()) > 1;
+        let (mut ok, joined) = (true, sent.plans.is_empty());
+        let got_plans = !r.plans.is_empty();
+        for t in r.plans {
+            let before = t.key.as_ref().and_then(|k| sent.plans.iter().find(|p| &p.id == k));
+            ok &= match before {
+                Some(p) if p.id == self.plan_id => self.take_open_plan(t.report, p, &mut taken, several, cx),
+                before => self.take_plan_file(&sent.sheet, t.report, before, &mut taken, several),
+            };
+        }
+        taken.warn("", raid_room_sheets::notice_texts(&r.schedule_notices));
+        for id in &r.gone {
+            self.keep_gone_plan(id, &mut taken);
+        }
+        for (_, title) in &r.kept {
+            taken.warn("", [format!("「{title}」は、ほかの人が直していたので、部屋から外さずに残しました")]);
+        }
+
+        let mut room = if here { std::mem::take(&mut self.room) } else { self.storage.load_room(&sent.sheet) };
+        room.removed.retain(|x| !r.removed.contains(&x.id) && !r.kept.iter().any(|k| k.0 == x.id));
+        if room.new_title.as_ref() == Some(&r.title) {
+            room.new_title = None;
+        }
+        if let Some(theirs) = r.replaced_title.filter(|t| *t != room.title && *t != r.title) {
+            taken.warn("", [format!("部屋の名前は、ほかの人が「{theirs}」に変えていました。「{}」にそろえました", r.title)]);
+        }
+        room.title = r.title;
+        if let Some(there) = r.schedule {
+            // シートで名前が変わった人は、同期を待つあいだに答えた出欠と「自分」も、新しい名前にする
+            let mut base = sent.schedule;
+            base.rename_members(&taken.renames);
+            room.schedule.rename_members(&taken.renames);
+            self.days.history.rename_members(&sent.sheet, &taken.renames);
+            let (schedule, notes) = raid_room_sheets::rebase_schedule(&base, &room.schedule, &there);
+            taken.warn("", notes);
+            (room.schedule, room.synced_schedule) = (schedule, Some(there));
+        }
+        if here {
+            self.room = room;
+            self.save_room();
+            let me = self.my_name().and_then(|me| taken.renames.iter().find(|r| r.0 == me)).cloned();
+            if let Some((old, new)) = me {
+                self.rename_me(&old, &new);
+            }
+        } else {
+            self.storage.save_room(&sent.sheet, &room);
+        }
+        let moved = self.rehome_drafts(cx);
+        if moved > 0 {
+            taken.warn("", [format!("付ける先が消えた書きかけ {moved}件を、プラン全体のコメントの欄に移しました")]);
+        }
+        self.refresh_plan_list();
+        // 初めて入る部屋は、軽減表が手元にそろってから入る
+        let empty = r.stop.is_some() && !got_plans;
+        if !here && !empty && !self.enter_room(&sent.sheet, cx) {
+            return false;
+        }
+
+        let parts: Vec<String> = [(taken.added, "足された"), (taken.changed, "直された"), (taken.removed, "消された")]
+            .iter()
+            .filter(|(n, _)| *n > 0 && !joined)
+            .map(|(n, w)| format!("{w}もの {n}件"))
+            .collect();
+        self.sheets.warnings = taken.warnings;
+        if ok && r.stop.is_none() {
+            let got =
+                if parts.is_empty() { String::new() } else { format!("シートで{}を取り込みました。", parts.join("・")) };
+            self.sheets.msg = Some(format!("同期しました。{got}"));
+        }
+        let Some(stop) = r.stop else { return ok };
+        match stop {
+            raid_room_sheets::RoomStop::Conflicts { key, conflicts } => {
+                let title = self.plan_list.iter().find(|p| p.id == key).map(|p| p.title.clone()).unwrap_or_default();
+                self.sheets.confirm = Some(SheetConfirm::Conflicts { key, title, conflicts });
+            }
+            raid_room_sheets::RoomStop::Busy(who) => {
+                self.sheets.msg = Some(format!("ほかの人（{who}）が同期しています。少し待ってから、もう一度同期してください。"));
+            }
+            raid_room_sheets::RoomStop::Failed(e) => self.sheet_failed(&sent.sheet, &e),
+        }
+        false
+    }
+
+    /// 開いている軽減表の結果を取り込む。取り込めなければ false（理由は `SheetPanel::msg`）
+    fn take_open_plan(
+        &mut self,
+        r: raid_room_sheets::SyncReport,
+        sent: &SentPlan,
+        taken: &mut Taken,
+        several: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // 同期の最中にこのウィンドウで直したものは、同期の結果に足す（次の同期で書く）
-        let (plan, mut notes) = match raid_room_sheets::rebase_plan(&self.skills, &sent.plan, &self.plan, &r.plan) {
+        let (plan, notes) = match raid_room_sheets::rebase_plan(&self.skills, &sent.plan, &self.plan, &r.plan) {
             Ok(x) => x,
             Err(e) => {
                 // 控えを変えていないので、もう一度同期すればそろう
@@ -319,132 +403,79 @@ impl PlannerView {
                 return false;
             }
         };
-        // 同期の最中に直していなければ、知らせは同期のほうで済んでいる。初めてつないだときは、手元だけにあったものは「消された」のではない
-        if sent.joined || self.plan.to_json() == sent.plan.to_json() {
-            notes.clear();
-        }
+        // 同期の最中に直していなければ、知らせは同期のほうで済んでいる
+        let notes = if self.plan.to_json() == sent.plan.to_json() { Vec::new() } else { notes };
         let changed = plan.to_json() != self.plan.to_json();
-        let saved = if !changed {
-            self.persist(cx)
-        } else if sent.had_base {
-            // 自分の操作ではないので、「元に戻す」には積まない
-            self.history.synced(&self.skills, &plan);
+        if changed {
+            if sent.had_base {
+                // 自分の操作ではないので、「元に戻す」には積まない
+                self.history.synced(&self.skills, &plan);
+            }
             self.plan = plan;
             self.names_stale();
             self.lanes.clear();
-            self.persist(cx)
-        } else if sent.joined {
-            self.history.join(&plan, &self.sheet_link());
-            self.plan = plan;
-            self.names_stale();
-            self.lanes.clear();
-            self.persist(cx)
-        } else {
-            self.plan = plan;
-            self.names_stale();
-            self.lanes.clear();
-            self.changed(cx)
-        };
-
-        let e = &r.sheet_edits;
-        let mut msg = vec!["同期しました。".to_string()];
-        let parts: Vec<String> = [(e.added, "足された"), (e.changed, "直された"), (e.removed, "消された")]
-            .iter()
-            .filter(|(n, _)| *n > 0)
-            .map(|(n, w)| format!("{w}もの {n}件"))
-            .collect();
-        if !parts.is_empty() {
-            msg.push(format!("シートで{}を取り込みました。", parts.join("・")));
         }
-        // 控えのないとき（この PC で初めてこのシートのプランと同期した）は、シートの内容を取り込む
-        if !sent.had_base && r.plan.to_json() != sent.plan.to_json() {
-            msg.push("シートの内容にしました（前の内容は「元に戻す」で戻せます）。".into());
-        }
-        if self.meta.synced.as_ref().is_none_or(|s| s.spreadsheet_id != sent.sheet) {
-            msg.push("メンバーにはスプレッドシートのリンクを送ってください（右のボタンでコピー）。".into());
-        }
-
+        let saved = if changed && !sent.had_base { self.changed(cx) } else { self.persist(cx) };
         // 控えは、プランを保存できたときだけ進める。控えだけが新しいと、ファイルの古いプランを読み直したときに、
         // シートで足されたものを「アプリで消した」と取り違えて、次の同期で消してしまう
         if saved {
-            self.meta.sheet_plan = Some(r.plan_id);
-            self.set_synced(sent.sheet.clone(), r.plan.to_json());
+            let synced = raid_room_store::SyncedState { spreadsheet_id: self.room_id.clone(), plan_json: r.plan.to_json() };
+            (self.meta.sheet_plan, self.meta.synced) = (Some(r.plan_id.clone()), Some(synced));
+            self.storage.save_meta(&self.plan_id, &self.meta);
         }
-        // 部屋（シート）の日程と名前
-        let before = (self.room_id == raid_room_store::LOCAL_ROOM).then(|| self.room.schedule.clone());
-        let (base, mine) = if self.room_id == sent.sheet {
-            (sent.schedule, self.room.schedule.clone())
-        } else {
-            // この PC にもうある部屋なら、そのファイルの、まだ同期していない変更に足す。初めての部屋なら、今の日程を持っていく
-            let now = std::mem::take(&mut self.room.schedule);
-            match self.storage.read_room(&sent.sheet) {
-                Some(room) => (room.synced_schedule.clone().unwrap_or_default(), room.schedule.clone()),
-                None => (sent.schedule, now),
-            }
-        };
-        // シートで名前が変わった人は、同期を待つあいだに答えた出欠と「自分」も、新しい名前にする
-        let renames = if sent.had_base { sent.plan.renames_to(&r.plan) } else { Vec::new() };
-        let (mut base, mut mine) = (base, mine);
-        base.rename_members(&renames);
-        mine.rename_members(&renames);
-        self.days.history.rename_members(&sent.sheet, &renames);
-        let (schedule, more) = raid_room_sheets::rebase_schedule(&base, &mine, &r.schedule);
-        notes.extend(more);
-        if self.room_id != sent.sheet {
-            self.open_room(sent.sheet);
-        }
-        self.room = raid_room_store::Room { title: r.sheet_title, schedule, synced_schedule: Some(r.schedule) };
-        self.save_room();
-        let me = self.my_name().and_then(|me| renames.iter().find(|r| r.0 == me)).cloned();
-        if let Some((old, new)) = me {
-            self.rename_me(&old, &new);
-        }
-        if let Some(n) = before.map(|b| self.offer_left_behind(&b)).filter(|n| *n > 0) {
-            msg.push(format!("つなぐ前の練習日 {n}件を、「日程」で足せます。"));
-        }
-        self.sheets.msg = Some(msg.join(""));
-        let moved = self.rehome_drafts(cx);
-        if moved > 0 {
-            notes.push(format!("付ける先が消えた書きかけ {moved}件を、プラン全体のコメントの欄に移しました"));
-        }
-        self.sheets.warnings = Vec::new();
-        for w in raid_room_sheets::notice_texts(&r.sheet_edits.warnings).into_iter().chain(r.notes).chain(notes) {
-            // 同期の最中に直したものを合わせたときに、同じ知らせがもう一度出る
-            if !self.sheets.warnings.contains(&w) {
-                self.sheets.warnings.push(w);
-            }
-        }
+        note_plan(taken, &r, Some(sent), notes, several);
         true
     }
 
-    /// 今の、シートとのつながり
-    pub(super) fn sheet_link(&self) -> history::Link {
-        history::Link { sheet_plan: self.meta.sheet_plan.clone(), synced: self.meta.synced.clone() }
+    /// 開いていない軽減表の結果をファイルに取り込む。`sent` がなければ、シートで見つけた新しいもの
+    fn take_plan_file(
+        &mut self,
+        sheet: &str,
+        r: raid_room_sheets::SyncReport,
+        sent: Option<&SentPlan>,
+        taken: &mut Taken,
+        several: bool,
+    ) -> bool {
+        let id = sent.map_or_else(|| self.storage.new_plan_id(platform::now_secs()), |s| s.id.clone());
+        // 待つあいだにほかのウィンドウで直されていたら、その分も残す
+        let disk = self.storage.plan_file_text(&id);
+        let merged = match (sent, self.storage.load_plan_file(&id)) {
+            (Some(s), Some(now)) => raid_room_sheets::rebase_plan(&self.skills, &s.plan, &now, &r.plan),
+            // 待つあいだに、ほかのウィンドウで削除された
+            (Some(_), None) => return true,
+            (None, _) => Ok((r.plan.clone(), Vec::new())),
+        };
+        let saved = merged.map_err(|e| self.explain_sheet_error(&e)).and_then(|(plan, notes)| {
+            let saved = self.storage.save_plan_checked(&id, &plan, disk.as_deref());
+            saved.map(|_| notes).map_err(|_| format!("「{}」を保存できませんでした。もう一度同期してください", plan.title))
+        });
+        let notes = match saved {
+            Ok(notes) => notes,
+            Err(e) => {
+                self.sheets.msg = Some(e);
+                return false;
+            }
+        };
+        let mut meta = self.storage.load_meta(&id);
+        meta.room = Some(sheet.to_string());
+        meta.sheet_plan = Some(r.plan_id.clone());
+        meta.synced = Some(raid_room_store::SyncedState { spreadsheet_id: sheet.to_string(), plan_json: r.plan.to_json() });
+        self.storage.save_meta(&id, &meta);
+        note_plan(taken, &r, sent, notes, several);
+        true
     }
 
-    /// シートとのつながりを変える（シートのプランを取り込む前まで戻した・やり直した）。知らせる文を返す。
-    /// 変えないと、取り込む前の別のプランが、次の同期で「アプリで直したもの」としてシートに書かれてしまう
-    pub(super) fn set_sheet_link(&mut self, link: history::Link, cx: &mut Context<Self>) -> SharedString {
-        self.commit_session_inputs(cx);
-        let linked = link.synced.is_some();
-        (self.meta.sheet_plan, self.meta.synced) = (link.sheet_plan, link.synced);
-        self.storage.save_meta(&self.plan_id, &self.meta);
-        let room = self.meta.synced.as_ref().map_or_else(|| raid_room_store::LOCAL_ROOM.to_string(), |s| s.spreadsheet_id.clone());
-        if room != self.room_id {
-            self.open_room(room);
+    /// ほかの人が部屋から消した軽減表は、手元に「自分だけ」として残す（自分の直したものが、黙って消えないように）
+    fn keep_gone_plan(&mut self, id: &str, taken: &mut Taken) {
+        let open = id == self.plan_id;
+        let mut meta = if open { self.meta.clone() } else { self.storage.load_meta(id) };
+        (meta.room, meta.sheet_plan, meta.synced) = (Some(raid_room_store::LOCAL_ROOM.into()), None, None);
+        self.storage.save_meta(id, &meta);
+        if open {
+            self.meta = meta;
         }
-        self.sheets.forget();
-        if linked {
-            "シートとのつながりを戻しました".into()
-        } else {
-            "シートとのつながりを外しました。やり直すと戻ります".into()
-        }
-    }
-
-    pub(super) fn set_synced(&mut self, spreadsheet_id: String, plan_json: String) {
-        let s = raid_room_store::SyncedState { spreadsheet_id, plan_json };
-        self.meta.synced = Some(s);
-        self.storage.save_meta(&self.plan_id, &self.meta);
+        let title = self.plan_list.iter().find(|p| p.id == id).map(|p| p.title.clone()).unwrap_or_default();
+        taken.warn("", [format!("「{title}」は、ほかの人が部屋から消したので、「自分だけ」に移しました")]);
     }
 
     pub(super) fn render_sheets(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -460,33 +491,13 @@ impl PlannerView {
             Err(e) => AuthUi::Missing(e),
         };
         let busy = self.sheets.busy;
-        let same_sheet = self.meta.synced.as_ref().is_some_and(|s| Some(&s.spreadsheet_id) == self.sheet_id(cx).as_ref());
-        // 同期の状態はアイコンと色で（説明はツールチップ）
-        let (state_icon, state_color, state_tip) = if !same_sheet {
-            (Ic::CloudOff, text_faint(), "このスプレッドシートとは、まだ同期していません")
-        } else if self.sheet_dirty() {
-            (Ic::CloudAlert, warn(), "同期していない変更があります")
-        } else {
-            (Ic::CloudCheck, good(), "同期済み")
-        };
-        let has_url = self.sheet_id(cx).is_some();
-        let logged_in = matches!(auth_ui, AuthUi::LoggedIn(true) | AuthUi::NoLogin);
         let mut panel = div().flex().flex_col().gap_3().child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(Icon::new(Ic::Sheet).size(px(16.0)).text_color(good()))
-                .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child("Google スプレッドシート"))
-                .when(has_url, |d| {
-                    d.child(
-                        div()
-                            .id("sync-state")
-                            .p_1()
-                            .child(Icon::new(state_icon).size(px(15.0)).text_color(state_color))
-                            .tooltip(move |window, cx| Tooltip::new(state_tip).build(window, cx)),
-                    )
-                })
+                .child(Icon::new(Ic::RefreshCw).size(px(16.0)).text_color(accent()))
+                .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child("部屋の同期"))
                 .when(matches!(auth_ui, AuthUi::LoggedIn(true)), |d| {
                     d.child(
                         Button::new("g-logout")
@@ -504,94 +515,43 @@ impl PlannerView {
                     )
                 }),
         );
-        let url_input =
-            Input::new(&self.sheets.input).small().prefix(Icon::new(Ic::Link).size(px(13.0)).text_color(text_faint())).when(has_url, |i| {
-                i.suffix(
-                    div()
-                        .flex()
-                        .child(
-                            Button::new("sheet-copy")
-                                .xsmall()
-                                .ghost()
-                                .icon(Ic::Copy)
-                                .tooltip("リンクをコピー（メンバーに送る用）")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(id) = this.sheet_id(cx) {
-                                        let url = format!("https://docs.google.com/spreadsheets/d/{id}/edit");
-                                        cx.write_to_clipboard(ClipboardItem::new_string(url));
-                                        this.sheets.msg = Some("リンクをコピーしました".into());
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(Button::new("sheet-open").xsmall().ghost().icon(Ic::ExternalLink).tooltip("ブラウザで開く").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(id) = this.sheet_id(cx) {
-                                    cx.open_url(&format!("https://docs.google.com/spreadsheets/d/{id}/edit"));
-                                }
-                            }),
-                        )),
-                )
-            });
         // 1. ログイン（必要なときだけ）
         match auth_ui {
             AuthUi::Missing(label) => {
                 return panel.child(div().text_xs().text_color(text_dim()).child(label));
             }
-            AuthUi::LoggedIn(false) => return panel.child(self.render_google_login(url_input, cx)),
+            AuthUi::LoggedIn(false) => return panel.child(self.render_google_login(cx)),
             AuthUi::LoggedIn(true) | AuthUi::NoLogin => {}
         }
-        let _ = logged_in;
-        let creating = busy == Some(SheetBusy::Create);
-        // 2. まだシートがなければ、作るボタンを大きく出す（作ってあるシートの URL を貼ることもできる）
-        if !has_url {
-            panel = panel
-                .child(
-                    Button::new("sheet-create")
-                        .primary()
-                        .icon(Ic::FilePlus)
-                        .label("新しいスプレッドシートを作る")
-                        .loading(creating)
-                        .tooltip("自分の Google ドライブに作り、「リンクを知っている全員」が編集できるようにして、今のプランを書き出します")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if this.sheets.busy.is_none() {
-                                this.sheet_create(window, cx);
-                            }
-                        })),
-                )
-                .child(div().text_xs().text_color(text_dim()).child("または、使っているシートの URL を貼る"))
-                .child(url_input);
-        } else {
-            let syncing = busy == Some(SheetBusy::Sync);
-            // 先にシートを選んでもらうあいだは、そちらを目立たせる
-            let pick_first = matches!(&self.sheets.confirm, Some(SheetConfirm::Allow(id)) if self.sheet_id(cx).as_ref() == Some(id));
-            panel = panel.child(url_input).child(
-                div().flex().gap_2().child(
-                    Button::new("sheet-sync")
-                        .small()
-                        .when(!pick_first, |b| b.primary())
-                        .icon(Ic::RefreshCw)
-                        .label("同期")
-                        .loading(syncing)
-                        .tooltip("スプレッドシートで直されたものを取り込み、アプリで直したものを書き込みます")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.sheets.busy.is_none() {
-                                this.sheet_sync(cx);
-                            }
-                        })),
-                ),
-            );
-        }
+        let syncing = busy == Some(SheetBusy::Sync);
+        // 先にシートを選んでもらうあいだは、そちらを目立たせる
+        let pick_first = matches!(&self.sheets.confirm, Some(SheetConfirm::Allow(_)));
+        panel = panel.child(
+            div().flex().gap_2().child(
+                Button::new("sheet-sync")
+                    .small()
+                    .when(!pick_first, |b| b.primary())
+                    .icon(Ic::RefreshCw)
+                    .label("同期")
+                    .loading(syncing)
+                    .tooltip("部屋の軽減表と日程を、スプレッドシートとそろえます")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.sheets.busy.is_none() {
+                            this.room_sync(cx);
+                        }
+                    })),
+            ),
+        );
         match self.sheets.confirm.clone() {
-            Some(SheetConfirm::Conflicts(cs)) => panel = panel.child(self.render_conflicts(cs, cx)),
-            // 別の URL に貼り替えたら出さない
-            Some(SheetConfirm::Allow(id)) if self.sheet_id(cx) == Some(id.clone()) => panel = panel.child(self.render_allow(cx)),
-            Some(SheetConfirm::Allow(_)) => {}
-            Some(SheetConfirm::ChoosePlan(ps)) => panel = panel.child(self.render_choose_plan(ps, cx)),
+            Some(SheetConfirm::Conflicts { title, conflicts, .. }) => panel = panel.child(self.render_conflicts(&title, conflicts, cx)),
+            Some(SheetConfirm::Allow(_)) => panel = panel.child(self.render_allow(cx)),
             None => {}
         }
         if let Some(m) = self.sheets.msg.clone() {
             panel = panel.child(div().text_xs().child(m));
+        }
+        if self.room_dirty() && !syncing && self.sheets.confirm.is_none() {
+            panel = panel.child(div().text_xs().text_color(warn()).child("まだ同期していない変更があります"));
         }
         for w in self.sheets.warnings.clone() {
             // 1行目は起きたこと、2行目からはなくなったメモなどの中身
@@ -613,8 +573,14 @@ impl PlannerView {
 
 impl PlannerView {
     /// ぶつかりを1つずつ選んでもらう（アプリの値 / シートの値）。全部選んだら、選んだ内容で同期する
-    fn render_conflicts(&self, cs: Vec<raid_room_sheets::Conflict>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_conflicts(&self, title: &str, cs: Vec<raid_room_sheets::Conflict>, cx: &mut Context<Self>) -> impl IntoElement {
         let all_chosen = cs.iter().all(|c| self.sheets.choices.contains_key(&c.key));
+        // どこのことか（日程は部屋のもので、軽減表のものではない）
+        let place = match (cs.iter().any(|c| c.in_schedule()), cs.iter().all(|c| c.in_schedule())) {
+            (_, true) => "日程".to_string(),
+            (true, _) => format!("「{title}」と日程"),
+            _ => format!("「{title}」"),
+        };
         let mut list = div().flex().flex_col().gap_2();
         for (i, c) in cs.iter().enumerate() {
             let chosen = self.sheets.choices.get(&c.key).copied();
@@ -651,7 +617,7 @@ impl PlannerView {
             .rounded_md()
             .bg(warn().opacity(0.14))
             .child(div().text_xs().text_color(text_main()).child(format!(
-                "アプリとスプレッドシートで、同じところが違う内容に直されています（{}件）。残すほうを選んでください。まだ何も書き込んでいません。",
+                "{place}で、同じところがアプリとスプレッドシートで違う内容に直されています（{}件）。残すほうを選んでください。まだ書き込んでいません。",
                 cs.len()
             )))
             .child(list)
@@ -665,7 +631,7 @@ impl PlannerView {
                             .primary()
                             .label("選んだ内容で同期する")
                             .disabled(!all_chosen)
-                            .on_click(cx.listener(|this, _, _, cx| this.sheet_sync(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.room_sync(cx))),
                     )
                     .child(Button::new("conflicts-cancel").xsmall().ghost().label("やめる").on_click(cx.listener(|this, _, _, cx| {
                         this.sheets.clear_confirm();
@@ -673,47 +639,17 @@ impl PlannerView {
                     }))),
             )
     }
+}
 
-    /// シートのどのプランと同期するか選んでもらう（1つのシートに複数のプランを入れられる）
-    fn render_choose_plan(&self, ps: Vec<raid_room_sheets::PlanSummary>, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div().flex().flex_col().gap_1();
-        for (i, p) in ps.iter().enumerate() {
-            let id = p.id.clone();
-            list = list.child(
-                Button::new(ElementId::Name(format!("plan-pick-{i}").into()))
-                    .xsmall()
-                    .ghost()
-                    .icon(Ic::Sheet)
-                    .label(p.title.clone())
-                    .tooltip("このプランと同期する（アプリのプランは、シートの内容になります。前の内容は「元に戻す」で戻せます）")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.sheets.confirm = None;
-                        this.meta.sheet_plan = Some(id.clone());
-                        this.sheet_sync_with(raid_room_sheets::PlanChoice::Existing(id.clone()), cx);
-                    })),
-            );
-        }
-        div()
-            .id("sheet-choose-plan")
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .rounded_md()
-            .bg(accent().opacity(0.10))
-            .child(div().text_xs().text_color(text_main()).child("このスプレッドシートには、もうプランがあります。どれと同期しますか？"))
-            .child(list)
-            .child(
-                Button::new("plan-new")
-                    .xsmall()
-                    .icon(Ic::FilePlus)
-                    .label("このプランを新しく足す")
-                    .tooltip("今のプランを、このスプレッドシートに別のプランとして足します（タブが増えます）")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sheets.confirm = None;
-                        this.sheet_sync_with(raid_room_sheets::PlanChoice::New(platform::random_token(8)), cx);
-                    })),
-            )
+/// 軽減表1つの結果から、知らせることを集める。部屋に軽減表がいくつもあれば、どれのことか書く
+fn note_plan(taken: &mut Taken, r: &raid_room_sheets::SyncReport, sent: Option<&SentPlan>, notes: Vec<String>, several: bool) {
+    let e = &r.sheet_edits;
+    taken.added += e.added;
+    taken.changed += e.changed;
+    taken.removed += e.removed;
+    let about = if several { r.plan.title.as_str() } else { "" };
+    taken.warn(about, raid_room_sheets::notice_texts(&e.warnings).into_iter().chain(r.notes.iter().cloned()).chain(notes));
+    if let Some(s) = sent.filter(|s| s.had_base) {
+        taken.renames.extend(s.plan.renames_to(&r.plan));
     }
 }

@@ -10,7 +10,7 @@ use raid_room_core::{BossEvent, DamageType, Member, Plan};
 use super::{PlannerView, Selection, Startup};
 
 /// MT（暗黒騎士）と H1（白魔道士）、全体攻撃とタンク強攻撃が1つずつのプラン
-fn small_plan() -> Plan {
+pub(super) fn small_plan() -> Plan {
     let mut p = Plan {
         title: "テスト".into(),
         members: vec![Member::with_job("m1", "MT", "DRK"), Member::with_job("m2", "H1", "WHM")],
@@ -48,11 +48,11 @@ fn small_plan() -> Plan {
     p
 }
 
-fn open(cx: &mut TestAppContext, plan: Plan) -> (WindowHandle<Root>, Entity<PlannerView>) {
+pub(super) fn open(cx: &mut TestAppContext, plan: Plan) -> (WindowHandle<Root>, Entity<PlannerView>) {
     open_with(cx, Startup::offline(plan))
 }
 
-fn open_with(cx: &mut TestAppContext, start: Startup) -> (WindowHandle<Root>, Entity<PlannerView>) {
+pub(super) fn open_with(cx: &mut TestAppContext, start: Startup) -> (WindowHandle<Root>, Entity<PlannerView>) {
     cx.update(gpui_kit::init);
     let mut view = None;
     let window = cx.open_window(size(px(1400.0), px(900.0)), |window, cx| {
@@ -63,11 +63,11 @@ fn open_with(cx: &mut TestAppContext, start: Startup) -> (WindowHandle<Root>, En
     (window, view.expect("ウィンドウが作られた"))
 }
 
-fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
+pub(super) fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
     cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
 }
 
-fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
+pub(super) fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
     let id = id.into();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -76,7 +76,7 @@ fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<Elem
     .unwrap();
 }
 
-fn has(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
+pub(super) fn has(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
     let id = id.into();
     cx.update_window(window.into(), |_, window, _| window.try_find(id).is_some()).unwrap()
 }
@@ -93,16 +93,13 @@ fn side_panel_is_closed_when_there_is_nothing_to_show(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn toolbar_buttons_toggle_their_panel(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    click(cx, window, "open-sheets");
-    assert!(view.read_with(cx, |v, _| v.selection == Selection::Sheets));
+    click(cx, window, "open-import");
+    assert!(view.read_with(cx, |v, _| v.selection == Selection::Import));
     frame(cx, window);
     assert!(has(cx, window, "side"));
     // もう一度押すと閉じる
-    click(cx, window, "open-sheets");
-    assert!(view.read_with(cx, |v, _| v.selection == Selection::None));
-
     click(cx, window, "open-import");
-    assert!(view.read_with(cx, |v, _| v.selection == Selection::Import));
+    assert!(view.read_with(cx, |v, _| v.selection == Selection::None));
     click(cx, window, "open-notes");
     assert!(view.read_with(cx, |v, _| v.selection == Selection::Notes));
 }
@@ -351,12 +348,14 @@ fn moving_an_attack_moves_the_skills_placed_for_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn new_and_duplicated_plans_start_fresh(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.duplicate_plan(window, cx))).unwrap();
+    view.update(cx, |v, cx| v.duplicate_plan(cx));
     let (title, n_events, undo) = view.read_with(cx, |v, _| (v.plan.title.clone(), v.plan.events.len(), v.history.can_undo()));
     assert_eq!(title, "テスト（コピー）");
     assert_eq!(n_events, 2);
     assert!(!undo, "プランを開き直したら元に戻す履歴は空");
-    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(8, window, cx))).unwrap();
+    view.update(cx, |v, cx| {
+        v.new_plan(8, cx);
+    });
     let (members, events) = view.read_with(cx, |v, _| (v.plan.members.len(), v.plan.events.len()));
     assert_eq!((members, events), (8, 0));
     frame(cx, window);
@@ -375,9 +374,9 @@ fn importing_only_attacks_keeps_members_and_assignments(cx: &mut TestAppContext)
     imported.events[0].time = 61.0;
     imported.placements.clear();
     imported.members.clear();
-    cx.update_window(window.into(), |_, window, cx| {
+    cx.update_window(window.into(), |_, _, cx| {
         view.update(cx, |v, cx| {
-            v.apply_import(imported, super::ImportMode::EventsOnly, window, cx);
+            v.apply_import(imported, super::ImportMode::EventsOnly, cx);
         })
     })
     .unwrap();
@@ -464,9 +463,11 @@ fn replacing_attacks_keeps_comments_on_matching_attacks(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn plans_cannot_be_switched_while_importing(cx: &mut TestAppContext) {
-    let (window, view) = open(cx, small_plan());
+    let (_, view) = open(cx, small_plan());
     view.update(cx, |v, _| v.importing = true);
-    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(8, window, cx))).unwrap();
+    view.update(cx, |v, cx| {
+        v.new_plan(8, cx);
+    });
     let (title, status) = view.read_with(cx, |v, _| (v.plan.title.clone(), v.status.to_string()));
     assert_eq!(title, "テスト");
     assert!(status.contains("切り替えられません"));
@@ -513,10 +514,10 @@ fn comparing_with_a_log_lists_deviations_without_changing_the_plan(cx: &mut Test
     let mut log = small_plan();
     log.placements[0].time += 5.0;
     let before = view.read_with(cx, |v, _| v.plan.to_json());
-    cx.update_window(window.into(), |_, window, cx| {
+    cx.update_window(window.into(), |_, _, cx| {
         view.update(cx, |v, cx| {
             v.selection = Selection::Import;
-            v.apply_import(log, super::ImportMode::Compare, window, cx);
+            v.apply_import(log, super::ImportMode::Compare, cx);
         })
     })
     .unwrap();
@@ -538,7 +539,9 @@ fn comparing_with_a_log_lists_deviations_without_changing_the_plan(cx: &mut Test
     frame(cx, window);
     assert!(!has(cx, window, "rev-0"));
     // 別のプランを開くと、照合の結果は消える
-    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(8, window, cx))).unwrap();
+    view.update(cx, |v, cx| {
+        v.new_plan(8, cx);
+    });
     assert!(view.read_with(cx, |v, _| v.review_log.is_none()));
 }
 
@@ -601,7 +604,7 @@ fn import_done(
         Fetched::Done(plan) => Fetched::Done((fight(3, 2), Report { plan, ..Default::default() })),
         Fetched::Choose(c) => Fetched::Choose(c),
     });
-    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.import_done(result, mode, window, cx))).unwrap();
+    view.update(cx, |v, cx| v.import_done(result, mode, cx));
     frame(cx, window);
 }
 
@@ -912,7 +915,9 @@ fn update_notice_only_when_newer(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn party_size_and_undecided_slots(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.new_plan(4, window, cx))).unwrap();
+    view.update(cx, |v, cx| {
+        v.new_plan(4, cx);
+    });
     let (n, first) = view.read_with(cx, |v, _| (v.plan.members.len(), v.plan.members[0].clone()));
     assert_eq!(n, 4);
     assert_eq!(first.job_label(), "タンク（未定）");
@@ -988,6 +993,13 @@ fn help_shows_about_and_copyright(cx: &mut TestAppContext) {
     assert!(has(cx, window, "about-licenses"), "部品のライセンスは、配るものから見られるようにする決まり");
 }
 
+/// `token` に保存したログインを使う Google の認証（ファイルがなければ、まだログインしていない）
+fn google_user(token: &std::path::Path) -> crate::platform::google::GoogleAuth {
+    let client = raid_room_sheets::ClientSecret { client_id: "id".into(), client_secret: "s".into() };
+    let app = raid_room_sheets::InstalledApp::new(client, token, crate::platform::http());
+    crate::platform::google::GoogleAuth::User(std::sync::Arc::new(app))
+}
+
 /// ほかの人が作ったシートを開けなかったら、ブラウザで選ぶ案内を出す。選んでも開けなければ、共有のしかたを伝える
 #[gpui_kit::test]
 fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
@@ -996,13 +1008,9 @@ fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("raid-room-pick-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let token = dir.join("google_token.json");
-    let login = |token: &std::path::Path| {
-        let client = raid_room_sheets::ClientSecret { client_id: "id".into(), client_secret: "s".into() };
-        let app = raid_room_sheets::InstalledApp::new(client, token, crate::platform::http());
-        Some(Ok(crate::platform::google::GoogleAuth::User(std::sync::Arc::new(app))))
-    };
-    // ログインの前でも、もらった URL を貼る欄がある
+    let login = |token: &std::path::Path| Some(Ok(google_user(token)));
     view.update(cx, |v, cx| {
+        in_room(v);
         v.sheets.google = login(&token);
         v.selection = Selection::Sheets;
         cx.notify();
@@ -1014,17 +1022,13 @@ fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
     std::fs::write(&token, format!(r#"{{"refresh_token":"r","scope":"{scope}"}}"#)).unwrap();
     let denied = raid_room_sheets::Error::Api("スプレッドシートが見つかりません: not found".into());
     window
-        .update(cx, |_, window, cx| {
+        .update(cx, |_, _, cx| {
             view.update(cx, |v, cx| {
                 v.sheets.google = login(&token);
-                v.sheets.input.update(cx, |s, cx| s.set_value(ID, window, cx));
-                v.sheet_failed("other", &denied);
                 cx.notify();
             })
         })
         .unwrap();
-    frame(cx, window);
-    assert!(!has(cx, window, "sheet-allow"), "別のシートの案内は出さない");
     view.update(cx, |v, cx| {
         v.sheet_failed(ID, &denied);
         cx.notify();
@@ -1032,13 +1036,13 @@ fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
     frame(cx, window);
     assert!(has(cx, window, "sheet-allow") && has(cx, window, "sheet-pick"));
     // 選ばずに戻ったら、案内を残す
-    view.update(cx, |v, cx| v.google_opened(Some(ID.into()), &[], true, cx));
+    view.update(cx, |v, cx| v.google_opened(Some(ID.into()), &[], Some(super::google_login::After::Join(ID.into())), cx));
     view.read_with(cx, |v, _| {
         assert!(matches!(v.sheets.confirm, Some(super::sheets::SheetConfirm::Allow(_))));
         assert!(v.sheets.msg.as_ref().is_some_and(|m| m.contains("選ばれなかった")));
     });
     view.update(cx, |v, cx| {
-        v.google_opened(Some(ID.into()), &[ID.to_string()], false, cx);
+        v.google_opened(Some(ID.into()), &[ID.to_string()], None, cx);
         assert!(v.sheets.confirm.is_none());
         v.sheet_failed(ID, &denied);
         assert!(v.sheets.confirm.is_none() && v.sheets.msg.as_ref().is_some_and(|m| m.contains("編集者")));
@@ -1047,7 +1051,7 @@ fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
         assert!(v.sheets.confirm.is_some());
         // ログインし直したら（別のアカウントかもしれない）、同じシートでもまた選んでもらう
         v.sheets.confirm = None;
-        v.google_opened(None, &[], false, cx);
+        v.google_opened(None, &[], None, cx);
         v.sheet_failed(ID, &denied);
         assert!(matches!(v.sheets.confirm, Some(super::sheets::SheetConfirm::Allow(_))));
     });
@@ -1065,15 +1069,17 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
         remote: "南".into(),
     };
     view.update(cx, |v, cx| {
+        in_room(v);
         v.sheets.google = Some(Ok(crate::platform::google::GoogleAuth::Service(
             std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())),
             String::new(),
         )));
         v.selection = Selection::Sheets;
-        v.sheets.confirm = Some(super::sheets::SheetConfirm::Conflicts(vec![
-            conflict("comments:c1:body", "コメント「散開」の内容"),
-            conflict("events:e1:name", "攻撃「全体攻撃」の名前"),
-        ]));
+        v.sheets.confirm = Some(super::sheets::SheetConfirm::Conflicts {
+            key: v.plan_id.clone(),
+            title: "テスト".into(),
+            conflicts: vec![conflict("comments:c1:body", "コメント「散開」の内容"), conflict("events:e1:name", "攻撃「全体攻撃」の名前")],
+        });
         cx.notify();
     });
     frame(cx, window);
@@ -1086,18 +1092,6 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
     });
     click(cx, window, "conflicts-cancel");
     view.read_with(cx, |v, _| assert!(v.sheets.confirm.is_none() && v.sheets.choices.is_empty()));
-    // シートにプランがあるときは、どれと同期するか選んでもらう
-    view.update(cx, |v, cx| {
-        v.sheets.confirm = Some(super::sheets::SheetConfirm::ChoosePlan(vec![raid_room_sheets::PlanSummary {
-            id: "pa".into(),
-            title: "1層".into(),
-            short: "1層".into(),
-        }]));
-        cx.notify();
-    });
-    frame(cx, window);
-    assert!(has(cx, window, "sheet-choose-plan"));
-    assert!(has(cx, window, "plan-new"));
 }
 
 /// 同梱の定義に、ランパートの名前が変わり、リプライザルがなくなった次のパッチ（テスト用の 99.0）を足したもの
@@ -1172,7 +1166,7 @@ fn a_plan_changed_in_another_window_is_shown(cx: &mut TestAppContext) {
     });
     frame(cx, window);
     assert!(has(cx, window, "disk-changed"));
-    for mode in ["mode-schedule", "mode-live"] {
+    for mode in ["tab-review", "mode-schedule"] {
         click(cx, window, mode);
         frame(cx, window);
         assert!(has(cx, window, "disk-changed"), "{mode}");
@@ -1353,7 +1347,7 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
         assert_eq!(v.room.schedule.sessions[0].id, sid, "日付の順に入る");
     });
     // 軽減表に戻る
-    click(cx, window, "mode-plan");
+    click(cx, window, "plan-test");
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));
 }
 
@@ -1413,7 +1407,8 @@ fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
     press(cx, "ctrl-z");
     assert_eq!((memo(cx).as_str(), answered(cx)), ("", (2, true)));
     // 直前の回の画面には、戻すものがない
-    click(cx, window, "mode-live");
+    click(cx, window, "plan-test");
+    click(cx, window, "tab-review");
     frame(cx, window);
     press(cx, "ctrl-z");
     view.read_with(cx, |v, _| {
@@ -1421,12 +1416,12 @@ fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
         assert!(v.plan.placements.is_empty(), "見えない軽減表は変わらない");
     });
     // コメントを書きかけて日程を見てきても、軽減表の Ctrl+Z が効く
-    click(cx, window, "mode-plan");
+    click(cx, window, "plan-test");
     frame(cx, window);
     cx.update_window(window.into(), |_, window, cx| view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.focus(window, cx))))
         .unwrap();
     click(cx, window, "mode-schedule");
-    click(cx, window, "mode-plan");
+    click(cx, window, "plan-test");
     frame(cx, window);
     press(cx, "ctrl-z");
     view.read_with(cx, |v, _| assert!(!v.plan.placements.is_empty()));
@@ -1459,6 +1454,11 @@ fn a_deleted_day_and_its_replacement_stay_apart(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
+    // 部屋にいて、ログインはまだ（通信はしない）
+    view.update(cx, |v, _| {
+        in_room(v);
+        v.sheets.google = Some(Ok(google_user(std::path::Path::new("/nonexistent/google_token.json"))));
+    });
     click(cx, window, "mode-schedule");
     view.update(cx, add_day);
     frame(cx, window);
@@ -1474,7 +1474,7 @@ fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
     };
     write(cx, 0, format!("{m}/{d}"));
     write(cx, 3, "零式4層".into());
-    view.update(cx, |v, cx| v.sheet_sync(cx));
+    view.update(cx, |v, cx| v.room_sync(cx));
     view.read_with(cx, |v, _| {
         let s = &v.room.schedule.sessions[0];
         assert_eq!((s.date.as_str(), s.memo.as_str()), (format!("{}-{m:02}-{d:02}", y + 1).as_str(), "零式4層"));
@@ -1501,7 +1501,7 @@ fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.room.schedule.sessions[0].date, "2030-01-15"));
 }
 
-/// シートとつなぐ前に出した練習日が、つないだ部屋にないとき、足すか聞く。足せば出欠も付いてくる
+/// 部屋に入る前に出した練習日が、入った部屋にないとき、足すか聞く。足せば出欠も付いてくる
 #[gpui_kit::test]
 fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
@@ -1518,10 +1518,10 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         v.room.schedule.get_mut(&same).unwrap().memo = "新年会".into();
         v.room.schedule.add("2020-01-08", "21:00", "", "t"); // 過ぎた
         v.save_room();
-        let sent = v.plan.clone();
-        finish_sync(v, &sent, None, &sent, &in_sheet, cx);
+        v.storage.save_room("sheet", &raid_room_store::Room { schedule: in_sheet.clone(), ..Default::default() });
+        assert!(v.enter_room("sheet", cx));
         assert_eq!(v.room.schedule, in_sheet, "聞くまでは足さない");
-        assert!(v.sheets.msg.as_ref().is_some_and(|m| m.contains("練習日 2件")), "{:?}", v.sheets.msg);
+        assert!(v.status.contains("練習日 2件"), "{}", v.status);
     });
     click(cx, window, "mode-schedule");
     frame(cx, window);
@@ -1535,25 +1535,24 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         assert!(s[1].replies.contains_key("MT"));
         assert!(s[0].memo == "新年会" && s[0].replies.contains_key("ST"), "{:?}", s[0]);
         assert_eq!(s[0].replies["MT"].status, raid_room_core::Attend::Yes);
-        assert!(v.status.contains("MT") && !v.status.contains("ST") && v.sheets.msg.is_none(), "{}", v.status);
+        assert!(v.status.contains("MT") && !v.status.contains("ST"), "{}", v.status);
         assert_eq!(v.storage.load_room(raid_room_store::LOCAL_ROOM).schedule.sessions.len(), 3, "元の部屋には残す");
         assert_eq!(v.storage.load_room("sheet").schedule, v.room.schedule);
     });
 }
 
-/// 枠がほかの人に消されて同期で外れたものは、シートのパネルを開いていなくても分かり、書きかけのコメントも残る
-/// 前のプランの同期の知らせや確認を、別のプランに持ち越さない
+/// 前の部屋の同期の知らせや確認を、別の部屋に持ち越さない
 #[gpui_kit::test]
-fn opening_another_plan_forgets_the_last_sync(cx: &mut TestAppContext) {
+fn entering_another_room_forgets_the_last_sync(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    cx.update_window(window.into(), |_, w, cx| {
+    cx.update_window(window.into(), |_, _, cx| {
         view.update(cx, |v, cx| {
             v.sheets.msg = Some("同期しました".into());
             v.sheets.warnings = vec!["取り込んでいません".into()];
             v.sheets.unread = true;
-            v.sheets.confirm = Some(super::sheets::SheetConfirm::ChoosePlan(Vec::new()));
+            v.sheets.confirm = Some(super::sheets::SheetConfirm::Allow("x".into()));
             v.sheets.choices.insert("events:e1:name".into(), raid_room_sheets::Choice::Local);
-            v.open_plan("other".into(), small_plan(), w, cx);
+            assert!(v.enter_room("other", cx));
             let s = &v.sheets;
             assert!(s.msg.is_none() && s.warnings.is_empty() && !s.unread && s.confirm.is_none() && s.choices.is_empty());
         })
@@ -1561,6 +1560,7 @@ fn opening_another_plan_forgets_the_last_sync(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// 枠がほかの人に消されて同期で外れたものは、同期のパネルを開いていなくても分かり、書きかけのコメントも残る
 #[gpui_kit::test]
 fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppContext) {
     let mut plan = small_plan();
@@ -1582,7 +1582,7 @@ fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppConte
         assert_eq!(v.sheets.warnings.len(), 1, "{:?}", v.sheets.warnings);
     });
     frame(cx, window);
-    click(cx, window, "open-sheets");
+    click(cx, window, "room-sync");
     frame(cx, window);
     view.read_with(cx, |v, _| assert!(!v.sheets.unread && v.status.is_empty()));
     click(cx, window, "open-notes");
@@ -1602,7 +1602,7 @@ fn a_moved_draft_is_visible_after_syncing_from_the_panel(cx: &mut TestAppContext
         view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value("書きかけ", w, cx)))
     })
     .unwrap();
-    click(cx, window, "open-sheets");
+    view.update(cx, |v, _| v.selection = Selection::Sheets);
     frame(cx, window);
     view.update(cx, |v, cx| {
         let mut synced = plan.clone();
@@ -1620,10 +1620,10 @@ fn a_moved_draft_is_visible_after_syncing_from_the_panel(cx: &mut TestAppContext
 fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     let reopen = |cx: &mut TestAppContext, id: &str| {
-        cx.update_window(window.into(), |_, w, cx| {
+        cx.update_window(window.into(), |_, _, cx| {
             view.update(cx, |v, cx| {
                 let plan = v.storage.load_plan(id).unwrap();
-                v.open_plan(id.to_string(), plan, w, cx)
+                v.open_plan(id.to_string(), plan, cx);
             })
         })
         .unwrap()
@@ -1635,7 +1635,7 @@ fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {
         v.changed(cx);
     });
     // サンプルは新しいプランとして開く
-    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.open_sample(w, cx))).unwrap();
+    view.update(cx, |v, cx| v.open_sample(cx));
     let sample = view.read_with(cx, |v, _| {
         assert!(v.plan_id != first && !v.history.can_undo());
         v.plan_id.clone()
@@ -1807,13 +1807,13 @@ fn a_comment_draft_stays_with_its_target(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.plan.comments[0].target, raid_room_core::CommentTarget::Event(a.clone())));
 }
 
-/// 部屋の名前: シートとつないでいなければ「この PC」。メンバーの名前を変えると、出欠の名前も変わる
+/// 部屋に入っていなければ、部屋の名前はない。メンバーの名前を変えると、出欠の名前も変わる
 #[gpui_kit::test]
 fn room_title_and_renaming_members(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     frame(cx, window);
     view.update(cx, |v, cx| {
-        assert_eq!(v.room_title(), "この PC");
+        assert_eq!(v.room_title(), "", "部屋に入っていない");
         let id = v.room.schedule.add("2030-01-08", "21:00", "", "t");
         v.room.schedule.set_reply(&id, "MT", Some(raid_room_core::Attend::Yes));
         v.rename_in_schedule("MT", "タンク");
@@ -1844,24 +1844,46 @@ fn finish_sync(
     schedule: &raid_room_core::Schedule,
     cx: &mut gpui_kit::Context<PlannerView>,
 ) {
-    let report = raid_room_sheets::SyncReport {
-        plan_id: "pa".into(),
-        plan: synced.clone(),
+    in_room(v);
+    let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: base.is_some() };
+    let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: v.room.schedule.clone(), plans: vec![plan] };
+    let done = v.room_synced(synced_room(v, synced, schedule), sent, cx);
+    v.tell_sheet_result(done);
+}
+
+/// 開いているプランを、部屋「固定A」（シートの ID は sheet）のものにする
+pub(super) fn in_room(v: &mut PlannerView) {
+    if v.room_id == "sheet" {
+        return;
+    }
+    v.meta.room = Some("sheet".into());
+    v.storage.save_meta(&v.plan_id, &v.meta);
+    v.storage.save_room("sheet", &raid_room_store::Room { title: "固定A".into(), ..v.room.clone() });
+    v.open_room("sheet".into());
+    v.ui.entered("sheet");
+    v.refresh_plan_list();
+}
+
+/// 部屋の同期の結果。開いているプランが `synced` になった
+fn synced_room(v: &PlannerView, synced: &Plan, schedule: &raid_room_core::Schedule) -> raid_room_sheets::RoomReport {
+    let report = plan_report("pa", synced);
+    raid_room_sheets::RoomReport {
+        title: "固定A".into(),
+        plans: vec![raid_room_sheets::TakenPlan { key: Some(v.plan_id.clone()), report }],
+        schedule: Some(schedule.clone()),
+        ..Default::default()
+    }
+}
+
+pub(super) fn plan_report(id: &str, plan: &Plan) -> raid_room_sheets::SyncReport {
+    raid_room_sheets::SyncReport {
+        plan_id: id.into(),
+        plan: plan.clone(),
         sheet_edits: Default::default(),
         notes: Vec::new(),
-        schedule: schedule.clone(),
-        sheet_title: "固定A".into(),
-    };
-    let sent = super::sheets::Sent {
-        sheet: "sheet".into(),
-        plan: sent.clone(),
-        schedule: v.room.schedule.clone(),
-        had_base: base.is_some(),
-        joined: base.is_none(),
-        link: v.history.link(),
-    };
-    let done = v.sheet_synced(report, sent, cx);
-    v.tell_sheet_result(done);
+        schedule: Default::default(),
+        sheet_title: String::new(),
+    }
 }
 
 /// 同期を待つあいだにアプリで直したものは消えず、次の同期で書くものとして残る
@@ -1982,71 +2004,12 @@ fn being_renamed_on_the_sheet_keeps_me_and_my_answers(cx: &mut TestAppContext) {
         let (mut synced, mut schedule) = (sent.clone(), before.clone());
         synced.members[0].name = "新しい名前".into();
         schedule.rename_members(&[(old, "新しい名前".into())]);
-        let report = raid_room_sheets::SyncReport {
-            plan_id: "pa".into(),
-            plan: synced,
-            sheet_edits: Default::default(),
-            notes: Vec::new(),
-            schedule,
-            sheet_title: String::new(),
-        };
-        let link = v.history.link();
-        let sent = super::sheets::Sent { sheet: "sheet".into(), plan: sent, schedule: before, had_base: true, joined: false, link };
-        v.sheet_synced(report, sent, cx);
+        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent, had_base: true };
+        let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, plans: vec![plan] };
+        v.room_synced(synced_room(v, &synced, &schedule), sent, cx);
         assert_eq!(v.my_name(), Some("新しい名前"));
         let replies: Vec<_> = v.room.schedule.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
         assert_eq!(replies, [("新しい名前", Attend::Maybe)]);
-    });
-}
-
-/// 初めての同期でシートのプランに置き換わったあと、その前まで戻すと、内容は崩れず、シートとのつながりも外れる。やり直すと戻る
-#[gpui_kit::test]
-fn undoing_past_the_first_sync_unlinks_the_sheet(cx: &mut TestAppContext) {
-    let (_, view) = open(cx, small_plan());
-    view.update(cx, |v, cx| {
-        v.plan.add_placement("m1", "rampart", 18.0);
-        v.changed(cx);
-        let mine = v.plan.to_json();
-        let sheet = Plan { title: "シートのプラン".into(), ..small_plan() };
-        let sent = v.plan.clone();
-        finish_sync(v, &sent, None, &sheet, &Default::default(), cx);
-        // 2回目の同期で、ほかの人の変更が入る
-        let mut later = sheet.clone();
-        let theirs = later.add_placement("m2", "whm_temperance", 50.0);
-        finish_sync(v, &sheet, Some(&sheet), &later, &Default::default(), cx);
-        assert!(v.room_id == "sheet" && v.meta.synced.is_some());
-        v.undo(cx);
-        assert_eq!(v.plan.to_json(), mine, "つなぐ前の内容のまま");
-        let saved = v.storage.load_meta(&v.plan_id);
-        assert!(v.meta.synced.is_none() && v.meta.sheet_plan.is_none() && saved.synced.is_none());
-        assert_eq!(v.room_id, raid_room_store::LOCAL_ROOM);
-        assert!(v.status.contains("つながりを外しました"));
-        // 戻しているあいだに終わった同期の結果は、混ぜない
-        let late = super::sheets::Sent {
-            sheet: "sheet".into(),
-            plan: later.clone(),
-            schedule: Default::default(),
-            had_base: true,
-            joined: false,
-            link: v.history.link() + 1,
-        };
-        let report = raid_room_sheets::SyncReport {
-            plan_id: "pa".into(),
-            plan: later.clone(),
-            sheet_edits: Default::default(),
-            notes: Vec::new(),
-            schedule: Default::default(),
-            sheet_title: String::new(),
-        };
-        v.sheet_synced(report, late, cx);
-        assert!(v.plan.to_json() == mine && v.meta.synced.is_none());
-        v.undo(cx);
-        assert!(v.meta.synced.is_none());
-        v.redo(cx);
-        v.redo(cx);
-        assert!(v.plan.placement(&theirs).is_some() && v.plan.title == "シートのプラン");
-        assert_eq!(v.meta.synced.as_ref().unwrap().plan_json, later.to_json());
-        assert!(v.room_id == "sheet" && v.meta.sheet_plan.as_deref() == Some("pa"));
     });
 }
 
@@ -2055,7 +2018,7 @@ fn undoing_past_the_first_sync_unlinks_the_sheet(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_sync_that_cannot_be_saved_does_not_move_the_base(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    cx.update_window(window.into(), |_, window, cx| {
+    cx.update_window(window.into(), |_, _, cx| {
         view.update(cx, |v, cx| {
             v.persist(cx);
             let sent = v.plan.clone();
@@ -2066,7 +2029,7 @@ fn a_sync_that_cannot_be_saved_does_not_move_the_base(cx: &mut TestAppContext) {
             let from_sheet = synced.add_placement("m2", "whm_temperance", 50.0);
             finish_sync(v, &sent, Some(&sent), &synced, &Default::default(), cx);
             assert!(v.disk_changed && v.meta.synced.is_none());
-            assert_eq!(v.merge_disk(window, cx), Ok(Vec::new()));
+            assert_eq!(v.merge_disk(cx), Ok(Vec::new()));
             assert!(!v.disk_changed);
             assert!(v.plan.placement(&in_other_window).is_some() && v.plan.placement(&from_sheet).is_some());
         })
@@ -2124,23 +2087,9 @@ fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
         v.save_room();
         let before = v.room.schedule.clone();
         v.cycle_reply(&day, "MT", cx);
-        let report_sent = super::sheets::Sent {
-            sheet: "sheet".into(),
-            plan: sent.clone(),
-            schedule: before,
-            had_base: true,
-            joined: false,
-            link: v.history.link(),
-        };
-        let report = raid_room_sheets::SyncReport {
-            plan_id: "pa".into(),
-            plan: sent,
-            sheet_edits: Default::default(),
-            notes: Vec::new(),
-            schedule: synced,
-            sheet_title: String::new(),
-        };
-        v.sheet_synced(report, report_sent, cx);
+        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: true };
+        let report_sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, plans: vec![plan] };
+        v.room_synced(synced_room(v, &sent, &synced), report_sent, cx);
         let r = &v.room.schedule.get(&day).unwrap().replies;
         assert_eq!((r["MT"].status, r["ST"].status), (Attend::Maybe, Attend::Maybe));
     });
@@ -2228,15 +2177,15 @@ fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppCo
     let (window, view) = open(cx, small_plan());
     let before = view.read_with(cx, |v, _| v.plan.to_json());
     // 取っているあいだに軽減表へ移っても、画面は変えない
-    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    view.update(cx, |v, cx| v.live_fetched(true, &live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
     assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan));
-    click(cx, window, "mode-live");
+    click(cx, window, "tab-review");
     frame(cx, window);
-    assert!(view.read_with(cx, |v, _| v.live.table.compared));
+    assert!(view.read_with(cx, |v, _| v.review.table.compared));
     assert!(has(cx, window, "live-summary") && has(cx, window, "live-row-1"));
     // 予定していたランパートを使っていない
     view.read_with(cx, |v, _| {
-        let marks = &v.live.table.rows[1].cells[0].marks;
+        let marks = &v.review.table.rows[1].cells[0].marks;
         assert_eq!(marks.len(), 1);
         assert_eq!(marks[0].state, MarkState::Missed(DeviationKind::Missing));
         assert_eq!(v.plan.to_json(), before, "プランは変えない");
@@ -2245,26 +2194,28 @@ fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppCo
     click(cx, window, "live-row-1");
     assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan && v.selection == Selection::Event("e2".into())));
     // 違うボスのログなら、比べずに使ったものだけを出す
-    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(8, ["別の攻撃", "ほかの攻撃"]))), cx));
-    click(cx, window, "mode-live");
+    view.update(cx, |v, cx| v.live_fetched(true, &live_report(), Ok(Latest::New(live_pull(8, ["別の攻撃", "ほかの攻撃"]))), cx));
+    click(cx, window, "tab-review");
     frame(cx, window);
-    assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.rows.iter().all(|r| r.cells[0].marks.is_empty())));
-    assert!(!has(cx, window, "live-compare-wrap"), "比べられないときは、予定の話を出さない");
+    assert!(view.read_with(cx, |v, _| !v.review.table.compared && v.review.table.rows.iter().all(|r| r.cells[0].marks.is_empty())));
+    assert!(has(cx, window, "live-other-boss"), "予定どおりだったと取り違えないように、比べていないと伝える");
 }
 
-/// 軽減表がなくても使える。比べられるときも、比べるかは選べる
+/// 部屋や軽減表と関係なく、ログに入っていた軽減を見られる。軽減表と同じボスでも比べない。振り返りのログとは混ざらない
 #[gpui_kit::test]
-fn latest_pull_works_without_a_plan(cx: &mut TestAppContext) {
+fn a_log_can_be_read_without_a_plan(cx: &mut TestAppContext) {
+    use super::Mode;
     use raid_room_fflogs::Latest;
-    let (window, view) = open(cx, Plan::default());
-    click(cx, window, "mode-live");
-    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-log");
+    let pull = live_pull(7, ["全体攻撃", "強攻撃"]);
+    view.update(cx, |v, cx| v.live_fetched(false, &live_report(), Ok(Latest::New(pull)), cx));
     frame(cx, window);
-    assert!(has(cx, window, "live-row-1") && !has(cx, window, "live-compare-wrap"));
-    assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.columns.len() == 2));
-    // 行を押しても、ない軽減表へは移らない
+    assert!(has(cx, window, "live-row-1") && !has(cx, window, "live-other-boss"));
+    view.read_with(cx, |v, _| assert!(!v.log.table.compared && v.log.table.columns.len() == 2 && v.review.table.rows.is_empty()));
+    // 行を押しても、関係のない軽減表へは移らない
     click(cx, window, "live-row-1");
-    assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Live));
+    assert!(view.read_with(cx, |v, _| v.mode == Mode::Log));
     // FF Logs の接続が済んだら、軽減表に取り込むパネルを残さない
     view.update(cx, |v, _| {
         v.ff_setup_open = true;
@@ -2272,45 +2223,22 @@ fn latest_pull_works_without_a_plan(cx: &mut TestAppContext) {
     });
     view.update(cx, |v, cx| v.fflogs_connected(cx));
     assert!(view.read_with(cx, |v, _| !v.ff_setup_open && v.selection == Selection::None && v.import_msg.is_none()));
-
-    let (window, view) = open(cx, small_plan());
-    click(cx, window, "mode-live");
-    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
-    assert!(view.read_with(cx, |v, _| v.live.table.compared));
-    click(cx, window, "live-compare");
-    assert!(view.read_with(cx, |v, _| !v.live.table.compared && !v.storage.load_ui_settings().live_compare));
-    assert!(has(cx, window, "live-compare-wrap"), "また比べられる");
-}
-
-/// 初めて起動した人に、作った覚えのない予定との違いを出さない
-#[gpui_kit::test]
-fn latest_pull_is_not_compared_with_the_untouched_sample(cx: &mut TestAppContext) {
-    use raid_room_fflogs::Latest;
-    let (window, view) = open(cx, raid_room_store::sample_plan());
-    click(cx, window, "mode-live");
-    let mut pull = live_pull(7, ["全体攻撃", "強攻撃"]);
-    pull.pull.plan = raid_room_store::sample_plan();
-    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(pull)), cx));
+    // 軽減表の振り返りは、まだ何も取っていない
+    click(cx, window, "plan-test");
+    click(cx, window, "tab-review");
     frame(cx, window);
-    assert!(!has(cx, window, "live-compare-wrap") && view.read_with(cx, |v, _| !v.live.table.compared));
-    // 手を加えたら、使う人の予定として比べる
-    view.update(cx, |v, _| {
-        v.plan.placements.pop();
-        v.refresh_live();
-    });
-    frame(cx, window);
-    assert!(has(cx, window, "live-compare-wrap"));
+    assert!(!has(cx, window, "live-row-1"));
 }
 
 #[gpui_kit::test]
 fn fetching_the_latest_pull_asks_to_connect_first(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     // 接続していなければ、FF Logs の接続の案内を出す
-    click(cx, window, "mode-live");
+    click(cx, window, "tab-review");
     cx.update_window(window.into(), |_, window, cx| {
         view.update(cx, |v, cx| {
-            v.live.url.update(cx, |s, cx| s.set_value("https://ja.fflogs.com/reports/abc", window, cx));
-            v.fetch_live(cx);
+            v.review.url.update(cx, |s, cx| s.set_value("https://ja.fflogs.com/reports/abc", window, cx));
+            v.fetch_live(true, cx);
         });
     })
     .unwrap();
@@ -2533,7 +2461,7 @@ fn duplicating_a_plan_takes_what_was_typed(cx: &mut TestAppContext) {
     frame(cx, window);
     cx.update_window(window.into(), |_, window, cx| {
         view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("新しい名前", window, cx)));
-        view.update(cx, |v, cx| v.duplicate_plan(window, cx));
+        view.update(cx, |v, cx| v.duplicate_plan(cx));
     })
     .unwrap();
     view.read_with(cx, |v, _| {
@@ -2556,7 +2484,7 @@ fn importing_does_not_write_typed_text_into_the_new_plan(cx: &mut TestAppContext
     imported.events[0].name = "別の攻撃".into();
     cx.update_window(window.into(), |_, window, cx| {
         view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("書きかけ", window, cx)));
-        view.update(cx, |v, cx| v.apply_import(imported, super::ImportMode::Replace, window, cx));
+        view.update(cx, |v, cx| v.apply_import(imported, super::ImportMode::Replace, cx));
     })
     .unwrap();
     frame(cx, window);
@@ -2651,10 +2579,10 @@ fn closing_shows_what_could_not_be_kept(cx: &mut TestAppContext) {
     assert!(!close(cx));
     assert!(close(cx));
     // ほかのプランへ移るなら、別のプランとして残す
-    cx.update_window(window.into(), |_, w, cx| {
+    cx.update_window(window.into(), |_, _, cx| {
         view.update(cx, |v, cx| {
-            v.new_plan(8, w, cx);
-            assert!(v.plan.title == "新しいプラン" && v.status.contains("続き（保存できなかった編集）"), "{}", v.status);
+            v.new_plan(8, cx);
+            assert!(v.plan.title == "新しい軽減表" && v.status.contains("続き（保存できなかった編集）"), "{}", v.status);
             assert!(v.storage.list_plans().iter().any(|p| p.title == "続き（保存できなかった編集）"));
         })
     })
@@ -2694,12 +2622,12 @@ fn edits_that_cannot_be_written_are_not_dropped(cx: &mut TestAppContext) {
     full(true);
     let close = |cx: &mut TestAppContext| gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close();
     let id = view.read_with(cx, |v, _| v.plan_id.clone());
-    cx.update_window(window.into(), |_, w, cx| {
+    cx.update_window(window.into(), |_, _, cx| {
         view.update(cx, |v, cx| {
             v.plan.title = "ここ".into();
             v.changed(cx);
-            assert!(v.merge_disk(w, cx).is_err());
-            v.new_plan(8, w, cx);
+            assert!(v.merge_disk(cx).is_err());
+            v.new_plan(8, cx);
             assert!(v.plan_id == id && v.plan.title == "ここ" && v.status.contains("移りませんでした"), "{}", v.status);
         })
     })
@@ -2725,20 +2653,20 @@ fn leaving_a_plan_saves_the_edits_of_both_windows(cx: &mut TestAppContext) {
     let run = |cx: &mut TestAppContext, f: &dyn Fn(&mut PlannerView, &mut gpui_kit::Window, &mut gpui_kit::Context<PlannerView>)| {
         cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| f(v, w, cx))).unwrap();
     };
-    run(cx, &|v, w, cx| {
+    run(cx, &|v, _, cx| {
         v.plan.title = "ここ".into();
         v.changed(cx);
-        v.new_plan(8, w, cx);
+        v.new_plan(8, cx);
         assert!(v.plan_id != first && v.status.contains("ほか"), "{}", v.status);
         let saved = v.storage.load_plan(&first).unwrap();
         assert_eq!((saved.title.as_str(), saved.event("e2").unwrap().name.as_str()), ("ここ", "ほかで直した"));
     });
     edit_in_another_window(cx, &view, |p| p.title = "ほか".into());
-    run(cx, &|v, w, cx| {
+    run(cx, &|v, _, cx| {
         let gone = v.plan_id.clone();
         v.plan.title = "ここ".into();
         v.changed(cx);
-        v.delete_plan(gone.clone(), w, cx);
+        v.delete_plan(cx);
         assert!(v.plan_id == first && v.storage.load_plan(&gone).is_err());
     });
 }

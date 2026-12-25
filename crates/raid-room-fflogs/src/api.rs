@@ -490,7 +490,7 @@ impl Client {
         Ok(Fetched::Done((boss, raws)))
     }
 
-    /// レポートの中で、いちばん新しい終わった戦闘。`known` と同じなら中身は取らない（先に一覧だけを問い合わせる）
+    /// `r.fight` の戦闘か、なければレポートの中でいちばん新しい終わった戦闘。`known` と同じなら中身は取らない（先に一覧だけを問い合わせる）
     pub async fn fetch_latest(&self, r: &ReportRef, known: Option<u64>) -> Result<Latest<(Fight, RawFight)>, Error> {
         let rep = self
             .gql(
@@ -504,7 +504,8 @@ impl Client {
         if rep.is_null() {
             return Err(Error::Api("レポートが見つかりません（非公開の可能性があります）".into()));
         }
-        let Some(info) = latest_fight(&rep) else { return Ok(Latest::None) };
+        let picked = r.fight.and_then(|id| fight_of(&rep, rep["fights"].as_array()?.iter().find(|f| f["id"].as_u64() == Some(id))?));
+        let Some(info) = picked.or_else(|| latest_fight(&rep)) else { return Ok(Latest::None) };
         if known == Some(info.id) {
             return Ok(Latest::Same);
         }

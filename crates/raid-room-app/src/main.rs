@@ -76,6 +76,7 @@ icon_assets!(
         RefreshCw,
         Tag,
         ArrowRightLeft,
+        Lock,
         Table2,
         CalendarDays,
         CalendarPlus,

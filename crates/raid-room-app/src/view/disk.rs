@@ -27,11 +27,11 @@ impl PlannerView {
 
     /// 両方の編集を合わせて保存し、開き直す。片方しか残せなかったところの知らせを返す（下の帯にも出す）。
     /// 合わせられなければ Err で、何も変えない（このウィンドウの編集を捨てない）
-    pub(super) fn merge_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<Vec<String>, String> {
+    pub(super) fn merge_disk(&mut self, cx: &mut Context<Self>) -> Result<Vec<String>, String> {
         self.commit_inputs(cx);
         let done = self.with_disk().and_then(|(plan, notes)| {
             let selected = self.selection.clone();
-            let saved = self.open_plan_file(self.plan_id.clone(), plan, window, cx);
+            let saved = self.open_plan_file(self.plan_id.clone(), plan, cx);
             self.selection = selected; // なくなっていれば、次の描画で外れる
             saved.map(|_| notes)
         });
@@ -47,12 +47,12 @@ impl PlannerView {
 
     /// ウィンドウを閉じてよいか。保存していない編集は、合わせて保存してから閉じる。
     /// 片方しか残せなかった・保存できなかったときは、1度は閉じずに知らせる
-    pub(super) fn ready_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn ready_to_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.commit_inputs(cx);
         if !self.unsaved {
             return true;
         }
-        let close = match self.merge_disk(window, cx) {
+        let close = match self.merge_disk(cx) {
             Ok(notes) => notes.is_empty(),
             Err(_) => std::mem::replace(&mut self.close_told, true),
         };
@@ -76,6 +76,7 @@ impl PlannerView {
         let copy = Plan { title: format!("{title}（保存できなかった編集）"), ..self.plan.clone() };
         // 移る先の新しいプランの ID は、まだファイルがないだけで決まっていることがある。重ならないように先の時刻で作る
         let id = self.storage.new_plan_id(platform::now_secs() + 1.0);
+        self.storage.save_meta(&id, &plans::private_meta());
         self.storage.save_plan_file(&id, &copy)?;
         Ok(Some(format!("「{title}」に保存できなかったので、編集を「{}」に残しました: {why}", copy.title)))
     }
@@ -96,9 +97,9 @@ impl PlannerView {
             .child(Icon::new(Ic::TriangleAlert).size(px(15.0)).flex_none().text_color(warn()))
             .child(div().min_w_0().child("まだ保存していません。軽減表がほかのウィンドウでも直されました"))
             .child(Button::new("merge-disk").xsmall().primary().flex_none().label("両方を合わせて保存").on_click(cx.listener(
-                |this, _, window, cx| {
+                |this, _, _, cx| {
                     // 結果は下の帯に出る
-                    let _ = this.merge_disk(window, cx);
+                    let _ = this.merge_disk(cx);
                 },
             )))
     }
