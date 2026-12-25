@@ -41,7 +41,7 @@ fn card(title: &'static str) -> Div {
         .gap_3()
         .p_5()
         .rounded_lg()
-        .bg(surface())
+        .bg(frame())
         .border_1()
         .border_color(line())
         .child(div().text_base().font_weight(FontWeight::BOLD).child(title))
@@ -57,7 +57,7 @@ impl PlannerView {
         let known = div().flex().flex_col().gap_1().children(rooms.iter().map(|r| {
             let id = r.id.clone();
             sidebar::known_room("start", r, &view)
-                .bg(surface())
+                .bg(frame())
                 .on_click(cx.listener(move |this, _, _, cx| this.return_to_room(&id, cx)))
                 .test_support()
         }));
@@ -78,7 +78,7 @@ impl PlannerView {
                         card("招かれた部屋に入る")
                             .child(label("もらったリンク"))
                             .child(Input::new(&self.start.link).prefix(Icon::new(Ic::Link).size(px(13.0)).text_color(text_faint())))
-                            .child(div().flex_1().child(label("部屋の軽減表と日程が、すべてそろいます。")))
+                            .child(div().flex_1())
                             .child(
                                 Button::new("room-join")
                                     .label("部屋に入る")
@@ -90,10 +90,9 @@ impl PlannerView {
                         card("新しく作る")
                             .child(label("部屋の名前"))
                             .child(Input::new(&self.start.name))
-                            .child(div().flex_1().child(label("この名前のスプレッドシートが、あなたの Google ドライブにできます。")))
+                            .child(div().flex_1().child(label("あなたの Google ドライブにシートができます")))
                             .child(
                                 Button::new("room-create")
-                                    .primary()
                                     .label("部屋を作る")
                                     .loading(busy == Some(SheetBusy::Create))
                                     .on_click(cx.listener(|this, _, _, cx| this.create_room(cx))),

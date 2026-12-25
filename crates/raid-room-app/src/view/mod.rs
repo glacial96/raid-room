@@ -660,32 +660,47 @@ impl Render for PlannerView {
                     }
                 }),
             )
-            .child(self.render_toolbar(cx))
-            .when(self.disk_changed, |d| d.child(self.render_disk_changed(cx)))
             .child(
                 div()
                     .flex_1()
                     .flex()
                     .min_h_0()
+                    // 部屋の列は、画面の上端から（軽減表の名前や道具は、部屋の中のもの）
                     .when(self.mode != Mode::Start || self.room_sheet().is_some() || !self.plan_list.is_empty(), |d| {
                         d.child(self.render_sidebar(cx))
                     })
-                    .child(match self.mode {
-                        Mode::Plan => div()
+                    .child(
+                        div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(self.render_header(cx))
-                            .child(self.render_body(window, cx))
-                            .children(self.render_hbar(cx))
-                            .into_any_element(),
-                        Mode::Schedule => self.render_schedule(cx).into_any_element(),
-                        Mode::Review | Mode::Log => self.render_live(cx).into_any_element(),
-                        Mode::Start => self.render_start(cx).into_any_element(),
-                    })
-                    .when(self.side_visible(), |d| d.child(self.render_side(cx))),
+                            .child(self.render_toolbar(cx))
+                            .when(self.disk_changed, |d| d.child(self.render_disk_changed(cx)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .min_h_0()
+                                    .child(match self.mode {
+                                        Mode::Plan => div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child(self.render_header(cx))
+                                            .child(self.render_body(window, cx))
+                                            .children(self.render_hbar(cx))
+                                            .into_any_element(),
+                                        Mode::Schedule => self.render_schedule(cx).into_any_element(),
+                                        Mode::Review | Mode::Log => self.render_live(cx).into_any_element(),
+                                        Mode::Start => self.render_start(cx).into_any_element(),
+                                    })
+                                    .when(self.side_visible(), |d| d.child(self.render_side(cx))),
+                            ),
+                    ),
             )
             .when(!self.status.is_empty(), |d| {
                 d.child(

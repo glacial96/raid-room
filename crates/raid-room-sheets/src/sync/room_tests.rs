@@ -290,3 +290,21 @@ fn the_schedule_travels_even_without_plans() {
     b.ok(&s);
     assert_eq!((b.titles(), b.schedule.sessions.len()), (vec!["新しい軽減表"], 2));
 }
+
+/// 「日程」の読めない書き込みは、軽減表がいくつあっても1回だけ、日程のこととして知らせる
+#[test]
+fn schedule_notices_are_told_once() {
+    let (s, mut a, _) = start();
+    a.ok(&s);
+    s.edit(|book| {
+        let t = book.tab("日程");
+        let (r, c) = t.cells.iter().enumerate().find_map(|(r, row)| Some((r, row.iter().position(|v| v == "MT")?))).unwrap();
+        t.put(r + 1, c, json!("参加します"));
+    });
+    for _ in 0..2 {
+        let r = a.ok(&s);
+        assert_eq!(r.schedule_notices.len(), 1, "{r:?}");
+        assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()));
+        assert!(r.plans.len() <= 1, "ほかの軽減表は書き直さない");
+    }
+}
