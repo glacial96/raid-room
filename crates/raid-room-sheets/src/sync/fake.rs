@@ -38,6 +38,8 @@ pub(super) struct Tab {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Book {
     pub(super) tabs: Vec<Tab>,
+    /// スプレッドシートの名前
+    pub(super) title: String,
     serial: i64,
 }
 
@@ -206,6 +208,7 @@ impl Book {
     fn apply(&mut self, req: &Value) -> Result<(), String> {
         let (kind, q) = req.as_object().unwrap().iter().next().unwrap();
         match kind.as_str() {
+            "updateSpreadsheetProperties" => self.title = q["properties"]["title"].as_str().unwrap().into(),
             "addSheet" => {
                 let p = &q["properties"];
                 let (id, title) = (p["sheetId"].as_i64().unwrap(), p["title"].as_str().unwrap());
@@ -333,7 +336,7 @@ impl Book {
                 })
             })
             .collect();
-        json!({ "properties": { "title": "固定A" }, "sheets": sheets })
+        json!({ "properties": { "title": self.title }, "sheets": sheets })
     }
 }
 

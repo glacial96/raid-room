@@ -74,7 +74,6 @@ impl Storage {
 
     /// 保存してあるプランの一覧（新しく更新した順）
     pub fn list_plans(&self) -> Vec<PlanEntry> {
-        let mut room_titles: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         let mut out: Vec<PlanEntry> = self
             .store
             .list(Area::Data, "plans")
@@ -94,10 +93,9 @@ impl Storage {
                         format!("{}（新しい版のアプリが必要）", v["title"].as_str().unwrap_or("プラン"))
                     }
                 };
-                let room = self.plan_room(&id);
-                let room_title =
-                    room_titles.entry(room.clone()).or_insert_with(|| room_display_title(&room, &self.load_room(&room).title)).clone();
-                Some(PlanEntry { id, title, modified_ms: e.modified_ms, room, room_title })
+                let meta = self.load_meta(&id);
+                let unsynced = meta.unsynced(&text);
+                Some(PlanEntry { id, title, modified_ms: e.modified_ms, room: meta.room_id().to_string(), unsynced })
             })
             .collect();
         out.sort_by_key(|p| std::cmp::Reverse(p.modified_ms));
@@ -150,16 +148,6 @@ impl Storage {
             .map(|n| if n == 0 { format!("plan-{ms}") } else { format!("plan-{ms}-{n}") })
             .find(|id| !self.store.exists(Area::Data, &plan_key(id)))
             .unwrap_or_else(|| format!("plan-{ms}"))
-    }
-
-    /// プランの部屋の ID（付属情報の同期の記録から。プランは読み直さない）
-    fn plan_room(&self, id: &str) -> String {
-        self.store
-            .read_text(Area::Data, &meta_key(id))
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .and_then(|v| v["synced"]["spreadsheet_id"].as_str().map(str::to_string))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| LOCAL_ROOM.to_string())
     }
 
     /// 付属情報を読む。同期の記録のプランは、今の保存形式に読み直しておく
@@ -265,32 +253,23 @@ pub struct PlanEntry {
     pub modified_ms: u64,
     /// 部屋の ID（つないだスプレッドシートの ID。つないでいなければ `LOCAL_ROOM`）
     pub room: String,
-    /// 部屋の名前（画面に出すもの）
-    pub room_title: String,
+    /// 部屋のプランで、まだ同期していない変更がある
+    pub unsynced: bool,
 }
 
-/// プランの一覧を部屋ごとに分ける。今の部屋を先に、ほかは新しく更新した順（一覧の並びのまま）
-pub fn group_by_room<'a>(list: &'a [PlanEntry], current_room: &str) -> Vec<(&'a str, Vec<&'a PlanEntry>)> {
-    let mut groups: Vec<(&str, &str, Vec<&PlanEntry>)> = Vec::new();
-    for p in list {
-        match groups.iter_mut().find(|g| g.0 == p.room) {
-            Some(g) => g.2.push(p),
-            None => groups.push((&p.room, &p.room_title, vec![p])),
-        }
+impl PlanEntry {
+    /// 作った順に並べるための値（ID は作った時刻と、同じ時刻の中の番号）
+    fn created(&self) -> (u64, u64) {
+        let mut nums = self.id.split('-').skip(1).map(|n| n.parse().unwrap_or(0));
+        (nums.next().unwrap_or(0), nums.next().unwrap_or(0))
     }
-    groups.sort_by_key(|g| g.0 != current_room);
-    groups.into_iter().map(|(_, title, plans)| (title, plans)).collect()
 }
 
-/// 部屋の名前。つないでいなければ「この PC」、まだ名前を知らなければ「スプレッドシート」
-pub fn room_display_title(id: &str, title: &str) -> String {
-    if id == LOCAL_ROOM {
-        "この PC".into()
-    } else if title.is_empty() {
-        "スプレッドシート".into()
-    } else {
-        title.into()
-    }
+/// 一覧のうち、部屋 `room` のプラン。作った順（開いた順にすると、押すたびに並びが変わる）
+pub fn plans_in<'a>(list: &'a [PlanEntry], room: &str) -> Vec<&'a PlanEntry> {
+    let mut out: Vec<&PlanEntry> = list.iter().filter(|p| p.room == room).collect();
+    out.sort_by_key(|p| p.created());
+    out
 }
 
 /// 保存の失敗
@@ -311,14 +290,27 @@ pub fn changed_elsewhere(expected: Option<&str>, now: Option<&str>) -> bool {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct PlanMeta {
-    /// 同期するスプレッドシートの URL
-    pub sheet_url: String,
+    /// どの部屋のプランか（[`LOCAL_ROOM`] は「自分だけ」）。ない（前の形）なら、同期の記録から決まる
+    pub room: Option<String>,
     /// 最後に同期した状態
     pub synced: Option<SyncedState>,
     /// スプレッドシートの中の、このプランの ID（1つのシートに複数のプランを入れられる）
     pub sheet_plan: Option<String>,
     /// 時間軸に出さないメンバーの ID（自分の担当だけ見たいときなど）
     pub hidden_members: Vec<String>,
+}
+
+impl PlanMeta {
+    /// プランの部屋の ID
+    pub fn room_id(&self) -> &str {
+        let synced = self.synced.as_ref().map(|s| s.spreadsheet_id.as_str());
+        self.room.as_deref().or(synced).filter(|s| !s.is_empty()).unwrap_or(LOCAL_ROOM)
+    }
+
+    /// 部屋のプランで、保存した中身（`text`）が、最後に同期したものと違う
+    pub fn unsynced(&self, text: &str) -> bool {
+        self.room_id() != LOCAL_ROOM && self.synced.as_ref().is_none_or(|s| s.plan_json != text)
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -343,6 +335,12 @@ pub struct UiSettings {
     pub compact: bool,
     /// 最後に開いていたプランの ID
     pub current_plan: String,
+    /// 最後にいた部屋の ID（[`LOCAL_ROOM`] は、部屋に入っていない）。空なら、開いていたプランの部屋
+    pub current_room: String,
+    /// 入ったことのある部屋の ID（新しい順）。None なら、まだ記録していない（前の形）
+    pub rooms: Option<Vec<String>>,
+    /// 左の列を細く畳む
+    pub narrow_room: bool,
     /// 全員を1画面に（圧縮表示＋アイコンのみ）
     pub fit_all: bool,
     /// 表の中にコメントの本文を出す
@@ -355,8 +353,6 @@ pub struct UiSettings {
     pub import_anonymize: bool,
     /// ログの取り込みで、被弾のない詠唱（ギミックの名前）も攻撃の行にする
     pub import_casts: bool,
-    /// 「直前の回」で、開いている軽減表の予定と比べる（同じボスのときだけ）
-    pub live_compare: bool,
 }
 
 impl Default for UiSettings {
@@ -367,13 +363,15 @@ impl Default for UiSettings {
             mit_only: false,
             compact: false,
             current_plan: String::new(),
+            current_room: String::new(),
+            rooms: None,
+            narrow_room: false,
             fit_all: false,
             show_notes: true,
             show_hp: false,
             me: Default::default(),
             import_anonymize: false,
             import_casts: true,
-            live_compare: true,
         }
     }
 }
@@ -389,7 +387,7 @@ pub struct SyncedState {
 
 // ─── 部屋（docs/specs/schedule.md） ───
 
-/// 部屋の、この PC の控え。部屋 ＝ スプレッドシート。シートとつないでいないプランは「この PC」の部屋
+/// 部屋の、この PC の控え。部屋 ＝ スプレッドシート。部屋に入っていないときの日程は [`LOCAL_ROOM`] に置く
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Room {
     /// 部屋の名前（スプレッドシートの名前。同期のときに覚える）
@@ -400,9 +398,52 @@ pub struct Room {
     /// 前回の同期の日程（次の同期で、アプリで直したところを見分ける控え）
     #[serde(default)]
     pub synced_schedule: Option<raid_room_core::Schedule>,
+    /// アプリで付け直した名前。次の同期で、スプレッドシートの名前にする
+    #[serde(default)]
+    pub new_title: Option<String>,
+    /// アプリで部屋から消した軽減表。次の同期で、スプレッドシートからも消す
+    #[serde(default)]
+    pub removed: Vec<RemovedPlan>,
 }
 
-/// シートとつないでいないプランの部屋の ID
+/// 部屋から消した軽減表
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RemovedPlan {
+    /// スプレッドシートの中の、プランの ID
+    pub id: String,
+    /// 最後に同期した中身。シートがこれから変わっていたら（ほかの人が直していたら）、消さない
+    pub plan_json: String,
+}
+
+impl Room {
+    /// 画面に出す名前
+    pub fn name(&self) -> &str {
+        match self.new_title.as_deref().unwrap_or(&self.title) {
+            "" => "名前のない部屋",
+            t => t,
+        }
+    }
+
+    /// プランのほかに、まだ同期していないものがある
+    pub fn unsynced(&self) -> bool {
+        let base = self.synced_schedule.as_ref();
+        self.new_title.is_some() || !self.removed.is_empty() || base.map_or(!self.schedule.sessions.is_empty(), |b| *b != self.schedule)
+    }
+}
+
+impl UiSettings {
+    /// 部屋に入ったことを覚える（一覧の先頭に出す）
+    pub fn entered(&mut self, room: &str) {
+        self.current_room = room.to_string();
+        if room != LOCAL_ROOM {
+            let rooms = self.rooms.get_or_insert_default();
+            rooms.retain(|r| r != room);
+            rooms.insert(0, room.to_string());
+        }
+    }
+}
+
+/// 部屋に入っていないとき（と、「自分だけ」のプラン）の部屋の ID
 pub const LOCAL_ROOM: &str = "local";
 
 fn room_key(id: &str) -> String {
@@ -437,9 +478,13 @@ mod tests {
 
         let synced = SyncedState { spreadsheet_id: "sheet".into(), plan_json: plan.to_json() };
         s.save_meta(&id, &PlanMeta { synced: Some(synced), ..Default::default() });
-        s.save_room("sheet", &Room { title: "固定A".into(), ..Default::default() });
         let list = s.list_plans();
-        assert_eq!((list[0].title.as_str(), list[0].room_title.as_str()), ("1層", "固定A"), "付属情報のファイルはプランとして出さない");
+        assert_eq!(list.len(), 1, "付属情報のファイルはプランとして出さない");
+        assert_eq!((list[0].title.as_str(), list[0].room.as_str(), list[0].unsynced), ("1層", "sheet", false), "前の形は、同期の記録から");
+        s.save_plan_file(&id, &Plan { title: "2層".into(), ..plan.clone() }).unwrap();
+        assert!(s.list_plans()[0].unsynced);
+        s.save_meta(&id, &PlanMeta { room: Some(LOCAL_ROOM.into()), ..s.load_meta(&id) });
+        assert!(s.list_plans()[0].room == LOCAL_ROOM && !s.list_plans()[0].unsynced, "自分だけのプランは同期しない");
 
         s.save_practice(&id, &[raid_room_core::PracticeDay { report: "a".into(), ..Default::default() }]);
         assert_eq!(s.load_practice(&id).len(), 1);
@@ -470,18 +515,34 @@ mod tests {
     }
 
     #[test]
-    fn plans_are_grouped_by_room_with_the_current_room_first() {
-        let e = |id: &str, room: &str| PlanEntry {
-            id: id.into(),
-            title: id.into(),
-            modified_ms: 0,
-            room: room.into(),
-            room_title: format!("R{room}"),
-        };
-        let list = [e("a", "x"), e("b", "local"), e("c", "x"), e("d", "y")];
-        let g = group_by_room(&list, "local");
-        let ids: Vec<(&str, Vec<&str>)> = g.iter().map(|(t, ps)| (*t, ps.iter().map(|p| p.id.as_str()).collect())).collect();
-        assert_eq!(ids, [("Rlocal", vec!["b"]), ("Rx", vec!["a", "c"]), ("Ry", vec!["d"])]);
+    fn plans_of_a_room_are_in_the_order_they_were_made() {
+        let e = |id: &str, room: &str| PlanEntry { id: id.into(), title: id.into(), modified_ms: 0, room: room.into(), unsynced: false };
+        let list = [e("plan-20-10", "x"), e("plan-9", "x"), e("plan-1", "local"), e("plan-20-2", "x")];
+        let ids: Vec<&str> = plans_in(&list, "x").iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["plan-9", "plan-20-2", "plan-20-10"]);
+    }
+
+    /// 同じ部屋に入り直したら、いちばん上に1つだけ。部屋を出ても忘れない
+    #[test]
+    fn rooms_are_remembered_newest_first() {
+        let mut ui = UiSettings::default();
+        for r in ["a", "b", "a", LOCAL_ROOM] {
+            ui.entered(r);
+        }
+        assert_eq!((ui.rooms, ui.current_room.as_str()), (Some(vec!["a".to_string(), "b".into()]), LOCAL_ROOM));
+    }
+
+    #[test]
+    fn a_room_knows_what_is_not_synced_yet() {
+        let mut room = Room { title: "固定A".into(), ..Default::default() };
+        assert!(!room.unsynced() && room.name() == "固定A");
+        room.new_title = Some("火曜固定".into());
+        assert!(room.unsynced() && room.name() == "火曜固定");
+        room = Room::default();
+        room.schedule.add("2030-01-08", "21:00", "", "t");
+        assert!(room.unsynced() && !room.name().is_empty());
+        room.synced_schedule = Some(room.schedule.clone());
+        assert!(!room.unsynced());
     }
 
     #[test]

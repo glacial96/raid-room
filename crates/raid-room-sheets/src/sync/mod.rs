@@ -20,6 +20,9 @@ mod people_tests;
 #[cfg(test)]
 mod race_tests;
 mod request;
+mod room;
+#[cfg(test)]
+mod room_tests;
 mod tabs;
 #[cfg(test)]
 mod time_tests;
@@ -48,6 +51,7 @@ use align::{Shape, Tab, open_tab};
 use guide::{ARRANGED_SINCE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, arrange_tabs, duty_col, frame_duties, place_new_tabs};
 use paint::{DutyPaints, Paint, Paints};
 use request::*;
+pub use room::{RoomPlan, RoomReport, RoomRequest, RoomStop, TakenPlan, sync_room};
 use tabs::*;
 
 /// 表示用のタブに付ける印（Sheets の開発者用メタデータ）の鍵。値は「プランID|種類|作り方の版|見た目の要約」
@@ -230,9 +234,9 @@ async fn read_tabs(sheets: &Sheets, plain: &[String], views: &[(i64, String, Str
     Ok((plain_grids, views.iter().zip(raw).map(pair).collect()))
 }
 
-/// このプランと部屋の表示用のタブの、色とメモを読む
-async fn read_paints(sheets: &Sheets, info: &Value, req: &SyncRequest<'_>) -> Result<HashMap<i64, Paints>, Error> {
-    let ours = |plan: &str| plan == ROOM || matches!(&req.plan, PlanChoice::Existing(id) if id == plan);
+/// このプラン（あれば）と部屋の表示用のタブの、色とメモを読む
+async fn read_paints(sheets: &Sheets, info: &Value, plan_id: Option<&str>) -> Result<HashMap<i64, Paints>, Error> {
+    let ours = |plan: &str| plan == ROOM || plan_id == Some(plan);
     let views = sheets_of(info).filter(|s| view_mark(s).is_some_and(|m| ours(&m.0)));
     let titles: Vec<String> = views.map(|s| quote_sheet(sheet_title(s))).collect();
     let read = sheets.cells(&titles, paint::READ_FIELDS).await?;
@@ -390,9 +394,9 @@ pub async fn sync(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>)
     Ok(SyncOutcome::Done(report))
 }
 
-/// 1回の読み書きの結果
-enum Step {
-    Written(Box<SyncReport>, Vec<View>),
+/// 1回の読み書きの結果。`R` は書いたことの報告
+enum Step<R> {
+    Written(R, Vec<View>),
     Outcome(SyncOutcome),
 }
 
@@ -420,26 +424,39 @@ async fn misplaced<'a>(sheets: &Sheets, views: &'a [View]) -> Result<Vec<&'a Vie
     Ok(views.iter().zip(&after?).filter(|(v, g)| !v.tab.landed(g)).map(|(v, _)| v).collect())
 }
 
-/// 読んで、合わせて、書く。あいだにほかの人の同期が入ったら、読むところからやり直す。
-async fn write_once(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Result<Step, Error> {
-    let lock = format!("{}|{}", req.client, req.now + LOCK_SECS);
+/// 読んで、合わせて、書く
+async fn write_once(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Result<Step<Box<SyncReport>>, Error> {
+    let paints = match &req.plan {
+        PlanChoice::Existing(id) => Some(id.as_str()),
+        _ => None,
+    };
+    write_locked(sheets, (req.client, req.now), paints, |f| plan_sync(f, skills, req)).await
+}
+
+/// 読んで、`plan` で書くものを決めて、書く。あいだにほかの人の同期が入ったら、読むところからやり直す。
+/// `client` は同期する人の名前と今の時刻、`paints` は色とメモも読むプラン（部屋の日程の分は、いつも読む）
+async fn write_locked<R>(
+    sheets: &Sheets,
+    client: (&str, f64),
+    paints: Option<&str>,
+    plan: impl Fn(&Fetched) -> Result<Planned<R>, Error>,
+) -> Result<Step<R>, Error> {
+    let lock = format!("{}|{}", client.0, client.1 + LOCK_SECS);
     for _attempt in 0..RETRIES {
         let mut f = fetch(sheets).await?;
-        if f.canon.schema() > canon::SCHEMA {
-            return Err(Error::Format("新しい版のアプリで作られたシートです。アプリを新しい版にしてから同期してください".into()));
-        }
-        if let Some(who) = locked_by(&f.canon, req) {
+        check_schema(&f)?;
+        if let Some(who) = locked_by(&f.canon, client) {
             return Ok(Step::Outcome(SyncOutcome::Busy(who)));
         }
-        let mut planned = plan_sync(&f, skills, req)?;
-        if f.canon.exists() && matches!(planned, Planned::Write(_)) {
+        let mut planned = plan(&f)?;
+        if f.canon.exists() && matches!(&planned, Planned::Write(w) if !w.requests.is_empty()) {
             // 同期中の印を足してから、読み直す。印は足した順に並ぶので、いちばん上の人だけが書く
             sheets.append_row(&quote_sheet(canon::META), &["lock", &lock]).await?;
             let views = Fetched::view_tabs(&f.info);
             let (meta, tabs) = read_tabs(sheets, &[quote_sheet(canon::META)], &views).await?;
             let meta = meta.first().map(RawTab::from_grid).unwrap_or_default();
             let now = Canon { tabs: HashMap::from([(canon::META.to_string(), meta)]) };
-            if let Some(who) = locked_by(&now, req) {
+            if let Some(who) = locked_by(&now, client) {
                 return Ok(Step::Outcome(SyncOutcome::Busy(who)));
             }
             // 読んだあとに、ほかの人が書き終えていた（その人が `_meta` を書き直すと、こちらの印も消える）
@@ -449,8 +466,8 @@ async fn write_once(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_
             // 読んだあとに人が書いたものも入れて、もう一度合わせる。ここから書き終わるまでは1秒ほど
             f.put_views(&views, tabs);
             // 色とメモは値のあとに読む（あいだに行が挿入されてずれても、書いたあとの確かめで分かる）
-            f.paints = read_paints(sheets, &f.info, req).await?;
-            planned = plan_sync(&f, skills, req)?;
+            f.paints = read_paints(sheets, &f.info, paints).await?;
+            planned = plan(&f)?;
         }
         let w = match planned {
             Planned::Write(w) => w,
@@ -471,25 +488,33 @@ async fn write_once(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_
     Ok(Step::Outcome(SyncOutcome::Busy("ほかの人".into())))
 }
 
+fn check_schema(f: &Fetched) -> Result<(), Error> {
+    if f.canon.schema() > canon::SCHEMA {
+        return Err(Error::Format("新しい版のアプリで作られたシートです。アプリを新しい版にしてから同期してください".into()));
+    }
+    Ok(())
+}
+
 /// 自分より先に同期を始めた人がいれば、その名前（期限の切れた印は数えない）
-fn locked_by(canon: &Canon, req: &SyncRequest<'_>) -> Option<String> {
+fn locked_by(canon: &Canon, (client, now): (&str, f64)) -> Option<String> {
     let locks = canon.locks();
     let valid = locks.iter().filter_map(|l| {
         let (holder, until) = l.rsplit_once('|')?;
-        (until.parse::<f64>().ok()? > req.now).then_some(holder)
+        (until.parse::<f64>().ok()? > now).then_some(holder)
     });
-    valid.take_while(|h| *h != req.client).next().map(str::to_string)
+    valid.take_while(|h| *h != client).next().map(str::to_string)
 }
 
-struct Write {
+struct Write<R> {
+    /// 空なら、書かなくてよい
     requests: Vec<Value>,
-    report: Box<SyncReport>,
+    report: R,
     /// 書いた表示用のタブ
     tabs: Vec<View>,
 }
 
-enum Planned {
-    Write(Write),
+enum Planned<R> {
+    Write(Write<R>),
     Outcome(SyncOutcome),
 }
 
@@ -564,7 +589,7 @@ fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, salt: &str, to
 }
 
 /// 読んだ状態から、書くもの（または、書かずに返す結果）を決める。通信しない
-fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Result<Planned, Error> {
+fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Result<Planned<Box<SyncReport>>, Error> {
     let plans = f.canon.plans();
     let (plan_id, is_new) = match &req.plan {
         PlanChoice::Existing(id) if plans.iter().any(|p| &p.id == id) => (id.clone(), false),
@@ -632,8 +657,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
 
     // 正本
     let mut canon = f.canon.clone();
-    let short =
-        plans.iter().find(|p| p.id == plan_id).map(|p| p.short.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| merged.title.clone());
+    let short = short_name(&plans, &plan_id, &merged.title);
     canon.write_plan(&plan_id, &merged, &short);
     canon.write_schedule(&schedule);
     canon.set_meta("schema", &canon::SCHEMA.to_string());
@@ -854,6 +878,18 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
             sheet_title: f.info["properties"]["title"].as_str().unwrap_or_default().to_string(),
         }),
     }))
+}
+
+/// タブの名前に付ける、プランの短い名前。プランの名前と同じだったものは、名前を変えたら付いていく。
+/// ほかのプランと同じ名前なら、数字を付ける（タブの名前は重ねられない）
+fn short_name(plans: &[PlanSummary], plan_id: &str, title: &str) -> String {
+    let numbered = |p: &&PlanSummary| p.short.strip_prefix(&p.title).is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()));
+    let own = plans.iter().find(|p| p.id == plan_id).filter(|p| !p.short.is_empty());
+    if let Some(p) = own.filter(|p| p.title == title || !numbered(p)) {
+        return p.short.clone();
+    }
+    let taken: Vec<String> = plans.iter().filter(|p| p.id != plan_id).map(|p| p.short.clone()).collect();
+    unique_title(title, &taken)
 }
 
 /// 表示用のタブの要求（`reqs` の `start` から後ろ）を仕上げる。前に書いたときから値も見た目も変わっていなければ、何も書かない

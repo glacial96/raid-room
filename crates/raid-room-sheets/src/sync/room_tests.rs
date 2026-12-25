@@ -1,0 +1,232 @@
+//! 部屋をまとめて同期するときの決まり（docs/specs/sheet-sync.md の 5.11）。
+
+use raid_room_core::{DamageType, Member};
+
+use super::fake::{FakeSheets, run};
+use super::*;
+use crate::layout::COL_NAME;
+
+/// アプリ1つ分（1台の PC）の、部屋の状態
+#[derive(Default)]
+struct Pc {
+    name: &'static str,
+    /// (ファイルの ID, 今, 控え, シートの中の ID)
+    plans: Vec<(String, Plan, Option<Plan>, String)>,
+    removed: Vec<(String, Plan)>,
+    title: Option<String>,
+    schedule: Schedule,
+    schedule_base: Option<Schedule>,
+}
+
+impl Pc {
+    fn new(name: &'static str) -> Self {
+        Self { name, ..Default::default() }
+    }
+
+    fn sync(&mut self, s: &FakeSheets) -> RoomReport {
+        let plans = self.plans.iter().map(|(key, plan, base, id)| RoomPlan {
+            key: key.clone(),
+            plan: plan.clone(),
+            base: base.clone(),
+            id: id.clone(),
+        });
+        let req = RoomRequest {
+            plans: plans.collect(),
+            removed: self.removed.clone(),
+            title: self.title.take(),
+            choices: None,
+            schedule: &self.schedule,
+            schedule_base: self.schedule_base.as_ref(),
+            id_salt: self.name,
+            client: self.name,
+            now: 1000.0,
+            today: "2026-12-24",
+        };
+        let r = run(sync_room(&s.sheets(), &SkillLibrary::bundled(), &req)).unwrap();
+        for t in &r.plans {
+            let (plan, id) = (&t.report.plan, &t.report.plan_id);
+            match t.key.as_ref().and_then(|k| self.plans.iter_mut().find(|p| &p.0 == k)) {
+                Some(p) => (p.1, p.2) = (plan.clone(), Some(plan.clone())),
+                None => self.plans.push((id.clone(), plan.clone(), Some(plan.clone()), id.clone())),
+            }
+        }
+        self.plans.retain(|p| !r.gone.contains(&p.0));
+        self.removed.clear();
+        if let Some(sc) = &r.schedule {
+            (self.schedule, self.schedule_base) = (sc.clone(), Some(sc.clone()));
+        }
+        r
+    }
+
+    fn ok(&mut self, s: &FakeSheets) -> RoomReport {
+        let r = self.sync(s);
+        assert!(r.stop.is_none(), "{r:?}");
+        r
+    }
+
+    fn plan(&mut self, id: &str) -> &mut Plan {
+        &mut self.plans.iter_mut().find(|p| p.3 == id).unwrap().1
+    }
+
+    fn titles(&self) -> Vec<&str> {
+        self.plans.iter().map(|p| p.1.title.as_str()).collect()
+    }
+}
+
+fn plan(title: &str) -> Plan {
+    let mut p = Plan { title: title.into(), ..Default::default() }.with_id_salt("a");
+    p.members.push(Member::with_job("m1", "MT", "PLD"));
+    p.add_event("全体攻撃", 20.0, DamageType::Magic);
+    p.add_placement("m1", "reprisal", 19.0);
+    p
+}
+
+/// 2つの軽減表と練習日のある部屋と、それを作った PC・リンクから入った PC
+fn start() -> (FakeSheets, Pc, Pc) {
+    let s = FakeSheets::default();
+    let mut a = Pc::new("a");
+    for (id, t) in [("p1", "1層"), ("p2", "2層")] {
+        a.plans.push((id.into(), plan(t), None, id.into()));
+    }
+    a.schedule.add("2027-01-08", "21:00", "", "a");
+    a.title = Some("火曜固定".into());
+    a.ok(&s);
+    let mut b = Pc::new("b");
+    let r = b.ok(&s);
+    assert_eq!((r.title.as_str(), r.plans.len()), ("火曜固定", 2));
+    (s, a, b)
+}
+
+fn tabs(s: &FakeSheets) -> Vec<String> {
+    let mut v: Vec<String> = s.book().tabs.into_iter().filter(|t| !t.hidden).map(|t| t.title).collect();
+    v.sort();
+    v
+}
+
+/// リンクから入ると、軽減表と日程が全部そろう。どれも変わっていなければ、シートに何も書かない
+#[test]
+fn everything_in_the_room_arrives_at_once_and_then_stays_quiet() {
+    let (s, mut a, mut b) = start();
+    assert_eq!(b.titles(), ["1層", "2層"]);
+    assert_eq!(b.schedule, a.schedule);
+    assert!(tabs(&s).contains(&"1層 軽減表".to_string()) && tabs(&s).contains(&"2層 軽減表".to_string()), "{:?}", tabs(&s));
+    // 2つ目を足したので、1つ目のタブに名前が付く分を書き終えてから
+    a.ok(&s);
+    b.ok(&s);
+    let n = s.batches().len();
+    for pc in [&mut a, &mut b] {
+        let r = pc.ok(&s);
+        assert!(r.plans.is_empty() && r.gone.is_empty(), "{r:?}");
+    }
+    assert_eq!(s.batches().len(), n);
+}
+
+/// 別々の軽減表と日程を直しても、1回の同期で全部伝わる。直したものだけが書かれる
+#[test]
+fn edits_to_any_plan_travel_in_one_sync() {
+    let (s, mut a, mut b) = start();
+    a.ok(&s);
+    a.plan("p2").add_placement("m1", "rampart", 30.0);
+    a.schedule.add("2027-01-15", "21:00", "", "a");
+    s.edit(|book| {
+        let t = book.tab("1層 軽減表");
+        let r = t.cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == "全体攻撃")).unwrap();
+        t.put(r, COL_NAME, json!("ブラウザで直した"));
+    });
+    a.ok(&s);
+    let r = b.ok(&s);
+    assert_eq!(r.plans.len(), 2);
+    for pc in [&mut a, &mut b] {
+        assert_eq!(pc.plan("p1").events[0].name, "ブラウザで直した");
+        assert_eq!(pc.plan("p2").placements.len(), 2);
+        assert_eq!(pc.schedule.sessions.len(), 2);
+    }
+    // 日程だけを直したときも
+    a.schedule.sessions[0].memo = "集合は20時".into();
+    a.ok(&s);
+    b.ok(&s);
+    assert_eq!(b.schedule.sessions[0].memo, "集合は20時");
+}
+
+/// 消すと、ほかの人の手元では「部屋から消えた」と分かる。シートのタブは隠すだけで残す。残りが1つなら、タブの名前は短くなる
+#[test]
+fn a_removed_plan_leaves_the_room() {
+    let (s, mut a, mut b) = start();
+    let gone = a.plans.remove(1);
+    a.removed.push((gone.3, gone.2.unwrap()));
+    let r = a.ok(&s);
+    assert_eq!((r.removed, r.kept.len()), (vec!["p2".to_string()], 0));
+    assert_eq!(tabs(&s), ["コメント", "メンバー", "担当", "日程", "軽減表"]);
+    assert!(s.book().tabs.iter().any(|t| t.hidden && t.title == "2層 軽減表（消した軽減表）"));
+    let r = b.ok(&s);
+    assert_eq!(r.gone, ["p2"]);
+    assert_eq!(b.titles(), ["1層"]);
+    assert!(a.ok(&s).plans.is_empty());
+}
+
+/// 消したあとの同期までに、ほかの人が直していたら、消さずに戻す
+#[test]
+fn a_plan_edited_by_others_is_not_removed() {
+    let (s, mut a, mut b) = start();
+    b.plan("p2").add_placement("m1", "rampart", 30.0);
+    b.ok(&s);
+    let gone = a.plans.remove(1);
+    a.removed.push((gone.3, gone.2.unwrap()));
+    let r = a.ok(&s);
+    assert_eq!((r.kept, r.removed.len()), (vec!["2層".to_string()], 0));
+    assert_eq!(a.plan("p2").placements.len(), 2);
+    // シートで直しただけのときも
+    s.edit(|book| {
+        let t = book.tab("1層 軽減表");
+        let r = t.cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == "全体攻撃")).unwrap();
+        t.put(r, COL_NAME, json!("ブラウザで直した"));
+    });
+    let gone = b.plans.remove(0);
+    b.removed.push((gone.3, gone.2.unwrap()));
+    assert_eq!(b.ok(&s).kept, ["1層"]);
+    assert_eq!(b.plan("p1").events[0].name, "ブラウザで直した");
+}
+
+/// 部屋の名前は、アプリから変えられる。ブラウザで変えた名前も伝わる
+#[test]
+fn the_room_can_be_renamed_from_either_side() {
+    let (s, mut a, mut b) = start();
+    a.title = Some("絶の固定".into());
+    assert_eq!(a.ok(&s).title, "絶の固定");
+    assert_eq!(s.book().title, "絶の固定");
+    s.edit(|book| book.title = "ブラウザで".into());
+    assert_eq!(b.ok(&s).title, "ブラウザで");
+}
+
+/// 同じ名前の軽減表を2つ置いても、タブの名前を取り合わない。名前を変えたら、タブの名前も変わる
+#[test]
+fn plans_with_the_same_name_do_not_fight_over_tabs() {
+    let s = FakeSheets::default();
+    let mut a = Pc::new("a");
+    for id in ["p1", "p2"] {
+        a.plans.push((id.into(), plan("新しい軽減表"), None, id.into()));
+    }
+    a.ok(&s);
+    a.ok(&s);
+    let n = s.batches().len();
+    assert!(a.ok(&s).plans.is_empty());
+    assert_eq!(s.batches().len(), n, "{:?}", tabs(&s));
+    assert!(tabs(&s).iter().all(|t| !t.contains("前のもの")));
+    a.plan("p2").title = "2層".into();
+    a.ok(&s);
+    assert!(tabs(&s).contains(&"2層 軽減表".to_string()) && tabs(&s).contains(&"新しい軽減表 軽減表".to_string()), "{:?}", tabs(&s));
+}
+
+/// ぶつかりは、その軽減表で止まって選んでもらう。先に済んだ分は残り、選んだ結果は同じ ID のほかの軽減表に使わない
+#[test]
+fn a_conflict_stops_at_its_plan() {
+    let (s, mut a, mut b) = start();
+    a.plan("p1").title = "1層 前半".into();
+    a.plan("p2").events[0].name = "アプリ A".into();
+    a.ok(&s);
+    b.plan("p2").events[0].name = "アプリ B".into();
+    let r = b.sync(&s);
+    let Some(RoomStop::Conflicts { key, conflicts }) = r.stop else { panic!("{:?}", r.stop) };
+    assert_eq!((key.as_str(), conflicts.len()), ("p2", 1));
+    assert_eq!(b.plan("p1").title, "1層 前半", "先に済んだ軽減表は取り込まれている");
+}

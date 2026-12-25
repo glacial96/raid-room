@@ -283,7 +283,6 @@ impl Canon {
         let order = self.plans().len();
         let existing = self.tab(PLANS).records().into_iter().find(|r| r.get("id").map(String::as_str) == Some(plan_id));
         let order = existing.as_ref().and_then(|r| r.get("order").cloned()).unwrap_or_else(|| order.to_string());
-        let short = existing.as_ref().and_then(|r| r.get("short").cloned()).filter(|s| !s.is_empty()).unwrap_or_else(|| short.to_string());
         self.put(
             PLANS,
             None,
@@ -292,7 +291,7 @@ impl Canon {
             vec![rec(&[
                 ("id", plan_id.into()),
                 ("title", plan.title.clone()),
-                ("short", short),
+                ("short", short.to_string()),
                 ("order", order),
                 ("next_id", plan.next_id.to_string()),
                 ("game_version", plan.game_version.clone()),
@@ -481,6 +480,15 @@ impl Canon {
             }
         }
         out
+    }
+
+    /// プランを正本から消す
+    pub fn remove_plan(&mut self, plan_id: &str) {
+        for (tab, cols) in TABS {
+            if tab == PLANS || cols.first() == Some(&"plan") {
+                self.put(tab, (tab != PLANS).then_some("plan"), plan_id, &[], Vec::new());
+            }
+        }
     }
 
     fn put(&mut self, tab: &str, plan_col: Option<&str>, plan_id: &str, keys: &[&str], new: Vec<Record>) {
