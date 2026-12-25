@@ -124,8 +124,7 @@ impl UserLogin {
             500.. => return Err(Error::Api(format!("{} {}", res.status, res.text().chars().take(300).collect::<String>()))),
             _ => {
                 return Err(Error::Auth(
-                    "FF Logs にログインできませんでした。Client ID が正しいか、クライアントの「Public Client」にチェックが入っているか確かめてください"
-                        .into(),
+                    "FF Logs にログインできませんでした。Client ID と、Public Client のチェックを確かめてください".into(),
                 ));
             }
         }

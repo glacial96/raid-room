@@ -322,7 +322,10 @@ fn read_json(resp: raid_room_net::Response) -> Result<Value, Error> {
         return Err(Error::Auth(crate::LOGIN_EXPIRED.into()));
     }
     if !resp.ok() {
-        return Err(Error::Api(format!("{} {}", resp.status, resp.text().chars().take(300).collect::<String>())));
+        // HTML のページは、使う人には読めないので出さない
+        let body = resp.text();
+        let body = if body.trim_start().starts_with('<') { "" } else { &body };
+        return Err(Error::Api(format!("{} {}", resp.status, body.chars().take(300).collect::<String>()).trim_end().into()));
     }
     serde_json::from_slice(&resp.body).map_err(|e| Error::Api(e.to_string()))
 }

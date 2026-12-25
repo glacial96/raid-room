@@ -64,7 +64,7 @@ impl Cancel {
 pub fn start(authorize_uri: &str, port: Option<u16>, path: &str, params: &[(&str, &str)]) -> Result<Pending, String> {
     let listener = TcpListener::bind(("127.0.0.1", port.unwrap_or(0))).map_err(|e| match port {
         Some(_) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            "ほかに開いているレイドルームが、ログインを待っているようです。そちらを閉じてから、もう一度押してください".into()
+            "ほかのレイドルームがログインを待っているようです。そちらを閉じて、もう一度押してください".into()
         }
         Some(p) => format!("受け取り用のポート {p} を開けません: {e}"),
         None => format!("受け取り用のポートを開けません: {e}"),
@@ -121,20 +121,26 @@ impl Pending {
                             Some(Err("ブラウザで許可されなかったので、ログインしていません".into())),
                         ),
                         (_, _, Some(e)) => ("ログインが中止されました。", Some(Err(format!("ログインが中止されました: {e}")))),
+                        // やめたあとの、前のタブから戻ってきた
+                        (Some(_), false, None) => {
+                            ("このタブは古いログインのものです。閉じて、新しく開いたほうのタブで許可してください。", None)
+                        }
                         _ => ("", None),
                     };
-                    let Some(result) = result else {
+                    if msg.is_empty() {
                         // favicon などの関係ないリクエスト
                         let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
                         continue;
-                    };
+                    }
                     let html = format!("<!doctype html><meta charset=utf-8><p style=\"font-family:sans-serif\">{msg}</p>");
                     let _ = write!(
                         stream,
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n{html}",
                         html.len()
                     );
-                    return result;
+                    if let Some(result) = result {
+                        return result;
+                    }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     if std::time::Instant::now() > deadline {
@@ -199,6 +205,12 @@ mod tests {
         let state = query_param(p.url.split_once('?').unwrap().1, "state").unwrap();
         let addr = p.redirect_uri.trim_start_matches("http://").trim_end_matches('/').to_string();
         let t = std::thread::spawn(move || {
+            // 古いタブからの戻りには、そう知らせて待ち続ける
+            let mut old = std::net::TcpStream::connect(&addr).unwrap();
+            write!(old, "GET /?code=old&state=old HTTP/1.1\r\n\r\n").unwrap();
+            let mut reply = String::new();
+            std::io::Read::read_to_string(&mut old, &mut reply).unwrap();
+            assert!(reply.contains("古いログイン"));
             let mut s = std::net::TcpStream::connect(addr).unwrap();
             write!(s, "GET /?code=abc&state={state} HTTP/1.1\r\n\r\n").unwrap();
         });

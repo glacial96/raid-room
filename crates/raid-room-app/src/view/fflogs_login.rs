@@ -208,7 +208,7 @@ impl PlannerView {
                 .flex()
                 .gap_2()
                 .text_xs()
-                .child(div().flex_none().w(px(96.0)).text_color(text_dim()).child(label))
+                .child(div().flex_none().w(px(88.0)).text_color(text_dim()).child(label))
                 .child(div().flex_1().min_w_0().child(value))
         };
         let indent = || div().pl(px(26.0)).flex().flex_col().gap_1();
@@ -216,23 +216,24 @@ impl PlannerView {
             .flex()
             .flex_col()
             .gap_3()
+            // ID を作り終えた人には、作る話をしない
+            .when(self.ff_login.is_none(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(text_dim())
+                        .child("自分用の「API クライアント」を作ります（無料、2〜3分）。自分が見られる非公開のログも読めます。"),
+                )
+            })
+            .child(step("1", "クライアントのページを開く"))
             .child(
-                div()
-                    .text_xs()
-                    .text_color(text_dim())
-                    .child("自分用の「API クライアント」を作ってログインします（無料、2〜3分）。自分が見られる非公開のレポートも読めます。"),
-            )
-            .child(step("1", "クライアントのページを開いて、ログインする"))
-            .child(
-                indent()
-                    .child(
-                        Button::new("ff-open-clients")
-                            .small()
-                            .icon(Ic::ExternalLink)
-                            .label("ページを開く")
-                            .on_click(cx.listener(|_, _, _, cx| cx.open_url(CLIENTS_URL))),
-                    )
-                    .child(div().text_xs().text_color(text_dim()).child("アカウントは無料で作れます")),
+                indent().child(
+                    Button::new("ff-open-clients")
+                        .small()
+                        .icon(Ic::ExternalLink)
+                        .label("ページを開く")
+                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(CLIENTS_URL))),
+                ),
             )
             .child(step("2", "「Create Client」を押して、次のとおり入れて「Create」"))
             .child(
@@ -244,7 +245,7 @@ impl PlannerView {
                             .items_center()
                             .gap_2()
                             .text_xs()
-                            .child(div().flex_none().w(px(96.0)).text_color(text_dim()).child("Redirect URLs"))
+                            .child(div().flex_none().w(px(88.0)).text_color(text_dim()).child("Redirect URLs"))
                             .child(div().font_family("monospace").child(REDIRECT_URI))
                             .child(
                                 Button::new("ff-copy-redirect")
@@ -289,9 +290,12 @@ impl PlannerView {
                             }),
                     )
                     .when(self.ff_wait.is_some(), |d| {
-                        d.child(div().text_xs().text_color(text_dim()).child(
-                            "開いたブラウザで許可してください。ブラウザにエラーが出たら、「やめる」を押して、2 の入力と Client ID を確かめてください。",
-                        ))
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(text_dim())
+                                .child("ブラウザで許可してください。エラーが出たら、やめて、2 と Client ID を見直します。"),
+                        )
                     })
                     .when_some(self.ff_msg.clone(), |d, m| d.child(div().text_xs().text_color(warn()).child(m))),
             )
