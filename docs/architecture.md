@@ -82,13 +82,13 @@
 | 部屋（日程） | `%LOCALAPPDATA%\RaidRoom\rooms\<シートの ID>.json`（つないでいなければ `local.json`） | 編集のたびに自動保存 |
 | 練習日の控え | `%LOCALAPPDATA%\RaidRoom\practice\<プランの ID>.json` | 「まとめて照合」のたびに保存。共有しない（`specs/practice-review.md`） |
 | 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後に開いたプラン、部屋ごとの「自分」の名前 |
-| FF Logs の認証情報 | `%APPDATA%\RaidRoom\fflogs.toml` | アプリの画面から保存 |
+| FF Logs のログイン | `%APPDATA%\RaidRoom\fflogs.toml`（自分のクライアントの ID）と `fflogs_token.json` | ログインしたときに保存。ログアウトするとトークンだけ消す |
 | Google のトークン | `%APPDATA%\RaidRoom\google_token.json` | リフレッシュトークンとスコープ |
 | スキルアイコン | `%LOCALAPPDATA%\RaidRoom\icons\` | 初回に FF Logs の画像配信から取得 |
 
 ## FF Logs の取り込み
 
-1. URL からレポートと戦闘を取り出す → Client Credentials でトークンを取る（ユーザーのログインは不要。公開レポートのみ）
+1. URL からレポートと戦闘を取り出す → ログインした人のトークンで `/api/v2/user` を読む（本人が見られる非公開のレポートも読める）。Client Credentials（公開レポートのみ）は、開発用の環境変数とコマンドライン版だけ
 2. 被弾・詠唱・味方のスキル使用を GraphQL で取る
 3. `convert.rs` で Plan にする
    - 攻撃: 同じ技の1秒以内の被弾を1件に。6人以上なら全体攻撃、タンクだけ2人以下かつ15万以上なら T強

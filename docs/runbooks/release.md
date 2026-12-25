@@ -6,10 +6,10 @@
 
 ## FF Logs のクライアントは入れない
 
-配る版には、FF Logs のクライアント ID を入れません（作者の決定、2026-12-25）。使う人がそれぞれ自分の API クライアントを作り、アプリの案内に沿って貼ります。
+配る版には、FF Logs のクライアント ID を入れません（作者の決定、2026-12-25）。使う人がそれぞれ自分の API クライアントを作り、アプリの案内に沿って ID を貼り、ログインします。
 FF Logs の1時間の上限は、クライアントの持ち主の全クライアントの合計で数えられ、入れて配ると全員の分が作者の枠から引かれるためです（作者も使えなくなります）。
 
-ビルドする場所に `secrets/fflogs_client_id.txt` や、環境変数 `RAID_ROOM_FFLOGS_CLIENT_ID` がないことを確かめます。あると「FF Logs でログイン」の版になります（仕組みは残してあります。下の「開発者向け」）。
+ビルドの前に用意するものはありません（前の版で使っていた `secrets/fflogs_client_id.txt` や環境変数 `RAID_ROOM_FFLOGS_CLIENT_ID` は、残っていても読みません）。
 
 ## Google のログインを入れる
 
@@ -28,13 +28,6 @@ FF Logs の1時間の上限は、クライアントの持ち主の全クライ�
    （CI などでファイルを置けないときは、環境変数 `RAID_ROOM_GOOGLE_CLIENT_ID` / `RAID_ROOM_GOOGLE_CLIENT_SECRET` でも渡せます。こちらが優先です）
 
 デスクトップアプリのクライアントシークレットは、Google の仕様でも「秘密にできないもの」として扱われます。exe に入っていても、それだけで誰かのデータが読めるわけではありません（ログインした本人が許可した、そのアプリで作ったファイルだけ）。
-
-<details>
-<summary>開発者向け: 「FF Logs でログイン」の版をビルドする</summary>
-
-1. FF Logs の [クライアントのページ](https://www.fflogs.com/api/clients/) で「Create Client」。Redirect URLs は `http://127.0.0.1:53135/`（アプリはこのポートで受け取る）、**Public Client にチェックを入れる**（シークレットを持たないクライアント。PKCE でログインする）
-2. できた ID を `secrets/fflogs_client_id.txt` に書く（ID だけ）。環境変数 `RAID_ROOM_FFLOGS_CLIENT_ID` でも可
-</details>
 
 <details>
 <summary>開発者向け: サービスアカウントで使う</summary>

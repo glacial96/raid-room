@@ -542,11 +542,40 @@ fn comparing_with_a_log_lists_deviations_without_changing_the_plan(cx: &mut Test
     assert!(view.read_with(cx, |v, _| v.review_log.is_none()));
 }
 
+/// ログインしてある FF Logs（通信はしない）
+fn fflogs_logged_in() -> std::sync::Arc<raid_room_fflogs::login::UserLogin> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("raid-room-ff-{}-{n}.json", std::process::id()));
+    std::fs::write(&path, r#"{"client_id":"id","access_token":"t"}"#).unwrap();
+    let login = raid_room_fflogs::login::UserLogin::new("id", &path, raid_room_net::NativeHttp::shared());
+    std::fs::remove_file(&path).unwrap();
+    std::sync::Arc::new(login)
+}
+
+/// ログインが切れていたら、理由と一緒にログインの案内を開く。ログアウトしても同じ案内に戻る
+#[gpui_kit::test]
+fn an_expired_login_opens_the_login_steps(cx: &mut TestAppContext) {
+    let (window, view) = open_import(cx, small_plan());
+    assert!(!has(cx, window, "ff-login"));
+    let expired = || raid_room_fflogs::Error::Auth("切れました".into());
+    import_done(cx, window, &view, super::ImportMode::NewPlan, Err(expired()));
+    assert!(has(cx, window, "ff-login"));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.ff_msg.as_deref(), Some("切れました"));
+        assert!(v.fflogs_auth().is_none());
+    });
+    // ログインに関係のない失敗では、案内を開かない
+    let (window, view) = open_import(cx, small_plan());
+    import_done(cx, window, &view, super::ImportMode::NewPlan, Err(raid_room_fflogs::Error::Limit));
+    assert!(!has(cx, window, "ff-login"));
+}
+
 /// FF Logs とつながっていて、取り込みのパネルを開いた画面（通信はしない）
 fn open_import(cx: &mut TestAppContext, plan: Plan) -> (WindowHandle<Root>, Entity<PlannerView>) {
     let (window, view) = open(cx, plan);
     view.update(cx, |v, cx| {
-        v.storage.save_fflogs_credentials("id", "secret").unwrap();
+        v.ff_login = Some(fflogs_logged_in());
         v.selection = Selection::Import;
         cx.notify();
     });
@@ -854,14 +883,14 @@ fn comments_reply_edit_delete(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.ui.show_notes), !before);
 }
 
-/// FF Logs の認証情報がないときは、取り込みの代わりに接続の案内を出す
+/// FF Logs にログインしていないときは、取り込みの代わりにログインの案内を出す
 #[gpui_kit::test]
 fn import_panel_guides_fflogs_setup(cx: &mut TestAppContext) {
     let (window, _view) = open(cx, small_plan());
     click(cx, window, "open-import");
     frame(cx, window);
     assert!(has(cx, window, "ff-open-clients"));
-    assert!(has(cx, window, "ff-save"));
+    assert!(has(cx, window, "ff-login"));
     assert!(!has(cx, window, "do-import"));
 }
 
@@ -2034,7 +2063,7 @@ fn latest_pull_works_without_a_plan(cx: &mut TestAppContext) {
         v.ff_setup_open = true;
         v.selection = Selection::Import;
     });
-    view.update(cx, |v, cx| v.fflogs_connected("つながりました", cx));
+    view.update(cx, |v, cx| v.fflogs_connected(cx));
     assert!(view.read_with(cx, |v, _| !v.ff_setup_open && v.selection == Selection::None && v.import_msg.is_none()));
 
     let (window, view) = open(cx, small_plan());
@@ -2081,9 +2110,9 @@ fn fetching_the_latest_pull_asks_to_connect_first(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.ff_setup_open && v.selection == Selection::Import));
 }
 
-/// FF Logs とつなぐ案内: Secret の欄の Enter でも始まり、足りなければ知らせる
+/// FF Logs にログインする案内: ID の欄の Enter でも始まる。ID がなければ、ブラウザを開かずに知らせる
 #[gpui_kit::test]
-fn entering_the_fflogs_secret_starts_connecting(cx: &mut TestAppContext) {
+fn enter_in_the_client_id_starts_the_login(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
         v.ff_setup_open = true;
@@ -2092,11 +2121,19 @@ fn entering_the_fflogs_secret_starts_connecting(cx: &mut TestAppContext) {
     });
     frame(cx, window);
     cx.update_window(window.into(), |_, window, cx| {
-        view.update(cx, |v, cx| v.ff_secret_input.update(cx, |s, cx| s.focus(window, cx)));
+        view.update(cx, |v, cx| v.ff_id_input.update(cx, |s, cx| s.focus(window, cx)));
     })
     .unwrap();
     cx.simulate_keystrokes(window.into(), "enter");
-    assert!(view.read_with(cx, |v, _| !v.ff_checking && v.ff_msg.as_deref().is_some_and(|m| m.contains("両方"))));
+    assert!(view.read_with(cx, |v, _| v.ff_wait.is_none() && v.ff_msg.as_deref().is_some_and(|m| m.contains("Client ID"))));
+    // Redirect URLs の値を貼ってしまったときも、ブラウザを開く前に知らせる
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.ff_id_input.update(cx, |s, cx| s.set_value("http://127.0.0.1:53135/", window, cx)));
+    })
+    .unwrap();
+    frame(cx, window);
+    click(cx, window, "ff-login");
+    assert!(view.read_with(cx, |v, _| v.ff_wait.is_none() && v.ff_msg.as_deref().is_some_and(|m| m.contains("ではない"))));
 }
 
 /// T強を受ける人を選ぶと、その人の軽減で「不足」を数え、使える軽減もその人のものになる
