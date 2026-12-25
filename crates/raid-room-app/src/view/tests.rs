@@ -955,12 +955,12 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
         remote: "南".into(),
     };
     view.update(cx, |v, cx| {
-        v.google = Some(Ok(crate::platform::google::GoogleAuth::Service(
+        v.sheets.google = Some(Ok(crate::platform::google::GoogleAuth::Service(
             std::sync::Arc::new(raid_room_sheets::StaticToken("t".into())),
             String::new(),
         )));
         v.selection = Selection::Sheets;
-        v.sheet_confirm = Some(super::SheetConfirm::Conflicts(vec![
+        v.sheets.confirm = Some(super::sheets::SheetConfirm::Conflicts(vec![
             conflict("comments:c1:body", "コメント「散開」の内容"),
             conflict("events:e1:name", "攻撃「全体攻撃」の名前"),
         ]));
@@ -971,14 +971,14 @@ fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {
     click(cx, window, "pick-remote-0");
     click(cx, window, "pick-local-1");
     view.read_with(cx, |v, _| {
-        assert_eq!(v.sheet_choices.get("comments:c1:body"), Some(&raid_room_sheets::Choice::Remote));
-        assert_eq!(v.sheet_choices.get("events:e1:name"), Some(&raid_room_sheets::Choice::Local));
+        assert_eq!(v.sheets.choices.get("comments:c1:body"), Some(&raid_room_sheets::Choice::Remote));
+        assert_eq!(v.sheets.choices.get("events:e1:name"), Some(&raid_room_sheets::Choice::Local));
     });
     click(cx, window, "conflicts-cancel");
-    view.read_with(cx, |v, _| assert!(v.sheet_confirm.is_none() && v.sheet_choices.is_empty()));
+    view.read_with(cx, |v, _| assert!(v.sheets.confirm.is_none() && v.sheets.choices.is_empty()));
     // シートにプランがあるときは、どれと同期するか選んでもらう
     view.update(cx, |v, cx| {
-        v.sheet_confirm = Some(super::SheetConfirm::ChoosePlan(vec![raid_room_sheets::PlanSummary {
+        v.sheets.confirm = Some(super::sheets::SheetConfirm::ChoosePlan(vec![raid_room_sheets::PlanSummary {
             id: "pa".into(),
             title: "1層".into(),
             short: "1層".into(),
@@ -1286,7 +1286,7 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         let sent = v.plan.clone();
         finish_sync(v, &sent, None, &sent, &in_sheet, cx);
         assert_eq!(v.room.schedule, in_sheet, "聞くまでは足さない");
-        assert!(v.sheet_msg.as_ref().is_some_and(|m| m.contains("練習日 2件")), "{:?}", v.sheet_msg);
+        assert!(v.sheets.msg.as_ref().is_some_and(|m| m.contains("練習日 2件")), "{:?}", v.sheets.msg);
     });
     click(cx, window, "mode-schedule");
     frame(cx, window);
@@ -1300,13 +1300,32 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         assert!(s[1].replies.contains_key("MT"));
         assert!(s[0].memo == "新年会" && s[0].replies.contains_key("ST"), "{:?}", s[0]);
         assert_eq!(s[0].replies["MT"].status, raid_room_core::Attend::Yes);
-        assert!(v.status.contains("MT") && !v.status.contains("ST") && v.sheet_msg.is_none(), "{}", v.status);
+        assert!(v.status.contains("MT") && !v.status.contains("ST") && v.sheets.msg.is_none(), "{}", v.status);
         assert_eq!(v.storage.load_room(raid_room_store::LOCAL_ROOM).schedule.sessions.len(), 3, "元の部屋には残す");
         assert_eq!(v.storage.load_room("sheet").schedule, v.room.schedule);
     });
 }
 
 /// 枠がほかの人に消されて同期で外れたものは、シートのパネルを開いていなくても分かり、書きかけのコメントも残る
+/// 前のプランの同期の知らせや確認を、別のプランに持ち越さない
+#[gpui_kit::test]
+fn opening_another_plan_forgets_the_last_sync(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.sheets.msg = Some("同期しました".into());
+            v.sheets.warnings = vec!["取り込んでいません".into()];
+            v.sheets.unread = true;
+            v.sheets.confirm = Some(super::sheets::SheetConfirm::ChoosePlan(Vec::new()));
+            v.sheets.choices.insert("events:e1:name".into(), raid_room_sheets::Choice::Local);
+            v.open_plan("other".into(), small_plan(), w, cx);
+            let s = &v.sheets;
+            assert!(s.msg.is_none() && s.warnings.is_empty() && !s.unread && s.confirm.is_none() && s.choices.is_empty());
+        })
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppContext) {
     let mut plan = small_plan();
@@ -1324,13 +1343,13 @@ fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppConte
         let mut synced = plan.clone();
         synced.remove_member(&member.id);
         finish_sync(v, &plan, Some(&plan), &synced, &Default::default(), cx);
-        assert!(v.sheet_unread && v.status.as_ref() == "同期の知らせが 1件あります", "{}", v.status);
-        assert_eq!(v.sheet_warnings.len(), 1, "{:?}", v.sheet_warnings);
+        assert!(v.sheets.unread && v.status.as_ref() == "同期の知らせが 1件あります", "{}", v.status);
+        assert_eq!(v.sheets.warnings.len(), 1, "{:?}", v.sheets.warnings);
     });
     frame(cx, window);
     click(cx, window, "open-sheets");
     frame(cx, window);
-    view.read_with(cx, |v, _| assert!(!v.sheet_unread && v.status.is_empty()));
+    view.read_with(cx, |v, _| assert!(!v.sheets.unread && v.status.is_empty()));
     click(cx, window, "open-notes");
     frame(cx, window);
     view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "書きかけ"));
@@ -1923,12 +1942,12 @@ fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppCo
     use raid_room_fflogs::Latest;
     let (window, view) = open(cx, small_plan());
     let before = view.read_with(cx, |v, _| v.plan.to_json());
-    // 軽減表を見ているあいだに新しい回が入ったら、画面は変えずに印だけ付ける
-    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), 0, 0, cx));
-    assert!(view.read_with(cx, |v, _| v.live.unread && v.mode == super::Mode::Plan));
+    // 取っているあいだに軽減表へ移っても、画面は変えない
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan));
     click(cx, window, "mode-live");
     frame(cx, window);
-    assert!(view.read_with(cx, |v, _| !v.live.unread && v.live.table.compared));
+    assert!(view.read_with(cx, |v, _| v.live.table.compared));
     assert!(has(cx, window, "live-summary") && has(cx, window, "live-row-1"));
     // 予定していたランパートを使っていない
     view.read_with(cx, |v, _| {
@@ -1941,27 +1960,66 @@ fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppCo
     click(cx, window, "live-row-1");
     assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan && v.selection == Selection::Event("e2".into())));
     // 違うボスのログなら、比べずに使ったものだけを出す
-    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(live_pull(8, ["別の攻撃", "ほかの攻撃"]))), 0, 0, cx));
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(8, ["別の攻撃", "ほかの攻撃"]))), cx));
     click(cx, window, "mode-live");
     frame(cx, window);
     assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.rows.iter().all(|r| r.cells[0].marks.is_empty())));
+    assert!(!has(cx, window, "live-compare-wrap"), "比べられないときは、予定の話を出さない");
+}
+
+/// 軽減表がなくても使える。比べられるときも、比べるかは選べる
+#[gpui_kit::test]
+fn latest_pull_works_without_a_plan(cx: &mut TestAppContext) {
+    use raid_room_fflogs::Latest;
+    let (window, view) = open(cx, Plan::default());
+    click(cx, window, "mode-live");
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    frame(cx, window);
+    assert!(has(cx, window, "live-row-1") && !has(cx, window, "live-compare-wrap"));
+    assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.columns.len() == 2));
+    // 行を押しても、ない軽減表へは移らない
+    click(cx, window, "live-row-1");
+    assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Live));
+    // FF Logs の接続が済んだら、軽減表に取り込むパネルを残さない
+    view.update(cx, |v, _| {
+        v.ff_setup_open = true;
+        v.selection = Selection::Import;
+    });
+    view.update(cx, |v, cx| v.fflogs_connected("つながりました", cx));
+    assert!(view.read_with(cx, |v, _| !v.ff_setup_open && v.selection == Selection::None && v.import_msg.is_none()));
+
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-live");
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    assert!(view.read_with(cx, |v, _| v.live.table.compared));
+    click(cx, window, "live-compare");
+    assert!(view.read_with(cx, |v, _| !v.live.table.compared && !v.storage.load_ui_settings().live_compare));
+    assert!(has(cx, window, "live-compare-wrap"), "また比べられる");
+}
+
+/// 初めて起動した人に、作った覚えのない予定との違いを出さない
+#[gpui_kit::test]
+fn latest_pull_is_not_compared_with_the_untouched_sample(cx: &mut TestAppContext) {
+    use raid_room_fflogs::Latest;
+    let (window, view) = open(cx, raid_room_store::sample_plan());
+    click(cx, window, "mode-live");
+    let mut pull = live_pull(7, ["全体攻撃", "強攻撃"]);
+    pull.pull.plan = raid_room_store::sample_plan();
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(pull)), cx));
+    frame(cx, window);
+    assert!(!has(cx, window, "live-compare-wrap") && view.read_with(cx, |v, _| !v.live.table.compared));
+    // 手を加えたら、使う人の予定として比べる
+    view.update(cx, |v, _| {
+        v.plan.placements.pop();
+        v.refresh_live();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "live-compare-wrap"));
 }
 
 #[gpui_kit::test]
-fn watching_for_new_pulls_stops_when_idle_or_failing(cx: &mut TestAppContext) {
-    use raid_room_fflogs::{Error, Latest};
+fn fetching_the_latest_pull_asks_to_connect_first(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    let mut check = |idle: usize, errors: usize| {
-        view.update(cx, |v, cx| {
-            v.live.watching = true;
-            let result = if errors > 0 { Err(Error::Http("切れました".into())) } else { Ok(Latest::Same) };
-            v.live_checked(&live_report(), result, idle, errors, cx)
-        })
-    };
-    assert!(check(1, 0));
-    assert!(check(0, 1), "1回の失敗では止めない");
-    assert!(!check(0, 5));
-    assert!(!check(180, 0));
     // 接続していなければ、FF Logs の接続の案内を出す
     click(cx, window, "mode-live");
     cx.update_window(window.into(), |_, window, cx| {
@@ -1971,7 +2029,7 @@ fn watching_for_new_pulls_stops_when_idle_or_failing(cx: &mut TestAppContext) {
         });
     })
     .unwrap();
-    assert!(view.read_with(cx, |v, _| v.ff_setup_open && v.selection == Selection::Import && !v.live.watching));
+    assert!(view.read_with(cx, |v, _| v.ff_setup_open && v.selection == Selection::Import));
 }
 
 /// 「この攻撃に使える軽減」を素早く2回押しても、置くのは押した1つだけ（置くと一覧が詰まり、別の人のスキルが同じ場所に来る）

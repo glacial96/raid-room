@@ -9,7 +9,7 @@ pub struct PullTable {
     pub columns: Vec<PullColumn>,
     /// 時刻順
     pub rows: Vec<PullRow>,
-    /// 予定（開いているプラン）と比べたか。ログの攻撃とプランの攻撃の名前がほとんど合わない（違うボス）なら比べない
+    /// 予定と比べたか
     pub compared: bool,
     /// 比べたとき、ログに同じジョブの人がいなかったメンバー（プランの ID）
     pub unmatched_members: Vec<String>,
@@ -108,12 +108,6 @@ fn strong_attacks<'a>(plan: &'a Plan, log: &Plan) -> Vec<(BossEvent, Option<&'a 
     attacks
 }
 
-/// 半分以上がプランの攻撃と結べたか
-fn mostly_matched(attacks: &[(BossEvent, Option<&BossEvent>)]) -> bool {
-    let matched = attacks.iter().filter(|(_, p)| p.is_some()).count();
-    matched > 0 && matched * 2 >= attacks.len()
-}
-
 /// ログがプランと同じボスのものか。全体攻撃・T強の少ない方の半分以上が、名前と時刻で結べるか
 /// （どちらかが途中までのことがある。途中で終わったログ、前半だけ組んだプラン）。
 /// 全体攻撃・T強が来る前に終わったログや、攻撃を並べていないプランでは分からないので None
@@ -124,31 +118,56 @@ pub fn same_boss(plan: &Plan, log: &Plan) -> Option<bool> {
     (fewer > 0).then_some(matched * 2 >= fewer)
 }
 
-/// ログ（`log_book` はログのパッチの定義）を攻撃ごとの表にし、同じボスのプランなら予定と比べる
-pub fn pull_table(plan: &Plan, book: &SkillBook, pull: &Pull, log_book: &SkillBook) -> PullTable {
-    let log = &pull.plan;
+/// 倒れた人が多いと、受けた人数だけでは全体攻撃と分からない（取り込みは8人なら6人以上で決める）。ログだけで読み取れる分を補う:
+/// 倒れている人がいるあいだに、起きている全員（4人以上）が受けたものと、ほかの場面で全体攻撃だった同じ名前の攻撃で、起きている人の多く（2人まで漏れてよい）が受けたもの
+fn with_late_raidwides(log: &Plan, downs: &[Down]) -> Plan {
+    let mut out = log.clone();
+    for e in out.events.iter_mut().filter(|e| !strong(e)) {
+        let down = |m: &&Member| downs.iter().any(|d| d.member_id == m.id && d.from < e.time && d.to.is_none_or(|to| e.time < to));
+        let up = log.members.len() - log.members.iter().filter(down).count();
+        // 全員が起きていれば、取り込みの判断のとおり
+        if up == log.members.len() {
+            continue;
+        }
+        let hits = e.hits.unwrap_or(0) as usize;
+        let known = log.events.iter().any(|o| o.raidwide && o.name == e.name);
+        e.raidwide = (hits >= 4 && hits >= up) || (known && hits > 0 && hits + 2 >= up);
+    }
+    out
+}
+
+/// ログを予定と比べられるか。違うボスや、ほかのパーティのプランと比べて、間違った「使わなかった」を出さないため。
+/// 同じボスで、プランの人（空き枠を除く）の半分以上がログにいるとき
+pub fn comparable(plan: &Plan, pull: &Pull) -> bool {
+    let log = with_late_raidwides(&pull.plan, &pull.downs);
+    let matched = match_members(plan, &log).len();
+    let seats = plan.members.iter().filter(|m| m.has_job() || m.slot_role.is_some()).count().min(log.members.len());
+    same_boss(plan, &log) == Some(true) && matched > 0 && matched * 2 >= seats
+}
+
+/// ログ（`log_book` はログのパッチの定義）を攻撃ごとの表にする。表はログだけで作れる。
+/// `planned`（プランとその定義）を渡すと、予定との違いを足す。比べられるかは先に `comparable` で確かめる
+pub fn pull_table(planned: Option<(&Plan, &SkillBook)>, pull: &Pull, log_book: &SkillBook) -> PullTable {
+    let log = &with_late_raidwides(&pull.plan, &pull.downs);
+    let none = Plan::default();
+    let plan = planned.map_or(&none, |(p, _)| p);
     let attacks = strong_attacks(plan, log);
     let members = match_members(plan, log);
-    let compared = mostly_matched(&attacks) && !members.is_empty();
 
     let columns: Vec<PullColumn> = log
         .members
         .iter()
-        .map(|m| PullColumn {
-            log_member: m.id.clone(),
-            plan_member: members.iter().find(|(_, l)| compared && *l == m.id).map(|(p, _)| p.clone()),
-        })
+        .map(|m| PullColumn { log_member: m.id.clone(), plan_member: members.iter().find(|(_, l)| *l == m.id).map(|(p, _)| p.clone()) })
         .collect();
     let mut rows: Vec<PullRow> = attacks
         .into_iter()
-        .map(|(event, planned)| {
+        .map(|(event, target)| {
             let (coverage, barrier) = event_coverage(log, log_book, &event);
-            let target = planned.filter(|_| compared);
             PullRow {
                 time: event.time,
                 attack: Some(PullAttack {
                     plan_event: target.map(|p| p.id.clone()),
-                    planned: target.map(|p| event_coverage(plan, book, p).0),
+                    planned: target.zip(planned).map(|(p, (plan, book))| event_coverage(plan, book, p).0),
                     event,
                     coverage,
                     barrier,
@@ -159,13 +178,12 @@ pub fn pull_table(plan: &Plan, book: &SkillBook, pull: &Pull, log_book: &SkillBo
         .collect();
 
     mark_uses(&mut rows, &columns, log, log_book);
-    if compared {
+    if let Some((plan, book)) = planned {
         mark_missed(&mut rows, &columns, plan, book, pull);
     }
     mark_downs(&mut rows, &columns, &pull.downs);
-    let unmatched_members =
-        plan.members.iter().filter(|m| compared && !members.iter().any(|(p, _)| *p == m.id)).map(|m| m.id.clone()).collect();
-    PullTable { columns, rows, compared, unmatched_members }
+    let unmatched_members = plan.members.iter().filter(|m| !members.iter().any(|(p, _)| *p == m.id)).map(|m| m.id.clone()).collect();
+    PullTable { columns, rows, compared: planned.is_some(), unmatched_members }
 }
 
 /// 使ったスキルを、効いた攻撃の行に入れる。どの攻撃にも効かなかったものは、攻撃のない行にまとめる
@@ -287,6 +305,27 @@ mod tests {
         assert_eq!(same_boss(&party("m", "MT"), &log), None, "攻撃のないプランでは分からない");
     }
 
+    #[test]
+    fn only_a_plan_of_this_party_and_boss_is_comparable() {
+        let mut plan = party("m", "MT");
+        let mut log = party("x", "キャラ");
+        attack(&mut plan, "一", 20.0, true);
+        for (n, t) in [("一", 20.0), ("二", 60.0), ("三", 100.0), ("四", 140.0)] {
+            attack(&mut log, n, t, true);
+        }
+        let ok = |plan: &Plan, log: &Plan| comparable(plan, &Pull { plan: log.clone(), downs: vec![] });
+        assert!(ok(&plan, &log), "前半だけ組んだプランでも比べる");
+        plan.members.push(Member::default());
+        plan.members.push(Member::default());
+        assert!(ok(&plan, &log), "空き枠は数えない");
+        plan.members.truncate(2);
+        for (i, job) in ["SCH", "NIN", "BLM"].into_iter().enumerate() {
+            plan.members.push(Member::with_job(format!("p{i}"), job, job));
+            log.members.push(Member::with_job(format!("l{i}"), format!("別{i}"), "DRG"));
+        }
+        assert!(!ok(&plan, &log), "5人のうち2人しか合わないのは、ほかのパーティのプラン");
+    }
+
     fn party(id: &str, name: &str) -> Plan {
         let mut p = Plan::default();
         p.members.push(Member::with_job(format!("{id}1"), name, "PLD"));
@@ -296,7 +335,8 @@ mod tests {
 
     fn table(plan: &Plan, log: Plan, downs: Vec<Down>) -> PullTable {
         let book = SkillBook::bundled();
-        pull_table(plan, &book, &Pull { plan: log, downs }, &book)
+        let pull = Pull { plan: log, downs };
+        pull_table(comparable(plan, &pull).then_some((plan, &book)), &pull, &book)
     }
 
     fn marks(t: &PullTable, row: usize, col: usize) -> Vec<(&str, MarkState)> {
@@ -322,6 +362,26 @@ mod tests {
         assert_eq!(marks(&t, 2, 0), vec![("rampart", MarkState::Used)]);
         assert!(t.rows[0].attack.as_ref().unwrap().coverage > 0.09);
         assert_eq!(t.rows[3].attack.as_ref().unwrap().coverage, 0.0);
+    }
+
+    #[test]
+    fn raidwides_are_found_without_a_plan_even_when_people_are_down() {
+        let mut log = Plan::default();
+        for i in 1..=8 {
+            log.members.push(Member::with_job(format!("x{i}"), format!("キャラ{i}"), "WHM"));
+        }
+        for (n, t, hits, raidwide) in
+            [("一", 20.0, 8, true), ("一", 60.0, 3, false), ("二", 61.0, 5, false), ("三", 62.0, 2, false), ("四", 63.0, 4, false)]
+        {
+            let id = attack(&mut log, n, t, raidwide);
+            log.event_mut(&id).expect("足した攻撃").hits = Some(hits);
+        }
+        let downs = (1..=3).map(|i| Down { member_id: format!("x{i}"), from: 50.0, to: None }).collect();
+        let book = SkillBook::bundled();
+        let t = pull_table(None, &Pull { plan: log, downs }, &book);
+        let names: Vec<&str> = t.rows.iter().filter_map(|r| r.attack.as_ref()).map(|a| a.event.name.as_str()).collect();
+        assert_eq!(names, vec!["一", "一", "二"], "起きている5人のうち: 名前を知っている攻撃は3人、知らない攻撃は全員");
+        assert!(!t.compared && t.columns.iter().all(|c| c.plan_member.is_none()) && t.unmatched_members.is_empty());
     }
 
     #[test]

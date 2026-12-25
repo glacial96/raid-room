@@ -148,6 +148,11 @@ pub(super) fn text_format(range: Value) -> Value {
         "fields": "userEnteredFormat.numberFormat" } })
 }
 
+/// 行の高さを、折り返した文が全部見えるように合わせる（列の幅を決めたあとに送る）
+pub(super) fn fit_rows(sheet: i64, start: usize, end: usize) -> Value {
+    json!({ "autoResizeDimensions": { "dimensions": { "sheetId": sheet, "dimension": "ROWS", "startIndex": start, "endIndex": end } } })
+}
+
 pub(super) fn protect(range: Value, description: &str) -> Value {
     json!({ "addProtectedRange": { "protectedRange": {
         "range": range, "description": description, "warningOnly": true } } })

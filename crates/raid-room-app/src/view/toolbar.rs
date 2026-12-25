@@ -9,7 +9,7 @@ impl PlannerView {
         let n_conf = self.conflicts.len();
         let sel = self.selection.clone();
         let sep = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(line());
-        // 直前の回の画面: 比べる相手のプランと、ヘルプだけ
+        // 直前の回の画面: ログの URL と取得、ヘルプだけ（軽減表がなくても使えるので、プランの名前は出さない）
         if self.mode == Mode::Live {
             return div()
                 .flex()
@@ -18,8 +18,7 @@ impl PlannerView {
                 .px_4()
                 .h(px(46.0))
                 .bg(panel())
-                .child(div().min_w_0().mr_1().child(self.render_plan_menu(cx)))
-                .child(div().flex_1())
+                .child(self.render_live_bar(cx))
                 .child(self.render_help())
                 .into_any_element();
         }
@@ -209,7 +208,7 @@ impl PlannerView {
 
     /// シートのパネルを開くボタン。点は、赤がまだ見ていない同期の知らせ、黄色が書き出していない変更
     fn sheets_button(&self, tip: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
-        let (tip, dot) = if self.sheet_unread {
+        let (tip, dot) = if self.sheets.unread {
             ("Google スプレッドシート（同期の知らせがあります）", Some(danger()))
         } else if self.mode == Mode::Plan && self.sheet_dirty() {
             ("Google スプレッドシート（書き出していない変更があります）", Some(warn()))

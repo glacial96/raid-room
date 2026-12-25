@@ -94,7 +94,7 @@ impl PlannerView {
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
         self.days.shifted = Some(platform::now_secs());
-        self.sheet_msg = None; // 「足せます」の案内が残らないように
+        self.sheets.msg = None; // 「足せます」の案内が残らないように
         let sessions = std::mem::take(&mut self.days.left_behind.sessions);
         if add {
             let kept: Vec<String> = self.edit_schedule(cx, |schedule, salt| {
@@ -212,9 +212,6 @@ impl PlannerView {
             // 選んでいたものは、それぞれの機能のもの
             self.selection = Selection::None;
         }
-        if mode == Mode::Live {
-            self.live.unread = false;
-        }
         cx.notify();
     }
 
@@ -245,14 +242,7 @@ impl PlannerView {
             .border_r_1()
             .border_color(line())
             .child(item("mode-plan", Ic::Table2, "軽減表", Mode::Plan))
-            .child(
-                div()
-                    .relative()
-                    .child(item("mode-live", Ic::Timer, "直前の回（FF Logs のライブログ）", Mode::Live))
-                    .when(self.live.unread, |d| {
-                        d.child(div().absolute().top(px(3.0)).right(px(3.0)).size(px(7.0)).rounded_full().bg(accent()))
-                    }),
-            )
+            .child(item("mode-live", Ic::Timer, "直前の回（FF Logs のライブログ）", Mode::Live))
             .child(div().relative().child(item("mode-schedule", Ic::CalendarDays, "日程と出欠", Mode::Schedule)).when(waiting > 0, |d| {
                 d.child(
                     div()
