@@ -317,8 +317,8 @@ mod tests {
     fn a_buster_is_compared_on_the_tank_who_took_it() {
         let book = SkillBook::bundled();
         let party = |prefix: &str| {
-            let mut p = Plan::default();
-            p.members = vec![Member::with_job(format!("{prefix}1"), "MT", "PLD"), Member::with_job(format!("{prefix}2"), "ST", "WAR")];
+            let members = vec![Member::with_job(format!("{prefix}1"), "MT", "PLD"), Member::with_job(format!("{prefix}2"), "ST", "WAR")];
+            let mut p = Plan { members, ..Default::default() };
             let id = attack(&mut p, "強攻撃", 60.0, false);
             p.event_mut(&id).expect("足した攻撃").tankbuster = true;
             p
