@@ -141,6 +141,14 @@ pub(super) fn hide(sheet: i64, dim: &str, i0: usize, i1: usize) -> Value {
         "properties": { "hiddenByUser": true }, "fields": "hiddenByUser" } })
 }
 
+/// `from` から `end` の行のうち、`hidden` に入れた行だけを隠す。ほかの行は出す（行が動いて、別の行が隠れたままにならないように）
+pub(super) fn hide_rows(sheet: i64, (from, end): (usize, usize), hidden: &[usize], reqs: &mut Vec<Value>) {
+    let mut show = hide(sheet, "ROWS", from, end);
+    show["updateDimensionProperties"]["properties"]["hiddenByUser"] = json!(false);
+    reqs.push(show);
+    reqs.extend(hidden.chunk_by(|a, b| a + 1 == *b).map(|run| hide(sheet, "ROWS", run[0], run[run.len() - 1] + 1)));
+}
+
 /// 時刻の列は文字列のままにする（「1:23」が時刻として数値化されないように）
 pub(super) fn text_format(range: Value) -> Value {
     json!({ "repeatCell": { "range": range,

@@ -686,11 +686,27 @@ pub(super) fn canon_tab_requests(existing: Option<&Value>, title: &str, tab: &Ra
 }
 
 /// 「日程」タブの中身（docs/specs/schedule.md の 4）
-pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
+pub(super) fn schedule_tab_requests(
+    schedule: &Schedule,
+    members: &[String],
+    tab: &mut Tab,
+    kept: &[Kept],
+    today: &str,
+    reqs: &mut Vec<Value>,
+) {
+    // 古い練習日の行は隠す。読めない値を書いた行は、直してもらえるように出しておく
+    let unread = |id: &str| kept.iter().any(|k| matches!(k, Kept::Cell { row_id, .. } if row_id == id));
+    let old = schedule.sessions.iter().take(schedule.folded(today)).enumerate();
+    let hidden: Vec<usize> = old.filter(|(_, s)| !unread(&s.id)).map(|(i, _)| i + 1).collect();
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = SCHEDULE_HEADERS.iter().map(|h| cell(h, &head)).chain(members.iter().map(|m| cell(m, &head))).collect();
-    header[S_DATE]["note"] = json!("出欠は、自分の名前の列で選びます。");
+    let folded = if hidden.is_empty() {
+        ""
+    } else {
+        "\n古い練習日は隠れています。左の行番号のあいだの矢印で出せます。"
+    };
+    header[S_DATE]["note"] = json!(format!("出欠は、自分の名前の列で選びます。{folded}"));
     header[S_MEMO]["note"] = json!("練習日は、空いている行に日付（例: 1/8）を書くと増えます。日付を消すと、その練習日も消えます。");
     header[S_START]["note"] = json!("21:00 のように書きます");
     header[S_COUNT]["note"] = json!("○ の人数");
@@ -775,6 +791,7 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab
     reqs.push(col_width(sheet, S_COUNT, S_COUNT + 1, 48));
     reqs.push(col_width(sheet, SCHEDULE_HEADERS.len(), ncols.max(SCHEDULE_HEADERS.len() + 1), 88));
     reqs.push(hide(sheet, "COLUMNS", S_ID, S_SNAP + 1));
+    hide_rows(sheet, (1, end), &hidden, reqs);
     reqs.push(protect(grid_range(sheet, 0, end, S_ID, S_SNAP + 1), "練習日の ID と書き出したときの値（アプリが管理します）"));
     reqs.push(protect(grid_range(sheet, 0, end, S_WEEKDAY, S_WEEKDAY + 1), "曜日（日付から計算します）"));
     reqs.push(protect(grid_range(sheet, 0, end, S_COUNT, S_COUNT + 1), "参加の人数（計算します）"));

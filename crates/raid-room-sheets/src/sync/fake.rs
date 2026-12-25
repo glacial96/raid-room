@@ -28,6 +28,8 @@ pub(super) struct Tab {
     pub(super) paints: Paints,
     /// 条件付き書式
     pub(super) rules: Vec<Value>,
+    /// 隠れている行
+    pub(super) hidden_rows: std::collections::BTreeSet<usize>,
     rows: usize,
     cols: usize,
     protections: Vec<i64>,
@@ -243,6 +245,21 @@ impl Book {
                 let g = &q["range"];
                 let (a, b) = (g["startIndex"].as_u64().unwrap() as usize, g["endIndex"].as_u64().unwrap() as usize);
                 let tab = self.by_id(&g["sheetId"])?;
+                if g["dimension"] == "ROWS" {
+                    let (insert, n) = (kind == "insertDimension", b - a);
+                    let moved = tab.hidden_rows.iter().filter(|r| insert || !(a..b).contains(*r));
+                    tab.hidden_rows = moved
+                        .map(|r| {
+                            if *r < a {
+                                *r
+                            } else if insert {
+                                r + n
+                            } else {
+                                r - n
+                            }
+                        })
+                        .collect();
+                }
                 tab.resize(kind == "insertDimension", g["dimension"] == "ROWS", a, b)?;
             }
             "appendDimension" => {
@@ -311,6 +328,18 @@ impl Book {
             }
             "deleteConditionalFormatRule" => {
                 self.by_id(&q["sheetId"])?.rules.remove(q["index"].as_u64().unwrap() as usize);
+            }
+            "updateDimensionProperties" if q["fields"] == "hiddenByUser" && q["range"]["dimension"] == "ROWS" => {
+                let g = &q["range"];
+                let (a, b) = (g["startIndex"].as_u64().unwrap() as usize, g["endIndex"].as_u64().unwrap() as usize);
+                let tab = self.by_id(&g["sheetId"])?;
+                if b > tab.rows {
+                    return Err(format!("範囲の外: {} の行 {b}", tab.title));
+                }
+                tab.hidden_rows.retain(|r| !(a..b).contains(r));
+                if q["properties"]["hiddenByUser"] == true {
+                    tab.hidden_rows.extend(a..b);
+                }
             }
             // 書式だけのもの
             _ => {}

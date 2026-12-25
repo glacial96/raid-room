@@ -9,6 +9,8 @@ mod align;
 mod duties;
 #[cfg(test)]
 mod fake;
+#[cfg(test)]
+mod fold_tests;
 mod guide;
 #[cfg(test)]
 mod lost_tests;
@@ -821,7 +823,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         let start = reqs.len();
         let mut tab = open_tab(existing, now(existing), title, &shape, &mut next_id, &mut reqs);
         edits.follow(IN_SCHEDULE, |r| tab.row_now(r), |c| tab.col_now(c));
-        schedule_tab_requests(&schedule, &members, &mut tab, &edits.kept, &mut reqs);
+        schedule_tab_requests(&schedule, &members, &mut tab, &edits.kept, req.today, &mut reqs);
         let id = tab.id;
         let look = finish_view(existing, tab, title.to_string(), start, &mut reqs, &mut taken, &mut tabs);
         view_mark_requests(existing, id, ROOM, kind, &look, &mut reqs);
