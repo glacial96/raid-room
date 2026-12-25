@@ -9,17 +9,18 @@ impl Table<'_> {
         let lane_w = self.lane_w();
         let icon_only = self.icon_only();
         let mut cols = div().absolute().top_0().left(px(-self.board.h_off)).h_full().flex();
+        let text_w = |s: &str| s.chars().map(|c| if c.is_ascii() { 9.0 } else { 12.0 }).sum::<f32>();
+        // ログのキャラクターの名前は長い。だれかの名前が切れるなら、だれの役か分かるジョブの方を全員に出す
+        let cut = |m: &&raid_room_core::Member| text_w(&m.name) + 16.0 > self.column_width(&m.id);
+        let job_only = !self.editable() && self.visible_members().iter().any(cut);
         for m in self.visible_members() {
             let color = member_color(m);
             let me = self.is_me(m);
             let lanes = if self.compact() { Vec::new() } else { self.board.lanes.get(&m.id).cloned().unwrap_or_default() };
             let job = m.job_label();
             // ジョブの名前は、途中で切れるなら出さない（ツールチップには出す）。幅は全角 12・半角 9 で見積もる
-            let text_w = |s: &str| s.chars().map(|c| if c.is_ascii() { 9.0 } else { 12.0 }).sum::<f32>();
             let need = text_w(&m.name) * 1.17 + text_w(&job) + 26.0 + if me { 19.0 } else { 0.0 };
             let job_fits = need <= self.column_width(&m.id);
-            // ログのキャラクターの名前は長い。名前だけでも切れるなら、だれの役か分かるジョブの方を出す
-            let job_only = !self.editable() && text_w(&m.name) + 16.0 > self.column_width(&m.id);
             let tip = match self.editable() {
                 true => format!("{}（{job}）: 名前・ジョブ・並び順を変える", m.name),
                 false => format!("{}（{job}）", m.name),
