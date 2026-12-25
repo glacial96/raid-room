@@ -2032,6 +2032,24 @@ fn fetching_the_latest_pull_asks_to_connect_first(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.ff_setup_open && v.selection == Selection::Import));
 }
 
+/// FF Logs とつなぐ案内: Secret の欄の Enter でも始まり、足りなければ知らせる
+#[gpui_kit::test]
+fn entering_the_fflogs_secret_starts_connecting(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.ff_setup_open = true;
+        v.selection = Selection::Import;
+        cx.notify();
+    });
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.ff_secret_input.update(cx, |s, cx| s.focus(window, cx)));
+    })
+    .unwrap();
+    cx.simulate_keystrokes(window.into(), "enter");
+    assert!(view.read_with(cx, |v, _| !v.ff_checking && v.ff_msg.as_deref().is_some_and(|m| m.contains("両方"))));
+}
+
 /// 「この攻撃に使える軽減」を素早く2回押しても、置くのは押した1つだけ（置くと一覧が詰まり、別の人のスキルが同じ場所に来る）
 #[gpui_kit::test]
 fn double_clicking_a_usable_skill_places_only_that_one(cx: &mut TestAppContext) {

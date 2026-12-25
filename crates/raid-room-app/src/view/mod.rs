@@ -245,6 +245,8 @@ pub struct PlannerView {
     /// 入力した ID / Secret で FF Logs につながるか確かめている
     ff_checking: bool,
     ff_msg: Option<String>,
+    /// Redirect URLs の値を写した（アイコンで知らせる）
+    ff_copied: bool,
     /// FF Logs へのログインを待っている
     ff_login_busy: bool,
     /// ログインできる版でも、自分のクライアント（ID と Secret）の設定を開いている
@@ -363,6 +365,11 @@ impl PlannerView {
         let url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://ja.fflogs.com/reports/...?fight=6"));
         let ff_id_input = cx.new(|cx| InputState::new(window, cx).placeholder("Client ID"));
         let ff_secret_input = cx.new(|cx| InputState::new(window, cx).placeholder("Client Secret").masked(true));
+        let sub_ff = cx.subscribe_in(&ff_secret_input, window, |this, _, ev: &InputEvent, window, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) && !this.ff_checking {
+                this.save_fflogs_setup(window, cx);
+            }
+        });
         let sheets = sheets::SheetPanel::new(&meta.sheet_url, window, cx);
         let mut this = Self {
             history: history::History::new(&plan),
@@ -423,6 +430,7 @@ impl PlannerView {
             ff_setup_open: false,
             ff_checking: false,
             ff_msg: None,
+            ff_copied: false,
             ff_login_busy: false,
             ff_custom: false,
             author: platform::author(),
@@ -431,7 +439,7 @@ impl PlannerView {
             offline,
             storage,
             focus: cx.focus_handle(),
-            _subs: vec![sub_ev, sub_m, sub_t],
+            _subs: vec![sub_ev, sub_m, sub_t, sub_ff],
         };
         this.refresh();
         if !this.offline {

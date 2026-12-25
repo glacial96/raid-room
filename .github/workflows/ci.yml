@@ -64,7 +64,6 @@ jobs:
         env:
           RAID_ROOM_GOOGLE_CLIENT_ID: ${{ secrets.RAID_ROOM_GOOGLE_CLIENT_ID }}
           RAID_ROOM_GOOGLE_CLIENT_SECRET: ${{ secrets.RAID_ROOM_GOOGLE_CLIENT_SECRET }}
-          RAID_ROOM_FFLOGS_CLIENT_ID: ${{ secrets.RAID_ROOM_FFLOGS_CLIENT_ID }}
           # 新しい版の知らせが確かめる先（このリポジトリの Releases）
           RAID_ROOM_UPDATE_REPO: ${{ github.repository }}
       - uses: actions/upload-artifact@v4
