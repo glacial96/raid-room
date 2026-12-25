@@ -988,6 +988,39 @@ mod tests {
         assert_eq!(w.report.plan_id, "pa");
     }
 
+    /// T強の軽減の式は、アプリの判定（`event_coverage`）と同じタンクを見る
+    #[test]
+    fn buster_formula_looks_at_the_tanks_who_take_it() {
+        let mut p = local();
+        p.members.push(Member::with_job("m2", "ST", "WAR"));
+        p.events[0].tankbuster = true;
+        let row = |p: &Plan| -> (String, String) {
+            let c = HashMap::new();
+            let f = fetched(json!({ "sheets": [] }), Canon::default());
+            let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &req(p, None, PlanChoice::Unknown("pa".into()), &c)).unwrap()
+            else {
+                panic!()
+            };
+            let all = json!(w.requests).to_string();
+            let at = all.find("=IF($").expect("軽減の式");
+            let end = at + all[at..].find("\",\"userEntered").or(all[at..].find("\"}")).unwrap();
+            let note = all.find("受ける人: ").map(|i| all[i..].chars().take_while(|c| *c != '"').collect()).unwrap_or_default();
+            (all[at..end].to_string(), note)
+        };
+        let (f, note) = row(&p);
+        assert!(f.contains(",MAX(") && f.contains("m1") && f.contains("m2"), "分からなければ、よいほう: {f}");
+        assert_eq!(note, "");
+        p.events[0].takers = vec!["m2".into()];
+        let (f, note) = row(&p);
+        assert!(f.contains(",MIN(") && !f.contains("m1") && f.contains("m2"), "{f}");
+        assert!(note.starts_with("受ける人: ST"), "{note}");
+        p.events[0].takers.clear();
+        p.events[0].hits = Some(2);
+        let (f, note) = row(&p);
+        assert!(f.contains(",MIN(") && f.contains("m1") && f.contains("m2"), "2人が受けたログ: {f}");
+        assert!(note.starts_with("受ける人: MT・ST"), "{note}");
+    }
+
     #[test]
     fn existing_plans_must_be_chosen_and_conflicts_write_nothing() {
         let p = local();

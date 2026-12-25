@@ -16,6 +16,7 @@ pub struct Replaced {
 /// 攻撃とフェーズだけを、取り込んだものに差し替える（ログを取り直したとき用）。メンバー・割り当て・コメントは残す。
 ///
 /// - 同じ攻撃（照合と同じ結び方。`match_events`）は ID を引き継ぐ（その攻撃へのコメントも残る）
+/// - T強を受ける人は、プランで決めてあればそのまま。なければログで受けていた人を、照合と同じ結び方でプランの枠に直す
 /// - 割り当ては、受けていた攻撃（attack_for）からのずれを保ったまま、攻撃の新しい時刻に合わせて動かす
 /// - 対応する攻撃がない古い攻撃はコメントごと消える。その攻撃を受けていた割り当てと、どの攻撃も受けていなかった割り当ては、
 ///   いちばん近い攻撃と同じだけ動かす（古い時刻に残すと、まわりの攻撃とずれていく）
@@ -38,10 +39,15 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
     let shifts = shifts(plan, &imported, &pairs);
     let mut same: HashMap<usize, String> = pairs.iter().map(|(li, pi, _)| (*li, plan.events[*pi].id.clone())).collect();
     let unmatched: Vec<String> = plan.events.iter().map(|e| e.id.clone()).filter(|id| !same.values().any(|s| s == id)).collect();
-    for (li, e) in imported.events.into_iter().enumerate() {
+    let members = match_members(plan, &Plan { members: imported.members.clone(), ..Default::default() });
+    for (li, mut e) in imported.events.into_iter().enumerate() {
+        e.takers = to_plan_members(&members, &e.takers);
         match same.remove(&li) {
             Some(id) => {
                 if let Some(o) = plan.event_mut(&id) {
+                    if !o.takers.is_empty() {
+                        e.takers = std::mem::take(&mut o.takers);
+                    }
                     *o = BossEvent { id: id.clone(), memo: std::mem::take(&mut o.memo), ..e };
                 }
             }
@@ -74,6 +80,13 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
         }
     }
     Replaced { moved, orphaned, lost_comments }
+}
+
+/// ログのメンバーの ID を、結べたプランの枠の ID に直す（`members` は `match_members` の結果）。
+/// 1人でも結べなければ空（受ける人が足りないまま判定しないように、決めていないことにする）
+pub(super) fn to_plan_members(members: &[(String, String)], log_ids: &[String]) -> Vec<String> {
+    let of = |id: &String| members.iter().find(|(_, l)| l == id).map(|(p, _)| p.clone());
+    log_ids.iter().map(of).collect::<Option<_>>().unwrap_or_default()
 }
 
 /// ログから取った最大 HP とバリアの量を、プランに入れる（攻撃だけ差し替えるとき）。

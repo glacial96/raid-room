@@ -497,6 +497,7 @@ mod tests {
             max_damage: None,
             party_damage: None,
             tank_damage: None,
+            takers: Vec::new(),
         });
         p.events.push(BossEvent {
             id: "e2".into(),
@@ -510,6 +511,7 @@ mod tests {
             max_damage: None,
             party_damage: None,
             tank_damage: None,
+            takers: Vec::new(),
         });
         p.add_placement("m1", "rampart", 18.0);
         p.add_placement("m1", "rampart", 120.0);

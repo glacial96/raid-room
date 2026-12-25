@@ -97,8 +97,19 @@ impl PlannerView {
             .when(!ev.memo.is_empty(), |d| d.child(div().text_xs().text_color(text_dim()).child(ev.memo.clone())));
 
         if ev.tankbuster {
-            // タンクごと（自己・単体の軽減を含む）
-            for (mid, name) in self.tanks() {
+            // タンクごと（自己・単体の軽減を含む）。T強だけの攻撃でタンクが2人以上なら、名前を押して受ける人を選べる
+            let tanks = self.tanks();
+            let choosable = !ev.raidwide && tanks.len() > 1;
+            let takers: Option<Vec<String>> = self.plan.takers(ev).map(|t| t.iter().map(|m| m.id.clone()).collect());
+            if choosable {
+                d = d.child(div().text_xs().text_color(text_dim()).child(if takers.is_some() {
+                    "受ける人（1人でも足りなければ「不足」）"
+                } else {
+                    "受ける人を選べます（今は、軽減の厚い方で判定）"
+                }));
+            }
+            for (mid, name) in tanks {
+                let takes = takers.as_ref().is_some_and(|t| t.contains(&mid));
                 let c = member_coverage_at(&self.plan, &self.book, &mid, ev.time);
                 let mut icons = div().flex().flex_wrap().gap_0p5();
                 for s in c.mitigations.iter().chain(c.barriers.iter()).filter_map(|i| self.book.get(i)) {
@@ -109,7 +120,22 @@ impl PlannerView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(28.0)).font_weight(FontWeight::SEMIBOLD).child(name))
+                        .when(choosable && takers.is_some() && !takes, |d| d.opacity(0.5))
+                        .child(if choosable {
+                            let (eid, tank) = (id.to_string(), mid.clone());
+                            Button::new(SharedString::from(format!("taker-{mid}")))
+                                .small()
+                                .label(name)
+                                .tooltip(if takes { "受ける人から外す" } else { "この攻撃を受ける人にする" })
+                                .when(takes, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.plan.toggle_taker(&eid, &tank);
+                                    this.changed(cx);
+                                }))
+                                .into_any_element()
+                        } else {
+                            div().w(px(28.0)).font_weight(FontWeight::SEMIBOLD).child(name).into_any_element()
+                        })
                         .child(if c.invuln {
                             div().text_color(good()).font_weight(FontWeight::SEMIBOLD).child("無敵").into_any_element()
                         } else {

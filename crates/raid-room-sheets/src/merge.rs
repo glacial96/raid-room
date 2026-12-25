@@ -85,6 +85,7 @@ fn field_label(field: &str) -> &str {
         "damage_type" => "種類",
         "raidwide" => "全体",
         "tankbuster" => "T強",
+        "takers" => "受ける人",
         "memo" => "メモ",
         "title" => "タイトル",
         "reply_to" => "返信先",
@@ -105,8 +106,11 @@ fn items(plan: &Plan, kind: &str) -> Vec<(String, Map<String, Value>)> {
 }
 
 /// 人に見せる値
-fn show(field: &str, v: Option<&Value>) -> String {
+fn show(field: &str, v: Option<&Value>, names: &HashMap<String, String>) -> String {
     match v {
+        Some(Value::Array(ids)) if field == "takers" => {
+            ids.iter().filter_map(Value::as_str).map(|id| names.get(id).map_or(id, String::as_str)).collect::<Vec<_>>().join("・")
+        }
         None | Some(Value::Null) => "（なし）".into(),
         Some(Value::Number(n)) if field == "time" || field == "start" => n.as_f64().map(|t| format_time(t as f32)).unwrap_or_default(),
         Some(v) if field == "answer" => {
@@ -137,6 +141,8 @@ fn describe(kind: &str, item: &Map<String, Value>, plan: &Plan, book: &SkillBook
 }
 
 struct Ctx<'a> {
+    /// メンバーの ID → 名前（ぶつかりの説明で、ID のまま見せないように）
+    names: HashMap<String, String>,
     choices: &'a HashMap<String, Choice>,
     conflicts: Vec<Conflict>,
     notes: MergeNotes,
@@ -170,8 +176,8 @@ impl Ctx<'_> {
                         self.conflicts.push(Conflict {
                             key,
                             label: format!("{label}の{}", field_label(f)),
-                            local: show(f, lv),
-                            remote: show(f, rv),
+                            local: show(f, lv, &self.names),
+                            remote: show(f, rv, &self.names),
                         });
                         lv
                     }
@@ -193,7 +199,8 @@ pub fn merge3(
     book: &SkillBook,
     choices: &HashMap<String, Choice>,
 ) -> (Plan, Vec<Conflict>, MergeNotes) {
-    let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    let names = [remote, local].iter().flat_map(|p| &p.members).map(|m| (m.id.clone(), m.name.clone())).collect();
+    let mut cx = Ctx { names, choices, conflicts: Vec::new(), notes: MergeNotes::default() };
     let (mine, theirs) = (keep_contents(base, local, remote), keep_contents(base, remote, local));
     let mut out = serde_json::to_value(remote).unwrap_or(Value::Null);
     let empty = Map::new();
@@ -488,7 +495,7 @@ pub fn merge_schedule(
     choices: &HashMap<String, Choice>,
 ) -> (raid_room_core::Schedule, Vec<Conflict>, MergeNotes) {
     use raid_room_core::{Reply, Schedule, Session};
-    let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    let mut cx = Ctx { names: HashMap::new(), choices, conflicts: Vec::new(), notes: MergeNotes::default() };
     // 片方が消した練習日を、もう片方で直していた・出欠に答えていたら、消さずに出欠ごと残す（出欠だけを別に見ると、消えてしまう）
     let mut keep = |gone: &Schedule, other: &Schedule, note: fn(String) -> Note| -> Schedule {
         let mut out = gone.clone();
@@ -778,6 +785,19 @@ mod tests {
             let (_, c, _) = merge3(&b, &l, &r, &SkillBook::bundled(), &choices);
             assert_eq!(c.len(), 1);
         }
+    }
+
+    #[test]
+    fn who_takes_a_buster_is_shown_by_name_in_conflicts() {
+        let b = base();
+        let (mut l, mut r) = (b.clone(), b.clone());
+        l.events[0].takers = vec!["m1".into(), "m2".into()];
+        r.events[0].takers = vec!["m2".into()];
+        let (_, c, _) = m(&b, &l, &r);
+        assert_eq!((c[0].local.as_str(), c[0].remote.as_str()), ("MT・H1", "H1"));
+        assert!(c[0].label.ends_with("受ける人"));
+        let (p, c, _) = m(&b, &l, &b);
+        assert!(c.is_empty() && p.events[0].takers.len() == 2);
     }
 
     #[test]

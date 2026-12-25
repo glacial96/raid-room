@@ -27,6 +27,7 @@
 | [specs/mine.md](specs/mine.md) | 「自分」の選び方・目立たせ方を変える |
 | [specs/party-slots.md](specs/party-slots.md) | 枠（ジョブ未定・空き・人数）を変える |
 | [specs/hp-check.md](specs/hp-check.md) | HP・バリアの判定を変える |
+| [specs/tankbuster-takers.md](specs/tankbuster-takers.md) | T強の判定（だれが受けるか）を変える |
 | [specs/usable-skills.md](specs/usable-skills.md) | 攻撃のパネルの「この攻撃に使える軽減」の中身・見せ方を変える |
 | [specs/practice-review.md](specs/practice-review.md) | ログとの照合・まとめて照合を変える |
 | [specs/live-review.md](specs/live-review.md) | ライブログの「直前の回」（ワイプの直後の振り返り）を変える |

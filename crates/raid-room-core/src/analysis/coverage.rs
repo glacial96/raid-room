@@ -127,18 +127,22 @@ pub fn is_low(v: f32) -> bool {
     v < LOW_COVERAGE - 0.001
 }
 
-/// 攻撃に対する軽減の効き具合。全体攻撃はパーティ全体、T強（全体でない）はタンクごとに見て一番よいもの。
-/// 無敵は 1.0。戻り値は（軽減率, バリアがあるか）
+/// タンク1人にとっての、T強への軽減の効き具合（軽減率, バリアがあるか）。無敵は 1.0
+fn tank_coverage(plan: &Plan, book: &SkillBook, m: &Member, ev: &BossEvent) -> (f32, bool) {
+    let c = member_coverage_at(plan, book, &m.id, ev.time);
+    (if c.invuln { 1.0 } else { c.for_type(ev.damage_type) }, !c.barriers.is_empty())
+}
+
+/// 攻撃に対する軽減の効き具合（軽減率, バリアがあるか）。全体攻撃はパーティ全体、T強（全体でない）は受けるタンクのうち、いちばん低い人。
+/// だれが受けるか分からない T強は、いちばんよいタンク（軽減を入れた人が受ける前提）
 pub fn event_coverage(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> (f32, bool) {
     if ev.tankbuster && !ev.raidwide {
-        let mut best = 0.0f32;
-        let mut barrier = false;
-        for m in plan.members.iter().filter(|m| m.is_tank()) {
-            let c = member_coverage_at(plan, book, &m.id, ev.time);
-            barrier |= !c.barriers.is_empty();
-            best = best.max(if c.invuln { 1.0 } else { c.for_type(ev.damage_type) });
+        if let Some(takers) = plan.takers(ev) {
+            let each = takers.into_iter().map(|m| tank_coverage(plan, book, m, ev));
+            return each.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default();
         }
-        (best, barrier)
+        let each = plan.members.iter().filter(|m| m.is_tank()).map(|m| tank_coverage(plan, book, m, ev));
+        each.fold((0.0, false), |best, c| (best.0.max(c.0), best.1 || c.1))
     } else {
         let c = coverage_at(plan, book, ev.time);
         (c.for_type(ev.damage_type), !c.barriers.is_empty())
@@ -156,8 +160,12 @@ pub(super) fn is_short(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> bool {
     if !(ev.raidwide || (ev.tankbuster && plan.members.iter().any(|m| m.is_tank()))) {
         return false;
     }
-    let (v, barrier) = event_coverage(plan, book, ev);
-    is_low(v) && !barrier
+    let weak = |(v, barrier): (f32, bool)| is_low(v) && !barrier;
+    match plan.takers(ev).filter(|_| !ev.raidwide) {
+        // 受ける人が1人でも足りなければ、足りない
+        Some(takers) => takers.into_iter().any(|m| weak(tank_coverage(plan, book, m, ev))),
+        None => weak(event_coverage(plan, book, ev)),
+    }
 }
 
 /// 攻撃に使える軽減（その場で置けるもの）
@@ -185,20 +193,23 @@ pub fn mit_value(s: &crate::skill::Skill, t: DamageType) -> f32 {
     }
 }
 
-/// 攻撃に使える軽減。全体攻撃はパーティ全体に効く軽減とバリア、T強（全体でない）はタンク本人の軽減・無敵・バリア。
+/// 攻撃に使える軽減。全体攻撃はパーティ全体に効く軽減とバリア、T強（全体でない）はタンク本人の軽減・無敵・バリア
+/// （受けないと分かっているタンクは、全体に効くものだけ）。
 /// その時刻に使えて（リキャストが間に合い、後ろの使用も崩さない）、まだ効いていないスキルだけ。効き目の大きい順
 pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidate> {
     let time = ((ev.time - 1.0) * 10.0).round() / 10.0;
     let tank_only = ev.tankbuster && !ev.raidwide;
+    let takers = plan.takers(ev);
     let mut out: Vec<(Candidate, f32)> = Vec::new();
     for m in &plan.members {
         let is_tank = m.is_tank();
         if tank_only && !is_tank {
             continue;
         }
-        let active = if tank_only { member_coverage_at(plan, book, &m.id, ev.time) } else { coverage_at(plan, book, ev.time) };
+        let own = tank_only && takers.as_ref().is_none_or(|t| t.iter().any(|x| x.id == m.id));
+        let active = if own { member_coverage_at(plan, book, &m.id, ev.time) } else { coverage_at(plan, book, ev.time) };
         for s in book.for_member(m) {
-            let fits = if tank_only {
+            let fits = if own {
                 matches!(s.target, Target::SelfOnly | Target::Single | Target::Party | Target::Enemy)
                     && matches!(s.kind, Kind::Mit | Kind::Barrier | Kind::Invuln)
             } else {
@@ -212,7 +223,7 @@ pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidat
             // 自分に使えないもの、先に使うスキルがまだ効いていないものは除く
             if !fits
                 || s.limit_break
-                || (tank_only && s.others_only)
+                || (own && s.others_only)
                 || !unlocked(plan, &m.id, s, time)
                 || s.duration <= ev.time - time
                 || active.mitigations.contains(&s.id)

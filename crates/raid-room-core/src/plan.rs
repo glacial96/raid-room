@@ -169,6 +169,10 @@ pub struct BossEvent {
     /// タンクが受けたダメージ（ログから取り込んだとき。軽減前。T強は最大、全体攻撃は小さい側の中央値）。HP の判定に使う
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tank_damage: Option<u64>,
+    /// T強（全体でない）を受けるタンク（メンバーの ID）。空なら決めていない。
+    /// 判定には、いないメンバーなどを除く [`Plan::takers`] を使う（docs/specs/tankbuster-takers.md）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takers: Vec<String>,
 }
 
 impl BossEvent {
@@ -338,6 +342,30 @@ impl Plan {
         self.events.iter().find(|e| e.id == id)
     }
 
+    /// T強を受けるタンク（枠の並び順）。分からなければ None。
+    /// 人が決めたもの・ログで受けていた人 → なければ、ログでタンク全員が受けた攻撃（命中した人数で分かる）は全員
+    pub fn takers(&self, ev: &BossEvent) -> Option<Vec<&Member>> {
+        let tanks = || self.members.iter().filter(|m| m.is_tank());
+        let chosen: Vec<&Member> = tanks().filter(|m| ev.takers.contains(&m.id)).collect();
+        if !chosen.is_empty() {
+            return Some(chosen);
+        }
+        let n = tanks().count();
+        (n > 0 && ev.hits.is_some_and(|h| h as usize >= n.max(2))).then(|| tanks().collect())
+    }
+
+    /// 攻撃を受ける人に、そのタンクを足す・外す。全員外すと、決めていないのと同じになる
+    pub fn toggle_taker(&mut self, event_id: &str, member_id: &str) {
+        let Some(e) = self.event(event_id) else { return };
+        let now = self.takers(e).unwrap_or_default();
+        // 枠の並び順に持つ（選んだ順の違いだけで、同期でぶつからないように）
+        let takes = |m: &&Member| m.is_tank() && now.iter().any(|t| t.id == m.id) != (m.id == member_id);
+        let ids = self.members.iter().filter(takes).map(|m| m.id.clone()).collect();
+        if let Some(e) = self.event_mut(event_id) {
+            e.takers = ids;
+        }
+    }
+
     pub fn event_mut(&mut self, id: &str) -> Option<&mut BossEvent> {
         self.events.iter_mut().find(|e| e.id == id)
     }
@@ -376,6 +404,9 @@ impl Plan {
         }
         self.comments.retain(|c| !matches!(&c.target, CommentTarget::Member { member, .. } if member == member_id));
         self.fix_replies();
+        for e in &mut self.events {
+            e.takers.retain(|t| t != member_id);
+        }
         self.members.retain(|m| m.id != member_id);
         self.clear_missing_targets();
         true
@@ -425,6 +456,7 @@ impl Plan {
             max_damage: None,
             party_damage: None,
             tank_damage: None,
+            takers: Vec::new(),
         });
         self.sort();
         id

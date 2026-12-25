@@ -167,7 +167,14 @@ pub fn pull_table(planned: Option<(&Plan, &SkillBook)>, pull: &Pull, log_book: &
                 time: event.time,
                 attack: Some(PullAttack {
                     plan_event: target.map(|p| p.id.clone()),
-                    planned: target.zip(planned).map(|(p, (plan, book))| event_coverage(plan, book, p).0),
+                    planned: target.zip(planned).map(|(p, (plan, book))| {
+                        // だれが受けるか決めていない予定は、ログで受けた人の値で比べる（別のタンクの値と比べないように）
+                        let mut p = p.clone();
+                        if plan.takers(&p).is_none() {
+                            p.takers = replace::to_plan_members(&members, &event.takers);
+                        }
+                        event_coverage(plan, book, &p).0
+                    }),
                     event,
                     coverage,
                     barrier,
@@ -303,6 +310,29 @@ mod tests {
         log.events[0].name = "別の攻撃".into();
         assert_eq!(same_boss(&plan, &log), Some(false));
         assert_eq!(same_boss(&party("m", "MT"), &log), None, "攻撃のないプランでは分からない");
+    }
+
+    /// 予定でだれが受けるか決めていない T強は、ログで受けた人の予定の値と比べる
+    #[test]
+    fn a_buster_is_compared_on_the_tank_who_took_it() {
+        let book = SkillBook::bundled();
+        let party = |prefix: &str| {
+            let mut p = Plan::default();
+            p.members = vec![Member::with_job(format!("{prefix}1"), "MT", "PLD"), Member::with_job(format!("{prefix}2"), "ST", "WAR")];
+            let id = attack(&mut p, "強攻撃", 60.0, false);
+            p.event_mut(&id).expect("足した攻撃").tankbuster = true;
+            p
+        };
+        let (mut plan, mut log) = (party("m"), party("x"));
+        plan.add_placement("m1", "rampart", 58.0);
+        log.events[0].takers = vec!["x2".into()];
+        let planned = |plan: &Plan| {
+            let t = pull_table(Some((plan, &book)), &Pull { plan: log.clone(), downs: vec![] }, &book);
+            t.rows[0].attack.as_ref().expect("攻撃の行").planned
+        };
+        assert_eq!(planned(&plan), Some(0.0), "MT のランパートとは比べない");
+        plan.events[0].takers = vec!["m1".into()];
+        assert!(planned(&plan) > Some(0.1), "予定で決めてあれば、その人の値");
     }
 
     #[test]
