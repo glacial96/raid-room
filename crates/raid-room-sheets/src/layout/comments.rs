@@ -118,7 +118,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
         if owner.copy {
             if lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now) {
-                out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。元の行と同じなので、足しませんでした", ri + 1));
+                out.warnings.push(Notice::row(IN_COMMENTS, ri, "同じコメントが2行あります。元の行と同じなので、足しませんでした"));
                 continue;
             }
             // コピーして直した行は、新しいコメント
@@ -133,7 +133,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                         adds.push((ri, target, body, get(row, c_author), reply));
                     }
                     Err(reason) => {
-                        out.warnings.push(format!("コメントの {}行目: {}ので、取り込んでいません", ri + 1, reason.0));
+                        out.warnings.push(Notice::row(IN_COMMENTS, ri, format!("{}ので、取り込んでいません", reason.0)));
                         out.kept.extend(kept_line(
                             IN_COMMENTS,
                             &head,
@@ -152,7 +152,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                     // 隣の「対象」に書いた。アプリが書く列だが、書いた文が消えないように残す
                     skip.retain(|h| *h != COMMENT_HEADERS[3]);
                     why = "取り込んでいません。文は「内容」の列に書いてください";
-                    out.warnings.push(format!("コメントの {}行目: 内容がないので、取り込んでいません", ri + 1));
+                    out.warnings.push(Notice::row(IN_COMMENTS, ri, "内容がないので、取り込んでいません"));
                 }
                 out.kept.extend(kept_line(IN_COMMENTS, &head, ri, row, &skip, why));
             }
@@ -173,7 +173,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         let target = match retarget.then(|| comment_target(plan, &get(row, c_time), time, &member)).transpose() {
             Ok(t) => t,
             Err(reason) => {
-                out.warnings.push(format!("コメントの {}行目: {}ので、時刻とメンバーは変えていません", ri + 1, reason.0));
+                out.warnings.push(Notice::row(IN_COMMENTS, ri, format!("{}ので、時刻とメンバーは変えていません", reason.0)));
                 // 時刻とメンバーはひと組なので、直したほうはどちらも、書かれたまま残す
                 let edited = [(COMMENT_HEADERS[1], c_time, s_time), (COMMENT_HEADERS[2], c_member, s_member)];
                 for (key, now, was) in edited {

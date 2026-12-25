@@ -4,6 +4,7 @@
 use raid_room_core::{Attend, CommentTarget, DamageType};
 
 use super::fake::Book;
+use super::people_tests::row_of;
 use super::race_tests::{assert_settled, attack_row, start};
 use super::*;
 use crate::layout::{COL_PHASE, COL_TIME};
@@ -156,7 +157,7 @@ fn text_written_on_the_duty_tab_is_kept_as_a_note() {
     let r = a.sync(&s);
     assert_eq!(r.sheet_edits.warnings.len(), 3, "{:?}", r.sheet_edits.warnings);
     for text in ["ここは無敵", "ST も備える", "表の下"] {
-        assert!(r.sheet_edits.warnings.iter().any(|w| w.contains(text)), "{:?}", r.sheet_edits.warnings);
+        assert!(r.sheet_edits.warnings.iter().any(|w| w.to_string().contains(text)), "{:?}", r.sheet_edits.warnings);
     }
     // ほかのところが変わっても、メモは残る。同じことは2度言わない
     for i in 0..2 {
@@ -192,7 +193,11 @@ fn text_written_around_the_duty_table_is_kept_as_a_note() {
     let texts = [("A1", "集合21時"), ("B1", "案内を書き換えた"), ("A5", "ST さん"), ("A6", "名前の下")];
     assert_eq!(r.sheet_edits.warnings.len(), 4, "{:?}", r.sheet_edits.warnings);
     for (cell, text) in texts {
-        assert!(r.sheet_edits.warnings.iter().any(|w| w.contains(&format!("{cell}: 「{text}」"))), "{:?}", r.sheet_edits.warnings);
+        assert!(
+            r.sheet_edits.warnings.iter().any(|w| w.to_string().contains(&format!("{cell}: 「{text}」"))),
+            "{:?}",
+            r.sheet_edits.warnings
+        );
         assert!(noted(&mut s.book(), "担当", text), "{text}");
     }
     let note = |r: usize| s.book().tab("担当").paint(r, 0).cell()["note"].as_str().unwrap_or_default().to_string();
@@ -236,7 +241,7 @@ fn numbers_below_the_table_are_not_times() {
     });
     let r = a.sync(&s);
     assert_eq!(a.plan.events.len(), 2, "{:?}", a.plan.events);
-    assert_eq!(r.sheet_edits.warnings.len(), 1, "{:?}", r.sheet_edits.warnings);
+    assert_eq!(crate::notice_texts(&r.sheet_edits.warnings).len(), 1, "{:?}", r.sheet_edits.warnings);
     let mut b = s.book();
     assert!(noted(&mut b, "軽減表", "別のタブ"));
     for (name, n) in [("薬0", "500"), ("薬1", "12")] {
@@ -307,4 +312,39 @@ fn attendance_follows_names_changed_on_the_sheet() {
     a.sync(&s);
     assert_eq!(answers(&a.schedule), [("H1".to_string(), Attend::No), ("ST".to_string(), Attend::Maybe)]);
     assert_settled(&s, &mut a);
+}
+
+/// 知らせの番地は、同期で行が増えたり並べ直されたりしたあとの場所
+#[test]
+fn places_in_notices_are_where_things_are_now() {
+    let (s, mut a, _) = start();
+    a.plan.add_event("開幕", 5.0, DamageType::Magic);
+    a.plan.add_comment(raid_room_core::CommentTarget::Time(5.0), "app", "最初に集合");
+    s.edit(|b| {
+        let r = attack_row(b, "強攻撃");
+        b.tab("軽減表").put(r, COL_TIME, json!("あとで"));
+        let t = b.tab("コメント");
+        let r = t.below();
+        let col = |t: &super::fake::Tab, name: &str| t.cells[0].iter().position(|v| v == name).unwrap();
+        let (time, body) = (col(t, "時刻"), col(t, "内容"));
+        t.put(r, time, json!("あとで"));
+        t.put(r, body, json!("北で受ける"));
+    });
+    let before = attack_row(&mut s.book(), "強攻撃");
+    let texts = crate::notice_texts(&a.sync(&s).sheet_edits.warnings);
+    let now = attack_row(&mut s.book(), "強攻撃");
+    assert_eq!(now, before + 1);
+    assert_eq!(texts[0], format!("D{}: 時間が読めないので、時間は変えませんでした", now + 1));
+    let row = row_of(&mut s.book(), "コメント", "北で受ける");
+    assert!(texts[1].starts_with(&format!("コメントの {}行目: ", row + 1)), "{texts:?}");
+}
+
+/// 同期でなくなった行のことは、番地でなくタブの名前で言う
+#[test]
+fn a_row_that_is_gone_has_no_number() {
+    let mut e = crate::SheetEdits::default();
+    e.warnings.push(crate::layout::Notice::cell(crate::layout::IN_MITIGATION, 12, COL_TIME, "読めません"));
+    e.warnings.push(crate::layout::Notice::row(crate::layout::IN_COMMENTS, 3, "読めません"));
+    e.follow(crate::layout::IN_MITIGATION, |_| None, Some);
+    assert_eq!(crate::notice_texts(&e.warnings), ["軽減表: 読めません", "コメントの 4行目: 読めません"]);
 }

@@ -410,6 +410,20 @@ impl Tab {
         self.expect.iter().all(|(r, c, v)| same(Some(v), at(after, *r, *c)))
     }
 
+    /// もとの行の中身が、書いたあとにある行。なくなったら None
+    pub(super) fn row_now(&self, row: usize) -> Option<usize> {
+        if self.now.is_none() {
+            return Some(row);
+        }
+        let moved = self.rows.iter().position(|l| l.from == Some(row));
+        moved.or_else(|| self.rows.iter().position(|l| l.source() == Some(row))).or_else(|| self.places.get(&row).copied())
+    }
+
+    /// もとの列が、書いたあとにある列。なくなったら None
+    pub(super) fn col_now(&self, col: usize) -> Option<usize> {
+        if self.now.is_none() { Some(col) } else { self.cols.iter().position(|l| l.source() == Some(col)) }
+    }
+
     /// 読み取れなかった行（もとの行）を書く場所
     pub(super) fn place(&self, row: usize) -> usize {
         self.places.get(&row).copied().unwrap_or(self.end - 1)

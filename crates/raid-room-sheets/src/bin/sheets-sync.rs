@@ -77,7 +77,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 plan.placements.len(),
                 plan.comments.len()
             );
-            for w in e.warnings.iter().chain(&e.notes) {
+            for w in raid_room_sheets::notice_texts(&e.warnings).into_iter().chain(raid_room_sheets::notice_texts(&e.notes)) {
                 println!("注意: {w}");
             }
         }
@@ -127,7 +127,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                             "同期しました（プラン {}）。シートの人の編集: 追加{} / 変更{} / 削除{}",
                             r.plan_id, e.added, e.changed, e.removed
                         );
-                        for n in e.warnings.iter().chain(&r.notes) {
+                        for n in raid_room_sheets::notice_texts(&e.warnings).iter().chain(&r.notes) {
                             println!("注意: {n}");
                         }
                         break;

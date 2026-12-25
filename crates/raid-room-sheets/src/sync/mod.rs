@@ -33,7 +33,7 @@ use crate::canon::{self, Canon, PlanSummary, RawTab};
 use crate::layout::{
     COL_ID, COL_MITIGATION, COL_NAME, COL_SNAP, COL_TYPE_ICON, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, FIXED_KEYS, Grid, HEADER_ROWS,
     IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEY_ROW, Kept, SheetEdits, VISIBLE_HEADER_ROWS, apply_comment_edits,
-    apply_grid_edits, build_table, deleted_rows, rescue_cells,
+    apply_grid_edits, build_table, deleted_rows, notice_texts, rescue_cells,
 };
 use crate::member_view::{M_ID, M_SNAP, MEMBER_HEADERS, apply_member_edits};
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
@@ -323,9 +323,9 @@ pub async fn preview(sheets: &Sheets, skills: &SkillLibrary, plan_id: &str) -> R
     let mut warnings = Vec::new();
     let mut plan =
         f.canon.read_plan(plan_id, &mut warnings).ok_or_else(|| Error::Format(format!("シートにプラン {plan_id} がありません")))?;
-    let mut edits = SheetEdits { warnings, ..Default::default() };
+    let mut edits = SheetEdits { warnings: warnings.into_iter().map(Into::into).collect(), ..Default::default() };
     let broken = apply_views(&f, plan_id, skills, &mut plan, &mut edits)?;
-    edits.warnings.extend(broken.iter().map(|(_, kind, r)| format!("{}: {r}", kind.label())));
+    edits.warnings.extend(broken.iter().map(|(_, kind, r)| format!("{}: {r}", kind.label()).into()));
     Ok((plan, edits))
 }
 
@@ -567,7 +567,6 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     };
     let Remote { plan: remote, schedule: remote_schedule, mut edits, broken, unread: mut notes } =
         read_remote(f, skills, &plan_id, &req.local.id_salt, req.today)?;
-    notes.append(&mut edits.notes);
     // ぶつかり（プランと日程の両方。どちらかにあれば何も書かずに選んでもらう）
     let mut conflicts_all: Vec<Conflict> = Vec::new();
     let merged = if is_new {
@@ -648,7 +647,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     if let Some(grid) = find_view(&f.info, &plan_id, ViewKind::Mitigation).and_then(|s| f.views.get(&sheet_id_of(s))) {
         rescue_cells(&mut edits, grid, &table.rows.iter().map(|r| r.id.as_str()).collect());
     }
-    let kept = |tab: &str| -> Vec<usize> {
+    let kept = |edits: &SheetEdits, tab: &str| -> Vec<usize> {
         let row = |k: &Kept| match k {
             Kept::Row { row, .. } if tab == IN_MITIGATION => Some(*row),
             Kept::Line { row, tab: t, .. } if *t == tab => Some(*row),
@@ -656,7 +655,9 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         };
         edits.kept.iter().filter_map(row).collect()
     };
-    let adopted = |tab: &str| -> Vec<(usize, String)> { edits.adopted.iter().filter(|a| a.0 == tab).map(|a| (a.1, a.2.clone())).collect() };
+    let adopted = |edits: &SheetEdits, tab: &str| -> Vec<(usize, String)> {
+        edits.adopted.iter().filter(|a| a.0 == tab).map(|a| (a.1, a.2.clone())).collect()
+    };
     let no_paints = Paints::new();
     let now = |existing: Option<&Value>| {
         let id = existing.map(sheet_id_of)?;
@@ -688,12 +689,13 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     cols: FIXED_KEYS.iter().map(|k| k.to_string()).chain(table.columns.iter().map(|c| c.key.clone())).collect(),
                     rows: table.rows.iter().map(|r| r.id.clone()).collect(),
                     ours: &|_| true,
-                    adopted: adopted(IN_MITIGATION),
-                    kept: kept(IN_MITIGATION),
+                    adopted: adopted(&edits, IN_MITIGATION),
+                    kept: kept(&edits, IN_MITIGATION),
                     spare: SPARE_ROWS,
                     marks: vec![COL_ID, COL_SNAP],
                 };
                 let mut tab = open_tab(existing, now(existing), &title, &shape, &mut next_id, &mut reqs);
+                edits.follow(IN_MITIGATION, |r| tab.row_now(r), |c| tab.col_now(c));
                 main_tab_requests(&merged, &mut tab, &table, &edits, &mut reqs);
                 notes.extend(deleted_row_notes(&merged, &table, &edits));
                 (tab.id, finish_view(existing, tab, title, start, &mut reqs, &mut taken, &mut tabs))
@@ -707,12 +709,13 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     cols: COMMENT_HEADERS.iter().chain(&COMMENT_SNAP_HEADERS).map(|h| h.to_string()).collect(),
                     rows: comments_in_order(&merged, book).iter().map(|c| c.id.clone()).collect(),
                     ours: &|_| false,
-                    adopted: adopted(IN_COMMENTS),
-                    kept: kept(IN_COMMENTS),
+                    adopted: adopted(&edits, IN_COMMENTS),
+                    kept: kept(&edits, IN_COMMENTS),
                     spare: SPARE_ROWS,
                     marks: std::iter::once(0).chain(n..n + COMMENT_SNAP_HEADERS.len()).collect(),
                 };
                 let mut tab = open_tab(existing, now(existing), &title, &shape, &mut next_id, &mut reqs);
+                edits.follow(IN_COMMENTS, |r| tab.row_now(r), |c| tab.col_now(c));
                 comment_tab_requests(&merged, book, &mut tab, &edits.kept, &mut reqs);
                 (tab.id, finish_view(existing, tab, title, start, &mut reqs, &mut taken, &mut tabs))
             }
@@ -739,7 +742,9 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     paints = DutyPaints::read(&read.clean, p, read.corner);
                     for w in read.written {
                         paints.add_written(&table, &read.clean, read.corner, &w);
-                        edits.warnings.push(format!("「{title}」の {}: 「{}」は取り込めないので、セルのメモに移しました", w.cell, w.text));
+                        edits
+                            .warnings
+                            .push(format!("「{title}」の {}: 「{}」は取り込めないので、セルのメモに移しました", w.cell, w.text).into());
                     }
                 }
                 if let Some(before) = &before {
@@ -758,12 +763,13 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     cols: MEMBER_HEADERS.iter().map(|h| h.to_string()).collect(),
                     rows: merged.members.iter().map(|m| m.id.clone()).collect(),
                     ours: &|_| false,
-                    adopted: adopted(IN_MEMBERS),
-                    kept: kept(IN_MEMBERS),
+                    adopted: adopted(&edits, IN_MEMBERS),
+                    kept: kept(&edits, IN_MEMBERS),
                     spare: MEMBER_SPARE_ROWS,
                     marks: vec![M_ID, M_SNAP],
                 };
                 let mut tab = open_tab(existing, now(existing), &title, &shape, &mut next_id, &mut reqs);
+                edits.follow(IN_MEMBERS, |r| tab.row_now(r), |c| tab.col_now(c));
                 member_tab_requests(&merged, &mut tab, &edits, &mut reqs);
                 (tab.id, finish_view(existing, tab, title, start, &mut reqs, &mut taken, &mut tabs))
             }
@@ -795,13 +801,14 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
             cols: SCHEDULE_HEADERS.iter().map(|h| h.to_string()).chain(members.iter().cloned()).collect(),
             rows: schedule.sessions.iter().map(|s| s.id.clone()).collect(),
             ours: &|name| before.iter().any(|b| b == name),
-            adopted: adopted(IN_SCHEDULE),
-            kept: kept(IN_SCHEDULE),
+            adopted: adopted(&edits, IN_SCHEDULE),
+            kept: kept(&edits, IN_SCHEDULE),
             spare: SPARE_ROWS,
             marks: vec![S_ID, S_SNAP],
         };
         let start = reqs.len();
         let mut tab = open_tab(existing, now(existing), title, &shape, &mut next_id, &mut reqs);
+        edits.follow(IN_SCHEDULE, |r| tab.row_now(r), |c| tab.col_now(c));
         schedule_tab_requests(&schedule, &members, &mut tab, &edits.kept, &mut reqs);
         let id = tab.id;
         let look = finish_view(existing, tab, title.to_string(), start, &mut reqs, &mut taken, &mut tabs);
@@ -820,6 +827,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
             reqs.extend(place_new_tabs(&order, sheets_of(&f.info).map(sheet_id_of).collect()));
         }
     }
+    notes.splice(0..0, notice_texts(&edits.notes));
     let mut plan = merged;
     plan.id_salt = req.local.id_salt.clone();
     Ok(Planned::Write(Write {

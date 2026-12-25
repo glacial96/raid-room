@@ -9,7 +9,7 @@ use raid_room_core::job::{all_jobs, job_name};
 use raid_room_core::{Member, Plan, SkillBook, SlotRole};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, IN_MEMBERS, Kept, Line, SheetEdits, cell_str, kept_line, rehomed, whose};
+use crate::layout::{Grid, IN_MEMBERS, Kept, Line, Notice, SheetEdits, cell_str, kept_line, rehomed, whose};
 
 /// 見出し。左の2列（枠の ID と書き出したときの値）は非表示
 pub const MEMBER_HEADERS: [&str; 4] = ["ID", "書き出し", "名前", "ジョブ"];
@@ -114,14 +114,17 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
     let mut order: Vec<(String, Option<usize>)> = Vec::new();
     let mut added: Vec<String> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
-        let line = ri + 1;
         let (name, job) = (get(row, c[M_NAME]), get(row, c[M_JOB]));
         let owner = owners[ri];
         let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
         if owner.copy {
             if lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now) {
-                out.warnings.push(format!(
-                    "メンバーの {line}行目: 「{name}」の行がコピーされています。元の行と同じなので、足しませんでした（枠を足すときは、名前を変えてください）"
+                out.warnings.push(Notice::row(
+                    IN_MEMBERS,
+                    ri,
+                    format!(
+                        "「{name}」の行がコピーされています。元の行と同じなので、足しませんでした（枠を足すときは、名前を変えてください）"
+                    ),
                 ));
                 continue;
             }
@@ -134,13 +137,13 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
         if id.is_empty() {
             if name.is_empty() {
                 if !job.is_empty() {
-                    out.warnings.push(format!("メンバーの {line}行目: 名前がないので、「{job}」の枠は足しませんでした"));
+                    out.warnings.push(Notice::row(IN_MEMBERS, ri, format!("名前がないので、「{job}」の枠は足しませんでした")));
                     out.kept.extend(keep(ri, row, "名前がないので、枠を足していません。名前を書いてください"));
                 }
                 continue;
             }
             if plan.members.iter().any(|m| m.name == name) {
-                out.warnings.push(format!("メンバーの {line}行目: 「{name}」はもういるので、足しませんでした"));
+                out.warnings.push(Notice::row(IN_MEMBERS, ri, format!("「{name}」はもういるので、足しませんでした")));
                 out.kept.extend(keep(ri, row, "同じ名前の枠がもうあるので、足していません。別の枠なら、名前を変えてください"));
                 continue;
             }
@@ -150,7 +153,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                     set_slot(plan, book, &new, slot);
                 }
                 None if job.is_empty() => {}
-                None => unreadable_job(&mut out, line, &new, job),
+                None => unreadable_job(&mut out, ri, &new, job),
             }
             adopted.push((IN_MEMBERS, ri, new.clone()));
             added.push(new.clone());
@@ -161,7 +164,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
         let Some(m) = plan.member(&id) else { continue }; // ほかで消された枠
         let (old_name, old_job) = (m.name.clone(), m.job_label());
         let Some(snap) = owner.from.and_then(|j| snap_of(&grid[j])) else {
-            out.warnings.push(format!("メンバーの {line}行目: この行は読めないので、取り込んでいません"));
+            out.warnings.push(Notice::row(IN_MEMBERS, ri, "この行は読めないので、取り込んでいません"));
             continue;
         };
         if name.is_empty() && !snap.name.is_empty() {
@@ -173,7 +176,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                 }
                 continue;
             }
-            out.warnings.push(format!("メンバーの {line}行目: 最後の枠は消せません"));
+            out.warnings.push(Notice::row(IN_MEMBERS, ri, "最後の枠は消せません"));
         } else if name != snap.name && name != old_name {
             if let Some(m) = plan.members.iter_mut().find(|m| m.id == id) {
                 m.name = name.clone();
@@ -189,10 +192,12 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                         out.dropped.push(format!("「{old_name}」を{}にしたので、使えないスキル {dropped}件が外れました", slot_label(slot)));
                     }
                 }
-                None if job.is_empty() => out.warnings.push(format!(
-                    "メンバーの {line}行目: ジョブが空なので、変えませんでした（決まっていない枠は「{EMPTY_SLOT}」を選んでください）"
+                None if job.is_empty() => out.warnings.push(Notice::row(
+                    IN_MEMBERS,
+                    ri,
+                    format!("ジョブが空なので、変えませんでした（決まっていない枠は「{EMPTY_SLOT}」を選んでください）"),
                 )),
-                None => unreadable_job(&mut out, line, &id, job),
+                None => unreadable_job(&mut out, ri, &id, job),
             }
         }
         order.push((id, Some(snap.index)));
@@ -208,8 +213,9 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
     let mut names = HashSet::new();
     if out != SheetEdits::default() {
         for m in plan.members.iter().filter(|m| !names.insert(m.name.as_str())) {
-            out.warnings
-                .push(format!("「{}」という名前の枠が2つあります。スキルの対象や出欠を取り違えないよう、名前を分けてください", m.name));
+            out.warnings.push(
+                format!("「{}」という名前の枠が2つあります。スキルの対象や出欠を取り違えないよう、名前を分けてください", m.name).into(),
+            );
         }
     }
     out.adopted = adopted;
@@ -217,8 +223,8 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
 }
 
 /// 読めないジョブは、変えずに、セルに残して知らせる
-fn unreadable_job(out: &mut SheetEdits, line: usize, id: &str, job: String) {
-    out.warnings.push(format!("メンバーの {line}行目: ジョブ「{job}」が読めないので、変えませんでした"));
+fn unreadable_job(out: &mut SheetEdits, ri: usize, id: &str, job: String) {
+    out.warnings.push(Notice::row(IN_MEMBERS, ri, format!("ジョブ「{job}」が読めないので、変えませんでした")));
     out.kept.push(Kept::Cell {
         row_id: id.to_string(),
         key: MEMBER_HEADERS[M_JOB].into(),
