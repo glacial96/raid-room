@@ -24,8 +24,8 @@ pub const SCOPE: &str = "https://www.googleapis.com/auth/spreadsheets";
 /// - spreadsheets: 共有されたスプレッドシートを読み書きする（ほかの人が作ったシートも、複数人でアプリから編集できるように）
 /// - drive.file: アプリで作ったシートに「リンクを知っている全員・編集者」の権限を付ける（ドライブのほかのファイルには触れない）
 ///
-/// spreadsheets は Google の「センシティブなスコープ」。同意画面が「テスト」の間はテストユーザーなら使え、
-/// 「本番環境」にするには Google の確認（審査）が要る。
+/// spreadsheets は Google の「センシティブなスコープ」。同意画面は「本番環境」・審査なしで使う
+/// （ログインのときに警告が出る。許可できるのは累計100人まで。docs/runbooks/release.md）。
 /// 変えると、保存済みのログインは使わずにログインし直しになる（`SavedToken::scope` と比べる）。
 pub const USER_SCOPE: &str = "https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file";
 pub(crate) const TOKEN_URI: &str = "https://oauth2.googleapis.com/token";

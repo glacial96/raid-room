@@ -16,6 +16,9 @@ pub enum Error {
     BadUrl(String),
     #[error("FF Logs の認証に失敗しました（Client ID / Secret を確認してください）: {0}")]
     Auth(String),
+    /// 1時間の上限に達した（状態コード 429）
+    #[error("FF Logs の1時間の上限に達しました。遅くとも1時間で、また読めるようになります")]
+    Limit,
     #[error("FF Logs API エラー: {0}")]
     Api(String),
     #[error("通信エラー: {0}")]
