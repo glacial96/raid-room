@@ -26,6 +26,7 @@ use raid_room_store::{Storage, UiSettings};
 
 mod body;
 mod bound;
+mod calendar;
 mod disk;
 mod edit;
 mod fflogs_login;
@@ -89,6 +90,8 @@ enum Selection {
     Patch,
     /// 日程の練習日（ID）
     Session(String),
+    /// 日程に練習日を足す（カレンダーで選ぶ）
+    NewSessions,
     /// 自分の担当（選んでいなければ、だれが自分かを選ぶ）
     Mine,
 }
@@ -542,7 +545,7 @@ impl Render for PlannerView {
         self.sync_name_inputs(window, cx);
         self.mark_sheet_read();
         // 練習日のパネルが閉じて、書いていた欄がなくなったあとも、Ctrl+Z が届くように
-        if self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_)) {
+        if self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_) | Selection::NewSessions) {
             self.focus.focus(window, cx);
         }
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない

@@ -144,6 +144,7 @@
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
 | `sheets.rs`・`google_login.rs`・`plans.rs` | スプレッドシート、Google のログインとシートを選ぶところ、プランの一覧 |
 | `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |
+| `calendar.rs` | 日付を選ぶカレンダー（練習日をまとめて足す、日付を直す） |
 | `schedule_history.rs` | 日程の元に戻す / やり直し（部屋ごと。画面に依存しない） |
 | `live.rs` | ライブログの「直前の回」（保存しない） |
 | `patch.rs` | スキル定義のパッチを見る・変える |
