@@ -580,6 +580,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         match req.base {
             None => {
                 book_for(skills, &remote)?;
+                notes.append(&mut edits.dropped);
                 remote
             }
             Some(base) => {

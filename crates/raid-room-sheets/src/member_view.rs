@@ -169,7 +169,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
             if plan.remove_member(&id) {
                 out.removed += 1;
                 if skills > 0 {
-                    out.notes.push(format!("「{old_name}」の枠を消したので、スキル {skills}件も外れました"));
+                    out.dropped.push(format!("「{old_name}」の枠を消したので、スキル {skills}件も外れました"));
                 }
                 continue;
             }
@@ -186,7 +186,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
                     let dropped = set_slot(plan, book, &id, slot);
                     out.changed += 1;
                     if dropped > 0 {
-                        out.notes.push(format!("「{old_name}」を{}にしたので、使えないスキル {dropped}件が外れました", slot_label(slot)));
+                        out.dropped.push(format!("「{old_name}」を{}にしたので、使えないスキル {dropped}件が外れました", slot_label(slot)));
                     }
                 }
                 None if job.is_empty() => out.warnings.push(format!(
@@ -298,7 +298,7 @@ mod tests {
         assert_eq!((q.members[0].name.as_str(), q.members[1].job.as_str()), ("タンク1", "DRK"));
         let left: Vec<&str> = q.placements.iter().map(|x| x.skill_id.as_str()).collect();
         assert_eq!(left, ["reprisal"]);
-        assert_eq!(e.notes.len(), 1);
+        assert_eq!(e.dropped.len(), 1);
         // もう一度当てても同じ
         let (r, e) = apply(&q, &g);
         assert_eq!(e, SheetEdits::default());
@@ -319,7 +319,7 @@ mod tests {
         let mut g = to_grid(&p);
         g[2][M_NAME] = json!("");
         let (q, e) = apply(&p, &g);
-        assert_eq!((names(&q), e.removed, e.notes.len()), (vec!["MT", "H1"], 1, 1));
+        assert_eq!((names(&q), e.removed, e.dropped.len()), (vec!["MT", "H1"], 1, 1));
         assert!(q.placements.is_empty() && q.comments.is_empty());
         let mut g = to_grid(&p);
         g.remove(2);

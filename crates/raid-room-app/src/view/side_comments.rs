@@ -57,6 +57,27 @@ impl PlannerView {
         }
     }
 
+    /// 同期で付ける先（枠・スキル・攻撃）がなくなった書きかけを、プラン全体のコメントの書きかけに移す。移した数を返す
+    pub(super) fn rehome_drafts(&mut self, cx: &App) -> usize {
+        let plan = &self.plan;
+        let gone = |(id, target): &(String, CommentTarget)| *id == self.plan_id && !plan.has_target(target);
+        let mut moved = 0;
+        let writing = !self.comments.input.read(cx).value().trim().is_empty();
+        let now = std::iter::once((&mut self.comments.owner, &mut self.comments.mode, writing));
+        for (owner, mode, written) in now.chain(self.comments.drafts.iter_mut().map(|(o, m, _)| (o, m, true))) {
+            if written && gone(owner) {
+                owner.1 = CommentTarget::Plan;
+                *mode = CommentMode::New;
+                moved += 1;
+            }
+        }
+        // プラン全体のコメントの空の欄が出ていたら、次の描画で書きかけに入れ替える
+        if moved > 0 && !writing {
+            self.comments.owner = (String::new(), CommentTarget::Plan);
+        }
+        moved
+    }
+
     /// 入力欄の書きかけを取っておく。手を付けていない書き直しは、元の本文と同じなので取っておかない
     fn stash_comment(&mut self, cx: &App) {
         let body = self.comments.input.read(cx).value().to_string();

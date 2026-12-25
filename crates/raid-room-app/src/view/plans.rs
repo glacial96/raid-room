@@ -36,6 +36,7 @@ impl PlannerView {
         self.sheet_confirm = None;
         self.sheet_choices.clear();
         self.sheet_warnings.clear();
+        self.sheet_unread = false;
         let url = self.meta.sheet_url.clone();
         self.sheet_input.update(cx, |s, cx| s.set_value(url, window, cx));
         self.lanes.clear();

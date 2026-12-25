@@ -38,11 +38,7 @@ impl PlannerView {
                 .children(self.schedule_undo_buttons(cx))
                 .child(sep())
                 .child(self.mine_button(cx))
-                .child(
-                    icon_btn("open-sheets", Ic::Sheet, "Google スプレッドシート（日程も、開いているプランと一緒に同期します）")
-                        .selected(sel == Selection::Sheets)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Selection::Sheets, cx))),
-                )
+                .child(self.sheets_button("Google スプレッドシート（日程も、開いているプランと一緒に同期します）", cx))
                 .child(sep())
                 .child(self.render_help())
                 .into_any_element();
@@ -200,26 +196,7 @@ impl PlannerView {
                     })
             })
             .child(self.render_view_menu(cx))
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        icon_btn(
-                            "open-sheets",
-                            Ic::Sheet,
-                            if self.sheet_dirty() {
-                                "Google スプレッドシート（書き出していない変更があります）"
-                            } else {
-                                "Google スプレッドシート"
-                            },
-                        )
-                        .selected(sel == Selection::Sheets)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Selection::Sheets, cx))),
-                    )
-                    .when(self.sheet_dirty(), |d| {
-                        d.child(div().absolute().top(px(3.0)).right(px(3.0)).size(px(6.0)).rounded_full().bg(warn()))
-                    }),
-            )
+            .child(self.sheets_button("Google スプレッドシート", cx))
             .child(
                 icon_btn("open-import", Ic::CloudDownload, "FF Logs から取り込み")
                     .selected(sel == Selection::Import)
@@ -230,7 +207,26 @@ impl PlannerView {
             .into_any_element()
     }
 
-    /// 右パネルの切り替え。同じボタンをもう一度押すと閉じる（概要に戻る）。
+    /// シートのパネルを開くボタン。点は、赤がまだ見ていない同期の知らせ、黄色が書き出していない変更
+    fn sheets_button(&self, tip: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+        let (tip, dot) = if self.sheet_unread {
+            ("Google スプレッドシート（同期の知らせがあります）", Some(danger()))
+        } else if self.mode == Mode::Plan && self.sheet_dirty() {
+            ("Google スプレッドシート（書き出していない変更があります）", Some(warn()))
+        } else {
+            (tip, None)
+        };
+        div()
+            .relative()
+            .child(
+                icon_btn("open-sheets", Ic::Sheet, tip)
+                    .selected(self.selection == Selection::Sheets)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Selection::Sheets, cx))),
+            )
+            .when_some(dot, |d, color| d.child(div().absolute().top(px(3.0)).right(px(3.0)).size(px(6.0)).rounded_full().bg(color)))
+    }
+
+    /// 右パネルの切り替え。同じボタンをもう一度押すと閉じる（概要に戻る）
     pub(super) fn toggle_panel(&mut self, panel: Selection, cx: &mut Context<Self>) {
         self.selection = if self.selection == panel { Selection::None } else { panel };
         cx.notify();
