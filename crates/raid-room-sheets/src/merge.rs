@@ -63,7 +63,7 @@ impl MergeNotes {
     }
 }
 
-const KINDS: [&str; 5] = ["members", "phases", "events", "placements", "comments"];
+pub(crate) const KINDS: [&str; 5] = ["members", "phases", "events", "placements", "comments"];
 
 fn kind_label(kind: &str) -> &'static str {
     match kind {
@@ -105,7 +105,8 @@ fn field_label(field: &str) -> &str {
     }
 }
 
-fn items(plan: &Plan, kind: &str) -> Vec<(String, Map<String, Value>)> {
+/// 種類ごとの、ID → 項目
+pub(crate) fn items(plan: &Plan, kind: &str) -> Vec<(String, Map<String, Value>)> {
     let v = serde_json::to_value(plan).unwrap_or(Value::Null);
     v[kind].as_array().into_iter().flatten().filter_map(|x| Some((x["id"].as_str()?.to_string(), x.as_object()?.clone()))).collect()
 }

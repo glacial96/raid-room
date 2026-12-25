@@ -24,7 +24,7 @@ pub use desktop_login::{InstalledApp, PendingLogin};
 pub use layout::{SheetEdits, notice_texts};
 pub use merge::{Choice, Conflict};
 pub use rebase::{rebase_plan, rebase_schedule};
-pub use step::apply_step;
+pub use step::{Theirs, apply_step};
 pub use sync::{PlanChoice, SyncOutcome, SyncReport, SyncRequest, list_plans, preview, sync};
 
 #[derive(Debug, thiserror::Error)]

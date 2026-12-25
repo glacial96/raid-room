@@ -154,7 +154,7 @@ impl PlannerView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        let step = self.history.undo(&self.skills, &self.plan, &self.sheet_link());
+        let step = self.history.undo(&self.plan, &self.sheet_link());
         if step.is_some() {
             // 戻したのに「差し替えました」が残らないように
             self.import_msg = None;
@@ -163,7 +163,7 @@ impl PlannerView {
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        let step = self.history.redo(&self.skills, &self.plan, &self.sheet_link());
+        let step = self.history.redo(&self.plan, &self.sheet_link());
         self.go_to(step, cx);
     }
 
