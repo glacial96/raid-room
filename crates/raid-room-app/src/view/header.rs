@@ -18,6 +18,8 @@ impl Table<'_> {
             let text_w = |s: &str| s.chars().map(|c| if c.is_ascii() { 9.0 } else { 12.0 }).sum::<f32>();
             let need = text_w(&m.name) * 1.17 + text_w(&job) + 26.0 + if me { 19.0 } else { 0.0 };
             let job_fits = need <= self.column_width(&m.id);
+            // ログのキャラクターの名前は長い。名前だけでも切れるなら、だれの役か分かるジョブの方を出す
+            let job_only = !self.editable() && text_w(&m.name) + 16.0 > self.column_width(&m.id);
             let tip = match self.editable() {
                 true => format!("{}（{job}）: 名前・ジョブ・並び順を変える", m.name),
                 false => format!("{}（{job}）", m.name),
@@ -80,8 +82,10 @@ impl Table<'_> {
                                     }))
                                 })
                                 .when(me, |d| d.child(Icon::new(Ic::User).size(px(13.0)).text_color(color)))
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(text_main()).child(m.name.clone()))
-                                .when(job_fits, |d| d.child(div().text_xs().text_color(color).child(job))),
+                                .when(!job_only, |d| {
+                                    d.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(text_main()).child(m.name.clone()))
+                                })
+                                .when(job_fits || job_only, |d| d.child(div().text_xs().text_color(color).child(job))),
                         )
                         .child(lane_row),
                 ),

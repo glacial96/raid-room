@@ -194,6 +194,7 @@ impl Table<'_> {
             }
             (cov.for_type(ev.damage_type), !cov.barriers.is_empty())
         };
+        let crowded = tip.len() > 1;
         if barrier {
             tip.push("バリアあり".into());
             pill = pill.child(Icon::new(Ic::ShieldPlus).size(px(11.0)).text_color(accent()));
@@ -201,9 +202,9 @@ impl Table<'_> {
         // 予定の軽減率は、画面の数字（%）で見て、実際より高いときだけ添える
         if let Some(p) = self.log.and_then(|l| l.planned.get(&ev.id)).map(|p| p.coverage).filter(|p| *p > value && pct(*p) != pct(value)) {
             tip.push(format!("予定: {}", pct(p)));
-            // タンクが2人並ぶ行には入りきらないので、ツールチップだけに出す
-            if tip.len() == 2 {
-                pill = pill.child(div().text_color(warn()).font_weight(FontWeight::NORMAL).child(format!("予定 {}", pct(p))));
+            // 値が2つ並ぶ行には入りきらないので、ツールチップだけに出す
+            if !crowded {
+                pill = pill.child(div().text_color(warn()).font_weight(FontWeight::NORMAL).child(format!("予定{}", pct(p))));
             }
         }
         // HP の判定: 倒れる見込みならドクロ、余裕がなければハート（どちらでもなければ何も足さない）
