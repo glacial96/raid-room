@@ -4,7 +4,7 @@
 //! プランを省くと、予定とは比べない。名前は出さない（役割名にする）。
 //! 認証情報は環境変数 FFLOGS_CLIENT_ID / FFLOGS_CLIENT_SECRET から読む。
 
-use raid_room_core::{MarkState, Plan, SkillLibrary, format_time, pull_table};
+use raid_room_core::{MarkState, Plan, SkillLibrary, comparable, format_time, pull_table};
 use raid_room_fflogs::{Client, Error, Latest, LatestPull, Options, ReportRef, latest_pull};
 
 async fn fetch(url: &str, skills: &SkillLibrary) -> Result<Latest<LatestPull>, Error> {
@@ -35,7 +35,7 @@ fn main() {
     };
     let log = &latest.pull.plan;
     let (book, log_book) = (skills.for_plan(&plan).unwrap_or(skills.latest()), skills.for_plan(log).unwrap_or(skills.latest()));
-    let table = pull_table(&plan, book, &latest.pull, log_book);
+    let table = pull_table(comparable(&plan, &latest.pull).then_some((&plan, book)), &latest.pull, log_book);
     println!("{} 比較: {}", latest.fight.label(), table.compared);
     for row in &table.rows {
         match &row.attack {

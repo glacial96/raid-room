@@ -1923,12 +1923,12 @@ fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppCo
     use raid_room_fflogs::Latest;
     let (window, view) = open(cx, small_plan());
     let before = view.read_with(cx, |v, _| v.plan.to_json());
-    // 軽減表を見ているあいだに新しい回が入ったら、画面は変えずに印だけ付ける
-    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), 0, 0, cx));
-    assert!(view.read_with(cx, |v, _| v.live.unread && v.mode == super::Mode::Plan));
+    // 取っているあいだに軽減表へ移っても、画面は変えない
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan));
     click(cx, window, "mode-live");
     frame(cx, window);
-    assert!(view.read_with(cx, |v, _| !v.live.unread && v.live.table.compared));
+    assert!(view.read_with(cx, |v, _| v.live.table.compared));
     assert!(has(cx, window, "live-summary") && has(cx, window, "live-row-1"));
     // 予定していたランパートを使っていない
     view.read_with(cx, |v, _| {
@@ -1941,27 +1941,66 @@ fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppCo
     click(cx, window, "live-row-1");
     assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan && v.selection == Selection::Event("e2".into())));
     // 違うボスのログなら、比べずに使ったものだけを出す
-    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(live_pull(8, ["別の攻撃", "ほかの攻撃"]))), 0, 0, cx));
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(8, ["別の攻撃", "ほかの攻撃"]))), cx));
     click(cx, window, "mode-live");
     frame(cx, window);
     assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.rows.iter().all(|r| r.cells[0].marks.is_empty())));
+    assert!(!has(cx, window, "live-compare-wrap"), "比べられないときは、予定の話を出さない");
+}
+
+/// 軽減表がなくても使える。比べられるときも、比べるかは選べる
+#[gpui_kit::test]
+fn latest_pull_works_without_a_plan(cx: &mut TestAppContext) {
+    use raid_room_fflogs::Latest;
+    let (window, view) = open(cx, Plan::default());
+    click(cx, window, "mode-live");
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    frame(cx, window);
+    assert!(has(cx, window, "live-row-1") && !has(cx, window, "live-compare-wrap"));
+    assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.columns.len() == 2));
+    // 行を押しても、ない軽減表へは移らない
+    click(cx, window, "live-row-1");
+    assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Live));
+    // FF Logs の接続が済んだら、軽減表に取り込むパネルを残さない
+    view.update(cx, |v, _| {
+        v.ff_setup_open = true;
+        v.selection = Selection::Import;
+    });
+    view.update(cx, |v, cx| v.fflogs_connected("つながりました", cx));
+    assert!(view.read_with(cx, |v, _| !v.ff_setup_open && v.selection == Selection::None && v.import_msg.is_none()));
+
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-live");
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    assert!(view.read_with(cx, |v, _| v.live.table.compared));
+    click(cx, window, "live-compare");
+    assert!(view.read_with(cx, |v, _| !v.live.table.compared && !v.storage.load_ui_settings().live_compare));
+    assert!(has(cx, window, "live-compare-wrap"), "また比べられる");
+}
+
+/// 初めて起動した人に、作った覚えのない予定との違いを出さない
+#[gpui_kit::test]
+fn latest_pull_is_not_compared_with_the_untouched_sample(cx: &mut TestAppContext) {
+    use raid_room_fflogs::Latest;
+    let (window, view) = open(cx, raid_room_store::sample_plan());
+    click(cx, window, "mode-live");
+    let mut pull = live_pull(7, ["全体攻撃", "強攻撃"]);
+    pull.pull.plan = raid_room_store::sample_plan();
+    view.update(cx, |v, cx| v.live_fetched(&live_report(), Ok(Latest::New(pull)), cx));
+    frame(cx, window);
+    assert!(!has(cx, window, "live-compare-wrap") && view.read_with(cx, |v, _| !v.live.table.compared));
+    // 手を加えたら、使う人の予定として比べる
+    view.update(cx, |v, _| {
+        v.plan.placements.pop();
+        v.refresh_live();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "live-compare-wrap"));
 }
 
 #[gpui_kit::test]
-fn watching_for_new_pulls_stops_when_idle_or_failing(cx: &mut TestAppContext) {
-    use raid_room_fflogs::{Error, Latest};
+fn fetching_the_latest_pull_asks_to_connect_first(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    let mut check = |idle: usize, errors: usize| {
-        view.update(cx, |v, cx| {
-            v.live.watching = true;
-            let result = if errors > 0 { Err(Error::Http("切れました".into())) } else { Ok(Latest::Same) };
-            v.live_checked(&live_report(), result, idle, errors, cx)
-        })
-    };
-    assert!(check(1, 0));
-    assert!(check(0, 1), "1回の失敗では止めない");
-    assert!(!check(0, 5));
-    assert!(!check(180, 0));
     // 接続していなければ、FF Logs の接続の案内を出す
     click(cx, window, "mode-live");
     cx.update_window(window.into(), |_, window, cx| {
@@ -1971,7 +2010,7 @@ fn watching_for_new_pulls_stops_when_idle_or_failing(cx: &mut TestAppContext) {
         });
     })
     .unwrap();
-    assert!(view.read_with(cx, |v, _| v.ff_setup_open && v.selection == Selection::Import && !v.live.watching));
+    assert!(view.read_with(cx, |v, _| v.ff_setup_open && v.selection == Selection::Import));
 }
 
 /// 「この攻撃に使える軽減」を素早く2回押しても、置くのは押した1つだけ（置くと一覧が詰まり、別の人のスキルが同じ場所に来る）

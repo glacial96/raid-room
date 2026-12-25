@@ -2,7 +2,7 @@
 //!
 //! キーはデスクトップのファイルの置き場所（設定・データのフォルダからの相対パス）と同じ（docs/architecture.md）。
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use raid_room_core::{Plan, SkillBook, SkillLibrary};
 
@@ -14,6 +14,15 @@ pub fn sample_plan() -> Plan {
     let mut plan = Plan::from_json(SAMPLE_PLAN).expect("同梱サンプルが壊れています");
     plan.sort();
     plan
+}
+
+/// 同梱のサンプルのまま、手を加えていないプランか（名前は見ない）
+pub fn is_sample(plan: &Plan) -> bool {
+    static SAMPLE: LazyLock<String> = LazyLock::new(|| content(&sample_plan()));
+    fn content(p: &Plan) -> String {
+        serde_json::to_string(&(&p.members, &p.phases, &p.events, &p.placements)).unwrap_or_default()
+    }
+    content(plan) == *SAMPLE
 }
 
 /// 保存の入口。保存先（[`Store`]）を差し替えられる。複製しても同じ保存先を指す
@@ -350,6 +359,8 @@ pub struct UiSettings {
     pub import_anonymize: bool,
     /// ログの取り込みで、被弾のない詠唱（ギミックの名前）も攻撃の行にする
     pub import_casts: bool,
+    /// 「直前の回」で、開いている軽減表の予定と比べる（同じボスのときだけ）
+    pub live_compare: bool,
 }
 
 impl Default for UiSettings {
@@ -366,6 +377,7 @@ impl Default for UiSettings {
             me: Default::default(),
             import_anonymize: false,
             import_casts: true,
+            live_compare: true,
         }
     }
 }

@@ -1,39 +1,26 @@
-//! ライブログの「直前の回」: ワイプのたびに最新の戦闘を読み、攻撃ごとにだれの何が効いていたかを出す（docs/specs/live-review.md）。
+//! ライブログの「直前の回」: ボタンを押すと最新の戦闘を読み、攻撃ごとにだれの何が効いていたかを出す（docs/specs/live-review.md）。
 //!
 //! 何も保存しない。URL も結果も、アプリを閉じると消える。
 
-use std::time::Duration;
-
-use raid_room_core::{DeviationKind, MarkState, PullCell, PullColumn, PullMark, PullRow, PullTable};
+use raid_room_core::{DeviationKind, MarkState, Member, PullCell, PullColumn, PullMark, PullRow, PullTable};
 use raid_room_fflogs::{Latest, LatestPull, ReportRef};
 
 use super::*;
 
-/// 新しい回があるか確かめる間隔。FF Logs の問い合わせの上限（1時間 3600 点、1回 1〜2 点）に対して十分に少なくする
-const POLL: Duration = Duration::from_secs(20);
-/// 新しい回がないまま、この回数だけ確かめたら自動をやめる（1時間。閉じ忘れたアプリが問い合わせ続けないように）
-const IDLE_POLLS: usize = 180;
-/// 続けてこの回数失敗したら自動をやめる
-const MAX_ERRORS: usize = 5;
 const ICON: f32 = 24.0;
 
 /// 直前の回の画面の状態
 pub(super) struct LiveLog {
     pub(super) url: Entity<InputState>,
-    /// 新しい回を自動で取る
-    auto: bool,
-    /// 自動で確かめている・取っている処理（捨てると止まる）
+    /// 取っている処理（捨てると止まる）
     task: Option<Task<()>>,
-    /// 最初の1回（ボタンを押した分）を待っている
     busy: bool,
-    /// 自動で確かめ続けている
-    pub(super) watching: bool,
     msg: Option<String>,
     /// 表示している回と、それを取ったレポートのコード
     shown: Option<(String, LatestPull)>,
     pub(super) table: PullTable,
-    /// ほかの画面を見ているあいだに新しい回が入った
-    pub(super) unread: bool,
+    /// 開いている軽減表と比べられる（同じボス）
+    pub(super) comparable: bool,
     scroll: ScrollHandle,
     _sub: Subscription,
 }
@@ -48,30 +35,23 @@ impl LiveLog {
         });
         Self {
             url,
-            auto: true,
             task: None,
             busy: false,
-            watching: false,
             msg: None,
             shown: None,
             table: PullTable::default(),
-            unread: false,
+            comparable: false,
             scroll: ScrollHandle::new(),
             _sub: sub,
         }
     }
-
-    fn stop(&mut self) {
-        self.task = None;
-        self.busy = false;
-        self.watching = false;
-    }
 }
 
 impl PlannerView {
-    /// 最新の回を取る。「自動」なら、そのあとも新しい回を確かめ続ける
+    /// 最新の回を取る。FF Logs の問い合わせには1時間の上限があるので、押したときだけ問い合わせる
     pub(super) fn fetch_live(&mut self, cx: &mut Context<Self>) {
-        self.live.stop();
+        self.live.task = None;
+        self.live.busy = false;
         self.live.msg = None;
         cx.notify();
         let report = match ReportRef::parse(&self.live.url.read(cx).value()) {
@@ -88,43 +68,19 @@ impl PlannerView {
             return;
         };
         self.live.busy = true;
-        self.live.watching = self.live.auto;
         let skills = self.skills.clone();
         let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts: false };
+        let known = self.live_known(&report);
         self.live.task = Some(cx.spawn(async move |this, cx| {
-            let mut client = None;
-            let (mut idle, mut errors) = (0, 0);
-            loop {
-                let known = this.update(cx, |this, _| this.live_known(&report)).ok().flatten();
-                let (auth, report2, skills, opts) = (auth.clone(), report.clone(), skills.clone(), opts.clone());
-                let reuse = client.take();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let c = match reuse {
-                            Some(c) => c,
-                            None => auth.client().await?,
-                        };
-                        let latest = raid_room_fflogs::latest_pull(&c, &report2, known, &skills, &opts).await?;
-                        Ok::<_, raid_room_fflogs::Error>((c, latest))
-                    })
-                    .await;
-                let result = result.map(|(c, latest)| {
-                    client = Some(c);
-                    latest
-                });
-                match &result {
-                    Ok(Latest::New(_)) => (idle, errors) = (0, 0),
-                    Ok(_) => (idle, errors) = (idle + 1, 0),
-                    // 認証が切れたのかもしれないので、次はつなぎ直す（client は空のまま）
-                    Err(_) => errors += 1,
-                }
-                let go_on = this.update(cx, |this, cx| this.live_checked(&report, result, idle, errors, cx));
-                if !go_on.unwrap_or(false) {
-                    return;
-                }
-                cx.background_executor().timer(POLL).await;
-            }
+            let report2 = report.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let client = auth.client().await?;
+                    raid_room_fflogs::latest_pull(&client, &report2, known, &skills, &opts).await
+                })
+                .await;
+            this.update(cx, |this, cx| this.live_fetched(&report, result, cx)).ok();
         }));
     }
 
@@ -133,60 +89,42 @@ impl PlannerView {
         self.live.shown.as_ref().filter(|(code, _)| *code == report.code).map(|(_, p)| p.fight.id)
     }
 
-    /// 1回確かめた結果を画面に出す。続けて確かめるなら true
-    pub(super) fn live_checked(
+    /// 取った結果を画面に出す
+    pub(super) fn live_fetched(
         &mut self,
         report: &ReportRef,
         result: Result<Latest<LatestPull>, raid_room_fflogs::Error>,
-        idle: usize,
-        errors: usize,
         cx: &mut Context<Self>,
-    ) -> bool {
-        // ボタンを押した直後の1回だけ、変わりがないことも知らせる
-        let pressed = std::mem::take(&mut self.live.busy);
-        match result {
+    ) {
+        self.live.busy = false;
+        self.live.msg = match result {
             Ok(Latest::New(p)) => {
-                self.live.msg = None;
                 self.show_live(&report.code, p);
+                None
             }
-            Ok(Latest::Same) => self.live.msg = pressed.then(|| "これが最新の回です".into()),
-            Ok(Latest::None) => self.live.msg = Some("終わった戦闘がまだありません".into()),
-            Err(e) => self.live.msg = Some(e.to_string()),
-        }
-        if self.live.watching && idle >= IDLE_POLLS {
-            self.live.msg = Some("1時間、新しい回がなかったので、自動で取るのを止めました".into());
-            self.live.watching = false;
-        }
-        if errors >= MAX_ERRORS {
-            self.live.watching = false;
-        }
+            Ok(Latest::Same) => Some("これが最新の回です".into()),
+            Ok(Latest::None) => Some("終わった戦闘がまだありません".into()),
+            Err(e) => Some(e.to_string()),
+        };
         cx.notify();
-        self.live.watching
     }
 
     fn show_live(&mut self, code: &str, pull: LatestPull) {
         self.live.shown = Some((code.to_string(), pull));
-        self.live.unread = self.mode != Mode::Live;
         self.refresh_live();
         // 倒れたあたり（終わり）から見る
         self.live.scroll.scroll_to_bottom();
     }
 
-    /// 表を、今のプランで作り直す
+    /// 表を作り直す。表はログだけで作り、比べられる軽減表を開いていれば、予定との違いを足す
     pub(super) fn refresh_live(&mut self) {
         let Some((_, p)) = &self.live.shown else { return };
         let log_book = self.skills.for_plan(&p.pull.plan).unwrap_or(&self.book);
-        self.live.table = raid_room_core::pull_table(&self.plan, &self.book, &p.pull, log_book);
-    }
-
-    fn set_live_auto(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.live.auto = on;
-        if !on {
-            self.live.stop();
-        } else if self.live.shown.is_some() {
-            self.fetch_live(cx);
-        }
-        cx.notify();
+        // サンプルは、初めて起動したときに開いている。使う人の予定ではないので比べない
+        let comparable = !raid_room_store::is_sample(&self.plan) && raid_room_core::comparable(&self.plan, &p.pull);
+        let planned = (comparable && self.ui.live_compare).then_some((&self.plan, &self.book));
+        self.live.table = raid_room_core::pull_table(planned, &p.pull, log_book);
+        self.live.comparable = comparable;
     }
 
     /// 表の行の攻撃を、軽減表で開く
@@ -200,15 +138,15 @@ impl PlannerView {
 
     // ─── 描画 ───
 
-    pub(super) fn render_live(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// ログの URL と取得（ツールバーの場所に出す）
+    pub(super) fn render_live_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let live = &self.live;
-        let bar = div()
+        div()
+            .flex_1()
+            .min_w_0()
             .flex()
-            .flex_none()
             .items_center()
             .gap_2()
-            .px_3()
-            .h(px(44.0))
             .child(Icon::new(Ic::Timer).size(px(16.0)).text_color(accent()))
             .child(div().flex_none().text_base().font_weight(FontWeight::BOLD).child("直前の回"))
             .child(
@@ -223,22 +161,25 @@ impl PlannerView {
                     .loading(live.busy)
                     .on_click(cx.listener(|this, _, _, cx| this.fetch_live(cx))),
             )
-            .child(
-                div()
-                    .id("live-auto-wrap")
-                    .child(
-                        checkbox::Checkbox::new("live-auto")
-                            .label("自動")
-                            .checked(live.auto)
-                            .on_click(cx.listener(|this, v: &bool, _, cx| this.set_live_auto(*v, cx))),
-                    )
-                    .tooltip(|window, cx| {
-                        Tooltip::new("取得したあとも20秒ごとに確かめ、新しい回が上がったら自動で表示します").build(window, cx)
-                    }),
-            )
-            .when(live.watching && !live.busy, |d| d.child(div().text_xs().text_color(text_faint()).child("次の回を待っています")))
-            .when_some(live.msg.clone(), |d, m| d.child(div().flex_1().min_w_0().truncate().text_xs().text_color(warn()).child(m)));
-        let page = div().flex_1().min_w_0().h_full().flex().flex_col().child(bar);
+            .when_some(live.msg.clone(), |d, m| {
+                let tip = m.clone();
+                d.child(
+                    div()
+                        .id("live-msg")
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(warn())
+                        .child(m)
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                )
+            })
+    }
+
+    pub(super) fn render_live(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let live = &self.live;
+        let page = div().flex_1().min_w_0().h_full().flex().flex_col().pt_2();
         let Some((_, pull)) = &live.shown else {
             return page.child(
                 div()
@@ -251,8 +192,10 @@ impl PlannerView {
                     .bg(surface())
                     .text_sm()
                     .text_color(text_dim())
-                    .child(Icon::new(Ic::Timer).size(px(16.0)).text_color(accent()))
-                    .child("FF Logs でライブログを始めて、その URL を貼ってください。ワイプのたびに、軽減がどう使われていたかをここに出します（保存はしません）"),
+                    .child(Icon::new(Ic::Timer).size(px(16.0)).flex_none().text_color(accent()))
+                    .child(div().flex_1().min_w_0().child(
+                        "ライブログの URL を貼り、ワイプしたら「最新の回を取得」を押すと、軽減の使われ方を出します（保存しません）",
+                    )),
             );
         };
         let book = self.skills.for_plan(&pull.pull.plan).unwrap_or(&self.book);
@@ -265,7 +208,7 @@ impl PlannerView {
             }
             list = list.child(self.render_live_row(i, row, book, cx));
         }
-        page.child(self.render_live_summary(pull))
+        page.child(self.render_live_summary(pull, cx))
             .child(self.render_live_header(&pull.pull.plan, &table.columns))
             .when(table.rows.is_empty(), |d| {
                 d.child(div().p_3().text_sm().text_color(text_dim()).child("この回には、全体攻撃・T強がありませんでした"))
@@ -274,21 +217,13 @@ impl PlannerView {
     }
 
     /// 何回目・どこまで進んだか・印の見方
-    fn render_live_summary(&self, p: &LatestPull) -> impl IntoElement {
+    fn render_live_summary(&self, p: &LatestPull, cx: &mut Context<Self>) -> impl IntoElement {
         let table = &self.live.table;
-        let mut notes = Vec::new();
-        if !table.compared {
-            notes.push("開いているプランと攻撃が合わないので、予定とは比べていません".to_string());
-        }
-        if !table.unmatched_members.is_empty() {
-            let names: Vec<String> = table
-                .unmatched_members
-                .iter()
-                .filter_map(|id| self.plan.member(id))
-                .map(|m| format!("{}（{}）", m.name, m.job_label()))
-                .collect();
-            notes.push(format!("ログにいない: {}", names.join("、")));
-        }
+        let missing: Vec<&Member> = table.unmatched_members.iter().filter_map(|id| self.plan.member(id)).collect();
+        let missing = (!missing.is_empty()).then(|| {
+            let list = |f: &dyn Fn(&Member) -> String| missing.iter().map(|m| f(m)).collect::<Vec<_>>().join("、");
+            (format!("ログにいない: {}", list(&|m| m.name.clone())), list(&|m| format!("{}（{}）", m.name, m.job_label())))
+        });
         let mark = |color: Hsla, text: &'static str| {
             div().flex().items_center().gap_1().child(div().size(px(12.0)).rounded_sm().border_2().border_color(color)).child(text)
         };
@@ -300,10 +235,21 @@ impl PlannerView {
             .px_3()
             .pb_2()
             .child(div().id("live-summary").test_support().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(p.fight.label()))
-            .children(notes.into_iter().map(|n| {
-                div().flex().items_center().gap_1().text_xs().text_color(warn()).child(Icon::new(Ic::TriangleAlert).size(px(12.0))).child(n)
+            // 狭いときは、ここを切って右のチェックを残す（全文はツールチップ）
+            .child(div().flex_1().min_w_0().when_some(missing, |d, (n, tip)| {
+                d.child(
+                    div()
+                        .id("live-missing")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(warn())
+                        .child(Icon::new(Ic::TriangleAlert).size(px(12.0)).flex_none())
+                        .child(div().min_w_0().truncate().child(n))
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                )
             }))
-            .child(div().flex_1())
             .child(
                 div()
                     .flex()
@@ -312,37 +258,58 @@ impl PlannerView {
                     .gap_3()
                     .text_xs()
                     .text_color(text_dim())
-                    .child("薄いアイコン: 前から続いている効果")
-                    .when(table.compared, |d| d.child(mark(danger(), "使わなかった")).child(mark(warn(), "ずれて効かなかった"))),
+                    // 比べるときは印の見方が増えるので、場所を空ける（アイコンのツールチップにも出る）
+                    .when(!table.compared, |d| d.child("薄いアイコン: 継続中"))
+                    .when(table.compared, |d| d.child(mark(danger(), "使わなかった")).child(mark(warn(), "ずれて効かなかった")))
+                    // 比べられる軽減表を開いているときだけ出す（軽減表を使わない人には関係がない）
+                    .when(self.live.comparable, |d| {
+                        let tip = format!("軽減表「{}」の予定と比べる", self.plan.title);
+                        d.child(
+                            div()
+                                .id("live-compare-wrap")
+                                .test_support()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    checkbox::Checkbox::new("live-compare").label("予定と比べる").checked(self.ui.live_compare).on_click(
+                                        cx.listener(|this, v: &bool, _, cx| {
+                                            this.ui.live_compare = *v;
+                                            this.save_ui(cx);
+                                        }),
+                                    ),
+                                )
+                                // 掛け持ちで、ほかの固定の軽減表を開いたままなのに気づけるように
+                                .child(div().max_w(px(160.0)).truncate().text_color(text_faint()).child(self.plan.title.clone()))
+                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                        )
+                    }),
             )
     }
 
     fn render_live_header(&self, log: &Plan, columns: &[PullColumn]) -> impl IntoElement {
-        let mut row = live_row_base().h(px(26.0)).border_b_1().border_color(line()).child(div().w(px(LIVE_LEFT_W)).flex_none());
+        let mut row = live_row_base()
+            .h(px(38.0))
+            .border_b_1()
+            .border_color(line())
+            .child(div().w(px(live_left_w(self.live.table.compared))).flex_none());
         for c in columns {
             // 名前と色はプランのもの（結べなければログのもの）
             let member = c.plan_member.as_ref().and_then(|id| self.plan.member(id)).or_else(|| log.member(&c.log_member));
-            row = row.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when_some(member, |d, m| d.text_color(member_color(m)).child(m.name.clone())),
-            );
+            row = row.child(div().flex_1().min_w_0().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).when_some(member, |d, m| {
+                d.text_color(member_color(m))
+                    .child(div().truncate().child(m.name.clone()))
+                    .child(div().truncate().font_weight(FontWeight::NORMAL).text_color(text_dim()).child(m.job_label()))
+            }));
         }
         row
     }
 
     fn render_live_row(&self, i: usize, row: &PullRow, book: &SkillBook, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut left = div()
-            .w(px(LIVE_LEFT_W))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(div().w(px(40.0)).flex_none().text_right().text_xs().text_color(text_dim()).child(format_time(row.time)));
+        let compared = self.live.table.compared;
+        let mut left = div().w(px(live_left_w(compared))).when(!compared, |d| d.pr_2()).flex_none().flex().items_center().gap_1p5().child(
+            div().w(px(48.0)).flex_none().whitespace_nowrap().text_right().text_xs().text_color(text_dim()).child(format_time(row.time)),
+        );
         left = match &row.attack {
             None => left.child(div().text_xs().text_color(text_faint()).child("どの全体攻撃・T強にも効かなかった使用")),
             Some(a) => {
@@ -362,14 +329,17 @@ impl PlannerView {
                             .text_color(coverage_color(a.coverage))
                             .child(pct(a.coverage)),
                     )
-                    .child(
-                        div()
-                            .w(px(58.0))
-                            .flex_none()
-                            .text_xs()
-                            .text_color(warn())
-                            .when_some(lower, |d, p| d.child(format!("予定 {}", pct(p)))),
-                    )
+                    .when(compared, |d| {
+                        d.child(
+                            div()
+                                .w(px(66.0))
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .text_xs()
+                                .text_color(warn())
+                                .when_some(lower, |d, p| d.child(format!("予定 {}", pct(p)))),
+                        )
+                    })
             }
         };
         let target = row.attack.as_ref().and_then(|a| a.plan_event.clone());
@@ -420,8 +390,10 @@ impl PlannerView {
     }
 }
 
-/// 左の列（時刻・攻撃・軽減率）の幅
-const LIVE_LEFT_W: f32 = 360.0;
+/// 左の列（時刻・攻撃・軽減率）の幅。比べるときは、予定の軽減率の分だけ広い
+fn live_left_w(compared: bool) -> f32 {
+    if compared { 376.0 } else { 348.0 }
+}
 
 fn live_row_base() -> Div {
     div().flex().flex_none().items_center().gap_1().px_3()

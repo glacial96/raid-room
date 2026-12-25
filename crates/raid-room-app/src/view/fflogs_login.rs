@@ -39,6 +39,24 @@ impl PlannerView {
         self.fflogs_credentials().map(|(id, secret)| FfAuth::Creds(id, secret))
     }
 
+    /// 接続の設定を閉じる。直前の回の画面では、軽減表に取り込むパネルは出さずに閉じる
+    fn close_fflogs_setup(&mut self) {
+        self.ff_setup_open = false;
+        if self.mode == Mode::Live {
+            self.selection = Selection::None;
+        }
+    }
+
+    /// FF Logs とつながったあと。直前の回の画面から来たのなら、続けて最新の回を取る
+    pub(super) fn fflogs_connected(&mut self, msg: &str, cx: &mut Context<Self>) {
+        self.close_fflogs_setup();
+        if self.mode == Mode::Live {
+            self.fetch_live(cx);
+        } else {
+            self.import_msg = Some(msg.into());
+        }
+    }
+
     /// 「FF Logs でログイン」: ブラウザを開いて、戻ってくるのを待つ
     pub(super) fn fflogs_login_start(&mut self, cx: &mut Context<Self>) {
         let Some(login) = self.fflogs_login() else { return };
@@ -61,8 +79,7 @@ impl PlannerView {
                 this.ff_login_busy = false;
                 match result {
                     Ok(()) => {
-                        this.ff_setup_open = false;
-                        this.import_msg = Some("FF Logs にログインしました。レポートの URL を貼って取り込めます".into());
+                        this.fflogs_connected("FF Logs にログインしました。レポートの URL を貼って取り込めます", cx);
                     }
                     Err(e) => this.ff_msg = Some(e.to_string()),
                 }
@@ -92,7 +109,7 @@ impl PlannerView {
                     .child(div().flex_1().font_weight(FontWeight::BOLD).child(if logged_in { "FF Logs にログイン中" } else { "FF Logs にログイン" }))
                     .when(logged_in, |d| {
                         d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(|this, _, _, cx| {
-                            this.ff_setup_open = false;
+                            this.close_fflogs_setup();
                             cx.notify();
                         })))
                     }),
@@ -168,9 +185,8 @@ impl PlannerView {
                 match result {
                     Ok(()) => match this.storage.save_fflogs_credentials(&id, &secret) {
                         Ok(()) => {
-                            this.ff_setup_open = false;
                             this.ff_secret_input.update(cx, |s, cx| s.set_value("", window, cx));
-                            this.import_msg = Some("FF Logs とつながりました。レポートの URL を貼って取り込めます".into());
+                            this.fflogs_connected("FF Logs とつながりました。レポートの URL を貼って取り込めます", cx);
                         }
                         Err(e) => this.ff_msg = Some(e),
                     },
@@ -239,7 +255,7 @@ impl PlannerView {
                     .child(div().flex_1().font_weight(FontWeight::BOLD).child(if has_creds { "FF Logs との接続" } else { "FF Logs とつなぐ（最初に1回だけ）" }))
                     .when(has_creds, |d| {
                         d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(|this, _, _, cx| {
-                            this.ff_setup_open = false;
+                            this.close_fflogs_setup();
                             cx.notify();
                         })))
                     }),

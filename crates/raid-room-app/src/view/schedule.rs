@@ -212,9 +212,6 @@ impl PlannerView {
             // 選んでいたものは、それぞれの機能のもの
             self.selection = Selection::None;
         }
-        if mode == Mode::Live {
-            self.live.unread = false;
-        }
         cx.notify();
     }
 
@@ -245,14 +242,7 @@ impl PlannerView {
             .border_r_1()
             .border_color(line())
             .child(item("mode-plan", Ic::Table2, "軽減表", Mode::Plan))
-            .child(
-                div()
-                    .relative()
-                    .child(item("mode-live", Ic::Timer, "直前の回（FF Logs のライブログ）", Mode::Live))
-                    .when(self.live.unread, |d| {
-                        d.child(div().absolute().top(px(3.0)).right(px(3.0)).size(px(7.0)).rounded_full().bg(accent()))
-                    }),
-            )
+            .child(item("mode-live", Ic::Timer, "直前の回（FF Logs のライブログ）", Mode::Live))
             .child(div().relative().child(item("mode-schedule", Ic::CalendarDays, "日程と出欠", Mode::Schedule)).when(waiting > 0, |d| {
                 d.child(
                     div()
