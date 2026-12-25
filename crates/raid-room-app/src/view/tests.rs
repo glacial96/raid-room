@@ -1182,6 +1182,99 @@ fn a_plan_changed_in_another_window_is_shown(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "disk-changed"));
 }
 
+/// 最後の練習日（なければ今日）の1週間後に、練習日を1つ足す
+fn add_day(v: &mut PlannerView, cx: &mut gpui_kit::Context<PlannerView>) {
+    let last = v.room.schedule.sessions.last().map(|s| s.date.clone()).unwrap_or_else(crate::platform::today);
+    v.add_sessions(&[raid_room_core::schedule::add_days(&last, 7).unwrap()].into(), "21:00", "", cx);
+}
+
+/// カレンダーで「毎日」を選んで休みの日を外すと、まとめて足せる。元に戻すのは1回
+#[gpui_kit::test]
+fn a_month_of_practice_is_added_from_the_calendar(cx: &mut TestAppContext) {
+    use raid_room_core::schedule::{add_days, month_days, parse_date, shift_month};
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-schedule");
+    click(cx, window, "schedule-first");
+    assert!(has(cx, window, "new-sessions"));
+    // 来月のカレンダー
+    click(cx, window, "month-next");
+    let (y, m, _) = parse_date(&crate::platform::today()).unwrap();
+    let (y, m) = shift_month((y, m), 1);
+    let (lead, days) = month_days(y, m);
+    let picked = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.days.calendar.picked.iter().cloned().collect::<Vec<_>>());
+    click(cx, window, "pick-every-day");
+    assert_eq!(picked(cx), days);
+    // 火曜は休み、最初の日も休み（火曜なら次の日）
+    click(cx, window, "weekday-2");
+    let off = if lead == 2 { 1 } else { 0 };
+    click(cx, window, format!("day-{}", days[off]));
+    let want: Vec<String> = days.iter().enumerate().filter(|(i, _)| (lead + i) % 7 != 2 && *i != off).map(|(_, d)| d.clone()).collect();
+    assert_eq!(picked(cx), want);
+    // 読めない時刻のままでは足せない
+    let clock = |cx: &mut TestAppContext, i: usize, text: &'static str| {
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |v, cx| v.days.calendar.clock[i].update(cx, |s, cx| s.set_value(text, window, cx)))
+        })
+        .unwrap();
+    };
+    clock(cx, 1, "夜中");
+    click(cx, window, "new-sessions-add");
+    view.read_with(cx, |v, _| assert!(v.room.schedule.sessions.is_empty()));
+    clock(cx, 1, "24時");
+    click(cx, window, "new-sessions-add");
+    frame(cx, window);
+    view.read_with(cx, |v, _| {
+        let s = &v.room.schedule.sessions;
+        assert_eq!(s.iter().map(|s| s.date.clone()).collect::<Vec<_>>(), want);
+        assert!(s.iter().all(|s| (s.start.as_str(), s.end.as_str()) == ("21:00", "24:00")));
+        assert_eq!(v.selection, Selection::None);
+        assert!(v.days.calendar.picked.is_empty());
+    });
+    // もう一度開くと、時刻は前と同じ。「毎日」は練習日のない日だけを選ぶ
+    click(cx, window, "schedule-add");
+    view.update(cx, |v, cx| {
+        v.days.calendar.picked.clear();
+        cx.notify();
+    });
+    view.read_with(cx, |v, cx| assert_eq!(v.days.calendar.clock[1].read(cx).value().to_string(), "24:00"));
+    click(cx, window, "schedule-add");
+    // まとめて足した分は、1回で元に戻る
+    click(cx, window, "undo");
+    view.read_with(cx, |v, _| assert!(v.room.schedule.sessions.is_empty()));
+    // 過ぎた日は選べない
+    let yesterday = add_days(&crate::platform::today(), -1).unwrap();
+    click(cx, window, "schedule-add");
+    view.update(cx, |v, cx| {
+        v.days.calendar.show(&yesterday);
+        cx.notify();
+    });
+    click(cx, window, format!("day-{yesterday}"));
+    assert!(picked(cx).is_empty());
+}
+
+/// 練習日の日付を、カレンダーで選び直す。書きかけのメモも一緒に入る
+#[gpui_kit::test]
+fn a_practice_moves_to_a_day_picked_on_the_calendar(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-schedule");
+    view.update(cx, |v, cx| v.add_sessions(&["2090-01-10".to_string()].into(), "21:00", "", cx));
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.days.inputs[3].input.update(cx, |s, cx| s.set_value("零式4層", window, cx)))
+    })
+    .unwrap();
+    click(cx, window, "session-calendar");
+    click(cx, window, "month-next");
+    click(cx, window, "day-2090-02-03");
+    frame(cx, window);
+    view.read_with(cx, |v, cx| {
+        let s = &v.room.schedule.sessions[0];
+        assert_eq!((s.date.as_str(), s.memo.as_str()), ("2090-02-03", "零式4層"));
+        assert_eq!(v.days.inputs[0].input.read(cx).value().to_string(), "2090/2/3");
+    });
+    assert!(!has(cx, window, "day-2090-02-03"), "選んだらカレンダーを閉じる");
+}
+
 /// 左端の列で日程に切り替え、練習日を足し、出欠をクリックで変え、日付をパネルで直す
 #[gpui_kit::test]
 fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
@@ -1191,7 +1284,7 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     click(cx, window, "mode-schedule");
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Schedule));
     assert!(!has(cx, window, "conflicts"), "日程の画面では軽減表の道具を出さない");
-    click(cx, window, "schedule-add");
+    view.update(cx, add_day);
     let sid = view.read_with(cx, |v, _| {
         assert_eq!(v.room.schedule.sessions.len(), 1);
         let s = &v.room.schedule.sessions[0];
@@ -1260,8 +1353,8 @@ fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
     frame(cx, window);
     press(cx, "ctrl-z"); // 日程では、まだ何もしていない
     view.update(cx, |v, cx| {
-        v.add_session(cx);
-        v.add_session(cx);
+        add_day(v, cx);
+        add_day(v, cx);
         let ids: Vec<_> = v.room.schedule.sessions.iter().map(|s| s.id.clone()).collect();
         v.cycle_reply(&ids[0], "MT", cx);
         v.delete_session(&ids[0], cx);
@@ -1324,11 +1417,11 @@ fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
 fn a_deleted_day_and_its_replacement_stay_apart(cx: &mut TestAppContext) {
     let (_window, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
-        v.add_session(cx);
+        add_day(v, cx);
         let old = v.room.schedule.sessions[0].id.clone();
         v.cycle_reply(&old, "MT", cx);
         v.delete_session(&old, cx);
-        v.add_session(cx);
+        add_day(v, cx);
         let new = v.room.schedule.sessions[0].id.clone();
         assert_ne!(old, new);
         // 同期で、足し直した日に ST が答えた
@@ -1347,7 +1440,7 @@ fn a_deleted_day_and_its_replacement_stay_apart(cx: &mut TestAppContext) {
 fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     click(cx, window, "mode-schedule");
-    click(cx, window, "schedule-add");
+    view.update(cx, add_day);
     frame(cx, window);
     // 60日前の日を、年なしで書く
     let today = crate::platform::today();
@@ -1966,7 +2059,7 @@ fn a_sync_that_cannot_be_saved_does_not_move_the_base(cx: &mut TestAppContext) {
 fn session_inputs_follow_the_other_window(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     let day = view.update(cx, |v, cx| {
-        v.add_session(cx);
+        add_day(v, cx);
         let day = v.room.schedule.sessions[0].id.clone();
         v.mode = super::Mode::Schedule;
         v.selection = Selection::Session(day.clone());
@@ -1990,7 +2083,7 @@ fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
     use raid_room_core::Attend;
     let (_, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
-        v.add_session(cx);
+        add_day(v, cx);
         let day = v.room.schedule.sessions[0].id.clone();
         // もう1つのウィンドウ: 出欠と、新しい練習日
         let mut disk = v.storage.load_room(&v.room_id);

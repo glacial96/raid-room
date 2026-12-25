@@ -138,6 +138,30 @@ impl Schedule {
         id
     }
 
+    /// 選んだ日をまとめて、同じ時刻で足す。同じ日・同じ開始の練習日がもうあれば足さない。足した ID を返す
+    pub fn add_all<'a>(&mut self, dates: impl IntoIterator<Item = &'a String>, start: &str, end: &str, id_salt: &str) -> Vec<String> {
+        let mut added = Vec::new();
+        for date in dates {
+            if !self.has(date, start) {
+                added.push(self.add(date, start, end, id_salt));
+            }
+        }
+        added
+    }
+
+    /// 同じ日・同じ開始の練習日があるか
+    pub fn has(&self, date: &str, start: &str) -> bool {
+        self.sessions.iter().any(|s| s.date == date && s.start == start)
+    }
+
+    /// 1週間に3日以上練習する週があるか（毎日の固定など。一覧を週ごとに区切る）
+    pub fn is_dense(&self) -> bool {
+        let mut days: Vec<(i64, &str)> = self.sessions.iter().filter_map(|s| Some((week_of(&s.date)?, s.date.as_str()))).collect();
+        days.sort_unstable();
+        days.dedup();
+        days.windows(3).any(|w| w[0].0 == w[2].0)
+    }
+
     /// 最後の練習日までの1週間（7日）の練習日を、同じ曜日・時刻で次の週に写す。
     /// 写した先が `today` より前になるときは、今日以降になるまで週を送る。
     /// 同じ日・同じ開始の練習日がもうあれば足さない。メモと出欠は写さない。足した ID を返す
@@ -158,10 +182,7 @@ impl Schedule {
         let mut added = Vec::new();
         for (date, start, end) in week {
             let Some(date) = add_days(&date, shift) else { continue };
-            if self.sessions.iter().any(|s| s.date == date && s.start == start) {
-                continue;
-            }
-            added.push(self.add(&date, &start, &end, id_salt));
+            added.extend(self.add_all([&date], &start, &end, id_salt));
         }
         added
     }
@@ -352,6 +373,30 @@ pub fn day_label(date: &str) -> String {
     }
 }
 
+/// カレンダーの1か月: 1日の前の空き（日曜始まり）と、その月の日付
+pub fn month_days(y: i32, m: u32) -> (usize, Vec<String>) {
+    let first = days_from_civil(y, m, 1);
+    let (y2, m2) = shift_month((y, m), 1);
+    let days = (first..days_from_civil(y2, m2, 1)).map(|d| {
+        let (y, m, d) = civil_from_days(d);
+        format_date(y, m, d)
+    });
+    // 1970-01-01 は木曜
+    ((first + 4).rem_euclid(7) as usize, days.collect())
+}
+
+/// `n` か月後の (年, 月)
+pub fn shift_month((y, m): (i32, u32), n: i32) -> (i32, u32) {
+    let months = y * 12 + m as i32 - 1 + n;
+    (months.div_euclid(12), months.rem_euclid(12) as u32 + 1)
+}
+
+/// 何番目の週か（日曜始まり。同じ週なら同じ数）
+pub fn week_of(date: &str) -> Option<i64> {
+    let (y, m, d) = parse_date(date)?;
+    Some((days_from_civil(y, m, d) + 4).div_euclid(7))
+}
+
 /// その日から `days` 日後
 pub fn add_days(date: &str, days: i64) -> Option<String> {
     let (y, m, d) = parse_date(date)?;
@@ -398,6 +443,45 @@ pub fn fraction_from_clock(s: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_month_for_the_calendar() {
+        let (lead, days) = month_days(2027, 1);
+        assert_eq!((lead, days.len()), (5, 31), "2027-01-01 は金曜");
+        assert_eq!((days[0].as_str(), days[30].as_str()), ("2027-01-01", "2027-01-31"));
+        assert_eq!(month_days(2028, 2).1.len(), 29);
+        assert_eq!(month_days(2027, 8).0, 0, "日曜に始まる月は、前の空きがない");
+        assert_eq!((shift_month((2026, 12), 1), shift_month((2027, 1), -1)), ((2027, 1), (2026, 12)));
+        // 土曜と日曜で週が変わる
+        assert_ne!(week_of("2027-01-09"), week_of("2027-01-10"));
+        assert_eq!(week_of("2027-01-10"), week_of("2027-01-16"));
+    }
+
+    #[test]
+    fn many_days_are_added_once_each() {
+        let mut s = Schedule::default();
+        s.add("2027-01-02", "21:00", "", "x");
+        let days = month_days(2027, 1).1;
+        assert_eq!(s.add_all(&days, "21:00", "24:00", "y").len(), 30, "もうある日は足さない");
+        assert_eq!(s.sessions.len(), 31);
+        let ids: std::collections::HashSet<_> = s.sessions.iter().map(|x| &x.id).collect();
+        assert_eq!(ids.len(), 31, "ID が重ならない");
+        assert!(s.sessions.is_sorted_by(|a, b| a.date < b.date));
+        assert!(s.add_all(&days, "21:00", "", "z").is_empty());
+        assert_eq!(s.add_all(&days[..1], "14:00", "", "z").len(), 1, "同じ日でも時刻が違えば足す");
+    }
+
+    #[test]
+    fn only_a_busy_week_is_dense() {
+        let mut s = Schedule::default();
+        for d in ["2027-01-05", "2027-01-08", "2027-01-12", "2027-01-15"] {
+            s.add(d, "21:00", "", "x");
+        }
+        s.add("2027-01-05", "14:00", "", "x");
+        assert!(!s.is_dense(), "週2日。同じ日の2回は1日と数える");
+        s.add("2027-01-09", "21:00", "", "x");
+        assert!(s.is_dense());
+    }
 
     #[test]
     fn repeat_week_copies_every_day_of_the_last_week() {

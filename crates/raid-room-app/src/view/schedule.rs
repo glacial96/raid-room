@@ -3,9 +3,10 @@
 //! 左端の列で、軽減表と日程を切り替える。日程は部屋（スプレッドシート）に1つで、プランとは別に保存する（`raid_room_store::Room`）。
 //! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
 
-use raid_room_core::schedule::{add_days, parse_clock, parse_date, read_date};
+use raid_room_core::schedule::{parse_clock, parse_date, read_date, week_of};
 use raid_room_core::{Attend, Schedule, Session};
 
+use super::calendar::Calendar;
 use super::schedule_history::{Moved, ScheduleHistory};
 use super::*;
 
@@ -29,6 +30,8 @@ pub(super) struct Days {
     pub(super) inputs: [bound::BoundInput; 4],
     /// 元に戻す・やり直し
     pub(super) history: ScheduleHistory,
+    /// 日付を選ぶカレンダー
+    pub(super) calendar: Calendar,
     /// これまでに直した回数（足す練習日の ID に付ける）
     edits: u32,
     left_behind: LeftBehind,
@@ -58,6 +61,7 @@ impl Days {
         Self {
             inputs: inputs.map(bound::BoundInput::new),
             history: ScheduleHistory::default(),
+            calendar: Calendar::new(window, cx),
             edits: 0,
             left_behind: LeftBehind::default(),
             shifted: None,
@@ -67,7 +71,12 @@ impl Days {
     }
 
     pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        self.inputs.iter().any(|b| b.is_focused(window, cx))
+        self.inputs.iter().any(|b| b.is_focused(window, cx)) || self.calendar.is_focused(window, cx)
+    }
+
+    /// 表の行がずれた。続けて押した分を数えないように覚える
+    pub(super) fn rows_shifted(&mut self) {
+        self.shifted = Some(platform::now_secs());
     }
 
     /// 行がずれる前から続けて押している分か
@@ -93,7 +102,7 @@ impl PlannerView {
 
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
-        self.days.shifted = Some(platform::now_secs());
+        self.days.rows_shifted();
         self.sheets.msg = None; // 「足せます」の案内が残らないように
         let sessions = std::mem::take(&mut self.days.left_behind.sessions);
         if add {
@@ -262,7 +271,7 @@ impl PlannerView {
     }
 
     /// 日程を直して保存し、元に戻せるように覚える。人の操作で日程を変えるときは、必ずこれを通す
-    fn edit_schedule<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Schedule, &str) -> R) -> R {
+    pub(super) fn edit_schedule<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Schedule, &str) -> R) -> R {
         let before = self.room.schedule.clone();
         // 足す練習日の ID は、消した日のものも含めて使い回さない。同じ ID だと、消した日と足した日の答えが混ざる
         self.days.edits += 1;
@@ -314,18 +323,6 @@ impl PlannerView {
         ]
     }
 
-    /// 練習日を足す（前の練習日の1週間後。なければ今日の1週間後）。足した練習日を選ぶ
-    pub(super) fn add_session(&mut self, cx: &mut Context<Self>) {
-        self.commit_session_inputs(cx);
-        let today = platform::today();
-        let last = self.room.schedule.sessions.last().cloned();
-        let date =
-            last.as_ref().and_then(|s| add_days(&s.date, 7)).filter(|d| *d >= today).or_else(|| add_days(&today, 7)).unwrap_or(today);
-        let (start, end) = last.map(|s| (s.start, s.end)).unwrap_or_else(|| ("21:00".into(), String::new()));
-        let id = self.edit_schedule(cx, |s, salt| s.add(&date, &start, &end, salt));
-        self.selection = Selection::Session(id);
-    }
-
     /// 最後の1週間の練習日を、次の週に同じ曜日・時刻で足す（S6）
     pub(super) fn repeat_week(&mut self, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
@@ -344,7 +341,7 @@ impl PlannerView {
     pub(super) fn delete_session(&mut self, id: &str, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
         self.edit_schedule(cx, |s, _| s.remove(id));
-        self.days.shifted = Some(platform::now_secs());
+        self.days.rows_shifted();
         self.selection = Selection::None;
     }
 
@@ -466,7 +463,15 @@ impl PlannerView {
                     })),
             );
         }
+        // 毎日のように練習する固定は行が続くので、週の変わり目を空ける
+        let dense = self.room.schedule.is_dense();
+        let mut week = None;
         for s in sessions.iter().skip(hidden_past) {
+            let this_week = week_of(&s.date);
+            if dense && week.is_some_and(|w| w != this_week) {
+                list = list.child(div().h(px(10.0)).bg(panel()).border_b_1().border_color(line()));
+            }
+            week = Some(this_week);
             list = list.child(self.render_session_row(
                 s,
                 &members,
@@ -508,8 +513,9 @@ impl PlannerView {
                             .small()
                             .ghost()
                             .icon(Ic::CalendarPlus)
-                            .tooltip("練習日を足す（前の練習日の1週間後。日付は右のパネルで直せます）")
-                            .on_click(cx.listener(|this, _, _, cx| this.add_session(cx))),
+                            .tooltip("練習日を足す")
+                            .selected(self.selection == Selection::NewSessions)
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_new_sessions(window, cx))),
                     ),
             )
             .children(self.render_left_behind(cx))
@@ -525,10 +531,19 @@ impl PlannerView {
                         .bg(surface())
                         .text_sm()
                         .text_color(text_dim())
-                        .child(Icon::new(Ic::CalendarPlus).size(px(16.0)).text_color(accent()))
-                        .child(
-                            "練習日はまだありません。右上のボタンで足すと、スプレッドシートの「日程」タブで、メンバーが出欠を答えられます",
-                        ),
+                        .child(div().flex_1().min_w_0().child(
+                            "練習日はまだありません。足して同期すると、スプレッドシートの「日程」タブで、メンバーが出欠を答えられます",
+                        ))
+                        .when(self.selection != Selection::NewSessions, |d| {
+                            d.child(
+                                Button::new("schedule-first")
+                                    .small()
+                                    .primary()
+                                    .icon(Ic::CalendarPlus)
+                                    .label("練習日を足す")
+                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_new_sessions(window, cx))),
+                            )
+                        }),
                 )
             })
             .when(!empty, |d| d.child(header).child(div().id("schedule-list").flex_1().overflow_y_scroll().child(list)))
@@ -704,8 +719,9 @@ impl PlannerView {
                         .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
                         .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child(s.label())),
                 )
-                .child(field(Ic::CalendarDays, "日付", 0))
+                .child(field(Ic::CalendarDays, "日付", 0).child(self.date_button(id, cx)))
                 .children(refused(0..1))
+                .children(self.render_date_calendar(s, cx))
                 .child(div().flex().gap_2().child(div().flex_1().child(field(Ic::Clock, "開始", 1))).child(div().flex_1().child(field(
                     Ic::Timer,
                     "終了",
