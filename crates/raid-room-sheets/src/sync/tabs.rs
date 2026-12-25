@@ -701,12 +701,9 @@ pub(super) fn schedule_tab_requests(
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = SCHEDULE_HEADERS.iter().map(|h| cell(h, &head)).chain(members.iter().map(|m| cell(m, &head))).collect();
-    let folded = if hidden.is_empty() {
-        ""
-    } else {
-        "\n古い練習日は隠れています。左の行番号のあいだの矢印で出せます。"
-    };
-    header[S_DATE]["note"] = json!(format!("出欠は、自分の名前の列で選びます。{folded}"));
+    let folded = if hidden.is_empty() { "" } else { "\n古い日は行番号の矢印で出せます" };
+    // シートを開いただけで出て、下の行にかぶるので、短くしておく
+    header[S_DATE]["note"] = json!(format!("出欠は自分の列で選びます{folded}"));
     header[S_MEMO]["note"] = json!("練習日は、空いている行に日付（例: 1/8）を書くと増えます。日付を消すと、その練習日も消えます。");
     header[S_START]["note"] = json!("21:00 のように書きます");
     header[S_COUNT]["note"] = json!("○ の人数");

@@ -440,11 +440,15 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
     schedule.sort();
     // 書いた行が隠れると、消えたように見える（日付の書き間違いにも、ここで気づける）
     let old = &schedule.sessions[..schedule.folded(today)];
-    for (ri, id) in dated {
-        if let Some(s) = old.iter().find(|s| s.id == id) {
-            let text = format!("{} は過ぎた日なので、シートでは行を隠します（消えていません）", s.date.replace('-', "/"));
-            out.notes.push(Notice::row(IN_SCHEDULE, ri, text));
-        }
+    let hidden: Vec<(usize, &str)> =
+        dated.iter().filter_map(|(ri, id)| Some((*ri, old.iter().find(|s| s.id == *id)?.date.as_str()))).collect();
+    let text = match hidden.as_slice() {
+        [] => None,
+        [(_, date)] => Some(format!("{} は過ぎた日なので、シートでは隠れます", date.replace('-', "/"))),
+        many => Some(format!("過ぎた練習日 {}件は、シートでは隠れます", many.len())),
+    };
+    if let Some(text) = text {
+        out.notes.push(Notice::row(IN_SCHEDULE, hidden[0].0, text));
     }
     Ok(out)
 }
