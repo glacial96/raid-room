@@ -137,8 +137,8 @@ fn read_cell(plan: &Plan, col: &ReadCol, v: Option<&serde_json::Value>) -> Resul
     }
 }
 
-/// 攻撃の列だけが並べ替えられていたときの知らせ
-const UNSORTED: &str = "軽減表で攻撃の列だけが並べ替えられていたので、元の並びに戻しました（スキルは元の攻撃のまま）。並べ替えるときは、スキルの列も選んでください";
+/// 一部の列だけが並べ替えられていたときの知らせ
+const UNSORTED: &str = "軽減表で一部の列だけが並べ替えられていたので、元の並びに戻しました（スキルは元の攻撃のまま）。並べ替えるときは、「フェーズ」から右の列を全部選んでください";
 
 /// 書き出したときのセルの値。`col` はスキルの列、なければ `k` 番目の項目（時間・名前・区分・種類・フェーズ）
 fn written_cell(plan: &Plan, id: &str, snap: &RowSnap, col: Option<&ReadCol>, k: usize) -> serde_json::Value {
@@ -225,7 +225,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             label(text(row, c_name)),
             text(row, c_tag),
             text(row, c_type),
-            text(row, c_phase),
+            Some(text(row, c_phase)).filter(|p| p != KEPT_ROW_LABEL).unwrap_or_default(),
         ];
         now.extend(cols.iter().map(|c| match read_cell(plan, c, row.get(c.index)) {
             Ok(None) => String::new(),
@@ -265,11 +265,15 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     let grid = match &restored {
         Some(x) => {
             out.notes.push(Notice::from(UNSORTED.to_string()));
-            for (r, c, name) in &x.unclear {
+            for (r, c, name, value) in &x.unclear {
+                let what = match checked(Some(value)) {
+                    Some(true) => "入れたチェック".to_string(),
+                    Some(false) => "消したもの".to_string(),
+                    None => format!("書いた「{}」", cell_str(value)),
+                };
                 let shown = if name.is_empty() { "攻撃のない行".to_string() } else { format!("「{name}」の行") };
-                let why = format!(
-                    "並べ替えた表の{shown}で直したものは、どの攻撃のことか分からないので、取り込んでいません。もう一度直してください"
-                );
+                let why =
+                    format!("並べ替えた表の{shown}で{what}は、どの攻撃のことか分からないので、取り込んでいません。もう一度直してください");
                 out.warnings.push(Notice::cell(IN_MITIGATION, *r, *c, why));
             }
             out.unsorted = Some(x.unsorted.clone());

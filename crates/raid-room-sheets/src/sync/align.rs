@@ -301,7 +301,8 @@ impl Shape<'_> {
         // なくなる行の、人の列に書いてあるもの（途中に足した行、アプリで消した攻撃の行など）: 読み取れなかった行と同じく、表の下に残す
         let left = |r: &usize| {
             let gone = !self.kept.contains(r) && rows.lines.iter().all(|l| l.source() != Some(*r));
-            gone && theirs.iter().any(|c| !blank(at(now, *r, *c), false))
+            let from = |c: usize| self.unsorted.as_ref().map_or(*r, |u| u.source(*r, c));
+            gone && theirs.iter().any(|c| !blank(at(now, from(*c), *c), false))
         };
         let kept: Vec<usize> = self.kept.iter().copied().chain((self.head..table).filter(left)).collect();
 
@@ -477,8 +478,8 @@ impl Tab {
     }
 
     /// もとの行・列にあるはずの中身が、今ある行（一部の列だけが並べ替えられていたら、別の行）
-    fn origin(&self, row: usize, col: usize) -> Option<usize> {
-        self.unsorted.as_ref().map_or(Some(row), |u| u.source(row, col))
+    fn origin(&self, row: usize, col: usize) -> usize {
+        self.unsorted.as_ref().map_or(row, |u| u.source(row, col))
     }
 
     /// 書く値（書かないセルは None）
@@ -496,7 +497,7 @@ impl Tab {
                 // 人が足した列: その行の中身を、行と一緒に移す
                 let (Some(sr), Some(sc)) = (row.source(), col.source().filter(|c| *c < width)) else { return None };
                 let sr = self.origin(sr, sc);
-                Some(if left { Value::Null } else { sr.map_or(Value::Null, |r| as_written(at(now, r, sc))) }).filter(|v| !v.is_null())
+                Some(if left { Value::Null } else { as_written(at(now, sr, sc)) }).filter(|v| !v.is_null())
             };
             let is_formula = want.as_ref().is_some_and(|w| w.get("formulaValue").is_some());
             let write = match have {
@@ -527,7 +528,7 @@ impl Tab {
             let was = if left {
                 none.clone()
             } else {
-                let from = row.source().zip(col.source()).and_then(|(r, c)| self.origin(r, c));
+                let from = row.source().zip(col.source()).map(|(r, c)| self.origin(r, c));
                 get(&self.paints, from, col.source())
             };
             let want = if c < self.n_cols {

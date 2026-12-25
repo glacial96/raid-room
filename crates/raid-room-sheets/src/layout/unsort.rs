@@ -3,7 +3,7 @@
 //! 攻撃の名前と時間は別の行へ動き、チェックと隠し列は元の場所に残る。そのまま読むと、どの行も攻撃が書き換わって見え、
 //! チェックがほかの攻撃のものになる。列ごとに「動いたか、残ったか」を中身で見分け、動いた列だけを元の行に戻してから読む。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -17,16 +17,16 @@ pub(super) const FIXED: usize = 5;
 /// 並べ替えられていた行と列（色や、人の足した列の中身も一緒に戻すため）
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Unsorted {
-    /// 行 → その行の中身が、今ある行（なくなっていたら None）。動いていない行は入れない
-    pub(crate) rows: HashMap<usize, Option<usize>>,
+    /// 行 → その行の中身が、今ある行。動いていない行は入れない
+    pub(crate) rows: HashMap<usize, usize>,
     /// 並べ替えに含まれていた列
     pub(crate) cols: HashSet<usize>,
 }
 
 impl Unsorted {
     /// `row` 行の `col` 列にあるはずの中身が、今ある行
-    pub(crate) fn source(&self, row: usize, col: usize) -> Option<usize> {
-        self.rows.get(&row).copied().filter(|_| self.cols.contains(&col)).unwrap_or(Some(row))
+    pub(crate) fn source(&self, row: usize, col: usize) -> usize {
+        self.rows.get(&row).copied().filter(|_| self.cols.contains(&col)).unwrap_or(row)
     }
 }
 
@@ -35,9 +35,9 @@ impl Unsorted {
 pub(super) struct Restored {
     pub grid: Grid,
     pub unsorted: Unsorted,
-    /// 動かなかった列で人が直したもの（行, 列, その行に見えていた攻撃の名前）。
+    /// 動かなかった列で人が直したもの（行, 列, その行に見えていた攻撃の名前, 書かれていた値）。
     /// 並べ替えの前に直したのか、あとで見えている攻撃に直したのか分からないので、書き出したときの値に戻した
-    pub unclear: Vec<(usize, usize, String)>,
+    pub unclear: Vec<(usize, usize, String, Value)>,
 }
 
 /// 見分けられなかったときの理由
@@ -63,7 +63,7 @@ pub(super) fn unsort(
     let homes: Vec<usize> = (0..lines.len()).filter(|r| was(*r).is_some_and(|w| w[..KEYS] != lines[*r].now[..KEYS])).collect();
     let is_new = |r: &usize| {
         let now = &lines[*r].now;
-        !has_id(*r) && now.len() >= FIXED && now[..KEYS].iter().any(|v| !v.is_empty()) && now[FIXED - 1] != KEPT_ROW_LABEL
+        !has_id(*r) && now.len() >= FIXED && now[..KEYS].iter().any(|v| !v.is_empty())
     };
     let mut loose: Vec<usize> = homes.iter().copied().filter(|r| lines[*r].now[..KEYS].iter().any(|v| !v.is_empty())).collect();
     loose.extend((0..lines.len()).filter(is_new));
@@ -156,8 +156,19 @@ pub(super) fn unsort(
         _ => from.extend(other.iter().map(|r| (*r, *r))),
     }
 
-    let mut rows: HashMap<usize, Option<usize>> = from.iter().filter(|(j, r)| j != r).map(|(j, r)| (*j, Some(*r))).collect();
-    rows.extend(lost.iter().chain(slots.iter().filter(|r| !from.contains_key(r))).map(|r| (*r, None)));
+    // 残りの場所の中身は、時間も名前も消された行にある（攻撃を消した行と、人が足した行の、もとの空きの行）
+    let places = || homes.iter().chain(&slots).copied().collect::<BTreeSet<usize>>();
+    let used: HashSet<usize> = from.values().copied().collect();
+    let (mut to, mut cleared) = (places(), places());
+    to.retain(|r| !from.contains_key(r));
+    cleared.retain(|r| !used.contains(r));
+    let still: Vec<usize> = to.intersection(&cleared).copied().collect();
+    from.extend(still.iter().map(|r| (*r, *r)));
+    to.retain(|r| !still.contains(r));
+    cleared.retain(|r| !still.contains(r));
+    from.extend(to.into_iter().zip(cleared));
+    let rows: HashMap<usize, usize> = from.into_iter().filter(|(j, r)| j != r).collect();
+
     let span = |on: bool| (0..at.len()).filter(|k| moved[*k] == on).filter_map(|k| at[k]).collect::<HashSet<usize>>();
     let (moving, staying) = (&span(true) | &free.iter().copied().collect(), span(false));
     let ends = (moving.iter().min().copied().unwrap_or(0), moving.iter().max().copied().unwrap_or(0));
@@ -173,19 +184,16 @@ pub(super) fn unsort(
         }
         line[c] = v;
     };
-    let mut order: Vec<(&usize, &Option<usize>)> = rows.iter().collect();
+    let mut order: Vec<(&usize, &usize)> = rows.iter().collect();
     order.sort_unstable();
     for (r, source) in order {
         for (k, c) in at.iter().enumerate().filter_map(|(k, c)| Some((k, (*c)?))) {
             if cols.contains(&c) {
-                let v = match source {
-                    Some(s) => grid[*s].get(c).cloned().unwrap_or(Value::Null),
-                    None if has_id(*r) => written(*r, k),
-                    None => Value::Null,
-                };
+                // 読み取れなかった行の印は、アプリが書いたもの（フェーズの名前ではない）
+                let v = grid[*source].get(c).filter(|v| cell_str(v) != KEPT_ROW_LABEL).cloned().unwrap_or(Value::Null);
                 put(*r, c, v);
             } else if has_id(*r) && lines[*r].now[k] != *value(*r, k) && !(k >= FIXED && is_odd(&lines[*r].now[k])) {
-                unclear.push((*r, c, lines[*r].now[1].clone()));
+                unclear.push((*r, c, lines[*r].now[1].clone(), grid[*r].get(c).cloned().unwrap_or(Value::Null)));
                 put(*r, c, written(*r, k));
             }
         }

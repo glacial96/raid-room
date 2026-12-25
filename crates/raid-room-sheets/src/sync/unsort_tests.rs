@@ -49,7 +49,7 @@ fn counts(r: &SyncReport) -> (usize, usize, usize) {
 }
 
 fn told(r: &SyncReport) -> usize {
-    r.notes.iter().filter(|n| n.contains("攻撃の列だけが並べ替えられていた")).count()
+    r.notes.iter().filter(|n| n.contains("一部の列だけが並べ替えられていた")).count()
 }
 
 /// どの範囲を選んで、どちら向きに並べ替えても、攻撃もスキルも変わらず、元の並びに戻り、知らせる
@@ -160,7 +160,7 @@ fn checks_changed_with_the_sort_are_reported() {
     });
     let r = a.sync(&s);
     let texts = notice_texts(&r.sheet_edits.warnings);
-    assert_eq!(texts.iter().filter(|w| w.contains("「お」の行で直したものは")).count(), 1, "{texts:?}");
+    assert_eq!(texts.iter().filter(|w| w.contains("「お」の行で入れたチェックは")).count(), 1, "{texts:?}");
     assert_eq!(a.plan.to_json(), plan);
     row_of(&mut s.book(), "軽減表", "たぶん");
 }
@@ -232,4 +232,56 @@ fn swapping_two_names_is_an_edit() {
         let i = a.plan.events.iter().find(|e| e.name == "い").unwrap().time;
         assert_eq!(i, 160.0);
     }
+}
+
+/// 読み取れなかった行が残っている表を並べ替えても、その行の中身が攻撃やフェーズに混ざらない
+#[test]
+fn a_kept_row_is_not_mixed_into_the_attacks() {
+    for from in [COL_PHASE, COL_TIME] {
+        for (by, down) in [(COL_NAME, true), (COL_NAME, false), (COL_TIME, true), (COL_TIME, false)] {
+            let (s, mut a) = busy();
+            s.edit(|b| {
+                let r = b.tab("軽減表").below();
+                b.tab("軽減表").put(r, COL_TIME, json!("2分ごろ"));
+                b.tab("軽減表").put(r, COL_NAME, json!("うえ仮"));
+            });
+            a.sync(&s);
+            let plan = a.plan.to_json();
+            s.edit(|b| sort_attacks(b, from..COL_MITIGATION + 1, by, down));
+            let r = a.sync(&s);
+            assert_eq!(counts(&r), (0, 0, 0), "{from} {by} {down} {:?}", r.sheet_edits);
+            assert_eq!(a.plan.to_json(), plan, "{from} {by} {down}");
+            let mut b = s.book();
+            let r = row_of(&mut b, "軽減表", "うえ仮");
+            assert_eq!(b.tab("軽減表").cells[r][COL_TIME], "2分ごろ");
+            assert_eq!(b.tab("軽減表").cells.iter().flatten().filter(|v| *v == "うえ仮").count(), 1);
+            assert_settled(&s, &mut a);
+        }
+    }
+}
+
+/// 取り込まなかったものは中身も知らせる。時間も名前も消した攻撃は消え、人の列に書いたものは残る
+#[test]
+fn nothing_written_with_the_sort_is_lost_silently() {
+    let (s, mut a) = busy();
+    s.edit(|b| {
+        let r = attack_row(b, "え");
+        let t = b.tab("軽減表");
+        t.resize(true, false, COL_NAME + 1, COL_NAME + 2).unwrap();
+        t.put(0, COL_NAME + 1, json!("読み"));
+        t.put(r, COL_NAME + 1, json!("えの読み"));
+        t.put(r, COL_NAME, json!(""));
+        t.put(r, COL_TIME, json!(""));
+        sort_attacks(b, COL_TIME..COL_MITIGATION + 2, COL_NAME, false);
+        let r = attack_row(b, "い");
+        b.tab("軽減表").put(r, COL_PHASE, json!("雑魚フェーズ"));
+    });
+    let r = a.sync(&s);
+    assert_eq!((counts(&r), told(&r)), ((0, 0, 1), 1), "{:?}", r.sheet_edits);
+    assert!(!a.plan.events.iter().any(|e| e.name == "え"));
+    assert!(a.plan.placements.iter().any(|p| p.time == 189.0), "スキルは残る");
+    let texts = notice_texts(&r.sheet_edits.warnings);
+    assert!(texts.iter().any(|w| w.contains("「い」の行で書いた「雑魚フェーズ」は")), "{texts:?}");
+    row_of(&mut s.book(), "軽減表", "えの読み");
+    assert_settled(&s, &mut a);
 }
