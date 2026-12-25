@@ -74,7 +74,7 @@ impl PlannerView {
         msg
     }
 
-    /// 「FF Logs でログイン」: 貼った ID でブラウザを開いて、戻ってくるのを待つ。ログインできたら ID を保存する
+    /// 「FF Logs でログイン」: 貼った ID でブラウザを開いて、戻ってくるのを待つ
     pub(super) fn fflogs_login_start(&mut self, cx: &mut Context<Self>) {
         if self.ff_wait.is_some() {
             return;
@@ -85,6 +85,11 @@ impl PlannerView {
             self.ff_msg = Some("Client ID を貼ってください".into());
             return;
         }
+        // Redirect URLs の値などを貼ったまま進むと、ブラウザでしか間違いが分からない
+        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            self.ff_msg = Some("Client ID ではないようです。英数字とハイフンだけの値を貼ってください".into());
+            return;
+        }
         let login = platform::fflogs_login(&id);
         let pending = match login.start_login() {
             Ok(p) => p,
@@ -93,8 +98,9 @@ impl PlannerView {
                 return;
             }
         };
+        // 許可を待つあいだに閉じても、ID を取りに戻らなくてよいように、先に保存する
+        self.ff_msg = self.storage.save_fflogs_client_id(&id).err();
         cx.open_url(&pending.url);
-        self.ff_msg = None;
         let cancel = pending.canceler();
         let task = cx.spawn(async move |this, cx| {
             let login2 = login.clone();
@@ -105,7 +111,10 @@ impl PlannerView {
             this.update(cx, |this, cx| {
                 this.ff_wait = None;
                 match result {
-                    Ok(()) => this.fflogs_logged_in(login, cx),
+                    Ok(()) => {
+                        this.ff_login = Some(login);
+                        this.fflogs_connected(cx);
+                    }
                     Err(e) => this.ff_msg = Some(e.to_string()),
                 }
                 cx.notify();
@@ -113,15 +122,6 @@ impl PlannerView {
             .ok();
         });
         self.ff_wait = Some(LoginWait { cancel, _task: task });
-    }
-
-    fn fflogs_logged_in(&mut self, login: Arc<UserLogin>, cx: &mut Context<Self>) {
-        let saved = self.storage.save_fflogs_client_id(login.client_id());
-        self.ff_login = Some(login);
-        self.fflogs_connected(cx);
-        if let Err(e) = saved {
-            self.status = format!("FF Logs の Client ID を保存できませんでした: {e}").into();
-        }
     }
 
     /// ログインを待つのをやめる（ID を間違えたときなど、ブラウザから戻ってこないとき）
@@ -154,7 +154,7 @@ impl PlannerView {
                     } else {
                         "FF Logs にログイン（最初に1回だけ）"
                     }))
-                    .when(self.fflogs_auth().is_some(), |d| {
+                    .when(self.mode == Mode::Live || self.fflogs_auth().is_some(), |d| {
                         d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.close_fflogs_setup();

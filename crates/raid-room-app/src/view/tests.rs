@@ -2126,6 +2126,14 @@ fn enter_in_the_client_id_starts_the_login(cx: &mut TestAppContext) {
     .unwrap();
     cx.simulate_keystrokes(window.into(), "enter");
     assert!(view.read_with(cx, |v, _| v.ff_wait.is_none() && v.ff_msg.as_deref().is_some_and(|m| m.contains("Client ID"))));
+    // Redirect URLs の値を貼ってしまったときも、ブラウザを開く前に知らせる
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.ff_id_input.update(cx, |s, cx| s.set_value("http://127.0.0.1:53135/", window, cx)));
+    })
+    .unwrap();
+    frame(cx, window);
+    click(cx, window, "ff-login");
+    assert!(view.read_with(cx, |v, _| v.ff_wait.is_none() && v.ff_msg.as_deref().is_some_and(|m| m.contains("ではない"))));
 }
 
 /// T強を受ける人を選ぶと、その人の軽減で「不足」を数え、使える軽減もその人のものになる

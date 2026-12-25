@@ -63,7 +63,10 @@ impl Cancel {
 /// - `params`: `client_id`・`scope` など、サービスごとの値（`redirect_uri`・PKCE・`state` はここで足す）
 pub fn start(authorize_uri: &str, port: Option<u16>, path: &str, params: &[(&str, &str)]) -> Result<Pending, String> {
     let listener = TcpListener::bind(("127.0.0.1", port.unwrap_or(0))).map_err(|e| match port {
-        Some(p) => format!("受け取り用のポート {p} を開けません（ほかのアプリが使っているかもしれません）: {e}"),
+        Some(_) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            "ほかに開いているレイドルームが、ログインを待っているようです。そちらを閉じてから、もう一度押してください".into()
+        }
+        Some(p) => format!("受け取り用のポート {p} を開けません: {e}"),
         None => format!("受け取り用のポートを開けません: {e}"),
     })?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -113,6 +116,10 @@ impl Pending {
                     let err = query_param(query, "error");
                     let (msg, result) = match (code, state_ok, err) {
                         (Some(c), true, _) => ("許可しました。このタブを閉じて、アプリに戻ってください。", Some(Ok(c))),
+                        (_, _, Some(e)) if e == "access_denied" => (
+                            "許可しませんでした。このタブを閉じて、アプリに戻ってください。",
+                            Some(Err("ブラウザで許可されなかったので、ログインしていません".into())),
+                        ),
                         (_, _, Some(e)) => ("ログインが中止されました。", Some(Err(format!("ログインが中止されました: {e}")))),
                         _ => ("", None),
                     };

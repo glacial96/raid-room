@@ -10,6 +10,9 @@ pub use api::{BossFights, Choices, Client, Fetched, Fight, Latest, RawFight, Rep
 pub use audit::Audit;
 pub use convert::{Options, Report, to_plan};
 
+/// ログインの期限が切れた・取り消された
+pub(crate) const LOGIN_EXPIRED: &str = "FF Logs のログインが切れました。もう一度ログインしてください";
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("FF Logs のレポートURLではありません（https://ja.fflogs.com/reports/… の形のものを貼ってください）: {0}")]

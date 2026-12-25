@@ -545,7 +545,7 @@ impl Render for PlannerView {
             self.focus.focus(window, cx);
         }
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
-        let input_focused = [&self.comments.input, &self.url_input, &self.sheets.input, &self.live.url]
+        let input_focused = [&self.comments.input, &self.url_input, &self.sheets.input, &self.live.url, &self.ff_id_input]
             .iter()
             .any(|i| i.focus_handle(cx).is_focused(window))
             || [&self.event_name, &self.member_name, &self.plan_title].into_iter().any(|b| b.is_focused(window, cx))

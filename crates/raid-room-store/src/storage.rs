@@ -195,12 +195,13 @@ impl Storage {
     /// 保存した FF Logs のクライアント ID（自分で作った Public Client のもの。ログインのトークンは別のファイル）
     pub fn fflogs_client_id(&self) -> Option<String> {
         let cfg: FflogsConfig = toml::from_str(&self.store.read_text(Area::Config, FFLOGS_KEY)?).ok()?;
-        Some(cfg.client_id).filter(|id| !id.is_empty())
+        // Secret のある前の形は、ログインに使えないクライアントのもの
+        Some(cfg.client_id).filter(|id| !id.is_empty() && cfg.client_secret.is_none())
     }
 
     /// FF Logs のクライアント ID を設定フォルダの fflogs.toml に保存する
     pub fn save_fflogs_client_id(&self, client_id: &str) -> Result<(), String> {
-        let text = toml::to_string(&FflogsConfig { client_id: client_id.to_string() }).map_err(|e| e.to_string())?;
+        let text = toml::to_string(&FflogsConfig { client_id: client_id.to_string(), client_secret: None }).map_err(|e| e.to_string())?;
         self.store.write(Area::Config, FFLOGS_KEY, text.as_bytes())
     }
 
@@ -323,6 +324,9 @@ pub struct PlanMeta {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct FflogsConfig {
     client_id: String,
+    /// 前の形（ID と Secret でつないでいたとき）だけにある
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_secret: Option<String>,
 }
 
 const FFLOGS_KEY: &str = "fflogs.toml";
@@ -409,6 +413,18 @@ fn room_key(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 前の形の ID は、ログインに使えないので読まない。ログインし直すと Secret も消える
+    #[test]
+    fn fflogs_id_ignores_the_secret_form() {
+        let store = Arc::new(MemoryStore::default());
+        store.write(Area::Config, FFLOGS_KEY, b"client_id = \"old\"\nclient_secret = \"s\"").unwrap();
+        let storage = Storage::new(store.clone());
+        assert_eq!(storage.fflogs_client_id(), None);
+        storage.save_fflogs_client_id("new").unwrap();
+        assert_eq!(storage.fflogs_client_id().as_deref(), Some("new"));
+        assert!(!store.read_text(Area::Config, FFLOGS_KEY).unwrap().contains("client_secret"));
+    }
 
     #[test]
     fn plans_survive_a_round_trip_and_know_their_room() {

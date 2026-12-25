@@ -14,7 +14,7 @@ use raid_room_net::loopback::{self, Pending, form_encode};
 use raid_room_net::{Request, SharedHttp, now_secs};
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
+use crate::{Error, LOGIN_EXPIRED};
 
 pub const AUTHORIZE_URI: &str = "https://www.fflogs.com/oauth/authorize";
 pub const TOKEN_URI: &str = "https://www.fflogs.com/oauth/token";
@@ -67,10 +67,6 @@ impl UserLogin {
         Self { client_id, token_path, http, token: Mutex::new(saved) }
     }
 
-    pub fn client_id(&self) -> &str {
-        &self.client_id
-    }
-
     pub fn is_logged_in(&self) -> bool {
         self.token.lock().expect("token").is_some()
     }
@@ -107,10 +103,14 @@ impl UserLogin {
             return Ok(saved.access_token);
         }
         let Some(refresh) = saved.refresh_token else {
-            return Err(Error::Auth("FF Logs のログインの期限が切れました。もう一度ログインしてください".into()));
+            return Err(Error::Auth(LOGIN_EXPIRED.into()));
         };
         let body = form_encode(&[("grant_type", "refresh_token"), ("client_id", &self.client_id), ("refresh_token", &refresh)]);
-        let t = self.post_token(&body).await?;
+        let t = self.post_token(&body).await.map_err(|e| match e {
+            // ID は前に使えていたので、ID を疑わせない
+            Error::Auth(_) => Error::Auth(LOGIN_EXPIRED.into()),
+            e => e,
+        })?;
         let token = t.access_token.clone();
         self.save(t)?;
         Ok(token)
@@ -129,7 +129,7 @@ impl UserLogin {
                 ));
             }
         }
-        serde_json::from_slice(&res.body).map_err(|e| Error::Auth(e.to_string()))
+        serde_json::from_slice(&res.body).map_err(|e| Error::Api(e.to_string()))
     }
 
     fn save(&self, t: TokenResponse) -> Result<(), Error> {
@@ -140,11 +140,11 @@ impl UserLogin {
             expires_at: if t.expires_in > 0 { now_secs() + t.expires_in } else { 0 },
         };
         if let Some(dir) = self.token_path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| Error::Auth(e.to_string()))?;
+            std::fs::create_dir_all(dir).map_err(|e| Error::Api(e.to_string()))?;
         }
         let json = serde_json::to_string(&saved).expect("token json");
         let tmp = self.token_path.with_extension("tmp");
-        std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.token_path)).map_err(|e| Error::Auth(e.to_string()))?;
+        std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.token_path)).map_err(|e| Error::Api(e.to_string()))?;
         *self.token.lock().expect("token") = Some(saved);
         Ok(())
     }
@@ -201,7 +201,7 @@ mod tests {
             login.save(token(1)).unwrap();
             futures_lite::future::block_on(login.access_token()).unwrap_err()
         };
-        assert!(matches!(refresh(401), Error::Auth(_)));
+        assert!(matches!(refresh(401), Error::Auth(m) if m == LOGIN_EXPIRED));
         assert!(matches!(refresh(503), Error::Api(_)));
         assert!(matches!(refresh(429), Error::Limit));
     }

@@ -32,7 +32,9 @@ impl ReportRef {
         let rest =
             url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://")).ok_or_else(|| Error::BadUrl(url.into()))?;
         let (host, path) = rest.split_once('/').ok_or_else(|| Error::BadUrl(url.into()))?;
-        if !host.ends_with("fflogs.com") {
+        // ログインした人のトークンを送る先になるので、FF Logs のほかには決して送らない
+        let plain = host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+        if !plain || !(host == "fflogs.com" || host.ends_with(".fflogs.com")) {
             return Err(Error::BadUrl(url.into()));
         }
         let path = path.strip_prefix("reports/").ok_or_else(|| Error::BadUrl(url.into()))?;
@@ -317,7 +319,7 @@ fn read_json(resp: raid_room_net::Response) -> Result<Value, Error> {
         return Err(Error::Limit);
     }
     if resp.status == 401 {
-        return Err(Error::Auth("FF Logs のログインが切れました。もう一度ログインしてください".into()));
+        return Err(Error::Auth(crate::LOGIN_EXPIRED.into()));
     }
     if !resp.ok() {
         return Err(Error::Api(format!("{} {}", resp.status, resp.text().chars().take(300).collect::<String>())));
@@ -613,6 +615,8 @@ mod tests {
         assert_eq!(r.fight, Some(12));
         let r = ReportRef::parse("https://ja.fflogs.com/reports/a:AbCd1234?fight=2").unwrap();
         assert_eq!((r.code.as_str(), r.fight), ("a:AbCd1234", Some(2)));
-        assert!(ReportRef::parse("https://example.com/reports/abc").is_err());
+        for other in ["example.com", "evilfflogs.com", "example.com?.fflogs.com", "example.com#.fflogs.com", "example.com\\.fflogs.com"] {
+            assert!(ReportRef::parse(&format!("https://{other}/reports/abc")).is_err(), "{other}");
+        }
     }
 }
