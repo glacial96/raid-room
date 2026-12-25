@@ -504,7 +504,7 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
     rows[0][C_TIME]["note"] = json!("空いている行の「内容」に書くと増えます。\n攻撃のことなら、時刻（例: 1:23）も書きます。");
     rows[0][C_MEMBER]["note"] = json!("メンバーを選ぶとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。");
     rows[0][C_BODY]["note"] = json!("内容か行を消すと、コメントも削除されます。");
-    rows[0][C_REPLY]["note"] = json!("ここに書くと、次の同期で、その行のコメントの下に返信として並びます。");
+    rows[0][C_REPLY]["note"] = json!("次の同期で、下の行に移ります。\n名前は、移ったあとに「書いた人」で直せます。");
     for c in comments_in_order(plan, book) {
         let r = comment_row(plan, book, c);
         let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };
@@ -527,9 +527,10 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
     tab.write(rows, reqs);
     // 「2:15」とだけ書いた返信も、時刻の数に変えられず、書いたとおりに読めるように
     reqs.extend([C_TIME, C_BODY, C_REPLY].map(|c| text_format(grid_range(sheet, 1, end, c, c + 1))));
-    for (c, px) in [(C_TIME, 60), (C_MEMBER, 80), (C_TARGET, 170), (C_BODY, 380), (C_AUTHOR, 110), (C_REPLY, 260)] {
+    for (c, px) in [(C_TIME, 60), (C_MEMBER, 80), (C_TARGET, 170), (C_BODY, 380), (C_AUTHOR, 125), (C_REPLY, 260)] {
         reqs.push(col_width(sheet, c, c + 1, px));
     }
+    reqs.push(fit_rows(sheet, 1, end));
     let n_cols = COMMENT_HEADERS.len() + COMMENT_SNAP_HEADERS.len();
     reqs.push(hide(sheet, "COLUMNS", C_ID, C_ID + 1));
     reqs.push(hide(sheet, "COLUMNS", C_REPLY_TO, n_cols));

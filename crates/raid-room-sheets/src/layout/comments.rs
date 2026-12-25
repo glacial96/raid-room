@@ -33,7 +33,7 @@ pub fn comment_row(plan: &Plan, book: &SkillBook, c: &Comment) -> [String; 8] {
         CommentTarget::Time(t) => (format_time(*t), EVERYONE.to_string(), "時刻".into()),
         CommentTarget::Plan => (String::new(), EVERYONE.to_string(), "プラン全体".into()),
     };
-    let target = if c.reply_to.is_some() { format!("↳ 返信（{target}）") } else { target };
+    let target = if c.reply_to.is_some() { "↳ 返信".to_string() } else { target };
     [c.id.clone(), time, member, target, c.body.clone(), c.author.clone(), String::new(), c.reply_to.clone().unwrap_or_default()]
 }
 
@@ -170,8 +170,12 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                 let mut why = if new_answer.is_empty() {
                     "内容がまだないので、取り込んでいません。内容を書いてください"
                 } else {
-                    "どのコメントへの返信か分からないので、取り込んでいません。返信したいコメントの行の「返信」の欄に書いてください"
+                    "返信先が分からないので、取り込んでいません。返信したいコメントの行に書いてください"
                 };
+                if !new_answer.is_empty() {
+                    out.warnings
+                        .push(format!("コメントの {}行目: 返信先が分からないので、返信「{new_answer}」は取り込んでいません", ri + 1));
+                }
                 let mut skip = skip.clone();
                 if row.get(c_target).is_some_and(|v| !cell_str(v).is_empty()) {
                     // 隣の「対象」に書いた。アプリが書く列だが、書いた文が消えないように残す
@@ -275,9 +279,9 @@ fn add_answers(plan: &mut Plan, answers: Vec<Answer>, head: &[String], grid: &Gr
         if plan.add_reply(&to, SHEET_AUTHOR, &body).is_some() {
             out.added += 1;
         } else {
-            out.warnings.push(format!("コメントの {}行目: 返信先のコメントが消されているので、返信「{body}」は足しませんでした", row + 1));
+            out.warnings.push(format!("コメントの {}行目: 返信先が消されたので、返信「{body}」は取り込んでいません", row + 1));
             let others: Vec<&str> = head.iter().map(String::as_str).filter(|h| *h != COMMENT_HEADERS[C_REPLY]).collect();
-            let reason = "返信先のコメントが消されているので、取り込んでいません。残すなら「内容」の欄に移すと、新しいコメントになります";
+            let reason = "返信先が消されたので、取り込んでいません。「内容」に移すと、新しいコメントになります";
             out.kept.extend(kept_line(IN_COMMENTS, head, row, &grid[row], &others, reason));
         }
         done.push((to, body));
