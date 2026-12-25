@@ -1758,6 +1758,33 @@ fn undo_after_a_sync_keeps_what_others_wrote(cx: &mut TestAppContext) {
     });
 }
 
+/// 自分も前に直した攻撃を、ほかの人がシートで直していたら、「元に戻す」で前の値に戻さず、下の帯で知らせる。
+/// やり直しも同じ。前の値に戻すと、次の同期で、ほかの人の直しが知らせなしに消える
+#[gpui_kit::test]
+fn undo_does_not_revert_what_others_fixed_after_me(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        let e = v.plan.events[0].id.clone();
+        for name in ["自分1", "自分2"] {
+            v.plan.event_mut(&e).unwrap().name = name.into();
+            v.changed(cx);
+        }
+        v.undo(cx);
+        assert!(v.plan.event(&e).unwrap().name == "自分1" && v.status.is_empty());
+        let sent = v.plan.clone();
+        let mut synced = sent.clone().with_id_salt("s");
+        synced.event_mut(&e).unwrap().name = "メンバー".into();
+        finish_sync(v, &sent, Some(&sent), &synced, &Default::default(), cx);
+        for step in [PlannerView::redo, PlannerView::undo] {
+            v.status = Default::default();
+            step(v, cx);
+            assert_eq!(v.plan.event(&e).unwrap().name, "メンバー");
+            assert_eq!(v.status, super::history::KEPT);
+            assert!(!v.sheet_dirty(), "次の同期で、シートの値を書き換えない");
+        }
+    });
+}
+
 /// シートで自分の名前が直されても、「自分」は付いてきて、同期を待つあいだに答えた出欠も1人分のまま
 #[gpui_kit::test]
 fn being_renamed_on_the_sheet_keeps_me_and_my_answers(cx: &mut TestAppContext) {

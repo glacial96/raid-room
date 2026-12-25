@@ -135,7 +135,7 @@ pub fn party_template(size: usize) -> Vec<(&'static str, SlotRole)> {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Phase {
     pub id: String,
     pub name: String,
@@ -242,7 +242,7 @@ mod f32_as_str {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Comment {
     pub id: String,
     pub target: CommentTarget,

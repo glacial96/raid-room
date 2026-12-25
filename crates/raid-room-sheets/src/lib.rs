@@ -13,6 +13,7 @@ pub mod member_view;
 pub mod merge;
 pub mod rebase;
 pub mod schedule_view;
+mod step;
 pub mod sync;
 
 pub use api::{Sheets, spreadsheet_id};
@@ -23,6 +24,7 @@ pub use desktop_login::{InstalledApp, PendingLogin};
 pub use layout::{SheetEdits, notice_texts};
 pub use merge::{Choice, Conflict};
 pub use rebase::{rebase_plan, rebase_schedule};
+pub use step::{Theirs, apply_step};
 pub use sync::{PlanChoice, SyncOutcome, SyncReport, SyncRequest, list_plans, preview, sync};
 
 #[derive(Debug, thiserror::Error)]
