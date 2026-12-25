@@ -345,13 +345,25 @@ impl Plan {
     /// T強を受けるタンク（枠の並び順）。分からなければ None。
     /// 人が決めたもの・ログで受けていた人 → なければ、ログでタンク全員が受けた攻撃（命中した人数で分かる）は全員
     pub fn takers(&self, ev: &BossEvent) -> Option<Vec<&Member>> {
-        let tanks = || self.members.iter().filter(|m| m.is_tank());
-        let chosen: Vec<&Member> = tanks().filter(|m| ev.takers.contains(&m.id)).collect();
-        if !chosen.is_empty() {
+        if let Some(chosen) = self.chosen_takers(ev) {
             return Some(chosen);
         }
+        let tanks = || self.members.iter().filter(|m| m.is_tank());
         let n = tanks().count();
         (n > 0 && ev.hits.is_some_and(|h| h as usize >= n.max(2))).then(|| tanks().collect())
+    }
+
+    /// 攻撃の `takers` のうち、判定に使えるもの（枠の並び順）。決めていないか、1人でもいない・タンクでない人が
+    /// いれば None（残った人だけで判定すると、足りないのを見落とす）
+    pub fn chosen_takers(&self, ev: &BossEvent) -> Option<Vec<&Member>> {
+        let chosen: Vec<&Member> = self.members.iter().filter(|m| m.is_tank() && ev.takers.contains(&m.id)).collect();
+        (!chosen.is_empty() && chosen.len() == ev.takers.len()).then_some(chosen)
+    }
+
+    /// 受ける人を決めてあったのに、枠を消した・タンクでなくしたために使えなくなった T強の数
+    pub fn lost_takers(&self) -> usize {
+        let lost = |e: &&BossEvent| e.tankbuster && !e.raidwide && !e.takers.is_empty() && self.chosen_takers(e).is_none();
+        self.events.iter().filter(lost).count()
     }
 
     /// 攻撃を受ける人に、そのタンクを足す・外す。全員外すと、決めていないのと同じになる
@@ -404,9 +416,6 @@ impl Plan {
         }
         self.comments.retain(|c| !matches!(&c.target, CommentTarget::Member { member, .. } if member == member_id));
         self.fix_replies();
-        for e in &mut self.events {
-            e.takers.retain(|t| t != member_id);
-        }
         self.members.retain(|m| m.id != member_id);
         self.clear_missing_targets();
         true

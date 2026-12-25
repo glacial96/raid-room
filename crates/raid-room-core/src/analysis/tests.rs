@@ -764,8 +764,23 @@ fn a_buster_is_judged_by_the_tanks_who_take_it() {
     let mut dps = p.clone();
     dps.set_member_job(&book, "m2", "SAM");
     assert!(dps.takers(&dps.events[0]).is_none());
+    assert_eq!((p.lost_takers(), dps.lost_takers()), (0, 1));
     p.remove_member("m2");
-    assert!(p.events[0].takers.is_empty());
+    assert!(p.takers(&p.events[0]).is_none());
+    assert_eq!(p.lost_takers(), 1);
+}
+
+/// 受ける2人のうち1人の枠が入れ替わっても、残った1人だけで「足りている」と言わない
+#[test]
+fn a_buster_on_both_tanks_stays_short_after_replacing_one_of_them() {
+    let book = SkillBook::bundled();
+    let mut p = buster_plan(Some(2));
+    p.events[0].takers = vec!["m1".into(), "m2".into()];
+    p.add_placement("m1", "rampart", 58.0);
+    assert_eq!(shortfalls(&p, &book).len(), 1);
+    p.remove_member("m2");
+    p.members.push(Member::with_job("m3", "ST", "DRK"));
+    assert_eq!(shortfalls(&p, &book).len(), 1);
 }
 
 #[test]
@@ -819,6 +834,11 @@ fn replacing_events_keeps_or_maps_who_takes_a_buster() {
     p.events[0].takers = vec!["m1".into()];
     replace_events(&mut p, &book, log.clone());
     assert_eq!(p.events[0].takers, vec!["m1"]);
+    // 決めてあった人がタンクでなくなっていれば、ログの値に直す
+    p.members.push(Member::with_job("m3", "D1", "SAM"));
+    p.events[0].takers = vec!["m3".into()];
+    replace_events(&mut p, &book, log.clone());
+    assert_eq!(p.events[0].takers, vec!["m2"]);
     // 結べない人がいれば、決めていないことにする
     log.members[0].job = "GNB".into();
     let mut p = buster_plan(None);

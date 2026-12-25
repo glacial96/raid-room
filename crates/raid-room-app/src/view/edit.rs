@@ -517,28 +517,40 @@ impl PlannerView {
     pub(super) fn remove_member(&mut self, member_id: &str, cx: &mut Context<Self>) {
         let n = self.plan.placements.iter().filter(|p| p.member_id == member_id).count();
         let aimed = self.plan.placements.iter().filter(|p| p.member_id != member_id && p.target.as_deref() == Some(member_id)).count();
+        let lost = self.plan.lost_takers();
         if !self.plan.remove_member(member_id) {
             return;
         }
+        let retake = self.retake_note(lost);
         self.meta.hidden_members.retain(|h| h != member_id);
         self.selection = Selection::None;
         self.lanes.clear();
         self.changed(cx);
         let gone = (n > 0).then(|| format!("割り当て {n} 件も消えました"));
         let turned = (aimed > 0).then(|| format!("この枠に向けたスキル {aimed} 件は対象が外れました"));
-        let more: Vec<String> = gone.into_iter().chain(turned).collect();
+        let more: Vec<String> = gone.into_iter().chain(turned).chain(retake).collect();
         if !more.is_empty() {
             self.status = format!("枠を消しました（{}。元に戻すで戻せます）", more.join("。")).into();
         }
     }
 
     pub(super) fn set_member_job(&mut self, member_id: &str, job: &str, cx: &mut Context<Self>) {
+        let lost = self.plan.lost_takers();
         let removed = self.plan.set_member_job(&self.book, member_id, job);
+        let retake = self.retake_note(lost);
         self.lanes.clear();
         self.changed(cx);
-        if removed > 0 {
-            self.status = format!("ジョブを変えたので、使えなくなったスキルを {removed} 件消しました（元に戻すで戻せます）").into();
+        let gone = (removed > 0).then(|| format!("使えなくなったスキルを {removed} 件消しました"));
+        let more: Vec<String> = gone.into_iter().chain(retake).collect();
+        if !more.is_empty() {
+            self.status = format!("ジョブを変えたので、{}（元に戻すで戻せます）", more.join("。")).into();
         }
+    }
+
+    /// 枠やジョブを変えて、受ける人が分からなくなった T強の知らせ（`before` は変える前の `lost_takers`）
+    fn retake_note(&self, before: usize) -> Option<String> {
+        let n = self.plan.lost_takers().saturating_sub(before);
+        (n > 0).then(|| format!("T強 {n} 件は、受ける人が決まっていない状態になりました"))
     }
 
     /// 名前の入力欄を、選んでいるもの（攻撃・メンバー・プラン）に合わせる（描画の最初に呼ぶ）。

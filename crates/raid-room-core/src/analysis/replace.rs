@@ -40,13 +40,16 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
     let mut same: HashMap<usize, String> = pairs.iter().map(|(li, pi, _)| (*li, plan.events[*pi].id.clone())).collect();
     let unmatched: Vec<String> = plan.events.iter().map(|e| e.id.clone()).filter(|id| !same.values().any(|s| s == id)).collect();
     let members = match_members(plan, &Plan { members: imported.members.clone(), ..Default::default() });
+    // プランで決めてあり、いまも使えるものだけを残す（使えないものは、ログの値に直す）
+    let mut chosen: HashMap<String, Vec<String>> =
+        plan.events.iter().filter(|e| plan.chosen_takers(e).is_some()).map(|e| (e.id.clone(), e.takers.clone())).collect();
     for (li, mut e) in imported.events.into_iter().enumerate() {
         e.takers = to_plan_members(&members, &e.takers);
         match same.remove(&li) {
             Some(id) => {
                 if let Some(o) = plan.event_mut(&id) {
-                    if !o.takers.is_empty() {
-                        e.takers = std::mem::take(&mut o.takers);
+                    if let Some(takers) = chosen.remove(&id) {
+                        e.takers = takers;
                     }
                     *o = BossEvent { id: id.clone(), memo: std::mem::take(&mut o.memo), ..e };
                 }

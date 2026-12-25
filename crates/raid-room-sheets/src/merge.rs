@@ -199,7 +199,7 @@ pub fn merge3(
     book: &SkillBook,
     choices: &HashMap<String, Choice>,
 ) -> (Plan, Vec<Conflict>, MergeNotes) {
-    let names = [remote, local].iter().flat_map(|p| &p.members).map(|m| (m.id.clone(), m.name.clone())).collect();
+    let names = [base, remote, local].iter().flat_map(|p| &p.members).map(|m| (m.id.clone(), m.name.clone())).collect();
     let mut cx = Ctx { names, choices, conflicts: Vec::new(), notes: MergeNotes::default() };
     let (mine, theirs) = (keep_contents(base, local, remote), keep_contents(base, remote, local));
     let mut out = serde_json::to_value(remote).unwrap_or(Value::Null);
@@ -785,6 +785,24 @@ mod tests {
             let (_, c, _) = merge3(&b, &l, &r, &SkillBook::bundled(), &choices);
             assert_eq!(c.len(), 1);
         }
+    }
+
+    #[test]
+    fn removing_a_slot_does_not_count_as_editing_its_busters() {
+        let mut b = base();
+        b.events[0].takers = vec!["m1".into(), "m2".into()];
+        let (mut l, mut r) = (b.clone(), b.clone());
+        let id = l.events[0].id.clone();
+        l.remove_event(&id);
+        r.remove_member("m2");
+        let (p, c, _) = m(&b, &l, &r);
+        assert!(c.is_empty() && p.event(&id).is_none(), "消した攻撃は戻らない");
+        // 消された枠がアプリの直しで残るなら、受ける人も残る
+        let mut l = b.clone();
+        l.members[1].name = "新しい名前".into();
+        let (p, _, _) = m(&b, &l, &r);
+        assert!(p.member("m2").is_some());
+        assert_eq!(p.events[0].takers, vec!["m1", "m2"]);
     }
 
     #[test]

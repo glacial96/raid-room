@@ -2074,6 +2074,10 @@ fn choosing_who_takes_a_buster_changes_the_shortfall(cx: &mut TestAppContext) {
     click(cx, window, "undo");
     click(cx, window, "undo");
     assert!(view.read_with(cx, |v, _| v.plan.event("e2").unwrap().takers.is_empty()));
+    // 受ける人の枠を消したら、受ける人が分からなくなったことを知らせる
+    click(cx, window, "taker-m3");
+    view.update(cx, |v, cx| v.remove_member("m3", cx));
+    assert!(view.read_with(cx, |v, _| v.status.contains("T強 1 件")));
 }
 
 /// 「この攻撃に使える軽減」を素早く2回押しても、置くのは押した1つだけ（置くと一覧が詰まり、別の人のスキルが同じ場所に来る）
