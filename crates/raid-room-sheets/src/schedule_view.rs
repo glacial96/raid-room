@@ -4,11 +4,16 @@
 
 use std::collections::BTreeMap;
 
-use raid_room_core::schedule::{clock_from_fraction, date_from_serial, next_year_if_long_past, parse_clock, read_date};
+use raid_room_core::schedule::{
+    clock_from_fraction, date_from_serial, day_label, next_year_if_long_past, parse_clock, read_date, serial_from_date,
+};
 use raid_room_core::{Attend, Reply, Schedule};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, IN_SCHEDULE, Kept, Line, Notice, SheetEdits, cell_str, kept_line, rehomed, whose};
+use crate::layout::{
+    Block, Columns, Grid, IN_SCHEDULE, Kept, Line, Notice, Restored, SheetEdits, block_notice, cell_str, dropped_names, kept_line, rehomed,
+    unsort_blocks, whose,
+};
 
 /// 固定の列（1行目の見出し）。メンバーの列はこのあと
 pub const SCHEDULE_HEADERS: [&str; 8] = ["ID", "書き出し", "日付", "曜日", "開始", "終了", "メモ", "参加"];
@@ -97,6 +102,50 @@ fn clock_value(v: Option<&serde_json::Value>) -> Option<String> {
     }
 }
 
+/// 一部の列だけが並べ替えられていたら、元に戻した表と、その知らせ。`fixed` は日付・開始・終了・メモの列
+fn unsort_schedule(
+    grid: &Grid,
+    lines: &[Line],
+    fixed: [usize; 4],
+    members: &[(usize, String)],
+) -> Result<Option<(Restored, Notice)>, String> {
+    let at: Vec<Option<usize>> = fixed.into_iter().chain(members.iter().map(|m| m.0)).map(Some).collect();
+    let written = |r: usize, k: usize| lines[r].was.as_ref().map(|w| w[k].clone()).into();
+    let odd = |r: usize, k: usize| {
+        let now = &lines[r].now[k];
+        match k {
+            0 => !now.is_empty() && serial_from_date(now).is_none(),
+            1 | 2 => !now.is_empty() && parse_clock(now).is_none(),
+            3 => false,
+            _ => parse_reply(now).is_none(),
+        }
+    };
+    // どの日も同じ向きに動いたのは、並べ替えではなく、練習日を延ばした（早めた）もの
+    let shifted = |rows: &[usize]| {
+        let days = |r: &usize| Some(serial_from_date(&lines[*r].now[0])? - serial_from_date(&lines[*r].was.as_ref()?[0])?);
+        let days: Vec<f64> = rows.iter().filter_map(days).collect();
+        days.iter().all(|d| *d >= 0.0) || days.iter().all(|d| *d <= 0.0)
+    };
+    let columns = Columns { at: &at, free: &[], written: &written, odd: &odd };
+    let rule = Block { name: 0, alone: 1, lone: &[], shifted: &shifted };
+    let Some(x) = unsort_blocks(grid, lines, &columns, &rule)? else { return Ok(None) };
+    // アプリの日程と同じ「1/8（金）」。開始の時刻は、並べ替えた表ではほかの日のもののことがある
+    let row = |r: usize| day_label(&lines[r].now[0]);
+    let item = |r: usize, k: usize| {
+        let now = &lines[r].now[k];
+        match k.checked_sub(4).map(|m| &members[m].1) {
+            Some(name) if now.is_empty() => format!("{name}（消した）"),
+            // 名前と印のあいだで折り返さない
+            Some(name) => format!("{name}\u{a0}{now}"),
+            None if k == 0 => format!("日付「{}」", day_label(now)),
+            None => format!("{}「{now}」", ["日付", "開始", "終了", "メモ"][k]),
+        }
+    };
+    let dropped: Vec<String> = dropped_names(&x, lines, &rule, fixed[0]).iter().map(|d| day_label(d)).collect();
+    let notice = block_notice(("日程", "練習日"), "「日付」から右", &x.unclear, &dropped, row, item);
+    Ok(Some((x, notice)))
+}
+
 /// 「日程」タブの人の編集を、正本の日程に当てる（docs/specs/schedule.md）。
 ///
 /// - ID のある行: 隠し列（書き出したときの値）と比べて、直したところだけ当てる。日付を消したら、その練習日を消す
@@ -164,7 +213,18 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
         });
         Line { id: get(row, c_id), now, was }
     };
-    let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
+    let trace_all =
+        |grid: &Grid| -> Vec<Line> { grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect() };
+    let restored = unsort_schedule(grid, &trace_all(grid), [c_date, c_start, c_end, c_memo], &member_cols)?;
+    let grid = match &restored {
+        Some((x, notice)) => {
+            out.warnings.push(notice.clone());
+            out.unsorted.insert(IN_SCHEDULE, x.unsorted.clone());
+            &x.grid
+        }
+        None => grid,
+    };
+    let lines = trace_all(grid);
     // 中身がどの練習日のものか（並べ替えとコピー）
     let owners = whose(&lines, 2);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_SCHEDULE, r, id)));

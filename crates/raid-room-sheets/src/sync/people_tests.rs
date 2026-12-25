@@ -329,12 +329,12 @@ pub(super) fn sort_visible(book: &mut Book, tab: &str, rows: std::ops::Range<usi
     let empty = |v: &Value| v.is_null() || v == "" || v == &json!(false);
     let mut order: Vec<usize> = rows.clone().collect();
     let cell = |r: usize, c: usize| t.cells.get(r).and_then(|x| x.get(c)).cloned().unwrap_or_default();
-    // 空のセルは、いつも下
-    order.sort_by_key(|r| (empty(&cell(*r, by)), cell(*r, by).to_string()));
-    if down {
-        let n = order.iter().filter(|r| !empty(&cell(**r, by))).count();
-        order[..n].reverse();
-    }
+    // 空のセルは、いつも下。同じ値の行は、逆順でも元の順のまま
+    let key = |r: &usize| (empty(&cell(*r, by)), cell(*r, by).to_string());
+    order.sort_by(|a, b| {
+        let (a, b) = (key(a), key(b));
+        a.0.cmp(&b.0).then(if down { b.1.cmp(&a.1) } else { a.1.cmp(&b.1) })
+    });
     let taken: Vec<Vec<(Value, Paint)>> = order.iter().map(|r| cols.clone().map(|c| (cell(*r, c), t.paint(*r, c))).collect()).collect();
     for (r, line) in rows.zip(taken) {
         for (c, (v, p)) in cols.clone().zip(line) {
