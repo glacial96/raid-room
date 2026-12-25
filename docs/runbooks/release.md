@@ -47,6 +47,13 @@ FF Logs のクライアントは入れません（作者の決定、2026-12-25�
 サービスアカウントの鍵の JSON を `service_account.json` という名前で設定フォルダ（Windows: `%APPDATA%\RaidRoom\`、Linux: `~/.config/raid-room/`）に置くと、ログインなしで、「リンクを知っている全員が編集できる」シートか、そのアカウントに共有したシートを読み書きします。サービスアカウントは新しいシートを作れないので、シートはブラウザで作って URL を貼ってください。鍵はリポジトリに入れないでください。
 </details>
 
+## 使っている部品のライセンス
+
+MIT や Apache-2.0 の部品は、配るときに著作権表示とライセンスの文を添える決まりなので、一覧（`crates/raid-room-app/assets/third-party-licenses.txt`）を exe に入れ、「?」から開けるようにしています。
+部品を足した・版を上げたら `cargo xtask licenses` で作り直します（忘れると `cargo xtask lint` が止めます）。使ってよいライセンスは `about.toml` に書いてあり、GPL などが混ざると作り直しが失敗します。
+
+FF14 の素材は、寄付や投げ銭も含めて対価を受け取ると使えません（[著作物利用条件](https://support.jp.square-enix.com/rule.php?id=5381&la=0&tag=authc)）。
+
 ## 新しい版を出す
 
 1. 版を上げる PR をマージする: `crates/raid-room-app/Cargo.toml` の `version` と、`CHANGELOG.md` の `## <版>`（この見出しの下が、リリースのページに載る）

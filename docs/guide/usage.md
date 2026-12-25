@@ -156,6 +156,8 @@ Google のログインで「このアプリは Google で確認されていま�
 
 ## 保存先と設定ファイル
 
+何をどこに送るか、消し方は[データの扱い](privacy.md)にあります。
+
 - 編集内容はプランごとに自動保存されます（Windows: `%LOCALAPPDATA%\RaidRoom\plans\`）。
 - スキルアイコンは初回起動時に FF Logs の画像配信から取得し、キャッシュ（`%LOCALAPPDATA%\RaidRoom\icons`）に保存します。
 - 設定フォルダ（Windows: `%APPDATA%\RaidRoom\skills.toml`）にスキル定義を置くと、同梱の定義にスキル1つずつ重ねて上書きできます（`game_version` を書くとそのパッチに、書かなければ最新のパッチに）。

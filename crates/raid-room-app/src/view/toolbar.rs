@@ -19,7 +19,7 @@ impl PlannerView {
                 .h(px(46.0))
                 .bg(panel())
                 .child(self.render_live_bar(cx))
-                .child(self.render_help())
+                .child(self.render_help(cx))
                 .into_any_element();
         }
         // 日程の画面: 部屋の名前と、元に戻す・同期・ヘルプだけ（軽減表の道具は出さない）
@@ -39,7 +39,7 @@ impl PlannerView {
                 .child(self.mine_button(cx))
                 .child(self.sheets_button("Google スプレッドシート（日程も、開いているプランと一緒に同期します）", cx))
                 .child(sep())
-                .child(self.render_help())
+                .child(self.render_help(cx))
                 .into_any_element();
         }
         div()
@@ -202,7 +202,7 @@ impl PlannerView {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Selection::Import, cx))),
             )
             .child(sep())
-            .child(self.render_help())
+            .child(self.render_help(cx))
             .into_any_element()
     }
 
@@ -270,11 +270,12 @@ impl PlannerView {
     }
 
     /// 操作説明（「?」ボタンから開く）
-    fn render_help(&self) -> impl IntoElement {
+    fn render_help(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
         Popover::new("help")
             .anchor(Anchor::TopRight)
             .trigger(Button::new("help-btn").small().ghost().icon(Ic::CircleQuestionMark).tooltip("操作のしかた・このアプリについて"))
-            .content(|_, _, _| {
+            .content(move |_, _, _| {
                 let row = |icon: Ic, text: &'static str| {
                     div()
                         .flex()
@@ -300,7 +301,7 @@ impl PlannerView {
                     .child(row(Ic::MoveHorizontal, "Shift+ホイール 横スクロール"))
                     .child(row(Ic::Undo2, "Ctrl+Z 元に戻す、Ctrl+Y やり直し"))
                     .child(div().h(px(1.0)).my_1().bg(line()))
-                    .child(about())
+                    .child(about(view.clone()))
             })
     }
 
@@ -445,7 +446,7 @@ impl PlannerView {
 }
 
 /// このアプリについて（版・著作権表示・ライセンス）。操作説明の下に出す
-fn about() -> impl IntoElement {
+fn about(view: Entity<PlannerView>) -> impl IntoElement {
     let small = |text: &'static str| div().text_xs().text_color(text_dim()).child(text);
     div()
         .id("about")
@@ -467,16 +468,38 @@ fn about() -> impl IntoElement {
         .child(small("ゲームの名前・スキルの名前やアイコンなど、ゲームの素材の著作権は株式会社スクウェア・エニックスにあります。FINAL FANTASY は株式会社スクウェア・エニックス・ホールディングスの登録商標です。"))
         .child(small("© SQUARE ENIX"))
         .child(small("このアプリのプログラムは MIT ライセンスです。"))
-        .when_some(platform::update::repo(), |d, repo| {
-            let url = format!("https://github.com/{repo}");
-            d.child(
-                Button::new("about-repo")
-                    .xsmall()
-                    .ghost()
-                    .icon(Ic::Link)
-                    .label("配布ページ")
-                    .tooltip(url.clone())
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            )
-        })
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .child(
+                    Button::new("about-licenses")
+                        .xsmall()
+                        .ghost()
+                        .icon(Ic::Info)
+                        .label("使っている部品のライセンス")
+                        .tooltip("文字のファイルとして開きます")
+                        .on_click(move |_, _, cx| match platform::write_licenses() {
+                            Ok(path) => cx.open_with_system(&path),
+                            Err(e) => view.update(cx, |this, cx| {
+                                this.status = format!("ライセンスの一覧を開けませんでした: {e}").into();
+                                cx.notify();
+                            }),
+                        }),
+                )
+                .when_some(platform::update::repo(), |d, repo| {
+                    let link = |id: &'static str, label: &'static str, url: String| {
+                        Button::new(id)
+                            .xsmall()
+                            .ghost()
+                            .icon(Ic::Link)
+                            .label(label)
+                            .tooltip(url.clone())
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                    };
+                    let page = format!("https://github.com/{repo}");
+                    d.child(link("about-privacy", "データの扱い", format!("{page}/blob/main/docs/guide/privacy.md")))
+                        .child(link("about-repo", "配布ページ", page))
+                }),
+        )
 }
