@@ -719,7 +719,16 @@ impl PlannerView {
                         .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
                         .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child(s.label())),
                 )
-                .child(field(Ic::CalendarDays, "日付", 0).child(self.date_button(id, cx)))
+                .child(
+                    // ほかの欄と左端をそろえる
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .pl(px(22.0))
+                        .child(self.bound_field(&self.days.inputs[0], cx).flex_1())
+                        .child(self.date_button(id, cx)),
+                )
                 .children(refused(0..1))
                 .children(self.render_date_calendar(s, cx))
                 .child(div().flex().gap_2().child(div().flex_1().child(field(Ic::Clock, "開始", 1))).child(div().flex_1().child(field(

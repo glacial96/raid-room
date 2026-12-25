@@ -164,7 +164,7 @@ impl PlannerView {
     pub(super) fn date_button(&self, id: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
         let id = id.to_string();
         let open = self.days.calendar.moving.as_ref() == Some(&id);
-        icon_btn("session-calendar", Ic::ChevronDown, "カレンダーから選ぶ").selected(open).on_click(cx.listener(move |this, _, _, cx| {
+        icon_btn("session-calendar", Ic::CalendarDays, "カレンダーから選ぶ").selected(open).on_click(cx.listener(move |this, _, _, cx| {
             let date = this.room.schedule.get(&id).map(|s| s.date.clone()).unwrap_or_default();
             let c = &mut this.days.calendar;
             c.moving = (!open).then(|| id.clone());
@@ -186,6 +186,14 @@ impl PlannerView {
         let start = clock[0].clone().unwrap_or_default();
         let same = c.picked.iter().filter(|d| self.room.schedule.has(d, &start)).count();
         let n = c.picked.len() - same;
+        // 「1日を足す」だと、日付（ついたち）に読める
+        let (y, m) = c.month;
+        let month = format!("{y:04}-{m:02}-");
+        let label = match c.picked.iter().filter(|d| !d.starts_with(&month) && !self.room.schedule.has(d, &start)).count() {
+            _ if n == 0 => "練習日を足す".to_string(),
+            0 => format!("{n}件を足す"),
+            others => format!("{n}件を足す（ほかの月の{others}件も）"),
+        };
         let field = |i: usize| {
             let handle = c.clock[i].clone();
             div().flex_1().child(Input::new(&c.clock[i]).small()).on_mouse_down_out(cx.listener(move |this, _, window, cx| {
@@ -221,13 +229,13 @@ impl PlannerView {
             )
             .when(unread, |d| d.child(div().text_xs().text_color(danger()).child("時刻は 21:00 の形で書いてください")))
             .when(!unread && same > 0, |d| {
-                d.child(div().text_xs().text_color(text_dim()).child(format!("同じ時刻の練習日がある {same}日は足しません")))
+                d.child(div().text_xs().text_color(text_dim()).child(format!("同じ時刻の練習日がある{same}件は足しません")))
             })
             .child(
                 Button::new("new-sessions-add")
                     .primary()
                     .w_full()
-                    .label(if n == 0 { "日を選んでください".to_string() } else { format!("{n}日を足す") })
+                    .label(label)
                     .disabled(n == 0 || unread)
                     .on_click(cx.listener(|this, _, window, cx| this.add_picked(window, cx))),
             )
@@ -258,7 +266,7 @@ impl PlannerView {
                     Button::new("pick-every-day")
                         .small()
                         .label("毎日")
-                        .tooltip("この月の、まだ練習日のない日をすべて選ぶ（もう一度押すと外す）")
+                        .tooltip("この月の空いている日をすべて選ぶ・外す")
                         .disabled(self.open_days(None).is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.pick_all(None, cx))),
                 )
@@ -281,7 +289,7 @@ impl PlannerView {
                 .text_xs()
                 .text_color(day_color(w))
                 .child(*name);
-            if how == Use::Move {
+            if how == Use::Move || self.open_days(Some(w)).is_empty() {
                 return cell;
             }
             let tip = SharedString::from(format!("この月の{name}曜をすべて選ぶ・外す"));
@@ -291,11 +299,13 @@ impl PlannerView {
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_all(Some(w), cx)))
         }));
+        // 選んだ日の上の文字。ダークの青は明るいので、濃い色にする
+        let on_picked = if theme::is_dark() { bg() } else { on_bubble() };
         let cell = |i: usize, date: &String| {
             let on = picked(date);
             let closed = how == Use::Add && *date < today;
             let there: Vec<String> = self.room.schedule.sessions.iter().filter(|s| s.date == *date).map(Session::label).collect();
-            let color = if on { on_bubble() } else { day_color((lead + i) % 7) };
+            let color = if on { on_picked } else { day_color((lead + i) % 7) };
             let day = date.clone();
             div()
                 .id(SharedString::from(format!("day-{date}")))
@@ -312,7 +322,7 @@ impl PlannerView {
                 .when(*date == today, |d| d.border_1().border_color(accent()))
                 .child((i + 1).to_string())
                 .when(!there.is_empty(), |d| {
-                    let dot = if on { on_bubble() } else { good() };
+                    let dot = if on { on_picked } else { good() };
                     let tip = SharedString::from(format!("練習日: {}", there.join("、")));
                     d.child(div().absolute().bottom(px(3.0)).size(px(5.0)).rounded_full().bg(dot))
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
