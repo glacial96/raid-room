@@ -179,7 +179,8 @@ impl PlannerView {
     pub(super) fn refresh_live(&mut self) {
         let Some((_, p)) = &self.live.shown else { return };
         let log_book = self.skills.for_plan(&p.pull.plan).unwrap_or(&self.book);
-        let comparable = raid_room_core::comparable(&self.plan, &p.pull);
+        // サンプルは、初めて起動したときに開いている。使う人の予定ではないので比べない
+        let comparable = !raid_room_store::is_sample(&self.plan) && raid_room_core::comparable(&self.plan, &p.pull);
         let planned = (comparable && self.ui.live_compare).then_some((&self.plan, &self.book));
         self.live.table = raid_room_core::pull_table(planned, &p.pull, log_book);
         self.live.comparable = comparable;
@@ -286,16 +287,13 @@ impl PlannerView {
     /// 何回目・どこまで進んだか・印の見方
     fn render_live_summary(&self, p: &LatestPull, cx: &mut Context<Self>) -> impl IntoElement {
         let table = &self.live.table;
-        let mut notes = Vec::new();
-        if !table.unmatched_members.is_empty() {
-            let names: Vec<String> = table
-                .unmatched_members
-                .iter()
-                .filter_map(|id| self.plan.member(id))
-                .map(|m| format!("{}（{}）", m.name, m.job_label()))
-                .collect();
-            notes.push(format!("ログにいない: {}", names.join("、")));
-        }
+        let missing: Vec<String> = table
+            .unmatched_members
+            .iter()
+            .filter_map(|id| self.plan.member(id))
+            .map(|m| format!("{}（{}）", m.name, m.job_label()))
+            .collect();
+        let missing = (!missing.is_empty()).then(|| format!("ログにいない: {}", missing.join("、")));
         let mark = |color: Hsla, text: &'static str| {
             div().flex().items_center().gap_1().child(div().size(px(12.0)).rounded_sm().border_2().border_color(color)).child(text)
         };
@@ -307,10 +305,22 @@ impl PlannerView {
             .px_3()
             .pb_2()
             .child(div().id("live-summary").test_support().flex_none().text_sm().font_weight(FontWeight::SEMIBOLD).child(p.fight.label()))
-            .children(notes.into_iter().map(|n| {
-                div().flex().items_center().gap_1().text_xs().text_color(warn()).child(Icon::new(Ic::TriangleAlert).size(px(12.0))).child(n)
+            // 狭いときは、ここを切って右のチェックを残す（全文はツールチップ）
+            .child(div().flex_1().min_w_0().when_some(missing, |d, n| {
+                let tip = n.clone();
+                d.child(
+                    div()
+                        .id("live-missing")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(warn())
+                        .child(Icon::new(Ic::TriangleAlert).size(px(12.0)).flex_none())
+                        .child(div().min_w_0().truncate().child(n))
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                )
             }))
-            .child(div().flex_1())
             .child(
                 div()
                     .flex()
@@ -360,13 +370,9 @@ impl PlannerView {
     }
 
     fn render_live_row(&self, i: usize, row: &PullRow, book: &SkillBook, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut left = div()
-            .w(px(LIVE_LEFT_W))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(div().w(px(40.0)).flex_none().text_right().text_xs().text_color(text_dim()).child(format_time(row.time)));
+        let mut left = div().w(px(LIVE_LEFT_W)).flex_none().flex().items_center().gap_1p5().child(
+            div().w(px(48.0)).flex_none().whitespace_nowrap().text_right().text_xs().text_color(text_dim()).child(format_time(row.time)),
+        );
         left = match &row.attack {
             None => left.child(div().text_xs().text_color(text_faint()).child("どの全体攻撃・T強にも効かなかった使用")),
             Some(a) => {
@@ -388,8 +394,9 @@ impl PlannerView {
                     )
                     .child(
                         div()
-                            .w(px(58.0))
+                            .w(px(66.0))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_xs()
                             .text_color(warn())
                             .when_some(lower, |d, p| d.child(format!("予定 {}", pct(p)))),

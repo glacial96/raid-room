@@ -1978,6 +1978,26 @@ fn latest_pull_works_without_a_plan(cx: &mut TestAppContext) {
     assert!(has(cx, window, "live-compare-wrap"), "また比べられる");
 }
 
+/// 初めて起動した人に、作った覚えのない予定との違いを出さない
+#[gpui_kit::test]
+fn latest_pull_is_not_compared_with_the_untouched_sample(cx: &mut TestAppContext) {
+    use raid_room_fflogs::Latest;
+    let (window, view) = open(cx, raid_room_store::sample_plan());
+    click(cx, window, "mode-live");
+    let mut pull = live_pull(7, ["全体攻撃", "強攻撃"]);
+    pull.pull.plan = raid_room_store::sample_plan();
+    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(pull)), 0, 0, cx));
+    frame(cx, window);
+    assert!(!has(cx, window, "live-compare-wrap") && view.read_with(cx, |v, _| !v.live.table.compared));
+    // 手を加えたら、使う人の予定として比べる
+    view.update(cx, |v, _| {
+        v.plan.placements.pop();
+        v.refresh_live();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "live-compare-wrap"));
+}
+
 #[gpui_kit::test]
 fn watching_for_new_pulls_stops_when_idle_or_failing(cx: &mut TestAppContext) {
     use raid_room_fflogs::{Error, Latest};
