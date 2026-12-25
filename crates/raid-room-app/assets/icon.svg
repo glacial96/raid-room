@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480" width="480" height="480">
+  <!-- 墨の地に、R。縦の棒は開いた扉（レイドの「部屋」）で、琥珀は中の明かり。直したら tools/make-icon.sh で icon.ico を作り直す -->
+  <rect width="480" height="480" rx="112" fill="#25262b"/>
+  <polygon points="108,76 192,108 192,372 108,404" fill="#f5b841"/>
+  <path d="M216 108H298a82 82 0 0 1 0 164H216V212H292a22 22 0 0 0 0 -44H216Z" fill="#ffffff"/>
+  <path d="M216 292H302L380 372H288L216 308Z" fill="#ffffff"/>
+</svg>

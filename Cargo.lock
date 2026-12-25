@@ -5939,6 +5939,7 @@ name = "raid-room-app"
 version = "0.1.0"
 dependencies = [
  "dirs 7.0.0",
+ "embed-resource",
  "futures-lite",
  "gpui-kit",
  "jiff 1.1.1",
