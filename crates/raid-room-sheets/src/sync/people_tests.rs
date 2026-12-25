@@ -723,3 +723,21 @@ fn an_unreadable_time_on_a_plan_comment_is_kept() {
     assert_eq!(r.sheet_edits.warnings.len(), 1, "{:?}", r.sheet_edits.warnings);
     assert_eq!(s.book().tab("コメント").cells[1][C_TIME], "あとで");
 }
+
+/// 「返信」の見出しを書き換えると、その列に書いたものは取り込めない。黙って見過ごさずに知らせ、書いたものは残す
+#[test]
+fn answers_under_a_renamed_header_are_reported() {
+    use crate::layout::C_REPLY;
+    let (s, mut a, _) = start();
+    a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "散開は北");
+    a.sync(&s);
+    s.edit(|b| {
+        b.tab("コメント").put(0, C_REPLY, json!("返事"));
+        b.tab("コメント").put(1, C_REPLY, json!("了解"));
+    });
+    let r = a.sync(&s);
+    assert!(r.sheet_edits.warnings.iter().any(|w| w.contains("返事")), "{:?}", r.sheet_edits.warnings);
+    assert!(s.book().tab("コメント").cells[1].iter().any(|v| v == "了解"));
+    assert_eq!(s.book().tab("コメント").cells[0][C_REPLY], COMMENT_HEADERS[C_REPLY]);
+    assert!(a.sync(&s).sheet_edits.warnings.is_empty());
+}

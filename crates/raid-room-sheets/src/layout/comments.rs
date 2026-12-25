@@ -107,6 +107,14 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let (c_id, c_time, c_member, c_body, c_author, c_reply) = (c[0], c[1], c[2], c[3], c[4], c[5]);
     // 返信を書く欄は、前の版が書いた表にはない
     let c_answer = find(COMMENT_HEADERS[C_REPLY]);
+    if c_answer.is_none()
+        && let Some(title) = renamed_reply(&head, c_reply, grid)
+    {
+        out.warnings.push(format!(
+            "コメントの見出し「{title}」の列に書いたものは取り込んでいません。返信は「{}」の列に書いてください",
+            COMMENT_HEADERS[C_REPLY]
+        ));
+    }
     let (s_time, s_member, s_body, s_author) = (c[6], c[7], c[8], c[9]);
     let c_target = find(COMMENT_HEADERS[C_TARGET]).unwrap_or(usize::MAX);
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
@@ -256,6 +264,15 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     plan.fix_replies();
     add_answers(plan, answers, &head, grid, &mut out);
     Ok(out)
+}
+
+/// 「返信」の見出しが書き換えられていて、その列に何か書いてあれば、今の見出し（「返信」は「返信先」のすぐ左にある）。
+/// 前の版の表のその場所に人が足した列とは見分けられないので、返信とはみなさない
+fn renamed_reply(head: &[String], c_reply_to: usize, grid: &Grid) -> Option<String> {
+    let c = c_reply_to.checked_sub(1)?;
+    let ours = COMMENT_HEADERS.iter().chain(&COMMENT_SNAP_HEADERS).any(|h| *h == head[c]);
+    let written = grid.iter().skip(1).any(|r| r.get(c).is_some_and(|v| !cell_str(v).is_empty()));
+    (!ours && written).then(|| head[c].clone())
 }
 
 /// 「返信」の欄に書かれたもの
