@@ -1889,6 +1889,37 @@ fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppCo
     click(cx, window, "mode-live");
     frame(cx, window);
     assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.rows.iter().all(|r| r.cells[0].marks.is_empty())));
+    assert!(!has(cx, window, "live-compare-wrap"), "比べられないときは、予定の話を出さない");
+}
+
+/// 軽減表がなくても使える。比べられるときも、比べるかは選べる
+#[gpui_kit::test]
+fn latest_pull_works_without_a_plan(cx: &mut TestAppContext) {
+    use raid_room_fflogs::Latest;
+    let (window, view) = open(cx, Plan::default());
+    click(cx, window, "mode-live");
+    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), 0, 0, cx));
+    frame(cx, window);
+    assert!(has(cx, window, "live-row-1") && !has(cx, window, "live-compare-wrap"));
+    assert!(view.read_with(cx, |v, _| !v.live.table.compared && v.live.table.columns.len() == 2));
+    // 行を押しても、ない軽減表へは移らない
+    click(cx, window, "live-row-1");
+    assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Live));
+    // FF Logs の接続が済んだら、軽減表に取り込むパネルを残さない
+    view.update(cx, |v, _| {
+        v.ff_setup_open = true;
+        v.selection = Selection::Import;
+    });
+    view.update(cx, |v, cx| v.fflogs_connected("つながりました", cx));
+    assert!(view.read_with(cx, |v, _| !v.ff_setup_open && v.selection == Selection::None && v.import_msg.is_none()));
+
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-live");
+    view.update(cx, |v, cx| v.live_checked(&live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), 0, 0, cx));
+    assert!(view.read_with(cx, |v, _| v.live.table.compared));
+    click(cx, window, "live-compare");
+    assert!(view.read_with(cx, |v, _| !v.live.table.compared && !v.storage.load_ui_settings().live_compare));
+    assert!(has(cx, window, "live-compare-wrap"), "また比べられる");
 }
 
 #[gpui_kit::test]

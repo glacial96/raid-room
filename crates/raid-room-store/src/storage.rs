@@ -350,6 +350,8 @@ pub struct UiSettings {
     pub import_anonymize: bool,
     /// ログの取り込みで、被弾のない詠唱（ギミックの名前）も攻撃の行にする
     pub import_casts: bool,
+    /// 「直前の回」で、開いている軽減表の予定と比べる（同じボスのときだけ）
+    pub live_compare: bool,
 }
 
 impl Default for UiSettings {
@@ -366,6 +368,7 @@ impl Default for UiSettings {
             me: Default::default(),
             import_anonymize: false,
             import_casts: true,
+            live_compare: true,
         }
     }
 }

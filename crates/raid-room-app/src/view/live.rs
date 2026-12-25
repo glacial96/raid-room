@@ -32,6 +32,8 @@ pub(super) struct LiveLog {
     /// 表示している回と、それを取ったレポートのコード
     shown: Option<(String, LatestPull)>,
     pub(super) table: PullTable,
+    /// 開いている軽減表と比べられる（同じボス）
+    pub(super) comparable: bool,
     /// ほかの画面を見ているあいだに新しい回が入った
     pub(super) unread: bool,
     scroll: ScrollHandle,
@@ -55,6 +57,7 @@ impl LiveLog {
             msg: None,
             shown: None,
             table: PullTable::default(),
+            comparable: false,
             unread: false,
             scroll: ScrollHandle::new(),
             _sub: sub,
@@ -172,11 +175,14 @@ impl PlannerView {
         self.live.scroll.scroll_to_bottom();
     }
 
-    /// 表を、今のプランで作り直す
+    /// 表を作り直す。表はログだけで作り、比べられる軽減表を開いていれば、予定との違いを足す
     pub(super) fn refresh_live(&mut self) {
         let Some((_, p)) = &self.live.shown else { return };
         let log_book = self.skills.for_plan(&p.pull.plan).unwrap_or(&self.book);
-        self.live.table = raid_room_core::pull_table(&self.plan, &self.book, &p.pull, log_book);
+        let comparable = raid_room_core::comparable(&self.plan, &p.pull);
+        let planned = (comparable && self.ui.live_compare).then_some((&self.plan, &self.book));
+        self.live.table = raid_room_core::pull_table(planned, &p.pull, log_book);
+        self.live.comparable = comparable;
     }
 
     fn set_live_auto(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -200,15 +206,15 @@ impl PlannerView {
 
     // ─── 描画 ───
 
-    pub(super) fn render_live(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// ログの URL と取得（ツールバーの場所に出す）
+    pub(super) fn render_live_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let live = &self.live;
-        let bar = div()
+        div()
+            .flex_1()
+            .min_w_0()
             .flex()
-            .flex_none()
             .items_center()
             .gap_2()
-            .px_3()
-            .h(px(44.0))
             .child(Icon::new(Ic::Timer).size(px(16.0)).text_color(accent()))
             .child(div().flex_none().text_base().font_weight(FontWeight::BOLD).child("直前の回"))
             .child(
@@ -237,8 +243,12 @@ impl PlannerView {
                     }),
             )
             .when(live.watching && !live.busy, |d| d.child(div().text_xs().text_color(text_faint()).child("次の回を待っています")))
-            .when_some(live.msg.clone(), |d, m| d.child(div().flex_1().min_w_0().truncate().text_xs().text_color(warn()).child(m)));
-        let page = div().flex_1().min_w_0().h_full().flex().flex_col().child(bar);
+            .when_some(live.msg.clone(), |d, m| d.child(div().flex_1().min_w_0().truncate().text_xs().text_color(warn()).child(m)))
+    }
+
+    pub(super) fn render_live(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let live = &self.live;
+        let page = div().flex_1().min_w_0().h_full().flex().flex_col().pt_2();
         let Some((_, pull)) = &live.shown else {
             return page.child(
                 div()
@@ -265,7 +275,7 @@ impl PlannerView {
             }
             list = list.child(self.render_live_row(i, row, book, cx));
         }
-        page.child(self.render_live_summary(pull))
+        page.child(self.render_live_summary(pull, cx))
             .child(self.render_live_header(&pull.pull.plan, &table.columns))
             .when(table.rows.is_empty(), |d| {
                 d.child(div().p_3().text_sm().text_color(text_dim()).child("この回には、全体攻撃・T強がありませんでした"))
@@ -274,12 +284,9 @@ impl PlannerView {
     }
 
     /// 何回目・どこまで進んだか・印の見方
-    fn render_live_summary(&self, p: &LatestPull) -> impl IntoElement {
+    fn render_live_summary(&self, p: &LatestPull, cx: &mut Context<Self>) -> impl IntoElement {
         let table = &self.live.table;
         let mut notes = Vec::new();
-        if !table.compared {
-            notes.push("開いているプランと攻撃が合わないので、予定とは比べていません".to_string());
-        }
         if !table.unmatched_members.is_empty() {
             let names: Vec<String> = table
                 .unmatched_members
@@ -313,24 +320,41 @@ impl PlannerView {
                     .text_xs()
                     .text_color(text_dim())
                     .child("薄いアイコン: 前から続いている効果")
-                    .when(table.compared, |d| d.child(mark(danger(), "使わなかった")).child(mark(warn(), "ずれて効かなかった"))),
+                    .when(table.compared, |d| d.child(mark(danger(), "使わなかった")).child(mark(warn(), "ずれて効かなかった")))
+                    // 比べられる軽減表を開いているときだけ出す（軽減表を使わない人には関係がない）
+                    .when(self.live.comparable, |d| {
+                        let tip = format!(
+                            "開いている軽減表「{}」の予定で効くはずだったのに、効いていなかったものに印を付けます",
+                            self.plan.title
+                        );
+                        d.child(
+                            div()
+                                .id("live-compare-wrap")
+                                .test_support()
+                                .child(
+                                    checkbox::Checkbox::new("live-compare").label("予定と比べる").checked(self.ui.live_compare).on_click(
+                                        cx.listener(|this, v: &bool, _, cx| {
+                                            this.ui.live_compare = *v;
+                                            this.save_ui(cx);
+                                        }),
+                                    ),
+                                )
+                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                        )
+                    }),
             )
     }
 
     fn render_live_header(&self, log: &Plan, columns: &[PullColumn]) -> impl IntoElement {
-        let mut row = live_row_base().h(px(26.0)).border_b_1().border_color(line()).child(div().w(px(LIVE_LEFT_W)).flex_none());
+        let mut row = live_row_base().h(px(38.0)).border_b_1().border_color(line()).child(div().w(px(LIVE_LEFT_W)).flex_none());
         for c in columns {
             // 名前と色はプランのもの（結べなければログのもの）
             let member = c.plan_member.as_ref().and_then(|id| self.plan.member(id)).or_else(|| log.member(&c.log_member));
-            row = row.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when_some(member, |d, m| d.text_color(member_color(m)).child(m.name.clone())),
-            );
+            row = row.child(div().flex_1().min_w_0().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).when_some(member, |d, m| {
+                d.text_color(member_color(m))
+                    .child(div().truncate().child(m.name.clone()))
+                    .child(div().truncate().font_weight(FontWeight::NORMAL).text_color(text_faint()).child(m.job_label()))
+            }));
         }
         row
     }
