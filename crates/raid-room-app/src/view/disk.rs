@@ -89,10 +89,11 @@ impl PlannerView {
             .bg(warn().opacity(0.14))
             .text_sm()
             .child(Icon::new(Ic::TriangleAlert).size(px(15.0)).flex_none().text_color(warn()))
-            .child(div().min_w_0().child("この軽減表は、ほかのウィンドウでも直されました。ここでの編集はまだ保存していません"))
+            .child(div().min_w_0().child("軽減表が、ほかのウィンドウでも直されました。ここでの編集はまだ保存していません"))
             .child(Button::new("merge-disk").xsmall().primary().flex_none().label("両方を合わせて保存").on_click(cx.listener(
                 |this, _, window, cx| {
-                    this.merge_disk(window, cx);
+                    // 結果は下の帯に出る
+                    let _ = this.merge_disk(window, cx);
                 },
             )))
     }
