@@ -1306,6 +1306,61 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
     });
 }
 
+/// 枠がほかの人に消されて同期で外れたものは、シートのパネルを開いていなくても分かり、書きかけのコメントも残る
+#[gpui_kit::test]
+fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let member = plan.members[0].clone();
+    let slot = |time: f32| raid_room_core::CommentTarget::Member { member: member.id.clone(), time };
+    plan.add_comment(slot(5.0), "MT", "南で受ける");
+    let (window, view) = open(cx, plan.clone());
+    view.update(cx, |v, _| v.selection = Selection::Slot { member_id: member.id.clone(), time: 5.0 });
+    frame(cx, window);
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value("書きかけ", w, cx)))
+    })
+    .unwrap();
+    view.update(cx, |v, cx| {
+        let mut synced = plan.clone();
+        synced.remove_member(&member.id);
+        finish_sync(v, &plan, Some(&plan), &synced, &Default::default(), cx);
+        assert!(v.sheet_unread && v.status.as_ref() == "同期の知らせが 1件あります", "{}", v.status);
+        assert_eq!(v.sheet_warnings.len(), 1, "{:?}", v.sheet_warnings);
+    });
+    frame(cx, window);
+    click(cx, window, "open-sheets");
+    frame(cx, window);
+    view.read_with(cx, |v, _| assert!(!v.sheet_unread && v.status.is_empty()));
+    click(cx, window, "open-notes");
+    frame(cx, window);
+    view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "書きかけ"));
+}
+
+/// シートのパネルから同期したときも、行き先のなくなった書きかけは、プラン全体のコメントの欄に見えている
+#[gpui_kit::test]
+fn a_moved_draft_is_visible_after_syncing_from_the_panel(cx: &mut TestAppContext) {
+    let plan = small_plan();
+    let event = plan.events[0].id.clone();
+    let (window, view) = open(cx, plan.clone());
+    view.update(cx, |v, _| v.selection = Selection::Event(event.clone()));
+    frame(cx, window);
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value("書きかけ", w, cx)))
+    })
+    .unwrap();
+    click(cx, window, "open-sheets");
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        let mut synced = plan.clone();
+        synced.remove_event(&event);
+        finish_sync(v, &plan, Some(&plan), &synced, &Default::default(), cx);
+    });
+    frame(cx, window);
+    click(cx, window, "open-notes");
+    frame(cx, window);
+    view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "書きかけ"));
+}
+
 /// 別のプランを見て戻ってきても、元に戻せる。ほかで直されていたら、古い履歴で上書きしない
 #[gpui_kit::test]
 fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {
@@ -1551,7 +1606,8 @@ fn finish_sync(
         joined: base.is_none(),
         link: v.history.link(),
     };
-    v.sheet_synced(report, sent, cx);
+    let done = v.sheet_synced(report, sent, cx);
+    v.tell_sheet_result(done);
 }
 
 /// 同期を待つあいだにアプリで直したものは消えず、次の同期で書くものとして残る

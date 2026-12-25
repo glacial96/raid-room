@@ -28,7 +28,7 @@ impl DamageType {
 ///
 /// 枠は「ジョブまで決まっている」「ロールだけ決まっている（`slot_role`）」「空き（どちらもなし）」のどれか。
 /// 軽減の割り当て（`Placement::member_id`）は枠に付くので、ジョブが決まっても割り当ては残る（docs/specs/party-slots.md）。
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Member {
     pub id: String,
     /// 表示名（キャラ名やMT/STなど）
@@ -141,7 +141,7 @@ pub struct Phase {
     pub start: f32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BossEvent {
     pub id: String,
     pub time: f32,
@@ -197,7 +197,7 @@ pub fn group_digits(v: u64) -> String {
     out
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placement {
     pub id: String,
     pub member_id: String,
@@ -365,7 +365,7 @@ impl Plan {
         id
     }
 
-    /// 枠を消す。その枠の割り当てとメモも消える。最後の1枠は消さない（消したら true）
+    /// 枠を消す。その枠の割り当てとメモも消え、その枠に向けていたスキルは使う人自身に向く。最後の1枠は消さない（消したら true）
     pub fn remove_member(&mut self, member_id: &str) -> bool {
         if self.members.len() <= 1 || self.member(member_id).is_none() {
             return false;
@@ -377,7 +377,16 @@ impl Plan {
         self.comments.retain(|c| !matches!(&c.target, CommentTarget::Member { member, .. } if member == member_id));
         self.fix_replies();
         self.members.retain(|m| m.id != member_id);
+        self.clear_missing_targets();
         true
+    }
+
+    /// いない枠に向いているスキルを、使う人自身に向ける（シートは、いない人を対象に書けない）
+    pub fn clear_missing_targets(&mut self) {
+        let Plan { members, placements, .. } = self;
+        for p in placements {
+            p.target.take_if(|t| members.iter().all(|m| m.id != *t));
+        }
     }
 
     /// その枠で置けなくなったスキルの配置を消し、件数を返す
@@ -450,6 +459,16 @@ impl Plan {
         let id = self.new_id("c");
         self.comments.push(Comment { id: id.clone(), target, author: author.to_string(), body: body.to_string(), reply_to: None });
         id
+    }
+
+    /// コメントを付ける先が、このプランにあるか
+    pub fn has_target(&self, target: &CommentTarget) -> bool {
+        match target {
+            CommentTarget::Event(id) => self.event(id).is_some(),
+            CommentTarget::Placement(id) => self.placement(id).is_some(),
+            CommentTarget::Member { member, .. } => self.member(member).is_some(),
+            CommentTarget::Time(_) | CommentTarget::Plan => true,
+        }
     }
 
     /// コメントに返信する。返信先が見つからなければ None。
@@ -694,8 +713,12 @@ mod tests {
         assert_eq!(p.placements.len(), 1);
         // 枠を消すと割り当ても消える。最後の1枠は消せない
         p.add_comment(CommentTarget::Member { member: mt.clone(), time: 5.0 }, "A", "挑発");
+        // ほかの人がその枠に向けていたスキルは残る
+        let cover = p.add_placement(&d1, "whm_aquaveil", 20.0);
+        p.placement_mut(&cover).unwrap().target = Some(mt.clone());
         assert!(p.remove_member(&mt));
-        assert!(p.placements.is_empty() && p.comments.is_empty());
+        assert_eq!((p.placements.len(), &p.placements[0].target), (1, &None));
+        assert!(p.comments.is_empty());
         assert!(p.remove_member(&d1) && p.remove_member(&caster));
         assert!(!p.remove_member(&empty), "最後の1枠");
         // slot_role のない書き方（ジョブが決まっている枠）も読める

@@ -367,6 +367,9 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
     }
     let rows: Vec<Row> = rows.into_values().collect();
     let name_of = |id: &str| plan.member(id).map(|m| m.name.clone()).unwrap_or_default();
+    // 対象がいない枠なら、使う人自身（空のセルを書くと、次の同期で「人が消した」と読んでしまう）
+    let target_of =
+        |p: &raid_room_core::plan::Placement| p.target.clone().filter(|t| plan.member(t).is_some()).unwrap_or_else(|| p.member_id.clone());
     let cells = rows
         .iter()
         .map(|row| {
@@ -374,7 +377,7 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
                 .iter()
                 .map(|col| match taken.get(&(row.id.clone(), col.key.clone())) {
                     None => Cell::Empty,
-                    Some(p) if col.targeted() => Cell::Target(name_of(p.target.as_deref().unwrap_or(&p.member_id))),
+                    Some(p) if col.targeted() => Cell::Target(name_of(&target_of(p))),
                     Some(_) => Cell::Checked,
                 })
                 .collect()
@@ -397,7 +400,7 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
             let mut snap = RowSnap { event: plan.event(&r.id).map(event_snap), phase: Some(phase.clone()), ..Default::default() };
             for col in &columns {
                 if let Some(p) = taken.get(&(r.id.clone(), col.key.clone())) {
-                    let target = col.targeted().then(|| p.target.clone().unwrap_or_else(|| p.member_id.clone()));
+                    let target = col.targeted().then(|| target_of(p));
                     snap.cells.insert(col.key.clone(), CellSnap { placement: p.id.clone(), target });
                 }
             }
