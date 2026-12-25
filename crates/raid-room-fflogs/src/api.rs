@@ -11,10 +11,14 @@ use crate::Error;
 
 const TOKEN_URL: &str = "https://www.fflogs.com/oauth/token";
 
+/// API の送り先。返ってくる技やスキルの名前の言語は、送り先のホストで決まる（www なら英語）。
+/// スキルは日本語の名前で照合するので、貼られた URL がどの言語のものでも、いつも日本語のホストに送る
+const API_HOST: &str = "ja.fflogs.com";
+
 /// レポートURL（例: https://ja.fflogs.com/reports/ABC123?fight=6）の中身。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportRef {
-    /// "ja.fflogs.com" など。API もこのホストに投げる。
+    /// 貼られた URL のホスト（"www.fflogs.com" など）。API の送り先には使わない（`API_HOST`）
     pub host: String,
     pub code: String,
     /// 戦闘の番号。URL になければ None（どれのことか分からないので、選んでもらう）
@@ -32,7 +36,7 @@ impl ReportRef {
         let rest =
             url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://")).ok_or_else(|| Error::BadUrl(url.into()))?;
         let (host, path) = rest.split_once('/').ok_or_else(|| Error::BadUrl(url.into()))?;
-        // ログインした人のトークンを送る先になるので、FF Logs のほかには決して送らない
+        // FF Logs のほかの URL は受け付けない
         let plain = host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
         if !plain || !(host == "fflogs.com" || host.ends_with(".fflogs.com")) {
             return Err(Error::BadUrl(url.into()));
@@ -379,8 +383,8 @@ pub async fn fetch_icon(http: &SharedHttp, file: &str) -> Result<Vec<u8>, Error>
 }
 
 impl Client {
-    async fn gql(&self, host: &str, query: &str, variables: Value) -> Result<Value, Error> {
-        let url = format!("https://{host}/api/v2/{}", self.endpoint);
+    async fn gql(&self, query: &str, variables: Value) -> Result<Value, Error> {
+        let url = format!("https://{API_HOST}/api/v2/{}", self.endpoint);
         let req = Request::post(url).bearer(&self.token).json(&json!({ "query": query, "variables": variables }).to_string());
         let res = self.http.send(req).await.map_err(|e| Error::Http(e.to_string()))?;
         let v = read_json(res)?;
@@ -421,7 +425,6 @@ impl Client {
         while let Some(s) = st {
             let rep = self
                 .gql(
-                    &r.host,
                     r#"query($code:String,$f:[Int],$s:Float,$e:Float,$dt:EventDataType,$h:HostilityType,$res:Boolean,$x:String) {
                         reportData { report(code:$code) {
                           events(fightIDs:$f, startTime:$s, endTime:$e, dataType:$dt, hostilityType:$h, includeResources:$res, filterExpression:$x, limit:10000) { data nextPageTimestamp }
@@ -491,7 +494,6 @@ impl Client {
     pub async fn fetch_latest(&self, r: &ReportRef, known: Option<u64>) -> Result<Latest<(Fight, RawFight)>, Error> {
         let rep = self
             .gql(
-                &r.host,
                 r#"query($code:String) { reportData { report(code:$code) {
                     fights { id name startTime endTime kill encounterID difficulty inProgress fightPercentage }
                     zone { difficulties { id name } encounters { id name } }
@@ -524,7 +526,6 @@ impl Client {
     async fn fetch_meta(&self, r: &ReportRef) -> Result<Meta, Error> {
         let meta = self
             .gql(
-                &r.host,
                 r#"query($code:String) { reportData { report(code:$code) {
                 title
                 startTime
@@ -607,6 +608,32 @@ mod tests {
         assert_eq!(c.bosses.iter().map(|b| b.pulls).collect::<Vec<_>>(), vec![2, 1]);
         assert_eq!(at(Some(5)).url(), "https://ja.fflogs.com/reports/abc?fight=5");
         assert!(Meta(json!({ "fights": [] })).choices(&at(None)).is_err());
+    }
+
+    /// 英語の URL を貼っても、日本語の名前で返ってくるホストに問い合わせる（英語の名前では、軽減が1つも照合できない）
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn any_url_is_read_in_japanese() {
+        struct Urls(std::sync::Mutex<Vec<String>>);
+        impl raid_room_net::Http for Urls {
+            fn send(&self, req: Request) -> raid_room_net::BoxFuture<'_, Result<raid_room_net::Response, raid_room_net::NetError>> {
+                self.0.lock().unwrap().push(req.url);
+                let fight = json!({ "id": 1, "name": "ボス", "encounterID": 5, "startTime": 0, "endTime": 90_000 });
+                let report = json!({ "fights": [fight], "events": { "data": [], "nextPageTimestamp": null } });
+                let body = json!({ "data": { "reportData": { "report": report } } }).to_string().into_bytes();
+                Box::pin(async move { Ok(raid_room_net::Response { status: 200, body }) })
+            }
+        }
+        let http = std::sync::Arc::new(Urls(Default::default()));
+        let client = Client::with_user_token(http.clone(), "t".into());
+        let r = ReportRef::parse("https://www.fflogs.com/reports/abc?fight=1").unwrap();
+        futures_lite::future::block_on(async {
+            assert!(matches!(client.fetch_fight(&r).await, Ok(Fetched::Done(_))));
+            assert!(matches!(client.fetch_pulls(&r).await, Ok(Fetched::Done(_))));
+            assert!(matches!(client.fetch_latest(&r, None).await, Ok(Latest::New(_))));
+        });
+        let urls = http.0.lock().unwrap();
+        assert!(urls.len() > 3 && urls.iter().all(|u| u == "https://ja.fflogs.com/api/v2/user"), "{urls:?}");
     }
 
     #[test]
