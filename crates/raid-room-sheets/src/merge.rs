@@ -384,7 +384,8 @@ fn drop_orphans(plan: &mut Plan, base: &Plan, local: &Plan, remote: &Plan, book:
     }
 
     // 手元にあったのに、付いていたものごと消えたメモ（自分で消したものは手元にない）
-    let gone: Vec<&raid_room_core::Comment> = local.comments.iter().filter(|c| plan.comments.iter().all(|x| x.id != c.id)).collect();
+    let gone: Vec<&raid_room_core::Comment> =
+        local.comments.iter().filter(|c| !c.is_removed() && plan.comments.iter().all(|x| x.id != c.id)).collect();
     let memos = |on: &dyn Fn(&CommentTarget) -> bool| -> Vec<String> {
         gone.iter().filter(|c| on(&c.target)).map(|c| format!("「{}」", c.body)).collect()
     };

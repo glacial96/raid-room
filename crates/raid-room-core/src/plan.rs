@@ -247,6 +247,21 @@ pub struct Comment {
     pub reply_to: Option<String>,
 }
 
+/// 返信の付いたコメントを消したあとに残す、元のコメントの本文（書いた人は空）
+const REMOVED_BODY: &str = "（消されたコメント）";
+
+impl Comment {
+    /// 本文は消され、返信の置き場所としてだけ残っている（返信がなくなれば一緒に消える）
+    pub fn is_removed(&self) -> bool {
+        self.body == REMOVED_BODY && self.author.is_empty() && self.reply_to.is_none()
+    }
+
+    /// 書いた人と本文を1行で
+    pub fn line(&self) -> String {
+        if self.author.is_empty() { self.body.clone() } else { format!("{}：{}", self.author, self.body) }
+    }
+}
+
 /// プランの保存形式の版。形を変えたら上げて、`Plan::migrate` に古い版からの移し方を足す。
 /// 足すだけの変更（`#[serde(default)]` の項目）なら上げなくてよい
 ///
@@ -482,12 +497,29 @@ impl Plan {
         Some(id)
     }
 
-    /// コメントを消す。返信も一緒に消える。
+    pub fn replies_to<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Comment> {
+        self.comments.iter().filter(move |c| c.reply_to.as_deref() == Some(id))
+    }
+
+    /// コメントを消す。返信が付いていれば、ほかの人の書いたものと会話のまとまりを残すため、本文と書いた人だけを消す
     pub fn remove_comment(&mut self, id: &str) {
-        self.comments.retain(|c| c.id != id && c.reply_to.as_deref() != Some(id));
+        if self.replies_to(id).next().is_none() {
+            self.comments.retain(|c| c.id != id);
+        } else if let Some(c) = self.comments.iter_mut().find(|c| c.id == id) {
+            c.body = REMOVED_BODY.into();
+            c.author.clear();
+        }
+        self.drop_empty_threads();
+    }
+
+    /// 返信がなくなった「消されたコメント」を外す
+    fn drop_empty_threads(&mut self) {
+        let parents: std::collections::HashSet<String> = self.comments.iter().filter_map(|c| c.reply_to.clone()).collect();
+        self.comments.retain(|c| !c.is_removed() || parents.contains(&c.id));
     }
 
     /// 返信の対象を返信先に合わせる。返信先がなくなった返信は、ふつうのコメントにする。
+    /// 返信がなくなった「消されたコメント」は外す（最後の返信を2人が別々に消したとき、合わせたあとに残るため）
     pub fn fix_replies(&mut self) {
         let roots: Vec<(String, CommentTarget)> =
             self.comments.iter().filter(|c| c.reply_to.is_none()).map(|c| (c.id.clone(), c.target.clone())).collect();
@@ -499,6 +531,7 @@ impl Plan {
                 }
             }
         }
+        self.drop_empty_threads();
     }
 
     /// 対象についたコメントを、返信をそれぞれの返信先のすぐ後ろに並べて返す（返信は true）
@@ -506,7 +539,7 @@ impl Plan {
         let mut out = Vec::new();
         for c in self.comments_for(target).filter(|c| c.reply_to.is_none()) {
             out.push((c, false));
-            for r in self.comments.iter().filter(|r| r.reply_to.as_deref() == Some(c.id.as_str())) {
+            for r in self.replies_to(&c.id) {
                 out.push((r, true));
             }
         }
@@ -676,7 +709,13 @@ mod tests {
         p.comments[0].target = CommentTarget::Time(3.0);
         p.fix_replies();
         assert!(p.comments.iter().all(|c| c.target == CommentTarget::Time(3.0)));
+        // 返信の付いたコメントを消しても、返信と会話のまとまりは残る。返信がなくなれば、元のコメントも消える
         p.remove_comment(&a);
+        assert!(p.comments[0].is_removed() && p.comments[0].line() == "（消されたコメント）");
+        assert_eq!(p.comment_threads(&CommentTarget::Time(3.0)).iter().map(|(_, r)| *r).collect::<Vec<_>>(), [false, true, true]);
+        p.remove_comment(&r);
+        assert_eq!(p.comments.len(), 2);
+        p.remove_comment(&rr);
         assert!(p.comments.is_empty());
     }
 

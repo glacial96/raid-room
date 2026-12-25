@@ -1028,7 +1028,7 @@ mod tests {
         assert!(apply_comment_edits(&mut p.clone(), &vec![vec![json!("x")]]).is_err());
     }
 
-    /// 返信先の行だけを消すと、返信はふつうのコメントとして残る
+    /// 返信先の行だけを消すと、返信は「（消されたコメント）」の下に残る
     #[test]
     fn deleting_a_parent_row_keeps_its_replies() {
         let p = with_comments();
@@ -1037,7 +1037,8 @@ mod tests {
         let mut q = p.clone();
         apply_comment_edits(&mut q, &g).unwrap();
         let reply = q.comments.iter().find(|c| c.body == "了解").unwrap();
-        assert!(reply.reply_to.is_none());
+        let parent = q.comments.iter().find(|c| Some(&c.id) == reply.reply_to.as_ref()).unwrap();
+        assert!(parent.is_removed());
     }
 
     #[test]

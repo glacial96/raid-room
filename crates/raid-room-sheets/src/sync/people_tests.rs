@@ -5,7 +5,7 @@ use raid_room_core::{Attend, DamageType};
 
 use super::fake::{Book, FakeSheets};
 use super::guide::DUTY_TABLE_HEAD;
-use super::race_tests::{assert_settled, attack_row, rename_attack, start};
+use super::race_tests::{App, assert_settled, attack_row, rename_attack, start};
 use super::*;
 use crate::layout::{COL_TAG, COL_TIME};
 use crate::member_view::M_NAME;
@@ -621,6 +621,46 @@ fn answers_become_replies_under_their_comment() {
     assert!(r.sheet_edits.warnings.iter().any(|w| w.to_string().contains("やっぱりいい")), "{r:?}");
     assert!(filled(&mut s.book()).contains(&"やっぱりいい".to_string()));
     assert_settled(&s, &mut a);
+}
+
+/// 返信の付いたコメントを、アプリで消しても、シートで内容や行を消しても、返信はその下に残る。返信もなくなれば、元のコメントも消える
+#[test]
+fn replies_stay_under_a_removed_comment() {
+    use crate::layout::C_BODY;
+    let how: [(&str, fn(&FakeSheets, &mut App, &str)); 3] = [
+        ("アプリ", |_, a, id| a.plan.remove_comment(id)),
+        ("内容", |s, _, _| {
+            s.edit(|b| {
+                let r = row_of(b, "コメント", "散開は北");
+                b.tab("コメント").put(r, C_BODY, json!(""));
+            })
+        }),
+        ("行", |s, _, _| {
+            s.edit(|b| {
+                let r = row_of(b, "コメント", "散開は北");
+                b.tab("コメント").resize(false, true, r, r + 1).unwrap();
+            })
+        }),
+    ];
+    for (name, remove) in how {
+        let (s, mut a, mut b) = start();
+        let id = a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "散開は北");
+        let reply = a.plan.add_reply(&id, "ST", "了解").unwrap();
+        a.sync(&s);
+        b.sync(&s);
+        remove(&s, &mut a, &id);
+        a.sync(&s);
+        b.sync(&s);
+        for p in [&a.plan, &b.plan] {
+            let got: Vec<_> = p.comments.iter().map(|c| (c.is_removed(), c.reply_to.clone())).collect();
+            assert_eq!(got, [(true, None), (false, Some(id.clone()))], "{name}");
+        }
+        assert_settled(&s, &mut a);
+        a.plan.remove_comment(&reply);
+        a.sync(&s);
+        b.sync(&s);
+        assert!(a.plan.comments.is_empty() && b.plan.comments.is_empty(), "{name}");
+    }
 }
 
 /// 「返信」の欄がない前の版の表も読め、次の同期で欄ができる

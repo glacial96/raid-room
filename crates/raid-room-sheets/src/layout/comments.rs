@@ -88,6 +88,7 @@ pub const COMMENT_SNAP_HEADERS: [&str; 4] = ["書き出し:時刻", "書き出�
 /// - ID のない行と、行ごとコピーして直した行: 内容があれば新しいコメント
 /// - 「返信」の欄に書いた: その行のコメントへの返信を足す
 /// - 正本にあるのに、タブから行ごと消えたコメント: 削除
+/// - 削除したコメントに返信があれば、返信はその下に残す（[`Plan::remove_comment`]）
 /// - 時刻・メンバーが読めない: 対象を決めつけず、書かれたまま残して知らせる
 ///
 /// 列は1行目の名前で探す。見つからなければ Err（理由）
@@ -206,7 +207,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             continue; // ほかで消されたコメント
         }
         if body.is_empty() {
-            plan.comments.retain(|x| x.id != id);
+            plan.remove_comment(&id);
             out.removed += 1;
             continue;
         }
@@ -247,10 +248,10 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             out.changed += 1;
         }
     }
-    // 行ごと消したコメント（返信を消すと返信だけ、返信先を消すと返信はふつうのコメントに）
+    // 行ごと消したコメント（返信が残っていれば、元のコメントは「（消されたコメント）」として残る）
     let gone: Vec<String> = plan.comments.iter().filter(|x| !seen.contains(&x.id)).map(|x| x.id.clone()).collect();
     for id in gone {
-        plan.comments.retain(|x| x.id != id);
+        plan.remove_comment(&id);
         out.removed += 1;
     }
     for (ri, target, body, author, reply, answer) in adds {

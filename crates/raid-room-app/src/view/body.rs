@@ -457,9 +457,9 @@ impl PlannerView {
                 continue;
             }
             let is_sel = self.selection == sel;
-            let mut tip = format!("{}  {}：{}", format_time(t), c.author, c.body);
-            for r in self.plan.comments.iter().filter(|r| r.reply_to.as_deref() == Some(c.id.as_str())) {
-                tip.push_str(&format!("\n  ↳ {}：{}", r.author, r.body));
+            let mut tip = format!("{}  {}", format_time(t), c.line());
+            for r in self.plan.replies_to(&c.id) {
+                tip.push_str(&format!("\n  ↳ {}", r.line()));
             }
             let card = div()
                 .id(ElementId::Name(format!("memo-{member_id}-{i}").into()))
