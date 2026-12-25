@@ -48,6 +48,11 @@ impl MergeNotes {
         self.0.push(Note::Other(std::iter::once(head).chain(details).collect::<Vec<_>>().join("\n")));
     }
 
+    /// 片方が消したものを、もう片方が直していたので残したか
+    pub(crate) fn kept(&self) -> bool {
+        self.0.iter().any(|n| matches!(n, Note::KeptLocal(_) | Note::KeptRemote(_)))
+    }
+
     /// 知らせる文（1行目が起きたこと、2行目からがその中身）。`local` と `remote` は、手元と相手の呼び方（「アプリ」と「シート」など）
     pub fn texts(self, local: &str, remote: &str) -> impl Iterator<Item = String> {
         self.0.into_iter().map(move |n| match n {

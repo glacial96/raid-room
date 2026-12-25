@@ -346,10 +346,8 @@ impl PlannerView {
         let saved = if !changed {
             self.persist(cx)
         } else if sent.had_base {
-            // 「元に戻す」の記録にも、シートで直されたものを足す。
-            // 同期の前の内容をそのまま戻すと、次の同期で、ほかの人の書いたものを消してしまう
-            let skills = &self.skills;
-            self.history.rebase(&plan, |old| raid_room_sheets::rebase_plan(skills, &sent.plan, old, &r.plan).ok().map(|x| x.0));
+            // 自分の操作ではないので、「元に戻す」には積まない
+            self.history.synced(&self.skills, &plan);
             self.plan = plan;
             self.names_stale();
             self.lanes.clear();

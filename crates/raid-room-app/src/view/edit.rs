@@ -154,7 +154,7 @@ impl PlannerView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        let step = self.history.undo(&self.plan, &self.sheet_link());
+        let step = self.history.undo(&self.skills, &self.plan, &self.sheet_link());
         if step.is_some() {
             // 戻したのに「差し替えました」が残らないように
             self.import_msg = None;
@@ -163,18 +163,22 @@ impl PlannerView {
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        let step = self.history.redo(&self.plan, &self.sheet_link());
+        let step = self.history.redo(&self.skills, &self.plan, &self.sheet_link());
         self.go_to(step, cx);
     }
 
     /// 元に戻す・やり直しの先のプランにする
-    fn go_to(&mut self, step: Option<(Plan, Option<history::Link>)>, cx: &mut Context<Self>) {
-        let Some((plan, link)) = step else { return };
+    fn go_to(&mut self, moved: Option<history::Moved>, cx: &mut Context<Self>) {
+        let Some(history::Moved { plan, link, blocked }) = moved else { return };
         self.plan = plan;
         self.lanes.clear();
         self.names_stale();
         // つながりを先に変える（保存した内容と、つながりの記録が食い違わないように）
-        let status = link.map(|l| self.set_sheet_link(l, cx)).unwrap_or_default();
+        let status = match link {
+            Some(l) => self.set_sheet_link(l, cx),
+            None if blocked => history::KEPT.into(),
+            None => SharedString::default(),
+        };
         if self.persist(cx) {
             self.status = status;
         }

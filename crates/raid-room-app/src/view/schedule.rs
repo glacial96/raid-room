@@ -289,8 +289,7 @@ impl PlannerView {
     fn go_to_schedule(&mut self, moved: Option<Moved>, cx: &mut Context<Self>) {
         let Some(Moved { schedule, blocked }) = moved else { return };
         let before = std::mem::replace(&mut self.room.schedule, schedule);
-        self.status =
-            if blocked { "ほかの人が変えたところは、そのままにしました".into() } else { SharedString::default() };
+        self.status = if blocked { history::KEPT.into() } else { SharedString::default() };
         self.save_room();
         self.days.inputs_stale();
         // 戻ってきた練習日が1つなら選ぶ
