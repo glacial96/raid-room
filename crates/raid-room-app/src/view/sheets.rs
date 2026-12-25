@@ -17,6 +17,8 @@ pub(super) enum SheetBusy {
 pub(super) enum SheetConfirm {
     /// アプリとシートで同じところを違う内容に直している。1つずつ選んでもらう
     Conflicts(Vec<raid_room_sheets::Conflict>),
+    /// ほかの人が作ったシートを、アプリで使えるようにブラウザで選んでもらう
+    Allow,
     /// シートにプランがあり、どれと同期するか選んでもらう
     ChoosePlan(Vec<raid_room_sheets::PlanSummary>),
 }
@@ -26,6 +28,10 @@ pub(super) struct SheetPanel {
     pub(super) input: Entity<InputState>,
     pub(super) google: Option<Result<platform::google::GoogleAuth, String>>,
     pub(super) busy: Option<SheetBusy>,
+    /// ブラウザから戻るのを待つあいだ、やめるための印
+    pub(super) cancel: Option<platform::LoginCancel>,
+    /// 起動してから、ブラウザで選んでもらったシートの ID。それでも開けなければ、共有のしかたの問題
+    pub(super) allowed: Option<String>,
     pub(super) msg: Option<String>,
     pub(super) warnings: Vec<String>,
     /// 同期の結果に、まだ見ていない知らせがある（シートのパネルを開くと消える）
@@ -42,7 +48,18 @@ impl SheetPanel {
             s.set_value(url.to_string(), window, cx);
             s
         });
-        Self { input, google: None, busy: None, msg: None, warnings: Vec::new(), unread: false, confirm: None, choices: HashMap::new() }
+        Self {
+            input,
+            google: None,
+            busy: None,
+            cancel: None,
+            allowed: None,
+            msg: None,
+            warnings: Vec::new(),
+            unread: false,
+            confirm: None,
+            choices: HashMap::new(),
+        }
     }
 
     /// 前の同期の知らせを消す
@@ -53,7 +70,7 @@ impl SheetPanel {
     }
 
     /// 確認をやめ、途中まで選んだものも忘れる
-    fn clear_confirm(&mut self) {
+    pub(super) fn clear_confirm(&mut self) {
         self.confirm = None;
         self.choices.clear();
     }
@@ -161,43 +178,6 @@ impl PlannerView {
         .detach();
     }
 
-    pub(super) fn google_login(&mut self, cx: &mut Context<Self>) {
-        let app = match self.google_auth().map(|g| g.user().cloned()) {
-            Ok(Some(app)) => app,
-            Ok(None) => return,
-            Err(e) => {
-                self.sheets.msg = Some(e);
-                cx.notify();
-                return;
-            }
-        };
-        let pending = match app.start_login() {
-            Ok(p) => p,
-            Err(e) => {
-                self.sheets.msg = Some(e.to_string());
-                cx.notify();
-                return;
-            }
-        };
-        cx.open_url(&pending.url);
-        self.sheets.busy = Some(SheetBusy::Login);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result =
-                cx.background_executor().spawn(async move { app.finish_login(pending, std::time::Duration::from_secs(300)).await }).await;
-            this.update(cx, |this, cx| {
-                this.sheets.busy = None;
-                this.sheets.msg = Some(match result {
-                    Ok(()) => "Google にログインしました".into(),
-                    Err(e) => e.to_string(),
-                });
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// 同期する（docs/specs/sheet-sync.md の 5.1）。このシートのどのプランと同期するかは、前回の同期の記録から
     pub(super) fn sheet_sync(&mut self, cx: &mut Context<Self>) {
         let same_sheet = self.meta.synced.as_ref().is_some_and(|s| Some(&s.spreadsheet_id) == self.sheet_id(cx).as_ref());
@@ -240,6 +220,7 @@ impl PlannerView {
         let schedule_base = if self.room_id == sheets.id() { self.room.synced_schedule.clone() } else { None };
         let choices = self.sheets.choices.clone();
         let client = self.id_salt.clone();
+        let sheet = sheets.id().to_string();
         self.sheets.busy = Some(SheetBusy::Sync);
         self.sheets.clear_notices();
         cx.notify();
@@ -277,7 +258,7 @@ impl PlannerView {
                     Ok((raid_room_sheets::SyncOutcome::Busy(who), _)) => {
                         this.sheets.msg = Some(format!("ほかの人（{who}）が同期しています。少し待ってから、もう一度同期してください。"));
                     }
-                    Err(e) => this.sheets.msg = Some(this.explain_sheet_error(&e)),
+                    Err(e) => this.sheet_failed(&sheet, &e),
                 }
                 this.tell_sheet_result(done);
                 cx.notify();
@@ -523,36 +504,6 @@ impl PlannerView {
                     )
                 }),
         );
-        // 1. ログイン（必要なときだけ）
-        match auth_ui {
-            AuthUi::Missing(label) => {
-                return panel.child(div().text_xs().text_color(text_dim()).child(label));
-            }
-            AuthUi::LoggedIn(false) => {
-                return panel
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(text_dim())
-                            .child("スプレッドシートを作って、メンバーと共有します。最初に一度だけ Google にログインしてください。"),
-                    )
-                    .child(
-                        Button::new("g-login")
-                            .primary()
-                            .icon(Ic::LogIn)
-                            .label("Google でログイン")
-                            .loading(busy == Some(SheetBusy::Login))
-                            .on_click(cx.listener(|this, _, _, cx| this.google_login(cx))),
-                    )
-                    .when(busy == Some(SheetBusy::Login), |d| {
-                        d.child(div().text_xs().text_color(text_dim()).child("開いたブラウザで Google にログインしてください"))
-                    })
-                    .when_some(self.sheets.msg.clone(), |d, m| d.child(div().text_xs().child(m)));
-            }
-            AuthUi::LoggedIn(true) | AuthUi::NoLogin => {}
-        }
-        let _ = logged_in;
-        let creating = busy == Some(SheetBusy::Create);
         let url_input =
             Input::new(&self.sheets.input).small().prefix(Icon::new(Ic::Link).size(px(13.0)).text_color(text_faint())).when(has_url, |i| {
                 i.suffix(
@@ -582,6 +533,16 @@ impl PlannerView {
                         )),
                 )
             });
+        // 1. ログイン（必要なときだけ）
+        match auth_ui {
+            AuthUi::Missing(label) => {
+                return panel.child(div().text_xs().text_color(text_dim()).child(label));
+            }
+            AuthUi::LoggedIn(false) => return panel.child(self.render_google_login(url_input, cx)),
+            AuthUi::LoggedIn(true) | AuthUi::NoLogin => {}
+        }
+        let _ = logged_in;
+        let creating = busy == Some(SheetBusy::Create);
         // 2. まだシートがなければ、作るボタンを大きく出す（作ってあるシートの URL を貼ることもできる）
         if !has_url {
             panel = panel
@@ -621,6 +582,7 @@ impl PlannerView {
         }
         match self.sheets.confirm.clone() {
             Some(SheetConfirm::Conflicts(cs)) => panel = panel.child(self.render_conflicts(cs, cx)),
+            Some(SheetConfirm::Allow) => panel = panel.child(self.render_allow(cx)),
             Some(SheetConfirm::ChoosePlan(ps)) => panel = panel.child(self.render_choose_plan(ps, cx)),
             None => {}
         }
@@ -749,32 +711,5 @@ impl PlannerView {
                         this.sheet_sync_with(raid_room_sheets::PlanChoice::New(platform::random_token(8)), cx);
                     })),
             )
-    }
-}
-
-/// 「アクセス権がない」「見つからない」（共有されていないシート）のエラーか
-fn is_access_error(msg: &str) -> bool {
-    msg.contains("アクセス権がありません") || msg.contains("見つかりません")
-}
-
-impl PlannerView {
-    /// スプレッドシートのエラーを、どうすればいいかが分かる文にする
-    fn explain_sheet_error(&self, e: &raid_room_sheets::Error) -> String {
-        match e {
-            raid_room_sheets::Error::Api(m) if is_access_error(m) && self.sheets.google.as_ref().is_some_and(|g| g.as_ref().is_ok_and(|g| g.user().is_some())) => {
-                "このスプレッドシートを編集できません。シートの持ち主に、「共有」で「リンクを知っている全員」・「編集者」にしてもらうか、あなたの Google アカウントを編集者に追加してもらってください。\
-                 （ログインのときに、スプレッドシートの許可のチェックを外した場合は、ログアウトしてログインし直してください）"
-                    .into()
-            }
-            raid_room_sheets::Error::Api(m) if is_access_error(m) => {
-                let mut msg = "このスプレッドシートを編集できません。スプレッドシートの「共有」で、一般的なアクセスを「リンクを知っている全員」・「編集者」にしてください。".to_string();
-                // リンクを公開したくない人向け: アプリのアカウントを個別に共有する方法もある
-                if let Some(email) = self.sheets.google.as_ref().and_then(|g| g.as_ref().ok()).and_then(|g| g.service_email()) {
-                    msg += &format!("（リンクを公開しない場合は、{email} を編集者として追加）");
-                }
-                msg
-            }
-            e => e.to_string(),
-        }
     }
 }
