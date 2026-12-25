@@ -14,7 +14,8 @@ pub use convert::{Options, Report, to_plan};
 pub enum Error {
     #[error("FF Logs のレポートURLではありません（https://ja.fflogs.com/reports/… の形のものを貼ってください）: {0}")]
     BadUrl(String),
-    #[error("FF Logs の認証に失敗しました（Client ID / Secret を確認してください）: {0}")]
+    /// ログインし直す（つなぎ直す）と直るもの
+    #[error("{0}")]
     Auth(String),
     /// 1時間の上限に達した（状態コード 429）
     #[error("FF Logs の1時間の上限に達しました。1時間以内に、また読めるようになります")]

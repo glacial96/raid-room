@@ -104,7 +104,7 @@ impl PlannerView {
             }
             Ok(Latest::Same) => Some("これが最新の回です".into()),
             Ok(Latest::None) => Some("終わった戦闘がまだありません".into()),
-            Err(e) => Some(e.to_string()),
+            Err(e) => Some(self.fflogs_failed(&e)),
         };
         cx.notify();
     }

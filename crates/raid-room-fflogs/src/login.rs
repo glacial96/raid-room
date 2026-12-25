@@ -1,7 +1,6 @@
 //! FF Logs へのログイン（ブラウザでログイン → このパソコンで受け取る。OAuth の PKCE、シークレットなし）。
 //!
-//! 配る人が FF Logs で「Public Client」を1つ作り、そのクライアント ID をアプリに入れておけば、
-//! 使う人は「FF Logs でログイン」を押して許可するだけになる（各自でクライアントを作らなくてよい）。
+//! 使う人がそれぞれ FF Logs で「Public Client」を作り、その ID をアプリに貼ってログインする（docs/decisions.md）。
 //! ログインした人の権限で読むので、その人が見られる非公開のレポートも読める。
 //!
 //! 受け取り用のポートを開く・トークンをファイルに保存するので、デスクトップだけ（`desktop` 機能）。
@@ -20,16 +19,18 @@ use crate::Error;
 pub const AUTHORIZE_URI: &str = "https://www.fflogs.com/oauth/authorize";
 pub const TOKEN_URI: &str = "https://www.fflogs.com/oauth/token";
 /// 受け取り先のポート。FF Logs は受け取り先の URL を完全一致で照合するので、固定にする。
-/// 配る人は、クライアントの Redirect URLs に [`redirect_uri`] をそのまま登録する
-pub const LOGIN_PORT: u16 = 53135;
-
-/// クライアントに登録する受け取り先
-pub fn redirect_uri() -> String {
-    format!("http://127.0.0.1:{LOGIN_PORT}/")
-}
+/// 使う人は、クライアントの Redirect URLs に [`REDIRECT_URI`] をそのまま登録する
+const LOGIN_PORT: u16 = 53135;
+/// クライアントに登録する受け取り先（最後の `/` まで同じでないと、FF Logs が断る）
+pub const REDIRECT_URI: &str = "http://127.0.0.1:53135/";
+/// 許可してもらうこと。非公開のレポートを読むのに要る
+const SCOPE: &str = "view-private-reports";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct SavedToken {
+    /// どのクライアントでログインしたか。ID を替えたら、前のトークンは使わない
+    #[serde(default)]
+    client_id: String,
     access_token: String,
     #[serde(default)]
     refresh_token: Option<String>,
@@ -56,11 +57,18 @@ pub struct UserLogin {
 }
 
 impl UserLogin {
-    /// 保存済みのトークンがあれば読み込む
+    /// このクライアントでログインしたときのトークンが保存してあれば読み込む
     pub fn new(client_id: impl Into<String>, token_path: impl Into<PathBuf>, http: SharedHttp) -> Self {
-        let token_path = token_path.into();
-        let saved = std::fs::read_to_string(&token_path).ok().and_then(|s| serde_json::from_str::<SavedToken>(&s).ok());
-        Self { client_id: client_id.into(), token_path, http, token: Mutex::new(saved) }
+        let (client_id, token_path) = (client_id.into(), token_path.into());
+        let saved = std::fs::read_to_string(&token_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<SavedToken>(&s).ok())
+            .filter(|t| t.client_id == client_id);
+        Self { client_id, token_path, http, token: Mutex::new(saved) }
+    }
+
+    pub fn client_id(&self) -> &str {
+        &self.client_id
     }
 
     pub fn is_logged_in(&self) -> bool {
@@ -69,7 +77,7 @@ impl UserLogin {
 
     /// ログインを始める。返り値の `url` をブラウザで開き、`finish_login` で完了を待つ
     pub fn start_login(&self) -> Result<Pending, Error> {
-        loopback::start(AUTHORIZE_URI, Some(LOGIN_PORT), "/", &[("client_id", &self.client_id)]).map_err(Error::Auth)
+        loopback::start(AUTHORIZE_URI, Some(LOGIN_PORT), "/", &[("client_id", &self.client_id), ("scope", SCOPE)]).map_err(Error::Auth)
     }
 
     /// ブラウザから戻ってくるのを待ってトークンを取り、保存する（待つ間はブロックするので、裏のスレッドで呼ぶ）
@@ -110,14 +118,23 @@ impl UserLogin {
 
     async fn post_token(&self, body: &str) -> Result<TokenResponse, Error> {
         let res = self.http.send(Request::post(TOKEN_URI).form(body)).await.map_err(|e| Error::Http(e.to_string()))?;
-        if !res.ok() {
-            return Err(Error::Auth(format!("FF Logs のログインに失敗しました（{}）: {}", res.status, res.text())));
+        match res.status {
+            200..300 => {}
+            429 => return Err(Error::Limit),
+            500.. => return Err(Error::Api(format!("{} {}", res.status, res.text().chars().take(300).collect::<String>()))),
+            _ => {
+                return Err(Error::Auth(
+                    "FF Logs にログインできませんでした。Client ID が正しいか、クライアントの「Public Client」にチェックが入っているか確かめてください"
+                        .into(),
+                ));
+            }
         }
         serde_json::from_slice(&res.body).map_err(|e| Error::Auth(e.to_string()))
     }
 
     fn save(&self, t: TokenResponse) -> Result<(), Error> {
         let saved = SavedToken {
+            client_id: self.client_id.clone(),
             access_token: t.access_token,
             refresh_token: t.refresh_token,
             expires_at: if t.expires_in > 0 { now_secs() + t.expires_in } else { 0 },
@@ -130,5 +147,62 @@ impl UserLogin {
         std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &self.token_path)).map_err(|e| Error::Auth(e.to_string()))?;
         *self.token.lock().expect("token") = Some(saved);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct Reply(u16, &'static str);
+
+    impl raid_room_net::Http for Reply {
+        fn send(&self, _: Request) -> raid_room_net::BoxFuture<'_, Result<raid_room_net::Response, raid_room_net::NetError>> {
+            let res = raid_room_net::Response { status: self.0, body: self.1.as_bytes().to_vec() };
+            Box::pin(async move { Ok(res) })
+        }
+    }
+
+    fn token_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("raid-room-login-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("fflogs_token.json")
+    }
+
+    fn token(expires_in: u64) -> TokenResponse {
+        TokenResponse { access_token: "a".into(), refresh_token: Some("r".into()), expires_in }
+    }
+
+    /// 案内に出す受け取り先と、実際に受け取るところが同じ。非公開のレポートを読む許可も求める
+    #[test]
+    fn asks_for_private_reports_at_the_registered_address() {
+        let login = UserLogin::new("my-id", token_path("start"), Arc::new(Reply(200, "")));
+        let p = login.start_login().unwrap();
+        assert_eq!(p.redirect_uri, REDIRECT_URI);
+        assert!(p.url.contains("client_id=my-id") && p.url.contains("scope=view-private-reports"));
+    }
+
+    /// 開き直してもログインしたまま。ほかの ID に替えたら、前のログインは使わない
+    #[test]
+    fn a_login_belongs_to_its_client() {
+        let path = token_path("client");
+        let http: SharedHttp = Arc::new(Reply(200, ""));
+        UserLogin::new("one", &path, http.clone()).save(token(3600)).unwrap();
+        assert!(UserLogin::new("one", &path, http.clone()).is_logged_in());
+        assert!(!UserLogin::new("two", &path, http).is_logged_in());
+    }
+
+    /// 期限が切れて取り直せないとき、断られたのなら認証のエラー、FF Logs の不調ならそうではない
+    #[test]
+    fn a_refused_refresh_is_an_auth_error() {
+        let refresh = |status| {
+            let login = UserLogin::new("id", token_path(&format!("refresh-{status}")), Arc::new(Reply(status, "{}")));
+            login.save(token(1)).unwrap();
+            futures_lite::future::block_on(login.access_token()).unwrap_err()
+        };
+        assert!(matches!(refresh(401), Error::Auth(_)));
+        assert!(matches!(refresh(503), Error::Api(_)));
+        assert!(matches!(refresh(429), Error::Limit));
     }
 }

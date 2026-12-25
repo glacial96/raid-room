@@ -4,7 +4,7 @@
 //! 何をどの形で保存するかは `raid-room-store` が決める。
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use raid_room_store::{FileStore, Storage};
 
@@ -40,16 +40,12 @@ pub fn icon_path(file: &str) -> PathBuf {
     cache_dir().join("icons").join(file)
 }
 
-/// FF Logs へのログイン（アプリに FF Logs のクライアント ID が入っているときだけ）。
-/// ログインの状態はアプリ全体で1つ
-pub fn fflogs_login() -> Option<std::sync::Arc<raid_room_fflogs::login::UserLogin>> {
-    static LOGIN: OnceLock<Option<std::sync::Arc<raid_room_fflogs::login::UserLogin>>> = OnceLock::new();
-    LOGIN
-        .get_or_init(|| {
-            let id = option_env!("RAID_ROOM_FFLOGS_CLIENT_ID").filter(|s| !s.trim().is_empty())?;
-            Some(std::sync::Arc::new(raid_room_fflogs::login::UserLogin::new(id.trim(), config_dir().join("fflogs_token.json"), http())))
-        })
-        .clone()
+/// ログインを待つのをやめる印
+pub use raid_room_net::loopback::Cancel as LoginCancel;
+
+/// 自分で作った Public Client の ID での、FF Logs へのログイン。前にログインしていれば、その続き
+pub fn fflogs_login(client_id: &str) -> Arc<raid_room_fflogs::login::UserLogin> {
+    Arc::new(raid_room_fflogs::login::UserLogin::new(client_id, config_dir().join("fflogs_token.json"), http()))
 }
 
 /// 通信の送り方（デスクトップ版。アプリ全体で1つを使い回す）。Web 版では fetch のものに差し替える（docs/specs/web.md）

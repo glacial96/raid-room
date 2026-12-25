@@ -26,7 +26,7 @@ rustc-ice-*.txt
 # Google の OAuth クライアント（ビルドのときに読み込む。コミットしない）
 google_client.json
 client_secret*.json
-# FF Logs のログイン用のクライアント ID（ビルドのときに読み込む）
+# FF Logs のクライアント ID（今は読まない。前に置いたものをコミットしないように残す）
 fflogs_client_id.txt
 # 開発用の鍵・トークン（設定フォルダに置くもの。まちがってリポジトリに置いてもコミットしない）
 service_account.json

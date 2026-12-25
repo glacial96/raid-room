@@ -4,4 +4,5 @@
 用意のしかたは [release.md](../docs/runbooks/release.md)。
 
 - `client_secret_….json`: Google の OAuth クライアント（デスクトップ型。ダウンロードしたまま）
-- `fflogs_client_id.txt`: 配る版では置かない（「FF Logs でログイン」の版を試すときだけ）
+
+FF Logs のクライアントは入れません（使う人がそれぞれ作ります。`docs/decisions.md`）。

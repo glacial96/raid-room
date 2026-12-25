@@ -1,4 +1,8 @@
-//! FF Logs とつなぐ（ログイン、自分の API クライアントの設定）
+//! FF Logs とつなぐ（自分で作ったクライアントの ID でログインする）
+
+use std::sync::Arc;
+
+use raid_room_fflogs::login::{REDIRECT_URI, UserLogin};
 
 use super::*;
 
@@ -6,8 +10,8 @@ use super::*;
 #[derive(Clone)]
 pub(super) enum FfAuth {
     /// ログインした人の権限
-    User(std::sync::Arc<raid_room_fflogs::login::UserLogin>),
-    /// 自分で作ったクライアントの ID と Secret
+    User(Arc<UserLogin>),
+    /// 環境変数の ID と Secret（開発用。公開のレポートだけ読める）
     Creds(String, String),
 }
 
@@ -20,23 +24,22 @@ impl FfAuth {
     }
 }
 
+/// ブラウザでのログインを待っているあいだ
+pub(super) struct LoginWait {
+    cancel: platform::LoginCancel,
+    _task: Task<()>,
+}
+
 impl PlannerView {
-    /// FF Logs の認証情報（テスト用の起動では、環境変数を読まない）
-    pub(super) fn fflogs_credentials(&self) -> Option<(String, String)> {
-        if self.offline { None } else { platform::fflogs_env_credentials() }.or_else(|| self.storage.fflogs_credentials())
-    }
-
-    /// FF Logs へのログイン（アプリにクライアント ID が入っている版だけ。テスト用の起動では使わない）
-    pub(super) fn fflogs_login(&self) -> Option<std::sync::Arc<raid_room_fflogs::login::UserLogin>> {
-        if self.offline { None } else { platform::fflogs_login() }
-    }
-
-    /// 取り込みに使う認証。ログインしていればそれを、なければ自分のクライアント（ID と Secret）
+    /// 取り込みに使う認証。ログインしていればそれを使う（テスト用の起動では、環境変数を読まない）
     pub(super) fn fflogs_auth(&self) -> Option<FfAuth> {
-        if let Some(l) = self.fflogs_login().filter(|l| l.is_logged_in()) {
+        if let Some(l) = self.ff_login.clone().filter(|l| l.is_logged_in()) {
             return Some(FfAuth::User(l));
         }
-        self.fflogs_credentials().map(|(id, secret)| FfAuth::Creds(id, secret))
+        if self.offline {
+            return None;
+        }
+        platform::fflogs_env_credentials().map(|(id, secret)| FfAuth::Creds(id, secret))
     }
 
     /// 接続の設定を閉じる。直前の回の画面では、軽減表に取り込むパネルは出さずに閉じる
@@ -47,52 +50,90 @@ impl PlannerView {
         }
     }
 
-    /// FF Logs とつながったあと。直前の回の画面から来たのなら、続けて最新の回を取る
-    pub(super) fn fflogs_connected(&mut self, msg: &str, cx: &mut Context<Self>) {
+    /// FF Logs にログインしたあと。直前の回の画面から来たのなら、続けて最新の回を取る
+    pub(super) fn fflogs_connected(&mut self, cx: &mut Context<Self>) {
         self.close_fflogs_setup();
         if self.mode == Mode::Live {
             self.fetch_live(cx);
         } else {
-            self.import_msg = Some(msg.into());
+            self.import_msg = Some("FF Logs にログインしました。レポートの URL を貼って取り込めます".into());
         }
     }
 
-    /// 「FF Logs でログイン」: ブラウザを開いて、戻ってくるのを待つ
+    /// ログを読めなかったときの文。ログインが切れていたら、ログインの案内を開く
+    pub(super) fn fflogs_failed(&mut self, e: &raid_room_fflogs::Error) -> String {
+        let msg = e.to_string();
+        if matches!(e, raid_room_fflogs::Error::Auth(_)) {
+            if let Some(l) = &self.ff_login {
+                l.logout();
+            }
+            self.ff_msg = Some(msg.clone());
+            self.ff_setup_open = true;
+            self.selection = Selection::Import;
+        }
+        msg
+    }
+
+    /// 「FF Logs でログイン」: 貼った ID でブラウザを開いて、戻ってくるのを待つ。ログインできたら ID を保存する
     pub(super) fn fflogs_login_start(&mut self, cx: &mut Context<Self>) {
-        let Some(login) = self.fflogs_login() else { return };
+        if self.ff_wait.is_some() {
+            return;
+        }
+        cx.notify();
+        let id = self.ff_id_input.read(cx).value().trim().to_string();
+        if id.is_empty() {
+            self.ff_msg = Some("Client ID を貼ってください".into());
+            return;
+        }
+        let login = platform::fflogs_login(&id);
         let pending = match login.start_login() {
             Ok(p) => p,
             Err(e) => {
                 self.ff_msg = Some(e.to_string());
-                cx.notify();
                 return;
             }
         };
         cx.open_url(&pending.url);
-        self.ff_login_busy = true;
         self.ff_msg = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result =
-                cx.background_executor().spawn(async move { login.finish_login(pending, std::time::Duration::from_secs(300)).await }).await;
+        let cancel = pending.canceler();
+        let task = cx.spawn(async move |this, cx| {
+            let login2 = login.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { login2.finish_login(pending, std::time::Duration::from_secs(300)).await })
+                .await;
             this.update(cx, |this, cx| {
-                this.ff_login_busy = false;
+                this.ff_wait = None;
                 match result {
-                    Ok(()) => {
-                        this.fflogs_connected("FF Logs にログインしました。レポートの URL を貼って取り込めます", cx);
-                    }
+                    Ok(()) => this.fflogs_logged_in(login, cx),
                     Err(e) => this.ff_msg = Some(e.to_string()),
                 }
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.ff_wait = Some(LoginWait { cancel, _task: task });
     }
 
-    /// FF Logs にログインする案内（アプリにクライアント ID が入っている版）
-    pub(super) fn render_fflogs_login(&self, login: &raid_room_fflogs::login::UserLogin, cx: &mut Context<Self>) -> impl IntoElement {
-        let logged_in = login.is_logged_in();
+    fn fflogs_logged_in(&mut self, login: Arc<UserLogin>, cx: &mut Context<Self>) {
+        let saved = self.storage.save_fflogs_client_id(login.client_id());
+        self.ff_login = Some(login);
+        self.fflogs_connected(cx);
+        if let Err(e) = saved {
+            self.status = format!("FF Logs の Client ID を保存できませんでした: {e}").into();
+        }
+    }
+
+    /// ログインを待つのをやめる（ID を間違えたときなど、ブラウザから戻ってこないとき）
+    fn fflogs_login_cancel(&mut self) {
+        if let Some(w) = self.ff_wait.take() {
+            w.cancel.cancel();
+        }
+    }
+
+    /// FF Logs のログインの設定。ログインしていなければ、クライアントを作ってログインする案内
+    pub(super) fn render_fflogs_setup(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let logged_in = self.ff_login.as_ref().is_some_and(|l| l.is_logged_in());
         div()
             .flex()
             .flex_col()
@@ -105,110 +146,42 @@ impl PlannerView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(Icon::new(Ic::LogIn).size(px(15.0)).text_color(accent()))
-                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(if logged_in { "FF Logs にログイン中" } else { "FF Logs にログイン" }))
-                    .when(logged_in, |d| {
-                        d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(|this, _, _, cx| {
-                            this.close_fflogs_setup();
-                            cx.notify();
-                        })))
+                    .child(Icon::new(Ic::KeyRound).size(px(15.0)).text_color(accent()))
+                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(if logged_in {
+                        "FF Logs にログイン中"
+                    } else if self.ff_login.is_some() {
+                        "FF Logs にログイン"
+                    } else {
+                        "FF Logs にログイン（最初に1回だけ）"
+                    }))
+                    .when(self.fflogs_auth().is_some(), |d| {
+                        d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.close_fflogs_setup();
+                                cx.notify();
+                            },
+                        )))
                     }),
             )
-            .when(!logged_in, |d| {
-                d.child(div().text_xs().text_color(text_dim()).child(
-                    "ログを読むために、最初に一度だけ FF Logs にログインします。ブラウザが開くので、ふだんの FF Logs のアカウントでログインして許可してください。自分が見られる非公開のレポートも読めるようになります。",
-                ))
-                .child(
-                    Button::new("ff-login")
-                        .primary()
-                        .icon(Ic::LogIn)
-                        .label("FF Logs でログイン")
-                        .loading(self.ff_login_busy)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.ff_login_busy {
-                                this.fflogs_login_start(cx);
-                            }
-                        })),
-                )
-                .when(self.ff_login_busy, |d| d.child(div().text_xs().text_color(text_dim()).child("開いたブラウザで FF Logs にログインしてください")))
-            })
-            .when(logged_in, |d| {
-                d.child(
-                    Button::new("ff-logout")
-                        .small()
-                        .ghost()
-                        .icon(Ic::LogOut)
-                        .label("ログアウト")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(l) = this.fflogs_login() {
-                                l.logout();
-                            }
-                            this.ff_msg = Some("ログアウトしました".into());
-                            cx.notify();
-                        })),
-                )
-            })
-            .when_some(self.ff_msg.clone(), |d, m| d.child(div().text_xs().text_color(text_dim()).child(m)))
-            .child(
-                Button::new("ff-custom")
-                    .xsmall()
-                    .ghost()
-                    .label("自分の API クライアントを使う（詳しい人向け）")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.ff_custom = true;
-                        this.ff_msg = None;
-                        cx.notify();
-                    })),
-            )
+            .map(|d| if logged_in { d.child(self.render_fflogs_logout(cx)) } else { d.child(self.render_fflogs_steps(cx)) })
     }
 
-    /// 入力された Client ID / Secret で FF Logs につながるか確かめて、つながれば保存する
-    pub(super) fn save_fflogs_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.ff_id_input.read(cx).value().trim().to_string();
-        let secret = self.ff_secret_input.read(cx).value().trim().to_string();
-        if id.is_empty() || secret.is_empty() {
-            self.ff_msg = Some("Client ID と Client Secret の両方を貼ってください".into());
-            cx.notify();
-            return;
-        }
-        self.ff_checking = true;
-        self.ff_msg = None;
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let (id2, secret2) = (id.clone(), secret.clone());
-            let result = cx
-                .background_executor()
-                .spawn(async move { raid_room_fflogs::Client::connect(platform::http(), &id2, &secret2).await.map(|_| ()) })
-                .await;
-            this.update_in(cx, |this, window, cx| {
-                this.ff_checking = false;
-                match result {
-                    Ok(()) => match this.storage.save_fflogs_credentials(&id, &secret) {
-                        Ok(()) => {
-                            this.ff_secret_input.update(cx, |s, cx| s.set_value("", window, cx));
-                            this.fflogs_connected("FF Logs とつながりました。レポートの URL を貼って取り込めます", cx);
-                        }
-                        Err(e) => this.ff_msg = Some(e),
-                    },
-                    Err(raid_room_fflogs::Error::Auth(_)) => {
-                        this.ff_msg = Some(
-                            "つながりませんでした。Client ID と Client Secret が正しいか（前後に余分な文字がないか）確かめてください"
-                                .into(),
-                        )
-                    }
-                    Err(e) => this.ff_msg = Some(e.to_string()),
+    fn render_fflogs_logout(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().child(Button::new("ff-logout").small().ghost().icon(Ic::LogOut).label("ログアウト").on_click(cx.listener(
+            |this, _, _, cx| {
+                if let Some(l) = &this.ff_login {
+                    l.logout();
                 }
+                // 閉じるまで、この設定を出しておく（すぐログインし直せるように）
+                this.ff_setup_open = true;
+                this.ff_msg = None;
                 cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            },
+        )))
     }
 
-    /// FF Logs とつなぐための案内（最初の1回だけ）
-    pub(super) fn render_fflogs_setup(&self, has_creds: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_fflogs_steps(&self, cx: &mut Context<Self>) -> impl IntoElement {
         const CLIENTS_URL: &str = "https://www.fflogs.com/api/clients/";
-        const REDIRECT: &str = "http://localhost";
         let step = |n: &'static str, title: &'static str| {
             div()
                 .flex()
@@ -243,34 +216,12 @@ impl PlannerView {
             .flex()
             .flex_col()
             .gap_3()
-            .p_3()
-            .rounded_lg()
-            .bg(surface())
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Icon::new(Ic::KeyRound).size(px(15.0)).text_color(accent()))
-                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(if has_creds {
-                        "FF Logs とつながっています"
-                    } else {
-                        "FF Logs とつなぐ（最初に1回だけ）"
-                    }))
-                    .when(has_creds, |d| {
-                        d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.close_fflogs_setup();
-                                cx.notify();
-                            },
-                        )))
-                    }),
+                    .text_xs()
+                    .text_color(text_dim())
+                    .child("自分用の「API クライアント」を作ってログインします（無料、2〜3分）。自分が見られる非公開のレポートも読めます。"),
             )
-            .child(div().text_xs().text_color(text_dim()).child(if has_creds {
-                "別のクライアントに替えるときだけ、下の手順でつなぎ直します。"
-            } else {
-                "FF Logs で自分用の「API クライアント」を作り、ID と Secret を貼ります。無料で、2〜3分です。"
-            }))
             .child(step("1", "クライアントのページを開いて、ログインする"))
             .child(
                 indent()
@@ -294,7 +245,7 @@ impl PlannerView {
                             .gap_2()
                             .text_xs()
                             .child(div().flex_none().w(px(96.0)).text_color(text_dim()).child("Redirect URLs"))
-                            .child(div().font_family("monospace").child(REDIRECT))
+                            .child(div().font_family("monospace").child(REDIRECT_URI))
                             .child(
                                 Button::new("ff-copy-redirect")
                                     .xsmall()
@@ -302,54 +253,47 @@ impl PlannerView {
                                     .icon(if self.ff_copied { Ic::Check } else { Ic::Copy })
                                     .tooltip("コピー")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(REDIRECT.to_string()));
+                                        cx.write_to_clipboard(ClipboardItem::new_string(REDIRECT_URI.to_string()));
                                         this.ff_copied = true;
                                         cx.notify();
                                     })),
                             ),
                     )
-                    .child(field("Public Client", "チェックしない")),
+                    .child(field("Public Client", "チェックを入れる")),
             )
-            .child(step("3", "できた Client ID と Client Secret を貼る"))
+            .child(step("3", "できた Client ID を貼って、ログインする"))
             .child(
                 indent()
-                    .child(Input::new(&self.ff_id_input).small())
-                    .child(Input::new(&self.ff_secret_input).small().mask_toggle())
+                    .child(Input::new(&self.ff_id_input).small().disabled(self.ff_wait.is_some()))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("ff-save")
+                                Button::new("ff-login")
                                     .small()
                                     .primary()
-                                    .icon(Ic::Check)
-                                    .label("つないで保存")
-                                    .loading(self.ff_checking)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if !this.ff_checking {
-                                            this.save_fflogs_setup(window, cx);
-                                        }
-                                    })),
+                                    .icon(Ic::LogIn)
+                                    .label("FF Logs でログイン")
+                                    .loading(self.ff_wait.is_some())
+                                    .on_click(cx.listener(|this, _, _, cx| this.fflogs_login_start(cx))),
                             )
-                            .when(has_creds, |d| {
-                                d.child(Button::new("ff-forget").small().ghost().icon(Ic::Trash).label("保存した接続を消す").on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.storage.delete_fflogs_credentials();
-                                        this.ff_msg = None;
+                            .when(self.ff_wait.is_some(), |d| {
+                                d.child(Button::new("ff-login-cancel").small().ghost().label("やめる").on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.fflogs_login_cancel();
                                         cx.notify();
-                                    }),
-                                ))
+                                    },
+                                )))
                             }),
                     )
+                    .when(self.ff_wait.is_some(), |d| {
+                        d.child(div().text_xs().text_color(text_dim()).child(
+                            "開いたブラウザで許可してください。ブラウザにエラーが出たら、「やめる」を押して、2 の入力と Client ID を確かめてください。",
+                        ))
+                    })
                     .when_some(self.ff_msg.clone(), |d, m| d.child(div().text_xs().text_color(warn()).child(m))),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(text_dim())
-                    .child("ID と Secret はこのパソコンにだけ保存し、FF Logs からログを読むときにしか使いません。"),
             )
     }
 }
