@@ -235,7 +235,7 @@ impl PlannerView {
                 .flex()
                 .gap_2()
                 .text_xs()
-                .child(div().flex_none().w(px(96.0)).text_color(text_faint()).child(label))
+                .child(div().flex_none().w(px(96.0)).text_color(text_dim()).child(label))
                 .child(div().flex_1().min_w_0().child(value))
         };
         let indent = || div().pl(px(26.0)).flex().flex_col().gap_1();
@@ -252,18 +252,26 @@ impl PlannerView {
                     .items_center()
                     .gap_2()
                     .child(Icon::new(Ic::KeyRound).size(px(15.0)).text_color(accent()))
-                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(if has_creds { "FF Logs との接続" } else { "FF Logs とつなぐ（最初に1回だけ）" }))
+                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(if has_creds {
+                        "FF Logs とつながっています"
+                    } else {
+                        "FF Logs とつなぐ（最初に1回だけ）"
+                    }))
                     .when(has_creds, |d| {
-                        d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(|this, _, _, cx| {
-                            this.close_fflogs_setup();
-                            cx.notify();
-                        })))
+                        d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.close_fflogs_setup();
+                                cx.notify();
+                            },
+                        )))
                     }),
             )
-            .child(div().text_xs().text_color(text_dim()).child(
-                "ログを読むには、FF Logs で自分用の「API クライアント」を作り、その ID と Secret をここに貼ります。無料で、2〜3分で終わります。",
-            ))
-            .child(step("1", "FF Logs にログインして、クライアントのページを開く"))
+            .child(div().text_xs().text_color(text_dim()).child(if has_creds {
+                "別のクライアントに替えるときだけ、下の手順でつなぎ直します。"
+            } else {
+                "FF Logs で自分用の「API クライアント」を作り、ID と Secret を貼ります。無料で、2〜3分です。"
+            }))
+            .child(step("1", "クライアントのページを開いて、ログインする"))
             .child(
                 indent()
                     .child(
@@ -273,7 +281,7 @@ impl PlannerView {
                             .label("ページを開く")
                             .on_click(cx.listener(|_, _, _, cx| cx.open_url(CLIENTS_URL))),
                     )
-                    .child(div().text_xs().text_color(text_faint()).child("ログインを求められたら、ふだんの FF Logs のアカウントで。アカウントがなければ、そこで無料で作れます")),
+                    .child(div().text_xs().text_color(text_dim()).child("アカウントは無料で作れます")),
             )
             .child(step("2", "「Create Client」を押して、次のとおり入れて「Create」"))
             .child(
@@ -285,17 +293,24 @@ impl PlannerView {
                             .items_center()
                             .gap_2()
                             .text_xs()
-                            .child(div().flex_none().w(px(96.0)).text_color(text_faint()).child("Redirect URLs"))
+                            .child(div().flex_none().w(px(96.0)).text_color(text_dim()).child("Redirect URLs"))
                             .child(div().font_family("monospace").child(REDIRECT))
-                            .child(Button::new("ff-copy-redirect").xsmall().ghost().icon(Ic::Copy).tooltip("コピー").on_click(cx.listener(|this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(REDIRECT.to_string()));
-                                this.ff_msg = Some(format!("{REDIRECT} をコピーしました"));
-                                cx.notify();
-                            }))),
+                            .child(
+                                Button::new("ff-copy-redirect")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(if self.ff_copied { Ic::Check } else { Ic::Copy })
+                                    .tooltip("コピー")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(REDIRECT.to_string()));
+                                        this.ff_copied = true;
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .child(field("Public Client", "チェックしない")),
             )
-            .child(step("3", "できたクライアントの「Client ID」と「Client Secret」をコピーして、ここに貼る"))
+            .child(step("3", "できた Client ID と Client Secret を貼る"))
             .child(
                 indent()
                     .child(Input::new(&self.ff_id_input).small())
@@ -319,22 +334,22 @@ impl PlannerView {
                                     })),
                             )
                             .when(has_creds, |d| {
-                                d.child(
-                                    Button::new("ff-forget")
-                                        .small()
-                                        .ghost()
-                                        .icon(Ic::Trash)
-                                        .label("保存した接続を消す")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.storage.delete_fflogs_credentials();
-                                            this.ff_msg = Some("消しました".into());
-                                            cx.notify();
-                                        })),
-                                )
+                                d.child(Button::new("ff-forget").small().ghost().icon(Ic::Trash).label("保存した接続を消す").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.storage.delete_fflogs_credentials();
+                                        this.ff_msg = None;
+                                        cx.notify();
+                                    }),
+                                ))
                             }),
                     )
-                    .when_some(self.ff_msg.clone(), |d, m| d.child(div().text_xs().text_color(text_dim()).child(m))),
+                    .when_some(self.ff_msg.clone(), |d, m| d.child(div().text_xs().text_color(warn()).child(m))),
             )
-            .child(div().text_xs().text_color(text_faint()).child("ID と Secret はこのパソコンにだけ保存し、FF Logs からログを読むときにしか使いません。"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(text_dim())
+                    .child("ID と Secret はこのパソコンにだけ保存し、FF Logs からログを読むときにしか使いません。"),
+            )
     }
 }

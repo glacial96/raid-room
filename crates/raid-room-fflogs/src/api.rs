@@ -345,10 +345,10 @@ impl Client {
 fn explain_errors(errs: &Value) -> String {
     let msgs: Vec<&str> = errs.as_array().into_iter().flatten().filter_map(|e| e["message"].as_str()).collect();
     if msgs.iter().any(|m| m.contains("archived")) {
-        return "古いレポートで、FF Logs の保管庫に移されています。FF Logs の有料会員のアカウントで「FF Logs でログイン」していれば読めます".into();
+        return "古いレポートで、FF Logs の保管庫に移されているため、読めません".into();
     }
     if msgs.iter().any(|m| m.contains("permission") || m.contains("private")) {
-        return "このレポートを読む権限がありません（非公開のレポートは、FF Logs でログインして、読める人のアカウントで取り込んでください）".into();
+        return "非公開（Private）のレポートは読めません。FF Logs で Unlisted か Public にしてください".into();
     }
     if msgs.iter().any(|m| m.contains("does not exist")) {
         return "そのレポートはありません。URL が途中で切れていないか確かめてください".into();
@@ -538,6 +538,9 @@ mod tests {
     fn api_errors_are_explained() {
         let archived = json!([{ "message": "This report has been archived. Subscribing users can access the report content via the /user API endpoint." }]);
         assert!(explain_errors(&archived).contains("保管庫"));
+        // 配る版に「FF Logs でログイン」はないので、勧めない
+        let private = json!([{ "message": "You do not have permission to view this report." }]);
+        assert!(explain_errors(&private).contains("Unlisted") && !explain_errors(&private).contains("ログイン"));
         assert_eq!(explain_errors(&json!([{ "message": "Something else" }])), "Something else");
         let limited = raid_room_net::Response { status: 429, body: b"Too Many Requests".to_vec() };
         assert!(matches!(read_json(limited), Err(Error::Limit)), "上限のときは、いつ戻るかを出す");
