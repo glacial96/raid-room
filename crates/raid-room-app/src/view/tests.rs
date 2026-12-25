@@ -1336,6 +1336,31 @@ fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppConte
     view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "書きかけ"));
 }
 
+/// シートのパネルから同期したときも、行き先のなくなった書きかけは、プラン全体のコメントの欄に見えている
+#[gpui_kit::test]
+fn a_moved_draft_is_visible_after_syncing_from_the_panel(cx: &mut TestAppContext) {
+    let plan = small_plan();
+    let event = plan.events[0].id.clone();
+    let (window, view) = open(cx, plan.clone());
+    view.update(cx, |v, _| v.selection = Selection::Event(event.clone()));
+    frame(cx, window);
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value("書きかけ", w, cx)))
+    })
+    .unwrap();
+    click(cx, window, "open-sheets");
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        let mut synced = plan.clone();
+        synced.remove_event(&event);
+        finish_sync(v, &plan, Some(&plan), &synced, &Default::default(), cx);
+    });
+    frame(cx, window);
+    click(cx, window, "open-notes");
+    frame(cx, window);
+    view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "書きかけ"));
+}
+
 /// 別のプランを見て戻ってきても、元に戻せる。ほかで直されていたら、古い履歴で上書きしない
 #[gpui_kit::test]
 fn undo_survives_opening_another_plan(cx: &mut TestAppContext) {

@@ -516,6 +516,7 @@ impl PlannerView {
     /// 枠を消す（割り当てとメモも消える。元に戻すで戻せる）
     pub(super) fn remove_member(&mut self, member_id: &str, cx: &mut Context<Self>) {
         let n = self.plan.placements.iter().filter(|p| p.member_id == member_id).count();
+        let aimed = self.plan.placements.iter().filter(|p| p.member_id != member_id && p.target.as_deref() == Some(member_id)).count();
         if !self.plan.remove_member(member_id) {
             return;
         }
@@ -523,8 +524,11 @@ impl PlannerView {
         self.selection = Selection::None;
         self.lanes.clear();
         self.changed(cx);
-        if n > 0 {
-            self.status = format!("枠を消しました（割り当て {n} 件も消えました。元に戻すで戻せます）").into();
+        let gone = (n > 0).then(|| format!("割り当て {n} 件も消えました"));
+        let turned = (aimed > 0).then(|| format!("ほかの人がこの枠に向けていたスキル {aimed} 件は、使う人自身に向けました"));
+        let more: Vec<String> = gone.into_iter().chain(turned).collect();
+        if !more.is_empty() {
+            self.status = format!("枠を消しました（{}。元に戻すで戻せます）", more.join("。")).into();
         }
     }
 

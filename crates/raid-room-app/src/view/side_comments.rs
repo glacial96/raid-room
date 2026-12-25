@@ -71,6 +71,10 @@ impl PlannerView {
                 moved += 1;
             }
         }
+        // プラン全体のコメントの空の欄が出ていたら、次の描画で書きかけに入れ替える
+        if moved > 0 && !writing {
+            self.comments.owner = (String::new(), CommentTarget::Plan);
+        }
         moved
     }
 
