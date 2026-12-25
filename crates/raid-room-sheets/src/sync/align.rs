@@ -410,6 +410,21 @@ impl Tab {
         self.expect.iter().all(|(r, c, v)| same(Some(v), at(after, *r, *c)))
     }
 
+    /// もとの行の中身が、書いたあとにある行。なくなったら None。
+    /// 読めなかった値だけが表の下に残ったら、そちら（知らせは、読めなかった値のことなので）
+    pub(super) fn row_now(&self, row: usize) -> Option<usize> {
+        if self.now.is_none() {
+            return Some(row);
+        }
+        let line = |f: fn(&Line) -> Option<usize>| self.rows.iter().position(|l| f(l) == Some(row));
+        self.places.get(&row).copied().or_else(|| line(|l| l.from)).or_else(|| line(Line::source))
+    }
+
+    /// もとの列が、書いたあとにある列。なくなったら None
+    pub(super) fn col_now(&self, col: usize) -> Option<usize> {
+        if self.now.is_none() { Some(col) } else { self.cols.iter().position(|l| l.source() == Some(col)) }
+    }
+
     /// 読み取れなかった行（もとの行）を書く場所
     pub(super) fn place(&self, row: usize) -> usize {
         self.places.get(&row).copied().unwrap_or(self.end - 1)

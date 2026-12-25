@@ -371,7 +371,7 @@ fn warnings_are_short_and_grouped() {
     });
     let r = a.sync(&s);
     assert_eq!(
-        r.sheet_edits.warnings,
+        crate::notice_texts(&r.sheet_edits.warnings),
         [
             format!("D{}・D{}: 時間だけの行なので、取り込んでいません", first + 1, first + 2),
             format!("D{}: 時間が読めないので、この行は読みませんでした", first + 3),

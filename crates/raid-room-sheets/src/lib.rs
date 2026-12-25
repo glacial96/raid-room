@@ -20,7 +20,7 @@ pub use auth::{ClientSecret, ServiceAccount, StaticToken, TokenSource};
 pub use canon::PlanSummary;
 #[cfg(feature = "desktop")]
 pub use desktop_login::{InstalledApp, PendingLogin};
-pub use layout::SheetEdits;
+pub use layout::{SheetEdits, notice_texts};
 pub use merge::{Choice, Conflict};
 pub use rebase::{rebase_plan, rebase_schedule};
 pub use sync::{PlanChoice, SyncOutcome, SyncReport, SyncRequest, list_plans, preview, sync};

@@ -618,7 +618,7 @@ fn answers_become_replies_under_their_comment() {
         b.tab("コメント").put(r, C_REPLY, json!("やっぱりいい"));
     });
     let r = a.sync(&s);
-    assert!(r.sheet_edits.warnings.iter().any(|w| w.contains("やっぱりいい")), "{r:?}");
+    assert!(r.sheet_edits.warnings.iter().any(|w| w.to_string().contains("やっぱりいい")), "{r:?}");
     assert!(filled(&mut s.book()).contains(&"やっぱりいい".to_string()));
     assert_settled(&s, &mut a);
 }
@@ -736,7 +736,7 @@ fn answers_under_a_renamed_header_are_reported() {
         b.tab("コメント").put(1, C_REPLY, json!("了解"));
     });
     let r = a.sync(&s);
-    assert!(r.sheet_edits.warnings.iter().any(|w| w.contains("返事")), "{:?}", r.sheet_edits.warnings);
+    assert!(r.sheet_edits.warnings.iter().any(|w| w.to_string().contains("返事")), "{:?}", r.sheet_edits.warnings);
     assert!(s.book().tab("コメント").cells[1].iter().any(|v| v == "了解"));
     assert_eq!(s.book().tab("コメント").cells[0][C_REPLY], COMMENT_HEADERS[C_REPLY]);
     assert!(a.sync(&s).sheet_edits.warnings.is_empty());
