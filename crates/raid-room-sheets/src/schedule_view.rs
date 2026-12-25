@@ -9,8 +9,8 @@ use raid_room_core::{Attend, Reply, Schedule};
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{
-    Block, Columns, Grid, IN_SCHEDULE, Kept, Line, Notice, Restored, SheetEdits, block_notice, cell_str, kept_line, rehomed, unsort_blocks,
-    whose,
+    Block, Columns, Grid, IN_SCHEDULE, Kept, Line, Notice, Restored, SheetEdits, block_notice, cell_str, dropped_names, kept_line, rehomed,
+    unsort_blocks, whose,
 };
 
 /// 固定の列（1行目の見出し）。メンバーの列はこのあと
@@ -118,14 +118,15 @@ fn unsort_schedule(
             _ => parse_reply(now).is_none(),
         }
     };
-    // どの日も同じ日数だけずらしたのは、並べ替えではなく、日を直したもの
+    // どの日も同じ向きに動いたのは、並べ替えではなく、練習日を延ばした（早めた）もの
     let shifted = |rows: &[usize]| {
         let days = |r: &usize| Some(serial_from_date(&lines[*r].now[0])? - serial_from_date(&lines[*r].was.as_ref()?[0])?);
-        let first = rows.first().and_then(days);
-        first.is_some() && rows.iter().all(|r| days(r) == first)
+        let days: Vec<f64> = rows.iter().filter_map(days).collect();
+        days.iter().all(|d| *d >= 0.0) || days.iter().all(|d| *d <= 0.0)
     };
     let columns = Columns { at: &at, free: &[], written: &written, odd: &odd };
-    let Some(x) = unsort_blocks(grid, lines, &columns, &Block { name: 0, alone: 1, shifted: &shifted })? else { return Ok(None) };
+    let rule = Block { name: 0, alone: 1, lone: &[], shifted: &shifted };
+    let Some(x) = unsort_blocks(grid, lines, &columns, &rule)? else { return Ok(None) };
     let row = |r: usize| format!("{} {}", lines[r].now[0].replace('-', "/"), lines[r].now[1]).trim().to_string();
     let item = |r: usize, k: usize| {
         let now = &lines[r].now[k];
@@ -135,7 +136,8 @@ fn unsort_schedule(
             None => format!("{}「{now}」", ["日付", "開始", "終了", "メモ"][k]),
         }
     };
-    let notice = block_notice("日程", "「日付」から右", &x.unclear, row, item);
+    let dropped: Vec<String> = dropped_names(&x, lines, &rule, fixed[0]).iter().map(|d| d.replace('-', "/")).collect();
+    let notice = block_notice("日程", "「日付」から右", &x.unclear, &dropped, row, item);
     Ok(Some((x, notice)))
 }
 

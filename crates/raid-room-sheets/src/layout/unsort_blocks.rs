@@ -14,6 +14,8 @@ pub(crate) struct Block<'a> {
     pub name: usize,
     /// その項目だけが動いていたとき、何行からを並べ替えとみなすか（それより少なければ、人が直したもの）
     pub alone: usize,
+    /// それだけが動いていても並べ替えとみなす、ほかの項目（出欠のように、1列だけを人がよく付け替えるものは入れない）
+    pub lone: &'a [usize],
     /// これらの行の `name` の変わり方が、並べ替えではなく、まとめてずらしたものか
     pub shifted: &'a dyn Fn(&[usize]) -> bool,
 }
@@ -94,10 +96,15 @@ fn guess<'a>(lines: &[Line], block: &'a [usize], rule: &Block) -> Option<Guess<'
         let cleared = homes.iter().filter(|r| lines[**r].now[rule.name].is_empty()).count();
         // ほかの項目も一緒に動いた行があれば、1行でも並べ替え
         let together = sure.iter().any(|(j, r)| block.iter().filter(|k| was(lines, *j, **k) != was(lines, *r, **k)).count() > 1);
-        let whole = lost <= cleared && matched >= if together { 1 } else { rule.alone };
+        // 1行だけなら、消したものがあると「1つを消して、1つをその日に直した」のと見分けられないので、直したものとして読む
+        let enough = matched >= 2 && (together || matched >= rule.alone) || cleared == 0 && (together || rule.alone == 1);
+        let whole = lost <= cleared && enough;
         whole || (matched >= 2 && !(rule.shifted)(&homes))
     } else {
-        matched >= UNNAMED_ROWS && lost * 4 <= matched && looks_sorted(lines, &homes, block)
+        // 変わった項目だけで決める（隣の、変わっていない列で見え方が変わらないように）
+        let varied: Vec<usize> = block.iter().copied().filter(|k| homes.iter().any(|r| differs(*r, *k))).collect();
+        let several = varied.len() > 1 || varied.iter().all(|k| rule.lone.contains(k));
+        several && matched >= UNNAMED_ROWS && lost * 4 <= matched && looks_sorted(lines, &homes, &varied)
     };
     accepted.then_some(Guess { block, sure, matched, lost })
 }
@@ -209,15 +216,20 @@ fn pair_rows(lines: &[Line], moved: &[bool], block: &[usize], rule: &Block) -> M
 }
 
 /// 一部の列だけが並べ替えられていたときの知らせ。2行目から、取り込まなかったもの（`unclear`: 行と、`Line::now` の番号）を、
-/// 見えていた行ごとに並べる。`all` は、並べ替えるときに選ぶ列
+/// 見えていた行ごとに並べる。
+/// `all` は、並べ替えるときに選ぶ列、`dropped` は、並べ替えと一緒に消したとみなしたもの
 pub(crate) fn block_notice(
     tab: &str,
     all: &str,
     unclear: &[(usize, usize)],
+    dropped: &[String],
     row: impl Fn(usize) -> String,
     item: impl Fn(usize, usize) -> String,
 ) -> Notice {
     let mut text = format!("{tab}の一部の列だけが並べ替えられていたので、元に戻しました。並べ替えるときは、{all}を全部選んでください");
+    if !dropped.is_empty() {
+        text.push_str(&format!("\n消したもの: {}", dropped.join("、")));
+    }
     if !unclear.is_empty() {
         text.push_str("\n並べ替えた表で直したものは、取り込んでいません。入れ直してください");
     }
@@ -226,4 +238,12 @@ pub(crate) fn block_notice(
         text.push_str(&format!("\n{}: {}", row(x[0].0), items.join("、")));
     }
     text.into()
+}
+
+/// 元に戻した表で、名前の項目（`name` の列）が空になった行の、書き出したときの名前
+pub(crate) fn dropped_names(x: &Restored, lines: &[Line], rule: &Block, name: usize) -> Vec<String> {
+    let mut rows: Vec<usize> = x.unsorted.rows.keys().copied().collect();
+    rows.sort_unstable();
+    let empty = |r: &usize| x.grid[*r].get(name).is_none_or(|v| cell_str(v).is_empty());
+    rows.into_iter().filter(empty).map(|r| was(lines, r, rule.name).to_string()).filter(|v| !v.is_empty()).collect()
 }

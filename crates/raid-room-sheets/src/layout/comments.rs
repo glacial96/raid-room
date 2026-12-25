@@ -326,17 +326,19 @@ fn unsort_comments(
         _ => false,
     };
     let columns = Columns { at: &at, free: &[], written: &written, odd: &odd };
-    let Some(x) = unsort_blocks(grid, &lines, &columns, &Block { name: 0, alone: 2, shifted: &|_| false })? else { return Ok(None) };
-    let row = |r: usize| {
-        let body: String = lines[r].now[0].chars().take(20).collect();
-        let more = if lines[r].now[0].chars().count() > 20 { "…" } else { "" };
-        format!("{} {}「{body}{more}」", cell_time(&cell(r, now[1])), lines[r].now[2]).trim().to_string()
+    let rule = Block { name: 0, alone: 2, lone: &[1, 3], shifted: &|_| false };
+    let Some(x) = unsort_blocks(grid, &lines, &columns, &rule)? else { return Ok(None) };
+    let short = |body: &str| {
+        let more = if body.chars().count() > 20 { "…" } else { "" };
+        format!("「{}{more}」", body.chars().take(20).collect::<String>())
     };
+    let row = |r: usize| format!("{} {}{}", cell_time(&cell(r, now[1])), lines[r].now[2], short(&lines[r].now[0])).trim().to_string();
     let item = |r: usize, k: usize| {
         let text = if k == 1 { cell_time(&cell(r, now[1])) } else { lines[r].now[k].clone() };
         format!("{}「{text}」", ["内容", "時刻", "メンバー", "書いた人", "返信"][k])
     };
-    let notice = block_notice("コメント", "「時刻」から「返信」まで", &x.unclear, row, item);
+    let dropped: Vec<String> = dropped_names(&x, &lines, &rule, now[0]).iter().map(|b| short(b)).collect();
+    let notice = block_notice("コメント", "「時刻」から「返信」まで", &x.unclear, &dropped, row, item);
     Ok(Some((x, notice)))
 }
 
