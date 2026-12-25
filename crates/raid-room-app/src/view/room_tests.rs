@@ -1,0 +1,267 @@
+//! 部屋に入る・作る・移る、軽減表を部屋に出す・外す操作のテスト（docs/specs/rooms.md）
+
+use gpui_kit::{AppContext, Context, Entity, TestAppContext, WindowHandle};
+use raid_room_core::Plan;
+use raid_room_sheets::{RoomReport, TakenPlan};
+use raid_room_store::{LOCAL_ROOM, PlanMeta, Room, Storage, SyncedState, UiSettings};
+
+use super::sheets::{Sent, SentPlan};
+use super::tests::{click, frame, has, in_room, open, open_with, plan_report, small_plan};
+use super::{Mode, PlannerView, Selection, Startup};
+
+type Opened = (WindowHandle<gpui_kit::base::Root>, Entity<PlannerView>);
+
+/// 保存してあるもの（`fill` で書く）から起動する
+fn start(cx: &mut TestAppContext, fill: impl FnOnce(&Storage)) -> Opened {
+    let storage = Storage::memory();
+    fill(&storage);
+    open_with(cx, Startup { offline: true, ..Startup::load(storage) })
+}
+
+fn titled(title: &str) -> Plan {
+    Plan { title: title.into(), ..small_plan() }
+}
+
+/// 部屋 `room` と一度同期した、プラン `id` を置く
+fn put_synced(s: &Storage, id: &str, room: &str, title: &str) {
+    let plan = titled(title);
+    s.save_plan_file(id, &plan).unwrap();
+    let synced = Some(SyncedState { spreadsheet_id: room.into(), plan_json: plan.to_json() });
+    s.save_meta(id, &PlanMeta { room: Some(room.into()), sheet_plan: Some(format!("s-{id}")), synced, ..Default::default() });
+}
+
+fn set_text(
+    cx: &mut TestAppContext,
+    window: WindowHandle<gpui_kit::base::Root>,
+    input: Entity<gpui_kit::component::input::InputState>,
+    text: &'static str,
+) {
+    cx.update_window(window.into(), |_, window, cx| input.update(cx, |s, cx| s.set_value(text, window, cx))).unwrap();
+}
+
+/// 開いている軽減表（変わっていない）だけを出した同期が、`report` で終わった
+fn synced(v: &mut PlannerView, sheet: &str, plans: Vec<SentPlan>, report: RoomReport, cx: &mut Context<PlannerView>) {
+    let sent = Sent { sheet: sheet.into(), schedule: v.room.schedule.clone(), plans };
+    let done = v.room_synced(report, sent, cx);
+    v.tell_sheet_result(done);
+}
+
+/// 初めて起動したら、部屋に入る・作る画面。作った覚えのない軽減表は出さない。見本は「自分だけ」で、消すと初めの画面に戻る
+#[gpui_kit::test]
+fn the_first_launch_asks_which_room(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |_| {});
+    frame(cx, window);
+    assert!(has(cx, window, "start") && !has(cx, window, "room"));
+    view.read_with(cx, |v, _| assert!(v.mode == Mode::Start && v.plan_list.is_empty()));
+    click(cx, window, "start-sample");
+    frame(cx, window);
+    assert!(has(cx, window, "room") && !has(cx, window, "start"));
+    view.update(cx, |v, cx| {
+        assert!(v.mode == Mode::Plan && v.room_id == LOCAL_ROOM && v.meta.room_id() == LOCAL_ROOM);
+        v.delete_plan(cx);
+        assert!(v.mode == Mode::Start && v.plan_id.is_empty() && v.storage.list_plans().is_empty());
+    });
+    frame(cx, window);
+    // 軽減表も部屋もなくても、ログは見られ、初めの画面に戻れる
+    click(cx, window, "start-log");
+    frame(cx, window);
+    assert!(view.read_with(cx, |v, _| v.mode == Mode::Log));
+    click(cx, window, "room-start");
+    assert!(view.read_with(cx, |v, _| v.mode == Mode::Start));
+}
+
+/// 名前やリンクが入っていなければ、ブラウザを開く前に知らせる
+#[gpui_kit::test]
+fn the_start_screen_checks_what_was_typed(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |_| {});
+    frame(cx, window);
+    for (button, text) in [("room-create", "名前を入れて"), ("room-join", "リンク")] {
+        click(cx, window, button);
+        assert!(view.read_with(cx, |v, _| v.sheets.busy.is_none() && v.sheets.msg.as_ref().is_some_and(|m| m.contains(text))));
+        frame(cx, window);
+        assert!(has(cx, window, "start-msg"));
+    }
+}
+
+/// 前の版から上げたときは、手元の軽減表の部屋が一覧に入り、最後に開いていたものの部屋にいる
+#[gpui_kit::test]
+fn rooms_are_found_from_the_plans_of_the_older_version(cx: &mut TestAppContext) {
+    let (_, view) = start(cx, |s| {
+        for (id, room) in [("a", "r1"), ("b", "r2")] {
+            put_synced(s, id, room, id);
+            s.save_room(room, &Room { title: format!("部屋{room}"), ..Default::default() });
+        }
+        s.save_ui_settings(&UiSettings { current_plan: "a".into(), ..Default::default() });
+    });
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.room_id.as_str(), v.plan_id.as_str(), v.room_title()), ("r1", "a", "部屋r1"));
+        let others = v.other_rooms();
+        assert_eq!(others.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["部屋r2"]);
+    });
+}
+
+/// 入った部屋は一覧に残り、1回で戻れる。一覧から外しても、軽減表は消えない
+#[gpui_kit::test]
+fn a_room_is_one_click_away_after_leaving(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |s| {
+        put_synced(s, "a", "r1", "1層");
+        put_synced(s, "b", "r2", "2層");
+        s.save_ui_settings(&UiSettings { current_plan: "a".into(), ..Default::default() });
+    });
+    view.update(cx, |v, cx| assert!(v.enter_room("r2", cx) && v.plan.title == "2層"));
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.show_start(w, cx))).unwrap();
+    frame(cx, window);
+    click(cx, window, "start-room-r1");
+    view.read_with(cx, |v, _| {
+        assert!(v.room_id == "r1" && v.plan.title == "1層" && v.mode == Mode::Plan);
+        let ui = v.storage.load_ui_settings();
+        assert_eq!((ui.current_room.as_str(), ui.rooms), ("r1", Some(vec!["r1".into(), "r2".into()])));
+    });
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.show_start(w, cx))).unwrap();
+    frame(cx, window);
+    click(cx, window, "start-forget-r2");
+    view.read_with(cx, |v, _| {
+        assert!(v.mode == Mode::Start && v.other_rooms().is_empty(), "外すだけで、入らない");
+        assert!(v.storage.load_plan("b").is_ok());
+    });
+}
+
+/// 招かれた部屋に入る: 軽減表がすべて手元にそろってから入る。それまでの「自分だけ」の軽減表は、そのまま残る
+#[gpui_kit::test]
+fn joining_brings_every_plan_of_the_room(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        let plans = ["1層", "2層"].map(|t| TakenPlan { key: None, report: plan_report(t, &titled(t)) });
+        let report = RoomReport { title: "火曜固定".into(), plans: plans.into(), ..Default::default() };
+        synced(v, "r1", Vec::new(), report, cx);
+        assert_eq!((v.room_id.as_str(), v.room_title()), ("r1", "火曜固定"));
+        assert!(v.plan_is_in_room() && !v.room_dirty(), "シートと同じ内容で始まる");
+        let list = |room: &str| raid_room_store::plans_in(&v.plan_list, room).iter().map(|p| p.title.clone()).collect::<Vec<_>>();
+        assert_eq!((list("r1"), list(LOCAL_ROOM)), (vec!["1層".to_string(), "2層".into()], vec!["テスト".into()]));
+        assert_eq!(v.sheets.msg.as_deref(), Some("同期しました。"));
+    });
+    // 入る前に止まって何も取れていなければ、入らない
+    view.update(cx, |v, cx| {
+        let report = RoomReport { stop: Some(raid_room_sheets::RoomStop::Busy("D1".into())), ..Default::default() };
+        synced(v, "r2", Vec::new(), report, cx);
+        assert!(v.room_id == "r1" && v.sheets.msg.as_ref().is_some_and(|m| m.contains("D1")));
+    });
+    frame(cx, window);
+}
+
+/// 部屋には、いつも軽減表がある（作ったばかりの部屋も、すぐ同期できる）
+#[gpui_kit::test]
+fn a_new_room_starts_with_a_plan(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |s| s.save_room("new", &Room { title: "火曜固定".into(), ..Default::default() }));
+    view.update(cx, |v, cx| assert!(v.enter_room("new", cx)));
+    frame(cx, window);
+    assert!(has(cx, window, "room-invite") && has(cx, window, "room-sync"));
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.plan.title.as_str(), v.plan.members.len(), v.room_title()), ("新しい軽減表", 8, "火曜固定"));
+        assert!(v.room_dirty() && v.meta.sheet_plan.is_some());
+    });
+}
+
+/// 部屋の名前はアプリから変えられ、次の同期でシートの名前になる
+#[gpui_kit::test]
+fn the_room_can_be_renamed(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| in_room(v));
+    frame(cx, window);
+    let rename = |cx: &mut TestAppContext, name: &'static str| {
+        let input = view.read_with(cx, |v, _| v.room_name.input.clone());
+        set_text(cx, window, input, name);
+        view.update(cx, |v, cx| v.commit_room_name(cx));
+        frame(cx, window);
+    };
+    rename(cx, "木曜固定");
+    view.read_with(cx, |v, _| {
+        assert!(v.room_title() == "木曜固定" && v.room_dirty());
+        assert_eq!(v.storage.load_room("sheet").new_title.as_deref(), Some("木曜固定"));
+    });
+    rename(cx, "固定A");
+    view.read_with(cx, |v, _| assert!(v.room.new_title.is_none(), "元の名前に戻したら、変えない"));
+    rename(cx, "木曜固定");
+    view.update(cx, |v, cx| {
+        synced(v, "sheet", Vec::new(), RoomReport { title: "木曜固定".into(), ..Default::default() }, cx);
+        assert!(v.room.new_title.is_none() && v.room_title() == "木曜固定");
+    });
+}
+
+/// 「自分だけ」と部屋のあいだを移せる。同期したものを外す・消すと、次の同期でシートからも消す
+#[gpui_kit::test]
+fn plans_can_be_shared_and_taken_back(cx: &mut TestAppContext) {
+    let (_, view) = start(cx, |s| {
+        put_synced(s, "a", "r1", "1層");
+        put_synced(s, "b", "r1", "2層");
+        s.save_ui_settings(&UiSettings { current_plan: "a".into(), ..Default::default() });
+    });
+    view.update(cx, |v, cx| {
+        v.share_plan(false, cx);
+        let removed = |v: &PlannerView| v.storage.load_room("r1").removed.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert!(!v.plan_is_in_room() && v.room_id == "r1" && v.room_dirty(), "部屋にはいたまま");
+        assert_eq!(removed(v), ["s-a"]);
+        v.share_plan(true, cx);
+        assert!(v.plan_is_in_room() && v.meta.synced.is_none());
+        assert_ne!(v.meta.sheet_plan.as_deref(), Some("s-a"), "消すものとは別のものとして出す");
+        assert!(v.open_plan("b".into(), v.storage.load_plan("b").unwrap(), cx));
+        v.delete_plan(cx);
+        assert_eq!((removed(v), v.plan_id.as_str()), (vec!["s-a".into(), "s-b".into()], "a"));
+        // シートから消し終わったら忘れる。ほかの人が直していたものは、残したと知らせる
+        let report = RoomReport { removed: vec!["s-a".into()], kept: vec![("s-b".into(), "2層".into())], ..Default::default() };
+        synced(v, "r1", Vec::new(), report, cx);
+        assert!(removed(v).is_empty() && v.sheets.warnings.iter().any(|w| w.contains("2層")), "{:?}", v.sheets.warnings);
+    });
+}
+
+/// ほかの人が部屋から消した軽減表は、手元に「自分だけ」で残し、知らせる
+#[gpui_kit::test]
+fn a_plan_removed_by_others_stays_with_me(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        in_room(v);
+        let sent = vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true }];
+        let report = RoomReport { title: "固定A".into(), gone: vec![v.plan_id.clone()], ..Default::default() };
+        synced(v, "sheet", sent, report, cx);
+        assert!(!v.plan_is_in_room() && v.plan.title == "テスト" && v.sheets.unread);
+        assert!(v.sheets.warnings[0].contains("自分だけ"), "{:?}", v.sheets.warnings);
+    });
+}
+
+/// 部屋にいるまま「自分だけ」の軽減表を直しても、部屋の日程のメンバーは変わらない
+#[gpui_kit::test]
+fn a_private_plan_does_not_touch_the_room(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        in_room(v);
+        let day = v.room.schedule.add("2090-01-08", "21:00", "", "t");
+        v.room.schedule.set_reply(&day, "MT", Some(raid_room_core::Attend::Yes));
+        v.save_room();
+        v.open_sample(cx);
+        assert!(v.room_id == "sheet" && !v.plan_is_in_room());
+        assert_eq!(v.schedule_members(), ["MT", "H1"]);
+        v.duplicate_plan(cx);
+        assert!(!v.plan_is_in_room(), "「自分だけ」のコピーも「自分だけ」");
+        v.new_plan(8, cx);
+        assert!(v.plan_is_in_room(), "左の列の「足す」は、部屋に足す");
+    });
+    frame(cx, window);
+}
+
+/// 列を畳んでも、軽減表・日程・ログ・同期に行ける
+#[gpui_kit::test]
+fn the_folded_column_still_leads_everywhere(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| in_room(v));
+    click(cx, window, "room-narrow");
+    frame(cx, window);
+    assert!(!has(cx, window, "room") && has(cx, window, "room-sync"));
+    for (id, mode) in [("mode-schedule", Mode::Schedule), ("mode-log", Mode::Log), ("mode-plan", Mode::Plan)] {
+        click(cx, window, id);
+        assert!(view.read_with(cx, |v, _| v.mode == mode && v.selection == Selection::None));
+    }
+    assert!(view.read_with(cx, |v, _| v.storage.load_ui_settings().narrow_room));
+    click(cx, window, "room-narrow");
+    frame(cx, window);
+    assert!(has(cx, window, "room"));
+}

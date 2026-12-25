@@ -117,6 +117,9 @@ impl PlannerView {
         // 消えた配置・攻撃・メンバーを選択したままにしない（存在しないものへのコメントを作らないように）
         self.drop_stale_selection();
         self.refresh();
+        if self.plan_id.is_empty() {
+            return true; // 開いているプランがない（初めの画面）
+        }
         let mut saved = false;
         // ほかのウィンドウが同じプランを直していたら、合わせるまで保存しない（黙って上書きしない。`disk.rs`）
         if !self.disk_changed {
@@ -141,7 +144,7 @@ impl PlannerView {
         match self.mode {
             Mode::Plan => self.undo(cx),
             Mode::Schedule => self.undo_schedule(cx),
-            Mode::Live => {}
+            Mode::Start | Mode::Review | Mode::Log => {}
         }
     }
 
@@ -149,12 +152,12 @@ impl PlannerView {
         match self.mode {
             Mode::Plan => self.redo(cx),
             Mode::Schedule => self.redo_schedule(cx),
-            Mode::Live => {}
+            Mode::Start | Mode::Review | Mode::Log => {}
         }
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        let step = self.history.undo(&self.plan, &self.sheet_link());
+        let step = self.history.undo(&self.plan);
         if step.is_some() {
             // 戻したのに「差し替えました」が残らないように
             self.import_msg = None;
@@ -163,24 +166,18 @@ impl PlannerView {
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
-        let step = self.history.redo(&self.plan, &self.sheet_link());
+        let step = self.history.redo(&self.plan);
         self.go_to(step, cx);
     }
 
     /// 元に戻す・やり直しの先のプランにする
     fn go_to(&mut self, moved: Option<history::Moved>, cx: &mut Context<Self>) {
-        let Some(history::Moved { plan, link, blocked }) = moved else { return };
+        let Some(history::Moved { plan, blocked }) = moved else { return };
         self.plan = plan;
         self.lanes.clear();
         self.names_stale();
-        // つながりを先に変える（保存した内容と、つながりの記録が食い違わないように）
-        let status = match link {
-            Some(l) => self.set_sheet_link(l, cx),
-            None if blocked => history::KEPT.into(),
-            None => SharedString::default(),
-        };
         if self.persist(cx) {
-            self.status = status;
+            self.status = if blocked { history::KEPT.into() } else { SharedString::default() };
         }
     }
 
@@ -290,7 +287,7 @@ impl PlannerView {
     /// 右パネルを出すか。何も選んでいなくて、知らせることもないときは畳んで時間軸を広げる
     pub(super) fn side_visible(&self) -> bool {
         // スキルを置く案内は、攻撃があってスキルがまだないときだけ（攻撃もなければ、攻撃の列に案内が出る）
-        // 日程・直前の回の画面では、選んだものがあるときだけ
+        // 軽減表のほかの画面では、選んだものがあるときだけ
         if self.mode != Mode::Plan {
             return self.selection != Selection::None;
         }
@@ -458,10 +455,13 @@ impl PlannerView {
         let Some((id, name)) = self.member_name.edit(cx) else { return };
         self.member_name.committed(name.clone());
         if let Some(m) = self.plan.members.iter_mut().find(|m| m.id == id) {
-            // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）
+            // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）。
+            // 部屋にいるあいだに「自分だけ」の軽減表を直しても、部屋のことは変えない
             let old = std::mem::replace(&mut m.name, name.clone());
-            self.rename_in_schedule(&old, &name);
-            self.rename_me(&old, &name);
+            if self.plan_is_in_room() {
+                self.rename_in_schedule(&old, &name);
+                self.rename_me(&old, &name);
+            }
             self.changed(cx);
         }
     }
@@ -554,6 +554,11 @@ impl PlannerView {
         self.sync_time_input(window, cx);
         self.sync_session_inputs(window, cx);
         self.sync_comment_draft(window, cx);
+        if !self.room_name.is_bound_to(&self.room_id.clone()) {
+            self.commit_room_name(cx);
+            let (id, name) = (self.room_id.clone(), self.room_title().to_string());
+            self.room_name.bind(id, name, window, cx);
+        }
         if !self.plan_title.is_bound_to(&self.plan_id.clone()) {
             self.commit_plan_title(cx);
             let (id, title) = (self.plan_id.clone(), self.plan.title.clone());

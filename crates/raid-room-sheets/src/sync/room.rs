@@ -45,7 +45,10 @@ pub struct TakenPlan {
 #[derive(Debug)]
 pub enum RoomStop {
     /// `key` の軽減表か日程で、選んでもらうものがある
-    Conflicts { key: String, conflicts: Vec<Conflict> },
+    Conflicts {
+        key: String,
+        conflicts: Vec<Conflict>,
+    },
     Busy(String),
     Failed(Error),
 }
@@ -61,8 +64,8 @@ pub struct RoomReport {
     pub gone: Vec<String>,
     /// 消し終わった軽減表（シートの中の ID）
     pub removed: Vec<String>,
-    /// 消したあとにほかの人が直していたので、消さずに戻した軽減表の名前（中身は `plans` にある）
-    pub kept: Vec<String>,
+    /// 消したあとにほかの人が直していたので、消さずに戻した軽減表（シートの中の ID と名前。中身は `plans` にある）
+    pub kept: Vec<(String, String)>,
     /// 部屋の日程（同期していれば）
     pub schedule: Option<Schedule>,
     pub stop: Option<RoomStop>,
@@ -83,13 +86,7 @@ fn book_title(info: &Value) -> &str {
     info["properties"]["title"].as_str().unwrap_or_default()
 }
 
-async fn run(
-    sheets: &Sheets,
-    skills: &SkillLibrary,
-    req: &RoomRequest<'_>,
-    mut f: Fetched,
-    out: &mut RoomReport,
-) -> Result<(), RoomStop> {
+async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut f: Fetched, out: &mut RoomReport) -> Result<(), RoomStop> {
     if let Some(title) = req.title.as_ref().filter(|t| **t != out.title) {
         let change = json!({ "updateSpreadsheetProperties": { "properties": { "title": title }, "fields": "title" } });
         sheets.batch_update(vec![change]).await.map_err(RoomStop::Failed)?;
@@ -103,7 +100,7 @@ async fn run(
             f = fetch(sheets).await.map_err(RoomStop::Failed)?;
         } else {
             // 部屋に残っているので、手元にないものとして下で取り込む
-            out.kept.extend(f.canon.plans().into_iter().find(|p| &p.id == id).map(|p| p.title));
+            out.kept.extend(f.canon.plans().into_iter().find(|p| &p.id == id).map(|p| (p.id, p.title)));
         }
     }
 

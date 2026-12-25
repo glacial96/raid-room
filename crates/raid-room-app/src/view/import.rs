@@ -87,7 +87,7 @@ impl PlannerView {
         // 照合では、プランに入れるかどうかの設定によらず、詠唱も時刻を合わせる手がかりにする
         let include_casts = self.ui.import_casts || mode == ImportMode::Compare;
         let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts };
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
@@ -95,7 +95,7 @@ impl PlannerView {
                     raid_room_fflogs::import_with(&client, &url, &book, &opts).await
                 })
                 .await;
-            this.update_in(cx, |this, window, cx| this.import_done(result, mode, window, cx)).ok();
+            this.update(cx, |this, cx| this.import_done(result, mode, cx)).ok();
         })
         .detach();
     }
@@ -105,7 +105,6 @@ impl PlannerView {
         &mut self,
         result: Result<Fetched<(Fight, Report)>, raid_room_fflogs::Error>,
         mode: ImportMode,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.importing = false;
@@ -130,7 +129,7 @@ impl PlannerView {
                     r.plan.events.len(),
                     r.matched_casts
                 );
-                self.apply_import(r.plan, mode, window, cx);
+                self.apply_import(r.plan, mode, cx);
                 self.import_msg = Some(summary.into());
             }
             Ok(Fetched::Choose(choices)) => self.import_ask = Some(Ask::Fight { choices, then: PickFor::Import(mode) }),
@@ -242,7 +241,7 @@ impl PlannerView {
     }
 
     /// 取り込んだプランを、選んだ方法で反映する
-    pub(super) fn apply_import(&mut self, imported: Plan, mode: ImportMode, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_import(&mut self, imported: Plan, mode: ImportMode, cx: &mut Context<Self>) {
         if mode != ImportMode::Compare {
             // 取り込みを待つ間に書いたものは、今のプランに確定する（同じ ID が別の攻撃を指す、新しいプランに書かないように）
             self.commit_inputs(cx);
@@ -257,7 +256,7 @@ impl PlannerView {
                 self.changed(cx);
             }
             ImportMode::NewPlan => {
-                self.open_plan(self.storage.new_plan_id(platform::now_secs()), imported, window, cx);
+                self.add_plan(imported, false, cx);
                 self.selection = Selection::Import;
             }
             ImportMode::Compare => {

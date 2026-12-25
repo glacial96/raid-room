@@ -1,4 +1,9 @@
-//! ライブログの「直前の回」: ボタンを押すと最新の戦闘を読み、攻撃ごとにだれの何が効いていたかを出す（docs/specs/live-review.md）。
+//! 練習のログから、攻撃ごとにだれの何が効いていたかを出す画面2つ（docs/specs/live-review.md）。
+//!
+//! - 軽減表の「振り返り」: 開いている軽減表の予定と比べる。ワイプのたびに最新の回を取る
+//! - 「ログから軽減を見る」: どのパーティのログでも、入っていた軽減だけを出す。軽減表とは比べない
+//!
+//! それぞれに URL と結果を持つ（ほかのパーティのログを見ても、部屋の振り返りに混ざらないように）。
 //!
 //! 何も保存しない。URL も結果も、アプリを閉じると消える。
 
@@ -9,7 +14,7 @@ use super::*;
 
 const ICON: f32 = 24.0;
 
-/// 直前の回の画面の状態
+/// ログの画面1つの状態
 pub(super) struct LiveLog {
     pub(super) url: Entity<InputState>,
     /// 取っている処理（捨てると止まる）
@@ -19,18 +24,18 @@ pub(super) struct LiveLog {
     /// 表示している回と、それを取ったレポートのコード
     shown: Option<(String, LatestPull)>,
     pub(super) table: PullTable,
-    /// 開いている軽減表と比べられる（同じボス）
-    pub(super) comparable: bool,
+    /// 軽減表の「振り返り」（予定と比べる）か
+    against_plan: bool,
     scroll: ScrollHandle,
     _sub: Subscription,
 }
 
 impl LiveLog {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
-        let url = cx.new(|cx| InputState::new(window, cx).placeholder("ライブログの URL（https://ja.fflogs.com/reports/...）"));
-        let sub = cx.subscribe_in(&url, window, |this, _, ev: &InputEvent, _, cx| {
+    pub(super) fn new(against_plan: bool, window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
+        let url = cx.new(|cx| InputState::new(window, cx).placeholder("FF Logs の URL（https://ja.fflogs.com/reports/...）"));
+        let sub = cx.subscribe_in(&url, window, move |this, _, ev: &InputEvent, _, cx| {
             if let InputEvent::PressEnter { .. } = ev {
-                this.fetch_live(cx);
+                this.fetch_live(against_plan, cx);
             }
         });
         Self {
@@ -40,7 +45,7 @@ impl LiveLog {
             msg: None,
             shown: None,
             table: PullTable::default(),
-            comparable: false,
+            against_plan,
             scroll: ScrollHandle::new(),
             _sub: sub,
         }
@@ -48,30 +53,46 @@ impl LiveLog {
 }
 
 impl PlannerView {
-    /// 最新の回を取る。FF Logs の問い合わせには1時間の上限があるので、押したときだけ問い合わせる
-    pub(super) fn fetch_live(&mut self, cx: &mut Context<Self>) {
-        self.live.task = None;
-        self.live.busy = false;
-        self.live.msg = None;
+    /// 今の画面のログ（「振り返り」か「ログから軽減を見る」）
+    pub(super) fn live(&self) -> &LiveLog {
+        self.live_of(self.mode != Mode::Log)
+    }
+
+    fn live_of(&self, against_plan: bool) -> &LiveLog {
+        if against_plan { &self.review } else { &self.log }
+    }
+
+    fn live_mut(&mut self, against_plan: bool) -> &mut LiveLog {
+        if against_plan { &mut self.review } else { &mut self.log }
+    }
+
+    /// 最新の回を取る（「ログから軽減を見る」で URL が戦闘を指していれば、その戦闘）。FF Logs の問い合わせには1時間の上限があるので、押したときだけ問い合わせる
+    pub(super) fn fetch_live(&mut self, against_plan: bool, cx: &mut Context<Self>) {
+        let live = self.live_mut(against_plan);
+        live.task = None;
+        live.busy = false;
+        live.msg = None;
         cx.notify();
-        let report = match ReportRef::parse(&self.live.url.read(cx).value()) {
+        let mut report = match ReportRef::parse(&self.live_of(against_plan).url.read(cx).value()) {
             Ok(r) => r,
             Err(_) => {
-                self.live.msg = Some("FF Logs のレポートの URL を貼ってください".into());
+                self.live_mut(against_plan).msg = Some("FF Logs のレポートの URL を貼ってください".into());
                 return;
             }
         };
+        if against_plan {
+            report.fight = None; // 練習しながら使うので、貼ったときの戦闘でなく、いつも最新の回
+        }
         let Some(auth) = self.fflogs_auth() else {
             // 接続の案内は、取り込みのパネルと同じもの
             self.ff_setup_open = true;
             self.selection = Selection::Import;
             return;
         };
-        self.live.busy = true;
         let skills = self.skills.clone();
         let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts: false };
-        let known = self.live_known(&report);
-        self.live.task = Some(cx.spawn(async move |this, cx| {
+        let known = self.live_known(against_plan, &report);
+        let task = cx.spawn(async move |this, cx| {
             let report2 = report.clone();
             let result = cx
                 .background_executor()
@@ -80,51 +101,57 @@ impl PlannerView {
                     raid_room_fflogs::latest_pull(&client, &report2, known, &skills, &opts).await
                 })
                 .await;
-            this.update(cx, |this, cx| this.live_fetched(&report, result, cx)).ok();
-        }));
+            this.update(cx, |this, cx| this.live_fetched(against_plan, &report, result, cx)).ok();
+        });
+        let live = self.live_mut(against_plan);
+        (live.task, live.busy) = (Some(task), true);
     }
 
     /// このレポートの、もう表示している回
-    fn live_known(&self, report: &ReportRef) -> Option<u64> {
-        self.live.shown.as_ref().filter(|(code, _)| *code == report.code).map(|(_, p)| p.fight.id)
+    fn live_known(&self, against_plan: bool, report: &ReportRef) -> Option<u64> {
+        self.live_of(against_plan).shown.as_ref().filter(|(code, _)| *code == report.code).map(|(_, p)| p.fight.id)
     }
 
     /// 取った結果を画面に出す
     pub(super) fn live_fetched(
         &mut self,
+        against_plan: bool,
         report: &ReportRef,
         result: Result<Latest<LatestPull>, raid_room_fflogs::Error>,
         cx: &mut Context<Self>,
     ) {
-        self.live.busy = false;
-        self.live.msg = match result {
+        let msg = match result {
             Ok(Latest::New(p)) => {
-                self.show_live(&report.code, p);
+                self.show_live(against_plan, &report.code, p);
                 None
             }
-            Ok(Latest::Same) => Some("これが最新の回です".into()),
+            Ok(Latest::Same) => Some(if report.fight.is_some() { "もう表示しています" } else { "これが最新の回です" }.into()),
             Ok(Latest::None) => Some("終わった戦闘がまだありません".into()),
             Err(e) => Some(self.fflogs_failed(&e)),
         };
+        let live = self.live_mut(against_plan);
+        (live.busy, live.msg) = (false, msg);
         cx.notify();
     }
 
-    fn show_live(&mut self, code: &str, pull: LatestPull) {
-        self.live.shown = Some((code.to_string(), pull));
+    fn show_live(&mut self, against_plan: bool, code: &str, pull: LatestPull) {
+        self.live_mut(against_plan).shown = Some((code.to_string(), pull));
         self.refresh_live();
-        // 倒れたあたり（終わり）から見る
-        self.live.scroll.scroll_to_bottom();
+        if against_plan {
+            // 倒れたあたり（終わり）から見る
+            self.review.scroll.scroll_to_bottom();
+        }
     }
 
-    /// 表を作り直す。表はログだけで作り、比べられる軽減表を開いていれば、予定との違いを足す
+    /// 表を作り直す。「振り返り」で、開いている軽減表と同じボスなら、予定との違いを足す
     pub(super) fn refresh_live(&mut self) {
-        let Some((_, p)) = &self.live.shown else { return };
-        let log_book = self.skills.for_plan(&p.pull.plan).unwrap_or(&self.book);
-        // サンプルは、初めて起動したときに開いている。使う人の予定ではないので比べない
-        let comparable = !raid_room_store::is_sample(&self.plan) && raid_room_core::comparable(&self.plan, &p.pull);
-        let planned = (comparable && self.ui.live_compare).then_some((&self.plan, &self.book));
-        self.live.table = raid_room_core::pull_table(planned, &p.pull, log_book);
-        self.live.comparable = comparable;
+        for against_plan in [true, false] {
+            let Some((_, p)) = &self.live_of(against_plan).shown else { continue };
+            let log_book = self.skills.for_plan(&p.pull.plan).unwrap_or(&self.book);
+            let planned = (against_plan && raid_room_core::comparable(&self.plan, &p.pull)).then_some((&self.plan, &self.book));
+            let table = raid_room_core::pull_table(planned, &p.pull, log_book);
+            self.live_mut(against_plan).table = table;
+        }
     }
 
     /// 表の行の攻撃を、軽減表で開く
@@ -139,27 +166,33 @@ impl PlannerView {
     // ─── 描画 ───
 
     /// ログの URL と取得（ツールバーの場所に出す）
-    pub(super) fn render_live_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let live = &self.live;
+    pub(super) fn render_live_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let live = self.live();
+        let against_plan = live.against_plan;
         div()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
             .gap_2()
-            .child(Icon::new(Ic::Timer).size(px(16.0)).text_color(accent()))
-            .child(div().flex_none().text_base().font_weight(FontWeight::BOLD).child("直前の回"))
+            .when(!against_plan, |d| {
+                d.child(Icon::new(Ic::Timer).size(px(16.0)).text_color(accent()))
+                    .child(div().flex_none().text_base().font_weight(FontWeight::BOLD).child("ログから軽減を見る"))
+            })
             .child(
-                div().w(px(420.0)).child(Input::new(&live.url).small().prefix(Icon::new(Ic::Link).size(px(13.0)).text_color(text_faint()))),
+                div()
+                    .w(px(380.0))
+                    .min_w(px(160.0))
+                    .child(Input::new(&live.url).small().prefix(Icon::new(Ic::Link).size(px(13.0)).text_color(text_faint()))),
             )
             .child(
                 Button::new("live-fetch")
                     .small()
                     .primary()
                     .icon(Ic::RefreshCw)
-                    .label("最新の回を取得")
+                    .label(if against_plan { "最新の回を取得" } else { "読み込む" })
                     .loading(live.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.fetch_live(cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.fetch_live(against_plan, cx))),
             )
             .when_some(live.msg.clone(), |d, m| {
                 let tip = m.clone();
@@ -178,7 +211,7 @@ impl PlannerView {
     }
 
     pub(super) fn render_live(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let live = &self.live;
+        let live = self.live();
         let page = div().flex_1().min_w_0().h_full().flex().flex_col().pt_2();
         let Some((_, pull)) = &live.shown else {
             return page.child(
@@ -193,9 +226,11 @@ impl PlannerView {
                     .text_sm()
                     .text_color(text_dim())
                     .child(Icon::new(Ic::Timer).size(px(16.0)).flex_none().text_color(accent()))
-                    .child(div().flex_1().min_w_0().child(
-                        "ライブログの URL を貼り、ワイプしたら「最新の回を取得」を押すと、軽減の使われ方を出します（保存しません）",
-                    )),
+                    .child(div().flex_1().min_w_0().child(if live.against_plan {
+                        "ライブログの URL を貼り、ワイプしたら「最新の回を取得」を押すと、この軽減表の予定と、実際に使った軽減を比べます"
+                    } else {
+                        "FF Logs の URL を貼ると、どのパーティのログでも、攻撃ごとに入っていた軽減が分かります。部屋の軽減表とは比べません"
+                    })),
             );
         };
         let book = self.skills.for_plan(&pull.pull.plan).unwrap_or(&self.book);
@@ -208,7 +243,7 @@ impl PlannerView {
             }
             list = list.child(self.render_live_row(i, row, book, cx));
         }
-        page.child(self.render_live_summary(pull, cx))
+        page.child(self.render_live_summary(pull))
             .child(self.render_live_header(&pull.pull.plan, &table.columns))
             .when(table.rows.is_empty(), |d| {
                 d.child(div().p_3().text_sm().text_color(text_dim()).child("この回には、全体攻撃・T強がありませんでした"))
@@ -217,8 +252,9 @@ impl PlannerView {
     }
 
     /// 何回目・どこまで進んだか・印の見方
-    fn render_live_summary(&self, p: &LatestPull, cx: &mut Context<Self>) -> impl IntoElement {
-        let table = &self.live.table;
+    fn render_live_summary(&self, p: &LatestPull) -> impl IntoElement {
+        let live = self.live();
+        let table = &live.table;
         let missing: Vec<&Member> = table.unmatched_members.iter().filter_map(|id| self.plan.member(id)).collect();
         let missing = (!missing.is_empty()).then(|| {
             let list = |f: &dyn Fn(&Member) -> String| missing.iter().map(|m| f(m)).collect::<Vec<_>>().join("、");
@@ -261,27 +297,14 @@ impl PlannerView {
                     // 比べるときは印の見方が増えるので、場所を空ける（アイコンのツールチップにも出る）
                     .when(!table.compared, |d| d.child("薄いアイコン: 継続中"))
                     .when(table.compared, |d| d.child(mark(danger(), "使わなかった")).child(mark(warn(), "ずれて効かなかった")))
-                    // 比べられる軽減表を開いているときだけ出す（軽減表を使わない人には関係がない）
-                    .when(self.live.comparable, |d| {
-                        let tip = format!("軽減表「{}」の予定と比べる", self.plan.title);
+                    // 比べていないのに、予定どおりだったと取り違えないように
+                    .when(live.against_plan && !table.compared, |d| {
                         d.child(
                             div()
-                                .id("live-compare-wrap")
+                                .id("live-other-boss")
                                 .test_support()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    checkbox::Checkbox::new("live-compare").label("予定と比べる").checked(self.ui.live_compare).on_click(
-                                        cx.listener(|this, v: &bool, _, cx| {
-                                            this.ui.live_compare = *v;
-                                            this.save_ui(cx);
-                                        }),
-                                    ),
-                                )
-                                // 掛け持ちで、ほかの固定の軽減表を開いたままなのに気づけるように
-                                .child(div().max_w(px(160.0)).truncate().text_color(text_faint()).child(self.plan.title.clone()))
-                                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                                .text_color(warn())
+                                .child("この軽減表と違うボスのログなので、予定とは比べていません"),
                         )
                     }),
             )
@@ -292,7 +315,7 @@ impl PlannerView {
             .h(px(38.0))
             .border_b_1()
             .border_color(line())
-            .child(div().w(px(live_left_w(self.live.table.compared))).flex_none());
+            .child(div().w(px(live_left_w(self.live().table.compared))).flex_none());
         for c in columns {
             // 名前と色はプランのもの（結べなければログのもの）
             let member = c.plan_member.as_ref().and_then(|id| self.plan.member(id)).or_else(|| log.member(&c.log_member));
@@ -306,7 +329,7 @@ impl PlannerView {
     }
 
     fn render_live_row(&self, i: usize, row: &PullRow, book: &SkillBook, cx: &mut Context<Self>) -> impl IntoElement {
-        let compared = self.live.table.compared;
+        let compared = self.live().table.compared;
         let mut left = div().w(px(live_left_w(compared))).when(!compared, |d| d.pr_2()).flex_none().flex().items_center().gap_1p5().child(
             div().w(px(48.0)).flex_none().whitespace_nowrap().text_right().text_xs().text_color(text_dim()).child(format_time(row.time)),
         );

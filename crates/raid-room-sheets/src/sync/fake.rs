@@ -31,6 +31,10 @@ pub(super) struct Tab {
     rows: usize,
     cols: usize,
     protections: Vec<i64>,
+    /// 結合している列の範囲
+    pub(super) merged: Vec<(usize, usize)>,
+    /// 固定している列の数
+    frozen: usize,
     /// (ID, 鍵, 値)
     pub(super) metadata: Vec<(i64, String, String)>,
 }
@@ -215,7 +219,8 @@ impl Book {
                 self.free(id, title)?;
                 let size = |k: &str| p["gridProperties"][k].as_u64().unwrap() as usize;
                 let (rows, cols) = (size("rowCount"), size("columnCount"));
-                self.tabs.push(Tab { id, title: title.into(), hidden: p["hidden"] == true, rows, cols, ..Default::default() });
+                let frozen = p["gridProperties"]["frozenColumnCount"].as_u64().unwrap_or(0) as usize;
+                self.tabs.push(Tab { id, title: title.into(), hidden: p["hidden"] == true, rows, cols, frozen, ..Default::default() });
             }
             "deleteSheet" => {
                 let id = self.by_id(&q["sheetId"])?.id;
@@ -230,6 +235,11 @@ impl Book {
                     return Err(format!("already exists: {t}"));
                 }
                 let tab = self.by_id(&p["sheetId"])?;
+                let frozen = p["gridProperties"]["frozenColumnCount"].as_u64().map_or(tab.frozen, |n| n as usize);
+                if tab.merged.iter().any(|(a, b)| *a < frozen && frozen < *b) {
+                    return Err("you can't freeze columns which contain only part of a merged cell".into());
+                }
+                tab.frozen = frozen;
                 tab.title = title.unwrap_or(tab.title.clone());
                 tab.hidden = p["hidden"].as_bool().unwrap_or(tab.hidden);
                 let size = |k: &str, now: usize| p["gridProperties"][k].as_u64().map_or(now, |n| n as usize);
@@ -242,10 +252,24 @@ impl Book {
                     self.tabs.insert(to as usize, tab);
                 }
             }
+            "unmergeCells" => self.by_id(&q["range"]["sheetId"])?.merged.clear(),
+            "mergeCells" => {
+                let at = |k: &str| q["range"][k].as_u64().unwrap() as usize;
+                let cols = (at("startColumnIndex"), at("endColumnIndex"));
+                let tab = self.by_id(&q["range"]["sheetId"])?;
+                if cols.0 < tab.frozen && tab.frozen < cols.1 {
+                    return Err("You can't merge frozen and non-frozen columns.".into());
+                }
+                tab.merged.push(cols);
+            }
             "insertDimension" | "deleteDimension" => {
                 let g = &q["range"];
                 let (a, b) = (g["startIndex"].as_u64().unwrap() as usize, g["endIndex"].as_u64().unwrap() as usize);
                 let tab = self.by_id(&g["sheetId"])?;
+                // 固定した中で列を足す・消すと、固定する数も動く
+                if g["dimension"] == "COLUMNS" && a < tab.frozen {
+                    tab.frozen = if kind == "insertDimension" { tab.frozen + b - a } else { tab.frozen - (b.min(tab.frozen) - a) };
+                }
                 tab.resize(kind == "insertDimension", g["dimension"] == "ROWS", a, b)?;
             }
             "appendDimension" => {

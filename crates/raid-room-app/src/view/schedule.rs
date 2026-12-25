@@ -1,6 +1,6 @@
 //! 部屋と、日程・出欠の画面（docs/specs/schedule.md）。
 //!
-//! 左端の列で、軽減表と日程を切り替える。日程は部屋（スプレッドシート）に1つで、プランとは別に保存する（`raid_room_store::Room`）。
+//! 日程は部屋（スプレッドシート）に1つで、プランとは別に保存する（`raid_room_store::Room`）。
 //! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
 
 use raid_room_core::schedule::{add_days, parse_clock, parse_date, read_date};
@@ -83,8 +83,14 @@ impl Days {
     }
 }
 
+/// 日程に出す、軽減表のメンバーの名前（空き枠は除く）
+pub(super) fn people(plan: &Plan) -> Vec<String> {
+    let filled = plan.members.iter().filter(|m| (m.slot_role.is_some() || m.has_job()) && !m.name.is_empty());
+    filled.map(|m| m.name.clone()).collect()
+}
+
 impl PlannerView {
-    /// シートとつないで、部屋が「この PC」から変わった: 前の部屋の、これからの練習日が新しい部屋になければ、足すか聞く。その件数を返す
+    /// 部屋に入っていない状態から、部屋に入った: それまでの、これからの練習日が新しい部屋になければ、足すか聞く。その件数を返す
     pub(super) fn offer_left_behind(&mut self, before: &raid_room_core::Schedule) -> usize {
         let sessions = before.upcoming_not_in(&self.room.schedule, &platform::today());
         self.days.left_behind = LeftBehind { room: self.room_id.clone(), sessions };
@@ -94,7 +100,7 @@ impl PlannerView {
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
         self.days.shifted = Some(platform::now_secs());
-        self.sheets.msg = None; // 「足せます」の案内が残らないように
+        self.status = SharedString::default(); // 「足せます」の案内が残らないように
         let sessions = std::mem::take(&mut self.days.left_behind.sessions);
         if add {
             let kept: Vec<String> = self.edit_schedule(cx, |schedule, salt| {
@@ -123,7 +129,7 @@ impl PlannerView {
                 .rounded_md()
                 .bg(warn().opacity(0.14))
                 .text_sm()
-                .child(div().flex_1().min_w_0().child(format!("つなぐ前の練習日を、この部屋にも足しますか？ {}", days.join("、"))))
+                .child(div().flex_1().min_w_0().child(format!("部屋に入る前の練習日を、この部屋にも足しますか？ {}", days.join("、"))))
                 .child(
                     Button::new("left-behind-add")
                         .small()
@@ -141,11 +147,6 @@ impl PlannerView {
         )
     }
 
-    /// 部屋の名前（スプレッドシートの名前。シートとつないでいなければ「この PC」）
-    pub(super) fn room_title(&self) -> String {
-        raid_room_store::room_display_title(&self.room_id, &self.room.title)
-    }
-
     /// 部屋を保存する。ほかのウィンドウが先に書いていたら、その変更も足してから書く
     pub(super) fn save_room(&mut self) {
         if let Some(disk) = self.storage.read_room(&self.room_id)
@@ -160,6 +161,13 @@ impl PlannerView {
                 self.room.synced_schedule = disk.synced_schedule;
                 self.room.title = disk.title;
             }
+            // このウィンドウで変えていなければ、ほかのウィンドウで付け直した名前と、消した軽減表
+            if self.room.new_title == self.room_seen.new_title {
+                self.room.new_title = disk.new_title;
+            }
+            if self.room.removed == self.room_seen.removed {
+                self.room.removed = disk.removed;
+            }
             if !notes.is_empty() {
                 self.status = notes.join(" / ").into();
             }
@@ -169,23 +177,9 @@ impl PlannerView {
         self.days.history.drop_done(&self.room_id, &self.room.schedule);
     }
 
-    /// 部屋を開く（ファイルから読む）
-    pub(super) fn open_room(&mut self, id: String) {
-        self.room = self.storage.load_room(&id);
-        self.room_seen = self.room.clone();
-        self.room_id = id;
-    }
-
-    /// 出欠の列に出すメンバー: 開いているプランのメンバーと、答えにだけ出てくる名前（野良・助っ人）
+    /// 出欠の列に出すメンバー: 部屋の軽減表のメンバーと、答えにだけ出てくる名前（助っ人）
     pub(super) fn schedule_members(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .plan
-            .members
-            .iter()
-            .filter(|m| m.slot_role.is_some() || m.has_job())
-            .map(|m| m.name.clone())
-            .filter(|n| !n.is_empty())
-            .collect();
+        let mut out = if self.plan_is_in_room() { people(&self.plan) } else { self.room_people.clone() };
         for s in &self.room.schedule.sessions {
             for n in s.replies.keys() {
                 if !out.contains(n) {
@@ -208,6 +202,9 @@ impl PlannerView {
     pub(super) fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.commit_session_inputs(cx);
+            if self.mode == Mode::Start {
+                self.sheets.forget(); // 入ろうとしていた部屋についての知らせ
+            }
             self.mode = mode;
             // 前の画面の欄を選んだままだと、欄が見えないのに Ctrl+Z などがそちらに取られる
             self.focus.focus(window, cx);
@@ -215,50 +212,6 @@ impl PlannerView {
             self.selection = Selection::None;
         }
         cx.notify();
-    }
-
-    /// 左端の機能の列
-    pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |id: &'static str, icon: Ic, tip: &'static str, mode: Mode| {
-            Button::new(id)
-                .ghost()
-                .icon(Icon::new(icon).size(px(18.0)))
-                .tooltip(tip)
-                .selected(self.mode == mode)
-                .on_click(cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)))
-        };
-        // 次の練習日に答えていない人がいれば、日程のアイコンに人数を出す
-        let today = platform::today();
-        let members = self.schedule_members();
-        let waiting = self.room.schedule.next(&today).map(|s| s.unanswered(&members).len()).unwrap_or(0);
-        div()
-            .w(px(48.0))
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .py_2()
-            .bg(panel())
-            .border_r_1()
-            .border_color(line())
-            .child(item("mode-plan", Ic::Table2, "軽減表", Mode::Plan))
-            .child(item("mode-live", Ic::Timer, "直前の回（FF Logs のライブログ）", Mode::Live))
-            .child(div().relative().child(item("mode-schedule", Ic::CalendarDays, "日程と出欠", Mode::Schedule)).when(waiting > 0, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(0.0))
-                        .right(px(-2.0))
-                        .px(px(3.0))
-                        .rounded_full()
-                        .bg(warn())
-                        .text_size(px(9.0))
-                        .text_color(on_bubble())
-                        .child(waiting.to_string()),
-                )
-            }))
     }
 
     /// 日程を直して保存し、元に戻せるように覚える。人の操作で日程を変えるときは、必ずこれを通す
@@ -483,35 +436,6 @@ impl PlannerView {
             .h_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .h(px(40.0))
-                    .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child("日程"))
-                    .child(div().flex_1())
-                    .when(!sessions.is_empty(), |d| {
-                        d.child(
-                            Button::new("schedule-repeat")
-                                .small()
-                                .ghost()
-                                .icon(Ic::Repeat)
-                                .tooltip("最後の1週間の練習日を、次の週にも同じ曜日・時刻で足す")
-                                .on_click(cx.listener(|this, _, _, cx| this.repeat_week(cx))),
-                        )
-                    })
-                    .child(
-                        Button::new("schedule-add")
-                            .small()
-                            .ghost()
-                            .icon(Ic::CalendarPlus)
-                            .tooltip("練習日を足す（前の練習日の1週間後。日付は右のパネルで直せます）")
-                            .on_click(cx.listener(|this, _, _, cx| this.add_session(cx))),
-                    ),
-            )
             .children(self.render_left_behind(cx))
             .when(empty, |d| {
                 d.child(
@@ -532,6 +456,20 @@ impl PlannerView {
                 )
             })
             .when(!empty, |d| d.child(header).child(div().id("schedule-list").flex_1().overflow_y_scroll().child(list)))
+    }
+
+    /// 練習日を足すボタン（ツールバーに出す）
+    pub(super) fn schedule_add_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let repeat = icon_btn("schedule-repeat", Ic::Repeat, "最後の1週間の練習日を、次の週にも同じ曜日・時刻で足す")
+            .on_click(cx.listener(|this, _, _, cx| this.repeat_week(cx)));
+        let add = icon_btn("schedule-add", Ic::CalendarPlus, "練習日を足す（前の練習日の1週間後。日付は右のパネルで直せます）")
+            .on_click(cx.listener(|this, _, _, cx| this.add_session(cx)));
+        let mut out = Vec::new();
+        if !self.room.schedule.sessions.is_empty() {
+            out.push(repeat.into_any_element());
+        }
+        out.push(add.into_any_element());
+        out
     }
 
     /// 練習日の1行

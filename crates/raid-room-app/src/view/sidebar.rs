@@ -1,0 +1,364 @@
+//! 左の列: いる部屋（名前・日程・軽減表・招待）を1つの枠にまとめ、部屋と関係のないものは枠の外に置く。細く畳める
+
+use super::room::KnownRoom;
+use super::*;
+use raid_room_store::LOCAL_ROOM;
+
+const WIDE: f32 = 230.0;
+const NARROW: f32 = 48.0;
+
+/// メニューの1行（左寄せのアイコンと文字）
+pub(super) fn menu_item(id: &'static str, icon: Ic, label: &'static str) -> Button {
+    let icon = Icon::new(icon).size(px(14.0)).flex_none().text_color(text_dim());
+    Button::new(id).small().ghost().w_full().child(div().flex_1().flex().items_center().gap_2().child(icon).child(label))
+}
+
+/// 開いているメニューの中の操作。押すと、することをしてからメニューを閉じる
+pub(super) struct Menu {
+    pub(super) view: Entity<PlannerView>,
+    pub(super) popover: Entity<PopoverState>,
+}
+
+impl Menu {
+    pub(super) fn act(
+        &self,
+        act: impl Fn(&mut PlannerView, &mut Window, &mut Context<PlannerView>) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let (view, popover) = (self.view.clone(), self.popover.clone());
+        move |_, window, cx| {
+            view.update(cx, |this, cx| act(this, window, cx));
+            popover.update(cx, |p, cx| p.dismiss(window, cx));
+        }
+    }
+}
+
+/// 列の1行。`current` は、今見ているもの
+fn row(id: impl Into<ElementId>, icon: Ic, current: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .h(px(30.0))
+        .rounded_md()
+        .cursor_pointer()
+        .text_sm()
+        .hover(|d| d.bg(surface_hover()))
+        .when(current, |d| d.bg(accent().opacity(0.18)).font_weight(FontWeight::SEMIBOLD))
+        .child(Icon::new(icon).size(px(14.0)).flex_none().text_color(if current { accent() } else { text_dim() }))
+}
+
+fn heading(text: &'static str) -> Div {
+    div().flex_1().text_xs().text_color(text_dim()).child(text)
+}
+
+/// 答えていない人の数
+fn badge(n: usize) -> Div {
+    div().flex_none().px(px(5.0)).rounded_full().bg(warn()).text_size(px(10.0)).text_color(on_bubble()).child(n.to_string())
+}
+
+impl PlannerView {
+    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.ui.narrow_room { self.render_narrow(cx).into_any_element() } else { self.render_wide(cx).into_any_element() }
+    }
+
+    /// 次の練習日（日付, 答えていない人の数）
+    fn next_session(&self) -> Option<(String, usize)> {
+        let next = self.room.schedule.next(&platform::today())?;
+        Some((raid_room_core::schedule::day_label(&next.date), next.unanswered(&self.schedule_members()).len()))
+    }
+
+    fn narrow_button(&self, cx: &mut Context<Self>) -> Button {
+        let narrow = self.ui.narrow_room;
+        icon_btn("room-narrow", if narrow { Ic::ChevronsRight } else { Ic::ChevronsLeft }, if narrow { "列を広げる" } else { "列を畳む" })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.ui.narrow_room = !this.ui.narrow_room;
+                this.save_ui(cx);
+            }))
+    }
+
+    /// 部屋の同期。点は、赤がまだ見ていない知らせ（押すと開く）、黄色がまだ同期していない変更
+    fn sync_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let waiting = self.sheets.unread || self.sheets.confirm.is_some();
+        let (tip, dot) = if waiting {
+            ("同期の知らせがあります", Some(danger()))
+        } else if self.room_dirty() {
+            ("部屋を同期（まだ同期していない変更があります）", Some(warn()))
+        } else {
+            ("部屋を同期", None)
+        };
+        div()
+            .relative()
+            .flex_none()
+            .child(icon_btn("room-sync", Ic::RefreshCw, tip).loading(self.sheets.busy.is_some()).on_click(cx.listener(|this, _, _, cx| {
+                let logged_in = this.google_auth().is_ok_and(|g| g.token_source().is_ok());
+                if this.sheets.busy.is_some() {
+                    return;
+                }
+                if this.sheets.unread || this.sheets.confirm.is_some() || !logged_in {
+                    this.selection = Selection::Sheets;
+                    cx.notify();
+                } else {
+                    this.room_sync(cx);
+                }
+            })))
+            .when_some(dot, |d, color| d.child(div().absolute().top(px(3.0)).right(px(3.0)).size(px(6.0)).rounded_full().bg(color)))
+    }
+
+    fn render_wide(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let in_room = self.room_sheet().is_some();
+        let header = div().flex().flex_none().items_center().justify_between().gap_1().h(px(34.0)).map(|d| {
+            if in_room {
+                d.child(div().flex_1().min_w_0().child(self.render_room_menu(cx))).child(self.sync_button(cx))
+            } else {
+                d.child(
+                    Button::new("room-start")
+                        .w_full()
+                        .small()
+                        .primary()
+                        .icon(Ic::LogIn)
+                        .label("部屋に入る")
+                        .on_click(cx.listener(|this, _, window, cx| this.show_start(window, cx))),
+                )
+            }
+        });
+        let next = self.next_session();
+        let schedule = row("mode-schedule", Ic::CalendarDays, self.mode == Mode::Schedule)
+            .child(div().flex_1().child("日程"))
+            .when_some(next, |d, (label, waiting)| {
+                d.child(div().text_xs().text_color(text_dim()).child(label)).when(waiting > 0, |d| d.child(badge(waiting)))
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Schedule, window, cx)))
+            .test_support();
+        let private = raid_room_store::plans_in(&self.plan_list, LOCAL_ROOM);
+        let mut plans = div().id("room-plans").flex_1().min_h_0().flex().flex_col().gap_0p5().overflow_y_scroll();
+        plans = plans.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .pl_2()
+                .h(px(28.0))
+                .child(heading(if in_room { "軽減表" } else { "軽減表（自分だけ）" }))
+                .child(self.render_add_plan(cx)),
+        );
+        for p in raid_room_store::plans_in(&self.plan_list, &self.room_id) {
+            plans = plans.child(self.render_plan_row(p, Ic::Table2, cx));
+        }
+        if in_room && !private.is_empty() {
+            plans = plans.child(div().flex().flex_none().items_center().pl_2().mt_2().h(px(28.0)).child(heading("自分だけ")));
+            for p in private {
+                plans = plans.child(self.render_plan_row(p, Ic::Lock, cx));
+            }
+        }
+        let copied = self.invite_copied;
+        let frame = div()
+            .id("room")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(line())
+            .bg(surface())
+            .child(header)
+            .child(schedule)
+            .child(plans)
+            .when(in_room, |d| {
+                d.child(
+                    row("room-invite", if copied { Ic::Check } else { Ic::Link }, false)
+                        .child(if copied { "リンクをコピーしました" } else { "メンバーを招く" })
+                        .tooltip(|window, cx| Tooltip::new("招待のリンクをコピーします。メンバーに送ってください").build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)))
+                        .test_support(),
+                )
+            });
+        let log = row("mode-log", Ic::Timer, self.mode == Mode::Log)
+            .flex_1()
+            .min_w_0()
+            .child("ログから軽減を見る")
+            .tooltip(|window, cx| Tooltip::new("どのパーティのログでも、入っていた軽減が分かります").build(window, cx))
+            .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Log, window, cx)))
+            .test_support();
+        div()
+            .w(px(WIDE))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .bg(bg())
+            .border_r_1()
+            .border_color(line())
+            .child(frame)
+            .child(div().flex().flex_none().items_center().gap_1().child(log).child(self.narrow_button(cx)))
+    }
+
+    /// 畳んだ列
+    fn render_narrow(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let item = |id: &'static str, icon: Ic, tip: &'static str, mode: Mode, cx: &mut Context<Self>| {
+            icon_btn(id, icon, tip)
+                .selected(self.mode == mode)
+                .on_click(cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)))
+        };
+        let waiting = self.next_session().map_or(0, |n| n.1);
+        div()
+            .w(px(NARROW))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .py_2()
+            .bg(bg())
+            .border_r_1()
+            .border_color(line())
+            .child(self.narrow_button(cx))
+            .map(|d| {
+                if self.room_sheet().is_some() {
+                    d.child(self.sync_button(cx))
+                } else {
+                    d.child(
+                        icon_btn("room-start", Ic::LogIn, "部屋に入る")
+                            .on_click(cx.listener(|this, _, window, cx| this.show_start(window, cx))),
+                    )
+                }
+            })
+            .when(!self.plan_id.is_empty(), |d| d.child(item("mode-plan", Ic::Table2, "軽減表", Mode::Plan, cx)))
+            .child(
+                div()
+                    .relative()
+                    .child(item("mode-schedule", Ic::CalendarDays, "日程と出欠", Mode::Schedule, cx))
+                    .when(waiting > 0, |d| d.child(div().absolute().top(px(-2.0)).right(px(-4.0)).child(badge(waiting)))),
+            )
+            .child(div().flex_1())
+            .child(item("mode-log", Ic::Timer, "ログから軽減を見る（どのパーティのログでも）", Mode::Log, cx))
+    }
+
+    fn render_plan_row(&self, p: &raid_room_store::PlanEntry, icon: Ic, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let open = p.id == self.plan_id;
+        // 名前は、打ち替えたらすぐに（一覧の読み直しを待たずに）変わるように
+        let title = if open { self.plan.title.clone() } else { p.title.clone() };
+        let id = p.id.clone();
+        row(SharedString::from(format!("plan-{}", p.id)), icon, open && self.mode.has_plan())
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .on_click(cx.listener(move |this, _, window, cx| this.switch_plan(id.clone(), window, cx)))
+            .test_support()
+    }
+
+    /// 軽減表を足す
+    fn render_add_plan(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        Popover::new("plan-add")
+            .anchor(Anchor::TopLeft)
+            .trigger(Button::new("plan-add-btn").xsmall().ghost().icon(Ic::Plus).tooltip("軽減表を足す"))
+            .content(move |_, _, cx| {
+                let menu = Menu { view: view.clone(), popover: cx.entity() };
+                let size = |id: &'static str, label: &'static str, n: usize| {
+                    menu_item(id, Ic::FilePlus, label).on_click(menu.act(move |this, _, cx| {
+                        this.new_plan(n, cx);
+                    }))
+                };
+                let import = menu_item("plan-import", Ic::CloudDownload, "FF Logs から取り込む").on_click(menu.act(|this, window, cx| {
+                    this.set_mode(Mode::Plan, window, cx);
+                    this.import_mode = ImportMode::NewPlan;
+                    this.selection = Selection::Import;
+                }));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1()
+                    .w(px(200.0))
+                    .child(import)
+                    .child(size("plan-new", "空の軽減表（8人）", 8))
+                    .child(size("plan-new-4", "空の軽減表（4人）", 4))
+            })
+    }
+
+    /// 部屋の名前。押すと、名前の変更・招待・ほかの部屋への移動が開く
+    fn render_room_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let input = self.room_name.input.clone();
+        let name = self.room_title().to_string();
+        let rooms = self.other_rooms();
+        Popover::new("room-menu")
+            .anchor(Anchor::TopLeft)
+            .trigger(
+                Button::new("room-menu-btn")
+                    .ghost()
+                    .max_w(px(168.0))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::BOLD).child(name))
+                    .dropdown_caret(true),
+            )
+            .content(move |_, _, cx| {
+                let menu = Menu { view: view.clone(), popover: cx.entity() };
+                let known = rooms.iter().map(|room| {
+                    let id = room.id.clone();
+                    let enter = menu.act(move |this, _, cx| this.return_to_room(&id, cx));
+                    known_room("menu", room, &view).on_click(enter).test_support()
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1()
+                    .w(px(280.0))
+                    .child(bound::commit_on_click_out(
+                        view.clone(),
+                        &input,
+                        Input::new(&input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())),
+                    ))
+                    .child(div().px_1().text_xs().text_color(text_dim()).child("次の同期で、シートの名前も変わります"))
+                    .child(menu_item("room-copy", Ic::Link, "招待リンクをコピー").on_click(menu.act(|this, _, cx| this.copy_invite(cx))))
+                    .child(menu_item("room-open", Ic::ExternalLink, "スプレッドシートを開く").on_click(menu.act(|this, _, cx| {
+                        if let Some(url) = this.room_url() {
+                            cx.open_url(&url);
+                        }
+                    })))
+                    .child(div().h(px(1.0)).bg(line()))
+                    .children(known)
+                    .child(
+                        menu_item("room-other", Ic::LogIn, "ほかの部屋に入る・作る")
+                            .on_click(menu.act(|this, window, cx| this.show_start(window, cx))),
+                    )
+            })
+    }
+}
+
+/// 入ったことのある部屋の1行（押したときに戻るのは、呼ぶ側で付ける）
+pub(super) fn known_room(place: &str, room: &KnownRoom, view: &Entity<PlannerView>) -> Stateful<Div> {
+    let (forget, forget_id) = (view.clone(), room.id.clone());
+    div()
+        .id(SharedString::from(format!("{place}-room-{}", room.id)))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .text_sm()
+        .hover(|d| d.bg(surface_hover()))
+        .child(Icon::new(Ic::FolderOpen).size(px(14.0)).flex_none().text_color(text_dim()))
+        .child(div().flex_1().min_w_0().truncate().child(room.name.clone()))
+        .child(
+            Button::new(SharedString::from(format!("{place}-forget-{}", room.id)))
+                .xsmall()
+                .ghost()
+                .icon(Ic::X)
+                .tooltip("一覧から外す（部屋はなくなりません。リンクでまた入れます）")
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    forget.update(cx, |this, cx| this.forget_room(&forget_id, cx));
+                }),
+        )
+}

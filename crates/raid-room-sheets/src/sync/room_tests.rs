@@ -173,7 +173,7 @@ fn a_plan_edited_by_others_is_not_removed() {
     let gone = a.plans.remove(1);
     a.removed.push((gone.3, gone.2.unwrap()));
     let r = a.ok(&s);
-    assert_eq!((r.kept, r.removed.len()), (vec!["2層".to_string()], 0));
+    assert_eq!((r.kept, r.removed.len()), (vec![("p2".to_string(), "2層".to_string())], 0));
     assert_eq!(a.plan("p2").placements.len(), 2);
     // シートで直しただけのときも
     s.edit(|book| {
@@ -183,7 +183,7 @@ fn a_plan_edited_by_others_is_not_removed() {
     });
     let gone = b.plans.remove(0);
     b.removed.push((gone.3, gone.2.unwrap()));
-    assert_eq!(b.ok(&s).kept, ["1層"]);
+    assert_eq!(b.ok(&s).kept, [("p1".to_string(), "1層".to_string())]);
     assert_eq!(b.plan("p1").events[0].name, "ブラウザで直した");
 }
 
@@ -215,6 +215,16 @@ fn plans_with_the_same_name_do_not_fight_over_tabs() {
     a.plan("p2").title = "2層".into();
     a.ok(&s);
     assert!(tabs(&s).contains(&"2層 軽減表".to_string()) && tabs(&s).contains(&"新しい軽減表 軽減表".to_string()), "{:?}", tabs(&s));
+}
+
+/// 固定する列の境目をまたいで結合されていても（前の版の表や、人が結合したもの）、同期できる
+#[test]
+fn merged_cells_do_not_stop_the_sync() {
+    let (s, mut a, _) = start();
+    s.edit(|book| book.tabs.iter_mut().for_each(|t| t.merged.push((0, 20))));
+    a.plan("p1").events[0].name = "直した".into();
+    a.schedule.add("2026-12-30", "21:00", "", "a");
+    a.ok(&s);
 }
 
 /// ぶつかりは、その軽減表で止まって選んでもらう。先に済んだ分は残り、選んだ結果は同じ ID のほかの軽減表に使わない
