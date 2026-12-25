@@ -656,6 +656,14 @@ fn replies_stay_under_a_removed_comment() {
             assert_eq!(got, [(true, None), (false, Some(id.clone()))], "{name}");
         }
         assert_settled(&s, &mut a);
+        // 消されたコメントの行を消しても、返信があるあいだは戻り、理由を知らせる
+        s.edit(|b| {
+            let r = row_of(b, "コメント", "（消されたコメント）");
+            b.tab("コメント").resize(false, true, r, r + 1).unwrap();
+        });
+        let edits = a.sync(&s).sheet_edits;
+        assert!(edits.removed == 0 && edits.warnings.iter().any(|w| w.to_string().contains("返信があるあいだ")), "{edits:?}");
+        assert_eq!(a.plan.comments.len(), 2);
         a.plan.remove_comment(&reply);
         a.sync(&s);
         b.sync(&s);

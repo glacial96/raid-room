@@ -135,6 +135,8 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let owners = whose(&lines, 0);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_COMMENTS, r, id)));
     let mut adds = Vec::new();
+    // 内容を空にした・行ごと消したコメント
+    let mut gone: Vec<String> = Vec::new();
     let skip: Vec<&str> = [C_ID, C_TARGET, C_REPLY_TO].map(|i| COMMENT_HEADERS[i]).into_iter().chain(COMMENT_SNAP_HEADERS).collect();
     let mut answers: Vec<Answer> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
@@ -207,8 +209,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             continue; // ほかで消されたコメント
         }
         if body.is_empty() {
-            plan.remove_comment(&id);
-            out.removed += 1;
+            gone.push(id);
             continue;
         }
         let time = row.get(c_time).and_then(time_value);
@@ -248,11 +249,16 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             out.changed += 1;
         }
     }
-    // 行ごと消したコメント（返信が残っていれば、元のコメントは「（消されたコメント）」として残る）
-    let gone: Vec<String> = plan.comments.iter().filter(|x| !seen.contains(&x.id)).map(|x| x.id.clone()).collect();
-    for id in gone {
-        plan.remove_comment(&id);
-        out.removed += 1;
+    gone.extend(plan.comments.iter().filter(|x| !seen.contains(&x.id)).map(|x| x.id.clone()));
+    // 返信が残っていれば、元のコメントは「（消されたコメント）」として残る
+    let already: Vec<String> = plan.comments.iter().filter(|x| x.is_removed()).map(|x| x.id.clone()).collect();
+    for id in &gone {
+        plan.remove_comment(id);
+    }
+    let back = gone.iter().filter(|id| already.contains(id) && plan.comments.iter().any(|x| x.id == **id)).count();
+    out.removed += gone.len() - back;
+    if back > 0 {
+        out.warnings.push("「（消されたコメント）」の行は、返信があるあいだは残ります".to_string().into());
     }
     for (ri, target, body, author, reply, answer) in adds {
         let author = if author.is_empty() { SHEET_AUTHOR.to_string() } else { author };
