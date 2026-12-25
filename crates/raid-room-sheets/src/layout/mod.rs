@@ -23,6 +23,7 @@ mod kept;
 mod notice;
 mod phase_edits;
 mod unsort;
+mod unsort_blocks;
 mod whose;
 
 pub use comments::*;
@@ -30,7 +31,8 @@ pub use edits::*;
 use kept::merge_rows;
 pub(crate) use kept::rescue_cells;
 pub use notice::{Notice, notice_texts};
-pub(crate) use unsort::Unsorted;
+pub(crate) use unsort::{Columns, Restored, Unsorted};
+pub(crate) use unsort_blocks::{Block, block_notice, unsort_blocks};
 pub(crate) use whose::{Line, rehomed, whose};
 
 /// 表の見出し行数。見えるのは上の3行（メンバー名 / アイコン / スキル名）。

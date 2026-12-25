@@ -1,9 +1,9 @@
 //! 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.6・5.7）。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::phase_edits::{PhaseEdits, apply_phase_edits};
-use super::unsort::{FIXED, unsort};
+use super::unsort::{FIXED, is_odd, unsort};
 use super::*;
 
 /// シートでの人の編集を当てた結果
@@ -26,8 +26,8 @@ pub struct SheetEdits {
     /// 行ごと消されていた行（どのタブか（`IN_…`）, ID）。軽減表の攻撃と、スキルの入った時刻だけの行、メンバーの枠。
     /// 正本からは消さず、次に書くと戻る
     pub deleted_rows: Vec<(&'static str, String)>,
-    /// 軽減表で、攻撃の列だけが並べ替えられていたところ（元に戻して読んだ）
-    pub(crate) unsorted: Option<Unsorted>,
+    /// 一部の列だけが並べ替えられていたところ（元に戻して読んだ）。タブ（`IN_…`）ごと
+    pub(crate) unsorted: HashMap<&'static str, Unsorted>,
 }
 
 impl SheetEdits {
@@ -42,7 +42,7 @@ impl SheetEdits {
         self.dropped.extend(e.dropped);
         self.adopted.extend(e.adopted);
         self.deleted_rows.extend(e.deleted_rows);
-        self.unsorted = e.unsorted.or(self.unsorted.take());
+        self.unsorted.extend(e.unsorted);
     }
 }
 
@@ -285,19 +285,21 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     let at: Vec<Option<usize>> =
         [Some(c_time), c_name, c_tag, c_type, c_phase].into_iter().chain(cols.iter().map(|c| Some(c.index))).collect();
     let beside: Vec<usize> = [COL_TYPE_ICON, COL_DAMAGE, COL_MITIGATION].iter().filter_map(|c| find(FIXED_KEYS[*c])).collect();
-    let restored = unsort(grid, &lines, &at, &beside, |r, k| {
+    let written = |r: usize, k: usize| {
         let row = &grid[r];
         written_cell(plan, &text(row, Some(c_id)), &snap_of(row).unwrap_or_default(), k.checked_sub(FIXED).map(|k| &cols[k]), k)
-    })?;
+    };
+    let odd = |r: usize, k: usize| k >= FIXED && is_odd(&lines[r].now[k]);
+    let restored = unsort(grid, &lines, &Columns { at: &at, free: &beside, written: &written, odd: &odd })?;
     let grid = match &restored {
         Some(x) => {
             out.warnings.push(unsorted_notice(plan, grid, &lines, &cols, &x.unclear));
-            out.unsorted = Some(x.unsorted.clone());
+            out.unsorted.insert(IN_MITIGATION, x.unsorted.clone());
             &x.grid
         }
         None => grid,
     };
-    if out.unsorted.is_some() {
+    if restored.is_some() {
         lines = trace_all(grid);
     }
     // 中身がどの行のものか（並べ替えとコピー）
