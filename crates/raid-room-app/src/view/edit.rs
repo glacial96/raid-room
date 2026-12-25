@@ -517,11 +517,11 @@ impl PlannerView {
     pub(super) fn remove_member(&mut self, member_id: &str, cx: &mut Context<Self>) {
         let n = self.plan.placements.iter().filter(|p| p.member_id == member_id).count();
         let aimed = self.plan.placements.iter().filter(|p| p.member_id != member_id && p.target.as_deref() == Some(member_id)).count();
-        let lost = self.plan.lost_takers();
+        let before = self.plan.clone();
         if !self.plan.remove_member(member_id) {
             return;
         }
-        let retake = self.retake_note(lost);
+        let retake = self.retake_note(&before);
         self.meta.hidden_members.retain(|h| h != member_id);
         self.selection = Selection::None;
         self.lanes.clear();
@@ -535,9 +535,9 @@ impl PlannerView {
     }
 
     pub(super) fn set_member_job(&mut self, member_id: &str, job: &str, cx: &mut Context<Self>) {
-        let lost = self.plan.lost_takers();
+        let before = self.plan.clone();
         let removed = self.plan.set_member_job(&self.book, member_id, job);
-        let retake = self.retake_note(lost);
+        let retake = self.retake_note(&before);
         self.lanes.clear();
         self.changed(cx);
         let gone = (removed > 0).then(|| format!("使えなくなったスキルを {removed} 件消しました"));
@@ -547,10 +547,10 @@ impl PlannerView {
         }
     }
 
-    /// 枠やジョブを変えて、受ける人が分からなくなった T強の知らせ（`before` は変える前の `lost_takers`）
-    fn retake_note(&self, before: usize) -> Option<String> {
-        let n = self.plan.lost_takers().saturating_sub(before);
-        (n > 0).then(|| format!("T強 {n} 件は、受ける人が未定になりました"))
+    /// 枠やジョブを変えたために、T強を受ける人が変わったことの知らせ
+    fn retake_note(&self, before: &Plan) -> Option<String> {
+        let n = self.plan.takers_moved(before).len();
+        (n > 0).then(|| format!("T強 {n} 件の受ける人が変わりました"))
     }
 
     /// 名前の入力欄を、選んでいるもの（攻撃・メンバー・プラン）に合わせる（描画の最初に呼ぶ）。

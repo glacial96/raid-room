@@ -2,6 +2,8 @@
 //!
 //! 時刻はすべて「戦闘開始からの通し秒数」。フェーズは見出しとしてだけ持つ。
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -360,10 +362,16 @@ impl Plan {
         (!chosen.is_empty() && chosen.len() == ev.takers.len()).then_some(chosen)
     }
 
-    /// 受ける人を決めてあったのに、枠を消した・タンクでなくしたために使えなくなった T強の数
-    pub fn lost_takers(&self) -> usize {
-        let lost = |e: &&BossEvent| e.tankbuster && !e.raidwide && !e.takers.is_empty() && self.chosen_takers(e).is_none();
-        self.events.iter().filter(lost).count()
+    /// `before` から枠やジョブが変わったために、受ける人が変わった・分からなくなった T強（全体でない）。
+    /// 受ける人を選び直したものと、分からなかったものが分かるようになったものは除く
+    pub fn takers_moved(&self, before: &Plan) -> Vec<&BossEvent> {
+        let ids = |p: &Plan, e: &BossEvent| p.takers(e).map(|t| t.iter().map(|m| m.id.clone()).collect::<HashSet<_>>());
+        let moved = |e: &&BossEvent| {
+            let Some(old) = before.event(&e.id).filter(|o| o.takers == e.takers) else { return false };
+            let had = ids(before, old);
+            e.tankbuster && !e.raidwide && had.is_some() && ids(self, e) != had
+        };
+        self.events.iter().filter(moved).collect()
     }
 
     /// 攻撃を受ける人に、そのタンクを足す・外す。全員外すと、決めていないのと同じになる

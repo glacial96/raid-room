@@ -301,7 +301,23 @@ pub fn merge3(
     drop_orphans(&mut plan, base, local, remote, book, &mut cx.notes);
     plan.fix_replies();
     plan.sort();
+    tell_moved_takers(&plan, local, &mut cx.notes);
     (plan, cx.conflicts, cx.notes)
+}
+
+/// 相手がタンクを足した・消したために、T強を受ける人が変わったことを知らせる（攻撃ごとに、前と後）
+fn tell_moved_takers(plan: &Plan, local: &Plan, notes: &mut MergeNotes) {
+    let names = |p: &Plan, e: &raid_room_core::BossEvent| {
+        p.takers(e).map_or("未定".to_string(), |t| t.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("・"))
+    };
+    let moved = plan.takers_moved(local);
+    let rows = moved.iter().filter_map(|e| {
+        let before = names(local, local.event(&e.id)?);
+        Some(format!("{}（{}）{before} → {}", e.name, format_time(e.time), names(plan, e)))
+    });
+    if !moved.is_empty() {
+        notes.tell(format!("タンクが変わったので、T強 {}件の受ける人が変わりました", moved.len()), rows);
+    }
 }
 
 /// 片方が消した枠・攻撃・スキルを、もう片方が直していたので残すとき、そこに付いていたスキルとメモも残す。
@@ -803,6 +819,21 @@ mod tests {
         let (p, _, _) = m(&b, &l, &r);
         assert!(p.member("m2").is_some());
         assert_eq!(p.events[0].takers, vec!["m1", "m2"]);
+    }
+
+    #[test]
+    fn a_tank_change_on_the_other_side_tells_whose_busters_moved() {
+        let mut b = base();
+        b.members.push(Member::with_job("m9", "ST", "WAR"));
+        (b.events[0].raidwide, b.events[0].tankbuster) = (false, true);
+        b.events[0].takers = vec!["m9".into()];
+        let mut r = b.clone();
+        r.remove_member("m9");
+        let (_, _, notes) = m(&b, &b, &r);
+        let texts: Vec<String> = notes.texts("アプリ", "シート").collect();
+        assert!(texts.iter().any(|t| t.contains("T強 1件") && t.contains("ST → 未定")), "{texts:?}");
+        // 自分で消した側には、同期では言わない（アプリで消したときに知らせている）
+        assert_eq!(m(&b, &r, &b).2, MergeNotes::default());
     }
 
     #[test]

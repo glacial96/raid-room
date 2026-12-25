@@ -764,10 +764,19 @@ fn a_buster_is_judged_by_the_tanks_who_take_it() {
     let mut dps = p.clone();
     dps.set_member_job(&book, "m2", "SAM");
     assert!(dps.takers(&dps.events[0]).is_none());
-    assert_eq!((p.lost_takers(), dps.lost_takers()), (0, 1));
+    assert_eq!(dps.takers_moved(&p).len(), 1);
+    let before = p.clone();
     p.remove_member("m2");
     assert!(p.takers(&p.events[0]).is_none());
-    assert_eq!(p.lost_takers(), 1);
+    assert_eq!(p.takers_moved(&before).len(), 1);
+    // ログで2人とも受けていた攻撃は、タンクが3人になると分からなくなる
+    let before = buster_plan(Some(2));
+    let mut p = before.clone();
+    p.members.push(Member::with_job("m3", "D1", "DRK"));
+    assert_eq!(p.takers_moved(&before).len(), 1);
+    // 選び直したものは、知らせない
+    p.events[0].takers = vec!["m3".into()];
+    assert!(p.takers_moved(&before).is_empty());
 }
 
 /// 受ける2人のうち1人の枠が入れ替わっても、残った1人だけで「足りている」と言わない
