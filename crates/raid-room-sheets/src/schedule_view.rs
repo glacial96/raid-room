@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use raid_room_core::schedule::{clock_from_fraction, date_from_serial, next_year_if_long_past, parse_clock, read_date, serial_from_date};
+use raid_room_core::schedule::{
+    clock_from_fraction, date_from_serial, day_label, next_year_if_long_past, parse_clock, read_date, serial_from_date,
+};
 use raid_room_core::{Attend, Reply, Schedule};
 use serde::{Deserialize, Serialize};
 
@@ -127,17 +129,20 @@ fn unsort_schedule(
     let columns = Columns { at: &at, free: &[], written: &written, odd: &odd };
     let rule = Block { name: 0, alone: 1, lone: &[], shifted: &shifted };
     let Some(x) = unsort_blocks(grid, lines, &columns, &rule)? else { return Ok(None) };
-    let row = |r: usize| format!("{} {}", lines[r].now[0].replace('-', "/"), lines[r].now[1]).trim().to_string();
+    // アプリの日程と同じ「1/8（金）」。開始の時刻は、並べ替えた表ではほかの日のもののことがある
+    let row = |r: usize| day_label(&lines[r].now[0]);
     let item = |r: usize, k: usize| {
         let now = &lines[r].now[k];
         match k.checked_sub(4).map(|m| &members[m].1) {
             Some(name) if now.is_empty() => format!("{name}（消した）"),
-            Some(name) => format!("{name} {now}"),
+            // 名前と印のあいだで折り返さない
+            Some(name) => format!("{name}\u{a0}{now}"),
+            None if k == 0 => format!("日付「{}」", day_label(now)),
             None => format!("{}「{now}」", ["日付", "開始", "終了", "メモ"][k]),
         }
     };
-    let dropped: Vec<String> = dropped_names(&x, lines, &rule, fixed[0]).iter().map(|d| d.replace('-', "/")).collect();
-    let notice = block_notice("日程", "「日付」から右", &x.unclear, &dropped, row, item);
+    let dropped: Vec<String> = dropped_names(&x, lines, &rule, fixed[0]).iter().map(|d| day_label(d)).collect();
+    let notice = block_notice(("日程", "練習日"), "「日付」から右", &x.unclear, &dropped, row, item);
     Ok(Some((x, notice)))
 }
 

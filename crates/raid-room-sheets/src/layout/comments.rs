@@ -332,13 +332,14 @@ fn unsort_comments(
         let more = if body.chars().count() > 20 { "…" } else { "" };
         format!("「{}{more}」", body.chars().take(20).collect::<String>())
     };
-    let row = |r: usize| format!("{} {}{}", cell_time(&cell(r, now[1])), lines[r].now[2], short(&lines[r].now[0])).trim().to_string();
+    // 時刻とメンバーは、並べ替えた表ではほかのコメントのもののことがある
+    let row = |r: usize| short(&lines[r].now[0]);
     let item = |r: usize, k: usize| {
         let text = if k == 1 { cell_time(&cell(r, now[1])) } else { lines[r].now[k].clone() };
         format!("{}「{text}」", ["内容", "時刻", "メンバー", "書いた人", "返信"][k])
     };
     let dropped: Vec<String> = dropped_names(&x, &lines, &rule, now[0]).iter().map(|b| short(b)).collect();
-    let notice = block_notice("コメント", "「時刻」から「返信」まで", &x.unclear, &dropped, row, item);
+    let notice = block_notice(("コメント", "コメント"), "「時刻」から「返信」まで", &x.unclear, &dropped, row, item);
     Ok(Some((x, notice)))
 }
 

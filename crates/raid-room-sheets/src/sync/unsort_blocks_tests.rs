@@ -57,7 +57,7 @@ fn counts(r: &SyncReport) -> (usize, usize, usize) {
 
 /// 一部の列だけの並べ替えの知らせ
 fn told(r: &SyncReport) -> Vec<String> {
-    notice_texts(&r.sheet_edits.warnings).into_iter().filter(|n| n.contains("一部の列だけが並べ替えられていた")).collect()
+    notice_texts(&r.sheet_edits.warnings).into_iter().filter(|n| n.contains("一部の列だけの並べ替えを、元に戻しました")).collect()
 }
 
 fn session<'a>(a: &'a App, date: &str) -> &'a raid_room_core::Session {
@@ -194,7 +194,7 @@ fn sessions_added_moved_or_deleted_with_the_sort_are_read() {
         });
         let r = a.sync(&s);
         assert_eq!((counts(&r), told(&r).len()), ((0, 0, 1), 1), "{:?}", r.sheet_edits);
-        assert!(told(&r)[0].ends_with("\n消したもの: 2027/01/15"), "{:?}", told(&r));
+        assert!(told(&r)[0].ends_with("\n消した練習日: 1/15（金）"), "{:?}", told(&r));
         assert_eq!(a.schedule, left);
         assert_settled(&s, &mut a);
     }
@@ -213,8 +213,8 @@ fn answers_on_a_sorted_table_are_reported() {
     });
     let r = a.sync(&s);
     assert_eq!(a.schedule, before);
-    let end = "\n2027/2/5 21:00: ST △ 遅れる\n2027/1/29 21:00: メモ「会場変更」、MT ○";
-    assert!(told(&r)[0].replace("/0", "/").ends_with(end), "{:?}", told(&r));
+    let end = "\n2/5（金）: ST\u{a0}△ 遅れる\n1/29（金）: メモ「会場変更」、MT\u{a0}○";
+    assert!(told(&r)[0].ends_with(end), "{:?}", told(&r));
     assert_settled(&s, &mut a);
 }
 
@@ -337,7 +337,7 @@ fn a_reply_on_a_sorted_table_is_reported() {
     });
     let r = a.sync(&s);
     assert_eq!(a.plan.to_json(), before);
-    assert!(told(&r)[0].ends_with("\n0:55 ST「了解」: 返信「ありがとう」"), "{:?}", told(&r));
+    assert!(told(&r)[0].ends_with("\n「了解」: 返信「ありがとう」"), "{:?}", told(&r));
     assert_settled(&s, &mut a);
 }
 

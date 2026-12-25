@@ -215,23 +215,31 @@ fn pair_rows(lines: &[Line], moved: &[bool], block: &[usize], rule: &Block) -> M
     Moves { homes, from, other, lost, bare, moved: moved.to_vec() }
 }
 
+/// 一部の列だけが並べ替えられていたときの知らせの、1行目（どのタブも同じ形）
+pub(super) fn unsorted_text(tab: &str, all: &str) -> String {
+    format!("{tab}の一部の列だけの並べ替えを、元に戻しました。次は{all}を全部選んでください")
+}
+
+/// そのあとに並べるものの見出し
+pub(super) const UNSORTED_UNREAD: &str = "\n取り込んでいないもの（入れ直してください）:";
+
 /// 一部の列だけが並べ替えられていたときの知らせ。2行目から、取り込まなかったもの（`unclear`: 行と、`Line::now` の番号）を、
 /// 見えていた行ごとに並べる。
-/// `all` は、並べ替えるときに選ぶ列、`dropped` は、並べ替えと一緒に消したとみなしたもの
+/// `what` は1行が何か、`all` は、並べ替えるときに選ぶ列、`dropped` は、並べ替えと一緒に消したとみなしたもの
 pub(crate) fn block_notice(
-    tab: &str,
+    (tab, what): (&str, &str),
     all: &str,
     unclear: &[(usize, usize)],
     dropped: &[String],
     row: impl Fn(usize) -> String,
     item: impl Fn(usize, usize) -> String,
 ) -> Notice {
-    let mut text = format!("{tab}の一部の列だけが並べ替えられていたので、元に戻しました。並べ替えるときは、{all}を全部選んでください");
+    let mut text = unsorted_text(tab, all);
     if !dropped.is_empty() {
-        text.push_str(&format!("\n消したもの: {}", dropped.join("、")));
+        text.push_str(&format!("\n消した{what}: {}", dropped.join("、")));
     }
     if !unclear.is_empty() {
-        text.push_str("\n並べ替えた表で直したものは、取り込んでいません。入れ直してください");
+        text.push_str(UNSORTED_UNREAD);
     }
     for x in unclear.chunk_by(|a, b| a.0 == b.0) {
         let items: Vec<String> = x.iter().map(|(r, k)| item(*r, *k)).collect();

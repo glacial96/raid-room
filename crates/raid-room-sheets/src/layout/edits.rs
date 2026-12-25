@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::phase_edits::{PhaseEdits, apply_phase_edits};
 use super::unsort::{FIXED, is_odd, unsort};
+use super::unsort_blocks::{UNSORTED_UNREAD, unsorted_text};
 use super::*;
 
 /// シートでの人の編集を当てた結果
@@ -140,10 +141,9 @@ fn read_cell(plan: &Plan, col: &ReadCol, v: Option<&serde_json::Value>) -> Resul
 /// 一部の列だけが並べ替えられていたときの知らせ。2行目から、取り込まなかったもの（`unclear`: 行と、`Line::now` の番号）を、
 /// 見えていた攻撃ごとに並べる
 fn unsorted_notice(plan: &Plan, grid: &Grid, lines: &[Line], cols: &[ReadCol], unclear: &[(usize, usize)]) -> Notice {
-    let mut text = "軽減表の一部の列だけが並べ替えられていたので、元に戻しました。並べ替えるときは、「フェーズ」から右を全部選んでください"
-        .to_string();
+    let mut text = unsorted_text("軽減表", "「フェーズ」から右");
     if !unclear.is_empty() {
-        text.push_str("\n並べ替えた表で直したものは、取り込んでいません。入れ直してください");
+        text.push_str(UNSORTED_UNREAD);
     }
     let time = |r: usize| lines[r].now[0].parse::<f32>();
     let mut rows: Vec<&[(usize, usize)]> = unclear.chunk_by(|a, b| a.0 == b.0).collect();
