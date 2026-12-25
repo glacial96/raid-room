@@ -94,7 +94,7 @@ impl PlannerView {
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
         self.days.shifted = Some(platform::now_secs());
-        self.sheet_msg = None; // 「足せます」の案内が残らないように
+        self.sheets.msg = None; // 「足せます」の案内が残らないように
         let sessions = std::mem::take(&mut self.days.left_behind.sessions);
         if add {
             let kept: Vec<String> = self.edit_schedule(cx, |schedule, salt| {
