@@ -202,11 +202,13 @@ fn plans_can_be_shared_and_taken_back(cx: &mut TestAppContext) {
         assert!(!v.plan_is_in_room() && v.room_id == "r1" && v.room_dirty(), "部屋にはいたまま");
         assert_eq!(removed(v), ["s-a"]);
         v.share_plan(true, cx);
-        assert!(v.plan_is_in_room() && v.meta.synced.is_none());
-        assert_ne!(v.meta.sheet_plan.as_deref(), Some("s-a"), "消すものとは別のものとして出す");
+        assert!(v.plan_is_in_room() && v.meta.synced.is_some() && removed(v).is_empty(), "同期の前なら、外さなかったことになる");
+        assert_eq!(v.meta.sheet_plan.as_deref(), Some("s-a"));
+        v.share_plan(false, cx);
         assert!(v.open_plan("b".into(), v.storage.load_plan("b").unwrap(), cx));
         v.delete_plan(cx);
-        assert_eq!((removed(v), v.plan_id.as_str()), (vec!["s-a".into(), "s-b".into()], "a"));
+        assert_eq!(removed(v), ["s-a", "s-b"]);
+        assert!(v.plan_is_in_room() && v.plan.title == "新しい軽減表", "部屋にはいつも1つある");
         // シートから消し終わったら忘れる。ほかの人が直していたものは、残したと知らせる
         let report = RoomReport { removed: vec!["s-a".into()], kept: vec![("s-b".into(), "2層".into())], ..Default::default() };
         synced(v, "r1", Vec::new(), report, cx);
@@ -264,4 +266,54 @@ fn the_folded_column_still_leads_everywhere(cx: &mut TestAppContext) {
     click(cx, window, "room-narrow");
     frame(cx, window);
     assert!(has(cx, window, "room"));
+}
+
+/// 前の版で、部屋とは別に出していた練習日は、上げたあとも足すか聞く。答えるまでは、開き直しても聞く
+#[gpui_kit::test]
+fn sessions_kept_outside_the_room_are_offered_after_the_upgrade(cx: &mut TestAppContext) {
+    let storage = Storage::memory();
+    put_synced(&storage, "a", "r1", "1層");
+    let mut local = Room::default();
+    local.schedule.add("2090-01-08", "21:00", "", "t");
+    storage.save_room(LOCAL_ROOM, &local);
+    storage.save_ui_settings(&UiSettings { current_plan: "a".into(), ..Default::default() });
+    Startup::load(storage.clone());
+    let (window, view) = open_with(cx, Startup { offline: true, ..Startup::load(storage) });
+    click(cx, window, "mode-schedule");
+    frame(cx, window);
+    click(cx, window, "left-behind-add");
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.room.schedule.sessions.len(), v.left_behind().len()), (1, 0));
+        assert!(v.storage.load_room("r1").left_behind.sessions.is_empty());
+    });
+}
+
+/// 2つのウィンドウで別々の軽減表を消しても、どちらも部屋から消える
+#[gpui_kit::test]
+fn removals_from_two_windows_add_up(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, _| {
+        in_room(v);
+        let r = |id: &str| raid_room_store::RemovedPlan { id: id.into(), plan_json: String::new() };
+        let mut other = v.room.clone();
+        other.removed.push(r("x"));
+        v.storage.save_room("sheet", &other);
+        v.room.removed.push(r("y"));
+        v.save_room();
+        assert_eq!(v.storage.load_room("sheet").removed, [r("x"), r("y")]);
+    });
+}
+
+/// 軽減表の名前は、書いてからメニューの外を押すと変わる
+#[gpui_kit::test]
+fn a_plan_name_is_kept_when_clicking_away(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    click(cx, window, "plan-menu-btn");
+    frame(cx, window);
+    let input = view.read_with(cx, |v, _| v.plan_title.input.clone());
+    set_text(cx, window, input, "2層（本番）");
+    frame(cx, window);
+    click(cx, window, "mode-schedule");
+    view.read_with(cx, |v, _| assert_eq!(v.plan.title, "2層（本番）"));
 }

@@ -133,6 +133,16 @@ impl PlannerView {
                             .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Log, window, cx))),
                     )
                     .child(
+                        Button::new("start-blank")
+                            .ghost()
+                            .icon(Ic::Plus)
+                            .label("空の軽減表を作る")
+                            .tooltip("部屋を作らずに、この PC だけで始めます。あとから部屋に出せます")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.new_plan(8, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("start-sample")
                             .ghost()
                             .icon(Ic::Table2)

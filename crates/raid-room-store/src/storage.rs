@@ -395,6 +395,9 @@ pub struct Room {
     /// アプリで部屋から消した軽減表。次の同期で、スプレッドシートからも消す
     #[serde(default)]
     pub removed: Vec<RemovedPlan>,
+    /// 部屋に入る前に、この PC だけで出していた練習日。この部屋にも足すかを、答えるまで聞く
+    #[serde(default)]
+    pub left_behind: raid_room_core::Schedule,
 }
 
 /// 部屋から消した軽減表

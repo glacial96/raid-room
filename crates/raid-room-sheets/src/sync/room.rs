@@ -29,7 +29,8 @@ pub struct RoomRequest<'a> {
     /// 手元で足すものの ID に付ける文字列（`Plan::id_salt`）
     pub id_salt: &'a str,
     pub client: &'a str,
-    pub now: f64,
+    /// 今の時刻（秒）。1つ書くたびに見る（同期中の印の期限のため）
+    pub now: fn() -> f64,
     pub today: &'a str,
 }
 
@@ -113,10 +114,19 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
         if p.base.is_some() && !there.iter().any(|x| x.id == p.id) {
             out.gone.push(p.key.clone());
         } else {
-            work.push((Some(&p.key), &p.plan, p.base.as_ref(), &p.id));
+            // 控えがないのにシートにもあるのは、前の同期が、書いたあとの結果を受け取れずに終わったとき。
+            // そのあと手元で直したものを捨てないように、空の控えで合わせる
+            let base = p.base.as_ref().or(there.iter().any(|x| x.id == p.id).then_some(&empty));
+            work.push((Some(&p.key), &p.plan, base, &p.id));
         }
     }
     work.extend(new_here.map(|p| (None, &empty, None, p.id.as_str())));
+    // 部屋にはいつも軽減表が1つある（日程も一緒に同期するため）。全部なくなっていたら、空のものを足す
+    let blank = raid_room_core::blank_plan(8, &skills.latest().game_version).with_id_salt(req.id_salt);
+    let blank_id = format!("b{}{}", f.canon.revision() + 1, req.id_salt);
+    if work.is_empty() {
+        work.push((None, &blank, None, &blank_id));
+    }
 
     let no_choices = HashMap::new();
     let (mut schedule, mut schedule_base) = (req.schedule.clone(), req.schedule_base.cloned());
@@ -131,7 +141,7 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
             plan: if there.iter().any(|p| p.id == id) { PlanChoice::Existing(id.into()) } else { PlanChoice::New(id.into()) },
             choices: req.choices.as_ref().filter(|(k, _)| Some(k.as_str()) == key).map_or(&no_choices, |(_, c)| c),
             client: req.client,
-            now: req.now,
+            now: (req.now)(),
             today: req.today,
             schedule: &schedule,
             schedule_base: schedule_base.as_ref(),
@@ -189,6 +199,7 @@ fn nothing_to_write(f: &Fetched, w: &Write<Box<SyncReport>>, req: &SyncRequest<'
 /// 表示用のタブは、人が書いたものが残っているかもしれないので消さず、名前を変えて隠す
 async fn remove(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, id: &str, base: &Plan) -> Result<bool, RoomStop> {
     let plan = |f: &Fetched| -> Result<Planned<bool>, Error> {
+        // 「日程」は軽減表を消しても残るので、そこの編集は見ない（次の同期で取り込む）
         let now = read_remote(f, skills, id, req.id_salt, req.today)?;
         let edits = now.edits.added + now.edits.changed + now.edits.removed;
         let same = now.plan.as_ref().is_none_or(|p| p.to_json() == base.to_json());
@@ -216,7 +227,7 @@ async fn remove(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, i
         }
         Ok(Planned::Write(Write { requests, report: true, tabs: Vec::new() }))
     };
-    match write_locked(sheets, (req.client, req.now), None, plan).await.map_err(RoomStop::Failed)? {
+    match write_locked(sheets, (req.client, (req.now)()), None, plan).await.map_err(RoomStop::Failed)? {
         Step::Written(done, _) => Ok(done),
         Step::Outcome(SyncOutcome::Busy(who)) => Err(RoomStop::Busy(who)),
         Step::Outcome(_) => Ok(false),

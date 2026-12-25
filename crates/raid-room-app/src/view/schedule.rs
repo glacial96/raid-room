@@ -15,15 +15,6 @@ const RECENT_PAST: usize = 2;
 /// 行がずれてから、この秒数のうちに押したものは、続けて押した分とみる
 const REPEAT: f64 = 0.7;
 
-/// シートとつなぐ前に「この PC」の部屋に出していた練習日で、つないだ部屋にはないもの。足すかどうかを聞く
-/// （「この PC」の部屋からは消さない。まだつないでいない、ほかのプランの予定かもしれない）
-#[derive(Default)]
-struct LeftBehind {
-    /// つないだ部屋
-    room: String,
-    sessions: Vec<Session>,
-}
-
 /// 日程の画面の状態（日程そのものは部屋のデータなので、`PlannerView::room` にある）
 pub(super) struct Days {
     /// 選んでいる練習日の日付・開始・終了・メモ
@@ -34,7 +25,6 @@ pub(super) struct Days {
     pub(super) calendar: Calendar,
     /// これまでに直した回数（足す練習日の ID に付ける）
     edits: u32,
-    left_behind: LeftBehind,
     /// 押したら表の行がずれたところ（練習日を消した、帯に答えた）時刻。続けて押した分が、下に来た別の行に当たっても数えない
     shifted: Option<f64>,
     /// 過ぎた練習日をすべて出すか
@@ -63,7 +53,6 @@ impl Days {
             history: ScheduleHistory::default(),
             calendar: Calendar::new(window, cx),
             edits: 0,
-            left_behind: LeftBehind::default(),
             shifted: None,
             show_past: false,
             _subs,
@@ -99,18 +88,18 @@ pub(super) fn people(plan: &Plan) -> Vec<String> {
 }
 
 impl PlannerView {
-    /// 部屋に入っていない状態から、部屋に入った: それまでの、これからの練習日が新しい部屋になければ、足すか聞く。その件数を返す
-    pub(super) fn offer_left_behind(&mut self, before: &raid_room_core::Schedule) -> usize {
-        let sessions = before.upcoming_not_in(&self.room.schedule, &platform::today());
-        self.days.left_behind = LeftBehind { room: self.room_id.clone(), sessions };
-        self.days.left_behind.sessions.len()
+    /// 部屋に入る前の、これからの練習日で、部屋にまだないもの。足すか聞く
+    pub(super) fn left_behind(&self) -> Vec<Session> {
+        self.room.left_behind.upcoming_not_in(&self.room.schedule, &platform::today())
     }
 
     /// 残っていた練習日を、出欠ごと今の部屋に足す（`add` でなければ、聞くのをやめるだけ）
     fn settle_left_behind(&mut self, add: bool, cx: &mut Context<Self>) {
         self.days.rows_shifted();
         self.status = SharedString::default(); // 「足せます」の案内が残らないように
-        let sessions = std::mem::take(&mut self.days.left_behind.sessions);
+        let sessions = self.left_behind();
+        self.room.left_behind = Schedule::default();
+        self.save_room();
         if add {
             let kept: Vec<String> = self.edit_schedule(cx, |schedule, salt| {
                 let copied = sessions.iter().map(|s| (s, schedule.add_copy(s, salt)));
@@ -124,8 +113,8 @@ impl PlannerView {
     }
 
     fn render_left_behind(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let left = Some(&self.days.left_behind).filter(|l| l.room == self.room_id && !l.sessions.is_empty())?;
-        let days: Vec<String> = left.sessions.iter().map(Session::label).collect();
+        let left = Some(self.left_behind()).filter(|l| !l.is_empty())?;
+        let days: Vec<String> = left.iter().map(Session::label).collect();
         Some(
             div()
                 .id("left-behind")
@@ -170,12 +159,17 @@ impl PlannerView {
                 self.room.synced_schedule = disk.synced_schedule;
                 self.room.title = disk.title;
             }
-            // このウィンドウで変えていなければ、ほかのウィンドウで付け直した名前と、消した軽減表
+            // このウィンドウで変えていなければ、ほかのウィンドウで付け直した名前
             if self.room.new_title == self.room_seen.new_title {
                 self.room.new_title = disk.new_title;
             }
-            if self.room.removed == self.room_seen.removed {
-                self.room.removed = disk.removed;
+            // 消した軽減表は、両方のウィンドウの分を残す
+            let mut removed = disk.removed;
+            removed.retain(|r| self.room.removed.contains(r) || !self.room_seen.removed.contains(r));
+            removed.extend(self.room.removed.iter().filter(|r| !self.room_seen.removed.contains(r)).cloned());
+            self.room.removed = removed;
+            if self.room.left_behind == self.room_seen.left_behind {
+                self.room.left_behind = disk.left_behind;
             }
             if !notes.is_empty() {
                 self.status = notes.join(" / ").into();

@@ -39,7 +39,7 @@ impl Pc {
             schedule_base: self.schedule_base.as_ref(),
             id_salt: self.name,
             client: self.name,
-            now: 1000.0,
+            now: || 1000.0,
             today: "2026-12-24",
         };
         let r = run(sync_room(&s.sheets(), &SkillLibrary::bundled(), &req)).unwrap();
@@ -239,4 +239,54 @@ fn a_conflict_stops_at_its_plan() {
     let Some(RoomStop::Conflicts { key, conflicts }) = r.stop else { panic!("{:?}", r.stop) };
     assert_eq!((key.as_str(), conflicts.len()), ("p2", 1));
     assert_eq!(b.plan("p1").title, "1層 前半", "先に済んだ軽減表は取り込まれている");
+}
+
+/// 書いたあとの結果を受け取れずに終わっても（閉じた、通信が切れた）、そのあと直したものは、次の同期で消えない
+#[test]
+fn edits_after_an_unfinished_first_sync_survive() {
+    let s = FakeSheets::default();
+    let mut a = Pc::new("a");
+    a.plans.push(("p1".into(), plan("1層"), None, "p1".into()));
+    a.schedule.add("2027-01-08", "21:00", "", "a");
+    a.ok(&s);
+    (a.plans[0].2, a.schedule_base) = (None, None);
+    a.plan("p1").add_placement("m1", "rampart", 30.0);
+    a.schedule.add("2027-01-15", "21:00", "", "a");
+    a.ok(&s);
+    let mut b = Pc::new("b");
+    b.ok(&s);
+    for pc in [&mut a, &mut b] {
+        assert_eq!((pc.plan("p1").placements.len(), pc.schedule.sessions.len()), (2, 2));
+    }
+}
+
+/// ほかの人が出欠を答えただけなら、軽減表は部屋から消せる。答えも残る
+#[test]
+fn replies_do_not_keep_a_removed_plan() {
+    let (s, mut a, _) = start();
+    a.ok(&s);
+    s.edit(|book| {
+        let t = book.tab("日程");
+        let (r, c) = t.cells.iter().enumerate().find_map(|(r, row)| Some((r, row.iter().position(|v| v == "MT")?))).unwrap();
+        t.put(r + 1, c, json!("○"));
+    });
+    let gone = a.plans.remove(1);
+    a.removed.push((gone.3, gone.2.unwrap()));
+    let r = a.ok(&s);
+    assert_eq!((r.removed, r.kept.len()), (vec!["p2".to_string()], 0));
+    assert_eq!(a.schedule.sessions[0].replies.len(), 1);
+}
+
+/// 部屋に軽減表がなくなっても、空のものを足して、日程は伝わる
+#[test]
+fn the_schedule_travels_even_without_plans() {
+    let (s, mut a, mut b) = start();
+    for p in std::mem::take(&mut a.plans) {
+        a.removed.push((p.3, p.2.unwrap()));
+    }
+    a.schedule.add("2027-01-15", "21:00", "", "a");
+    let r = a.ok(&s);
+    assert_eq!((r.removed.len(), a.titles()), (2, vec!["新しい軽減表"]));
+    b.ok(&s);
+    assert_eq!((b.titles(), b.schedule.sessions.len()), (vec!["新しい軽減表"], 2));
 }

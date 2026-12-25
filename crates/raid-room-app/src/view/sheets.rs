@@ -208,7 +208,7 @@ impl PlannerView {
                         schedule_base: room.synced_schedule.as_ref(),
                         id_salt: &client,
                         client: &client,
-                        now: platform::now_secs(),
+                        now: platform::now_secs,
                         today: &platform::today(),
                     };
                     raid_room_sheets::sync_room(&sheets, &book, &req).await

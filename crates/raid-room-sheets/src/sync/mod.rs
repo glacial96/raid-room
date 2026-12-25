@@ -558,9 +558,14 @@ struct Remote {
     /// 正本にないプランなら None
     plan: Option<Plan>,
     schedule: Schedule,
+    /// 軽減表のタブの編集
     edits: SheetEdits,
-    /// 読めなかった表示用のタブ（sheetId と理由）
+    /// 「日程」タブの編集
+    days: SheetEdits,
+    /// 読めなかった軽減表のタブ（sheetId と理由）
     broken: Vec<(i64, String)>,
+    /// 読めなかった「日程」タブ
+    days_broken: Option<(i64, String)>,
     /// 正本の、読めなかった行
     unread: Vec<String>,
 }
@@ -576,16 +581,17 @@ fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, salt: &str, to
         broken.extend(apply_views(f, plan_id, skills, p, &mut edits)?.into_iter().map(|(id, _, reason)| (id, reason)));
     }
     let mut schedule = f.canon.read_schedule(&mut unread);
+    let (mut days, mut days_broken) = (SheetEdits::default(), None);
     if let Some(sheet) = find_view(&f.info, ROOM, ViewKind::Schedule)
         && let Some(grid) = f.views.get(&sheet_id_of(sheet))
     {
         let id = sheet_id_of(sheet);
         match apply_schedule_edits(&mut schedule, grid, &salt, today) {
-            Ok(e) => edits.merge(e),
-            Err(reason) => broken.push((id, reason)),
+            Ok(e) => days = e,
+            Err(reason) => days_broken = Some((id, reason)),
         }
     }
-    Ok(Remote { plan, schedule, edits, broken, unread })
+    Ok(Remote { plan, schedule, edits, days, broken, days_broken, unread })
 }
 
 /// 読んだ状態から、書くもの（または、書かずに返す結果）を決める。通信しない
@@ -598,8 +604,10 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         PlanChoice::Unknown(id) if plans.is_empty() => (id.clone(), true),
         PlanChoice::Unknown(_) => return Ok(Planned::Outcome(SyncOutcome::ChoosePlan(plans))),
     };
-    let Remote { plan: remote, schedule: remote_schedule, mut edits, broken, unread: mut notes } =
+    let Remote { plan: remote, schedule: remote_schedule, mut edits, days, mut broken, days_broken, unread: mut notes } =
         read_remote(f, skills, &plan_id, &req.local.id_salt, req.today)?;
+    edits.merge(days);
+    broken.extend(days_broken);
     // ぶつかり（プランと日程の両方。どちらかにあれば何も書かずに選んでもらう）
     let mut conflicts_all: Vec<Conflict> = Vec::new();
     let merged = if is_new {
@@ -932,7 +940,7 @@ fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: Vi
 }
 
 /// 部屋の日程を合わせる（docs/specs/schedule.md）。シートの今（「日程」タブの人の編集を当てたもの）と、アプリの変更を3者で合わせる。
-/// 控えがなければ（この部屋をこの PC で初めて同期する）、シートに日程があればシートの、なければアプリの日程を取る。
+/// 控えがなければ（この部屋をこの PC で初めて同期する）、シートの日程に、手元で足した練習日を足す。
 /// 出欠はメンバーの名前で結んでいるので、名前が変わった枠（`before` は同期の前の正本、`merged` は合わせたあと）は、
 /// 3者とも新しい名前にそろえてから合わせる
 fn sync_schedule(
@@ -945,7 +953,9 @@ fn sync_schedule(
 ) -> Schedule {
     let renamed = |s: &mut Schedule, from: Option<&Plan>| s.rename_members(&from.map(|p| p.renames_to(merged)).unwrap_or_default());
     renamed(&mut remote, before);
-    match req.schedule_base {
+    // 控えがなくても手元に練習日があるのは、前の同期が、書いたあとの結果を受け取れずに終わったとき。どちらの分も残す
+    let empty = Schedule::default();
+    match req.schedule_base.or((!req.schedule.sessions.is_empty()).then_some(&empty)) {
         Some(base) => {
             let (mut base, mut local) = (base.clone(), req.schedule.clone());
             renamed(&mut base, req.base);
@@ -955,7 +965,6 @@ fn sync_schedule(
             notes.extend(n.texts("アプリ", "シート"));
             s
         }
-        None if remote.sessions.is_empty() => req.schedule.clone(),
         None => remote,
     }
 }

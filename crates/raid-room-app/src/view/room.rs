@@ -23,9 +23,16 @@ pub(super) fn first_room(storage: &Storage, ui: &mut UiSettings, plans: &[raid_r
             }
         }
         ui.rooms = Some(rooms);
-    }
-    if ui.current_room.is_empty() {
-        ui.current_room = storage.load_meta(&ui.current_plan).room_id().to_string();
+        if ui.current_room.is_empty() {
+            ui.current_room = storage.load_meta(&ui.current_plan).room_id().to_string();
+        }
+        // 前の形では、つないでいない軽減表を開くと見えた「この PC」の日程。もう開く場所がないので、いる部屋に足すか聞く
+        if ui.current_room != LOCAL_ROOM {
+            let mut room = storage.load_room(&ui.current_room);
+            room.left_behind = storage.load_room(LOCAL_ROOM).schedule;
+            storage.save_room(&ui.current_room, &room);
+        }
+        storage.save_ui_settings(ui);
     }
 }
 
@@ -72,7 +79,9 @@ impl PlannerView {
         self.storage.save_ui_settings(&self.ui);
         // 部屋に入る前に、この PC だけで出していた練習日
         if left == LOCAL_ROOM {
-            let n = self.offer_left_behind(&days);
+            self.room.left_behind = days;
+            self.save_room();
+            let n = self.left_behind().len();
             if n > 0 {
                 self.status = format!("部屋に入る前の練習日 {n}件を、日程の画面でこの部屋にも足せます").into();
             }
@@ -125,6 +134,8 @@ impl PlannerView {
                 self.mode = if self.plan_id.is_empty() { Mode::Schedule } else { Mode::Plan };
                 cx.notify();
             }
+            // 手元にもう軽減表がある部屋なら、先に入る（直したものとぶつかっても、部屋の中で選べるように）
+            Some(id) if self.plan_list.iter().any(|p| p.room == id) => self.return_to_room(&id, cx),
             Some(id) => self.with_google(After::Join(id), cx),
             None => {
                 self.sheets.msg = Some("もらったリンク（スプレッドシートの URL）を貼ってください".into());

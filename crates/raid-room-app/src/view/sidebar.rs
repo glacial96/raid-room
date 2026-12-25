@@ -312,9 +312,8 @@ impl PlannerView {
                     .gap_1()
                     .p_1()
                     .w(px(280.0))
-                    .child(bound::commit_on_click_out(
+                    .child(bound::menu_field(
                         view.clone(),
-                        &input,
                         Input::new(&input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())),
                     ))
                     .child(div().px_1().text_xs().text_color(text_dim()).child("次の同期で、シートの名前も変わります"))

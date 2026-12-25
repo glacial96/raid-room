@@ -139,11 +139,7 @@ impl PlannerView {
             return false;
         }
         // 新しいプランは最新のパッチの定義で作る
-        let mut plan =
-            Plan { title: "新しい軽減表".into(), game_version: self.skills.latest().game_version.clone(), ..Default::default() };
-        for (name, role) in raid_room_core::party_template(size) {
-            plan.add_member(name, Some(role));
-        }
+        let plan = raid_room_core::blank_plan(size, &self.skills.latest().game_version);
         self.add_plan(plan, false, cx)
     }
 
@@ -182,10 +178,20 @@ impl PlannerView {
         }
         let hidden_members = std::mem::take(&mut self.meta.hidden_members);
         if share {
-            self.meta = raid_room_store::PlanMeta { hidden_members, ..self.room_meta() };
+            let mut meta = raid_room_store::PlanMeta { hidden_members, ..self.room_meta() };
+            // 外したことをまだ同期していなければ、外さなかったことにする（ほかの人の手元で、消えて別のものが増えないように）
+            let left = self.meta.sheet_plan.take();
+            if let Some(i) = self.room.removed.iter().position(|r| Some(&r.id) == left.as_ref()) {
+                let r = self.room.removed.remove(i);
+                self.save_room();
+                let synced = raid_room_store::SyncedState { spreadsheet_id: self.room_id.clone(), plan_json: r.plan_json };
+                (meta.sheet_plan, meta.synced) = (Some(r.id), Some(synced));
+            }
+            self.meta = meta;
         } else {
+            let sheet_plan = self.meta.sheet_plan.clone();
             self.leave_room();
-            self.meta = raid_room_store::PlanMeta { hidden_members, ..private_meta() };
+            self.meta = raid_room_store::PlanMeta { hidden_members, sheet_plan, ..private_meta() };
         }
         self.storage.save_meta(&self.plan_id, &self.meta);
         self.refresh_plan_list();
@@ -288,9 +294,8 @@ impl PlannerView {
                     .gap_1()
                     .p_1()
                     .w(px(280.0))
-                    .child(bound::commit_on_click_out(
+                    .child(bound::menu_field(
                         view.clone(),
-                        &title_input,
                         Input::new(&title_input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())),
                     ))
                     // スキル定義のパッチ（変えるのは右パネルで、一覧を見てから）
