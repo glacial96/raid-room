@@ -35,13 +35,13 @@ impl Unsorted {
 pub(super) struct Restored {
     pub grid: Grid,
     pub unsorted: Unsorted,
-    /// 動かなかった列で人が直したもの（行, 列, その行に見えていた攻撃の名前, 書かれていた値）。
+    /// 動かなかった列で人が直したもの（行, 項目の番号）。
     /// 並べ替えの前に直したのか、あとで見えている攻撃に直したのか分からないので、書き出したときの値に戻した
-    pub unclear: Vec<(usize, usize, String, Value)>,
+    pub unclear: Vec<(usize, usize)>,
 }
 
 /// 見分けられなかったときの理由
-const UNCLEAR: &str = "攻撃の列だけが並べ替えられていて、どのチェックがどの攻撃のものか分かりません";
+const UNCLEAR: &str = "一部の列だけの並べ替えで、チェックの相手が分かりません";
 
 /// 攻撃の列だけが並べ替えられていたら、元に戻した表。そうでなければ None、どれがどの行のものか決められなければ Err（理由）。
 /// `at` は `Line::now` の項目ごとの列の番号、`free` はそれ以外の、攻撃と一緒に選ばれる列（アイコン・ダメージ・軽減）。
@@ -82,10 +82,17 @@ pub(super) fn unsort(
             None => other.push(r),
         }
     }
-    // 時間も名前も変わった行が2つ以上なければ、ふつうに直しただけ
-    let swapped = |r: usize| was(r).is_some_and(|w| (0..KEYS).all(|k| w[k] != lines[r].now[k]));
-    if from.values().filter(|r| swapped(**r)).count() < 2 {
-        return Ok(None);
+    // 並べ替えられた鍵。時間も名前も変わった行が2つ以上あれば両方。どちらか1つだけなら、4行以上でその中身が
+    // そっくり入れ替わっているとき（2、3行なら、人が直したもの）
+    let differs = |r: usize, k: usize| was(r).is_some_and(|w| w[k] != lines[r].now[k]);
+    let both = from.values().filter(|r| (0..KEYS).all(|k| differs(**r, k))).count() >= 2;
+    let mut sorted = [true; KEYS];
+    if !both {
+        let shuffled = (0..KEYS).find_map(|k| shuffled(lines, &homes, k).map(|x| (k, x)));
+        let Some((key, x)) = shuffled else { return Ok(None) };
+        sorted = std::array::from_fn(|k| k == key);
+        from = x;
+        other = (0..lines.len()).filter(is_new).collect();
     }
 
     // 列ごとに、動いたか残ったか（もとの2つの行で値の違うところだけで比べる）
@@ -100,7 +107,8 @@ pub(super) fn unsort(
             })
         })
         .collect();
-    if votes[KEYS..].iter().all(|(stay, moved)| stay <= moved) {
+    let is_key = |k: usize| k < KEYS && sorted[k];
+    if votes.iter().enumerate().all(|(k, (stay, moved))| is_key(k) || stay <= moved) {
         return Ok(None); // 見えている列が全部動いた（`whose` が見分ける）か、残った列がない
     }
     let skills = votes[FIXED..].iter().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
@@ -108,7 +116,7 @@ pub(super) fn unsort(
         .iter()
         .enumerate()
         .map(|(k, (stay, moved))| match stay.cmp(moved) {
-            _ if k < KEYS => true,
+            _ if k < KEYS => sorted[k],
             std::cmp::Ordering::Equal => k < FIXED || skills.1 > skills.0,
             o => o.is_lt(),
         })
@@ -193,7 +201,7 @@ pub(super) fn unsort(
                 let v = grid[*source].get(c).filter(|v| cell_str(v) != KEPT_ROW_LABEL).cloned().unwrap_or(Value::Null);
                 put(*r, c, v);
             } else if has_id(*r) && lines[*r].now[k] != *value(*r, k) && !(k >= FIXED && is_odd(&lines[*r].now[k])) {
-                unclear.push((*r, c, lines[*r].now[1].clone(), grid[*r].get(c).cloned().unwrap_or(Value::Null)));
+                unclear.push((*r, k));
                 put(*r, c, written(*r, k));
             }
         }
@@ -204,4 +212,17 @@ pub(super) fn unsort(
 /// スキルの列の、読めない値か（元の行に残して知らせるので、ここでは触らない）。使っているセルは「on …」の形
 fn is_odd(now: &str) -> bool {
     !now.is_empty() && !now.starts_with("on ")
+}
+
+/// `homes` の行で、`key` 番目の項目だけが、行のあいだでそっくり入れ替わっていれば、もとの行 → 今ある行
+fn shuffled(lines: &[Line], homes: &[usize], key: usize) -> Option<HashMap<usize, usize>> {
+    let was = |r: usize| lines[r].was.as_ref().unwrap();
+    if homes.len() < 4 || homes.iter().any(|r| (0..KEYS).any(|k| k != key && was(*r)[k] != lines[*r].now[k])) {
+        return None;
+    }
+    let mut left: HashMap<&String, Vec<usize>> = HashMap::new();
+    for j in homes.iter().rev() {
+        left.entry(&was(*j)[key]).or_default().push(*j);
+    }
+    homes.iter().map(|r| Some((left.get_mut(&lines[*r].now[key])?.pop()?, *r))).collect()
 }

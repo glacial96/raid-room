@@ -137,8 +137,31 @@ fn read_cell(plan: &Plan, col: &ReadCol, v: Option<&serde_json::Value>) -> Resul
     }
 }
 
-/// 一部の列だけが並べ替えられていたときの知らせ
-const UNSORTED: &str = "軽減表で一部の列だけが並べ替えられていたので、元の並びに戻しました（スキルは元の攻撃のまま）。並べ替えるときは、「フェーズ」から右の列を全部選んでください";
+/// 一部の列だけが並べ替えられていたときの知らせ。2行目から、取り込まなかったもの（`unclear`: 行と、`Line::now` の番号）を、
+/// 見えていた攻撃ごとに並べる
+fn unsorted_notice(plan: &Plan, grid: &Grid, lines: &[Line], cols: &[ReadCol], unclear: &[(usize, usize)]) -> Notice {
+    let mut text = "軽減表の一部の列だけが並べ替えられていたので、元に戻しました。並べ替えるときは、「フェーズ」から右を全部選んでください"
+        .to_string();
+    if !unclear.is_empty() {
+        text.push_str("\n並べ替えた表で直したものは、取り込んでいません。入れ直してください");
+    }
+    for row in unclear.chunk_by(|a, b| a.0 == b.0) {
+        let now = &lines[row[0].0].now;
+        let time = now[0].parse().map_or(now[0].clone(), format_time);
+        let item = |(r, k): &(usize, usize)| match k.checked_sub(FIXED).map(|k| &cols[k]) {
+            Some(c) => {
+                let skill = grid.get(VISIBLE_HEADER_ROWS - 1).and_then(|x| x.get(c.index)).map(cell_str).unwrap_or_default();
+                let target = lines[*r].now[*k].strip_prefix("on ").and_then(|t| plan.member(t)).map(|m| format!("→{}", m.name));
+                let off = if lines[*r].now[*k].is_empty() { "（外した）" } else { "" };
+                format!("{} {skill}{}{off}", plan.member(&c.member).map_or("", |m| &m.name), target.unwrap_or_default())
+            }
+            None => format!("{}「{}」", ["時間", "名前", "区分", "種類", "フェーズ"][*k], now[*k]),
+        };
+        let items: Vec<String> = row.iter().map(item).collect();
+        text.push_str(&format!("\n{}: {}", format!("{time} {}", now[1]).trim(), items.join("、")));
+    }
+    text.into()
+}
 
 /// 書き出したときのセルの値。`col` はスキルの列、なければ `k` 番目の項目（時間・名前・区分・種類・フェーズ）
 fn written_cell(plan: &Plan, id: &str, snap: &RowSnap, col: Option<&ReadCol>, k: usize) -> serde_json::Value {
@@ -264,18 +287,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     })?;
     let grid = match &restored {
         Some(x) => {
-            out.notes.push(Notice::from(UNSORTED.to_string()));
-            for (r, c, name, value) in &x.unclear {
-                let what = match checked(Some(value)) {
-                    Some(true) => "入れたチェック".to_string(),
-                    Some(false) => "消したもの".to_string(),
-                    None => format!("書いた「{}」", cell_str(value)),
-                };
-                let shown = if name.is_empty() { "攻撃のない行".to_string() } else { format!("「{name}」の行") };
-                let why =
-                    format!("並べ替えた表の{shown}で{what}は、どの攻撃のことか分からないので、取り込んでいません。もう一度直してください");
-                out.warnings.push(Notice::cell(IN_MITIGATION, *r, *c, why));
-            }
+            out.warnings.push(unsorted_notice(plan, grid, &lines, &cols, &x.unclear));
             out.unsorted = Some(x.unsorted.clone());
             &x.grid
         }

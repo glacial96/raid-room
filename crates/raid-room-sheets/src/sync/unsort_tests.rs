@@ -49,7 +49,7 @@ fn counts(r: &SyncReport) -> (usize, usize, usize) {
 }
 
 fn told(r: &SyncReport) -> usize {
-    r.notes.iter().filter(|n| n.contains("一部の列だけが並べ替えられていた")).count()
+    notice_texts(&r.sheet_edits.warnings).iter().filter(|n| n.contains("一部の列だけが並べ替えられていた")).count()
 }
 
 /// どの範囲を選んで、どちら向きに並べ替えても、攻撃もスキルも変わらず、元の並びに戻り、知らせる
@@ -68,7 +68,7 @@ fn sorting_only_the_attack_columns_moves_no_skill() {
             });
             let r = a.sync(&s);
             assert_eq!((counts(&r), told(&r)), ((0, 0, 0), 1), "{cols:?} {by} {down} {:?} {:?}", r.sheet_edits, r.notes);
-            assert!(r.sheet_edits.warnings.is_empty(), "{:?}", r.sheet_edits.warnings);
+            assert_eq!(r.sheet_edits.warnings.len(), 1, "{:?}", r.sheet_edits.warnings);
             assert_eq!(a.plan.to_json(), plan, "{cols:?} {by} {down}");
             let mut b = s.book();
             let blank = |v: &Value| v.is_null() || v == "" || *v == json!(false);
@@ -160,7 +160,7 @@ fn checks_changed_with_the_sort_are_reported() {
     });
     let r = a.sync(&s);
     let texts = notice_texts(&r.sheet_edits.warnings);
-    assert_eq!(texts.iter().filter(|w| w.contains("「お」の行で入れたチェックは")).count(), 1, "{texts:?}");
+    assert!(texts[0].ends_with("入れ直してください\n4:10 お: MT ランパート"), "{texts:?}");
     assert_eq!(a.plan.to_json(), plan);
     row_of(&mut s.book(), "軽減表", "たぶん");
 }
@@ -213,6 +213,20 @@ fn a_sort_that_cannot_be_undone_leaves_the_table() {
     assert_eq!(a.plan.to_json(), plan);
     assert!(r.notes.iter().any(|n| n.contains("分かりません")), "{:?}", r.notes);
     assert!(s.book().tabs.iter().any(|t| t.title.contains("読めなかった分") && t.cells.iter().flatten().any(|v| v == "か")));
+}
+
+/// 名前の列だけ・時間の列だけを並べ替えたのも、元に戻す
+#[test]
+fn sorting_one_column_moves_no_skill() {
+    for (col, down) in [(COL_NAME, true), (COL_NAME, false), (COL_TIME, true)] {
+        let (s, mut a) = busy();
+        let plan = a.plan.to_json();
+        s.edit(|b| sort_attacks(b, col..col + 1, col, down));
+        let r = a.sync(&s);
+        assert_eq!((counts(&r), told(&r)), ((0, 0, 0), 1), "{col} {down} {:?}", r.sheet_edits);
+        assert_eq!(a.plan.to_json(), plan, "{col} {down}");
+        assert_settled(&s, &mut a);
+    }
 }
 
 /// 2つの攻撃の名前だけ・時間だけを入れ替えたのは、直したもの（並べ替えではない）
@@ -281,7 +295,7 @@ fn nothing_written_with_the_sort_is_lost_silently() {
     assert!(!a.plan.events.iter().any(|e| e.name == "え"));
     assert!(a.plan.placements.iter().any(|p| p.time == 189.0), "スキルは残る");
     let texts = notice_texts(&r.sheet_edits.warnings);
-    assert!(texts.iter().any(|w| w.contains("「い」の行で書いた「雑魚フェーズ」は")), "{texts:?}");
+    assert!(texts.iter().any(|w| w.contains("\n1:40 い: フェーズ「雑魚フェーズ」")), "{texts:?}");
     row_of(&mut s.book(), "軽減表", "えの読み");
     assert_settled(&s, &mut a);
 }
