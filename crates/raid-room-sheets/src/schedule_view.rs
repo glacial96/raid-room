@@ -229,6 +229,8 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
     let owners = whose(&lines, 2);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_SCHEDULE, r, id)));
     let mut adds = Vec::new();
+    // 日付を書いた・直した行と、その練習日
+    let mut dated: Vec<(usize, String)> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let owner = owners[ri];
         let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
@@ -293,6 +295,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                 let d = with_year(ri, d, &mut out.notes);
                 changed = s.date != d;
                 s.date = d;
+                dated.push((ri, id.clone()));
             }
             Some(_) => {}
             None => {
@@ -391,6 +394,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
         let end = clock_value(row.get(c_end)).unwrap_or_default();
         let id = schedule.add(&date, &start, &end, id_salt);
         out.adopted.push((IN_SCHEDULE, ri, id.clone()));
+        dated.push((ri, id.clone()));
         for (col, header) in [(c_start, S_START), (c_end, S_END)] {
             if clock_value(row.get(col)).is_none() {
                 out.warnings.push(Notice::row(
@@ -434,6 +438,14 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
         out.added += 1;
     }
     schedule.sort();
+    // 書いた行が隠れると、消えたように見える（日付の書き間違いにも、ここで気づける）
+    let old = &schedule.sessions[..schedule.folded(today)];
+    for (ri, id) in dated {
+        if let Some(s) = old.iter().find(|s| s.id == id) {
+            let text = format!("{} は過ぎた日なので、シートでは行を隠します（消えていません）", s.date.replace('-', "/"));
+            out.notes.push(Notice::row(IN_SCHEDULE, ri, text));
+        }
+    }
     Ok(out)
 }
 

@@ -31,7 +31,7 @@ fn old_practices_are_hidden_not_removed() {
     let days = a.schedule.clone();
     assert_settled(&s, &mut a);
     assert_eq!(a.schedule, days, "隠れた行も読める");
-    // 新しい順に並べ替えると、中身だけが動いて、先の日が隠れた行に入る
+    // 中身だけが動いて、先の日が隠れた行に入っても戻る（本物の並べ替えは、隠れた行を動かさない）
     s.edit(|b| {
         let end = b.tab("日程").cells[0].len();
         sort_visible(b, "日程", 1..9, 2..end, S_DATE, true);
@@ -48,7 +48,8 @@ fn old_practices_are_hidden_not_removed() {
         let r = t.below();
         t.put(r, S_DATE, json!(date));
     });
-    a.sync(&s);
+    let r = a.sync(&s);
+    assert!(r.notes.iter().any(|n| n.contains("2026/12/10 は過ぎた日なので")), "{:?}", r.notes);
     assert_eq!(a.schedule.sessions.len(), 9);
     assert_eq!(folded_days(&mut s.book()), ["2026-12-10", "2026-12-18", "2026-12-20"], "読めない値のある行は出しておく");
 }
