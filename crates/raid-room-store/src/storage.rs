@@ -192,23 +192,17 @@ impl Storage {
         }
     }
 
-    /// 保存した FF Logs の認証情報（自分の API クライアントを使うとき）
-    pub fn fflogs_credentials(&self) -> Option<(String, String)> {
-        let src = self.store.read_text(Area::Config, FFLOGS_KEY)?;
-        let cfg: FflogsConfig = toml::from_str(&src).ok()?;
-        Some((cfg.client_id, cfg.client_secret))
+    /// 保存した FF Logs のクライアント ID（自分で作った Public Client のもの。ログインのトークンは別のファイル）
+    pub fn fflogs_client_id(&self) -> Option<String> {
+        let cfg: FflogsConfig = toml::from_str(&self.store.read_text(Area::Config, FFLOGS_KEY)?).ok()?;
+        // Secret のある前の形は、ログインに使えないクライアントのもの
+        Some(cfg.client_id).filter(|id| !id.is_empty() && cfg.client_secret.is_none())
     }
 
-    /// FF Logs の認証情報を設定フォルダの fflogs.toml に保存する（アプリの画面から入力したもの）。
-    pub fn save_fflogs_credentials(&self, client_id: &str, client_secret: &str) -> Result<(), String> {
-        let cfg = FflogsConfig { client_id: client_id.to_string(), client_secret: client_secret.to_string() };
-        let text = toml::to_string(&cfg).map_err(|e| e.to_string())?;
+    /// FF Logs のクライアント ID を設定フォルダの fflogs.toml に保存する
+    pub fn save_fflogs_client_id(&self, client_id: &str) -> Result<(), String> {
+        let text = toml::to_string(&FflogsConfig { client_id: client_id.to_string(), client_secret: None }).map_err(|e| e.to_string())?;
         self.store.write(Area::Config, FFLOGS_KEY, text.as_bytes())
-    }
-
-    /// 保存した FF Logs の認証情報を消す。
-    pub fn delete_fflogs_credentials(&self) {
-        self.store.delete(Area::Config, FFLOGS_KEY);
     }
 
     pub fn load_ui_settings(&self) -> UiSettings {
@@ -330,7 +324,9 @@ pub struct PlanMeta {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct FflogsConfig {
     client_id: String,
-    client_secret: String,
+    /// 前の形（ID と Secret でつないでいたとき）だけにある
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_secret: Option<String>,
 }
 
 const FFLOGS_KEY: &str = "fflogs.toml";
@@ -417,6 +413,18 @@ fn room_key(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 前の形の ID は、ログインに使えないので読まない。ログインし直すと Secret も消える
+    #[test]
+    fn fflogs_id_ignores_the_secret_form() {
+        let store = Arc::new(MemoryStore::default());
+        store.write(Area::Config, FFLOGS_KEY, b"client_id = \"old\"\nclient_secret = \"s\"").unwrap();
+        let storage = Storage::new(store.clone());
+        assert_eq!(storage.fflogs_client_id(), None);
+        storage.save_fflogs_client_id("new").unwrap();
+        assert_eq!(storage.fflogs_client_id().as_deref(), Some("new"));
+        assert!(!store.read_text(Area::Config, FFLOGS_KEY).unwrap().contains("client_secret"));
+    }
 
     #[test]
     fn plans_survive_a_round_trip_and_know_their_room() {

@@ -3,6 +3,8 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -39,6 +41,17 @@ pub struct Pending {
     state: String,
     /// ブラウザで開く URL
     pub url: String,
+    cancel: Cancel,
+}
+
+/// 待つのをやめるための印。`cancel` すると [`Pending::wait_for_code`] が終わり、ポートが空く
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// ログインを始める。
@@ -50,7 +63,10 @@ pub struct Pending {
 /// - `params`: `client_id`・`scope` など、サービスごとの値（`redirect_uri`・PKCE・`state` はここで足す）
 pub fn start(authorize_uri: &str, port: Option<u16>, path: &str, params: &[(&str, &str)]) -> Result<Pending, String> {
     let listener = TcpListener::bind(("127.0.0.1", port.unwrap_or(0))).map_err(|e| match port {
-        Some(p) => format!("受け取り用のポート {p} を開けません（ほかのアプリが使っているかもしれません）: {e}"),
+        Some(_) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            "ほかのレイドルームがログインを待っているようです。そちらを閉じて、もう一度押してください".into()
+        }
+        Some(p) => format!("受け取り用のポート {p} を開けません: {e}"),
         None => format!("受け取り用のポートを開けません: {e}"),
     })?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -67,20 +83,31 @@ pub fn start(authorize_uri: &str, port: Option<u16>, path: &str, params: &[(&str
         ("state", state.as_str()),
     ]);
     let url = format!("{authorize_uri}?{}", form_encode(&all));
-    Ok(Pending { listener, verifier, redirect_uri, state, url })
+    Ok(Pending { listener, verifier, redirect_uri, state, url, cancel: Cancel::default() })
 }
 
 impl Pending {
+    pub fn canceler(&self) -> Cancel {
+        self.cancel.clone()
+    }
+
     /// ブラウザから戻ってくるのを待ち、認可コードを返す（待つ間はブロックするので、裏のスレッドで呼ぶ）
     pub fn wait_for_code(&self, timeout: Duration) -> Result<String, String> {
         let deadline = std::time::Instant::now() + timeout;
         self.listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         loop {
+            if self.cancel.0.load(Ordering::Relaxed) {
+                return Err("ログインをやめました".into());
+            }
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
                     let _ = stream.set_nonblocking(false);
+                    // ブラウザは、何も送らない接続を先に開いておくことがある。そこで止まらず、次の接続を待つ
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                     let mut line = String::new();
-                    BufReader::new(&stream).read_line(&mut line).map_err(|e| e.to_string())?;
+                    if BufReader::new(&stream).read_line(&mut line).is_err() {
+                        continue;
+                    }
                     // "GET /?code=...&state=... HTTP/1.1"
                     let path = line.split_whitespace().nth(1).unwrap_or("");
                     let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
@@ -88,22 +115,32 @@ impl Pending {
                     let state_ok = query_param(query, "state").as_deref() == Some(self.state.as_str());
                     let err = query_param(query, "error");
                     let (msg, result) = match (code, state_ok, err) {
-                        (Some(c), true, _) => ("ログインしました。このタブを閉じてアプリに戻ってください。", Some(Ok(c))),
+                        (Some(c), true, _) => ("許可しました。このタブを閉じて、アプリに戻ってください。", Some(Ok(c))),
+                        (_, _, Some(e)) if e == "access_denied" => (
+                            "許可しませんでした。このタブを閉じて、アプリに戻ってください。",
+                            Some(Err("ブラウザで許可されなかったので、ログインしていません".into())),
+                        ),
                         (_, _, Some(e)) => ("ログインが中止されました。", Some(Err(format!("ログインが中止されました: {e}")))),
+                        // やめたあとの、前のタブから戻ってきた
+                        (Some(_), false, None) => {
+                            ("このタブは古いログインのものです。閉じて、新しく開いたほうのタブで許可してください。", None)
+                        }
                         _ => ("", None),
                     };
-                    let Some(result) = result else {
+                    if msg.is_empty() {
                         // favicon などの関係ないリクエスト
                         let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
                         continue;
-                    };
+                    }
                     let html = format!("<!doctype html><meta charset=utf-8><p style=\"font-family:sans-serif\">{msg}</p>");
                     let _ = write!(
                         stream,
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n{html}",
                         html.len()
                     );
-                    return result;
+                    if let Some(result) = result {
+                        return result;
+                    }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     if std::time::Instant::now() > deadline {
@@ -168,10 +205,27 @@ mod tests {
         let state = query_param(p.url.split_once('?').unwrap().1, "state").unwrap();
         let addr = p.redirect_uri.trim_start_matches("http://").trim_end_matches('/').to_string();
         let t = std::thread::spawn(move || {
+            // 古いタブからの戻りには、そう知らせて待ち続ける
+            let mut old = std::net::TcpStream::connect(&addr).unwrap();
+            write!(old, "GET /?code=old&state=old HTTP/1.1\r\n\r\n").unwrap();
+            let mut reply = String::new();
+            std::io::Read::read_to_string(&mut old, &mut reply).unwrap();
+            assert!(reply.contains("古いログイン"));
             let mut s = std::net::TcpStream::connect(addr).unwrap();
             write!(s, "GET /?code=abc&state={state} HTTP/1.1\r\n\r\n").unwrap();
         });
         assert_eq!(p.wait_for_code(Duration::from_secs(5)).as_deref(), Ok("abc"));
         t.join().unwrap();
+    }
+
+    /// 何も送らない接続があっても止まらない。やめると、待つのが終わる
+    #[test]
+    fn can_be_cancelled() {
+        let p = start("https://example.com/oauth/authorize", None, "/", &[]).unwrap();
+        let _idle = std::net::TcpStream::connect(p.redirect_uri.trim_start_matches("http://").trim_end_matches('/')).unwrap();
+        let cancel = p.canceler();
+        let t = std::thread::spawn(move || p.wait_for_code(Duration::from_secs(60)));
+        cancel.cancel();
+        assert_eq!(t.join().unwrap(), Err("ログインをやめました".into()));
     }
 }

@@ -32,7 +32,9 @@ impl ReportRef {
         let rest =
             url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://")).ok_or_else(|| Error::BadUrl(url.into()))?;
         let (host, path) = rest.split_once('/').ok_or_else(|| Error::BadUrl(url.into()))?;
-        if !host.ends_with("fflogs.com") {
+        // ログインした人のトークンを送る先になるので、FF Logs のほかには決して送らない
+        let plain = host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+        if !plain || !(host == "fflogs.com" || host.ends_with(".fflogs.com")) {
             return Err(Error::BadUrl(url.into()));
         }
         let path = path.strip_prefix("reports/").ok_or_else(|| Error::BadUrl(url.into()))?;
@@ -316,8 +318,14 @@ fn read_json(resp: raid_room_net::Response) -> Result<Value, Error> {
     if resp.status == 429 {
         return Err(Error::Limit);
     }
+    if resp.status == 401 {
+        return Err(Error::Auth(crate::LOGIN_EXPIRED.into()));
+    }
     if !resp.ok() {
-        return Err(Error::Api(format!("{} {}", resp.status, resp.text().chars().take(300).collect::<String>())));
+        // HTML のページは、使う人には読めないので出さない
+        let body = resp.text();
+        let body = if body.trim_start().starts_with('<') { "" } else { &body };
+        return Err(Error::Api(format!("{} {}", resp.status, body.chars().take(300).collect::<String>()).trim_end().into()));
     }
     serde_json::from_slice(&resp.body).map_err(|e| Error::Api(e.to_string()))
 }
@@ -329,7 +337,11 @@ impl Client {
         let req = Request::post(TOKEN_URL).header("Authorization", format!("Basic {basic}")).form("grant_type=client_credentials");
         let res = http.send(req).await.map_err(|e| Error::Http(e.to_string()))?;
         if !res.ok() {
-            return Err(Error::Auth(format!("{} {}", res.status, res.text())));
+            return Err(Error::Auth(format!(
+                "FF Logs の認証に失敗しました（Client ID / Secret を確認してください）: {} {}",
+                res.status,
+                res.text()
+            )));
         }
         let tok: TokenResponse = serde_json::from_slice(&res.body).map_err(|e| Error::Auth(e.to_string()))?;
         Ok(Self { http, token: tok.access_token, endpoint: "client" })
@@ -345,10 +357,10 @@ impl Client {
 fn explain_errors(errs: &Value) -> String {
     let msgs: Vec<&str> = errs.as_array().into_iter().flatten().filter_map(|e| e["message"].as_str()).collect();
     if msgs.iter().any(|m| m.contains("archived")) {
-        return "古いレポートで、FF Logs の保管庫に移されているため、読めません".into();
+        return "古いレポートで、FF Logs の保管庫に移されています。読めるのは、FF Logs の有料会員のアカウントでログインしているときだけです".into();
     }
     if msgs.iter().any(|m| m.contains("permission") || m.contains("private")) {
-        return "非公開（Private）のレポートは読めません。FF Logs で Unlisted か Public にしてください".into();
+        return "非公開（Private）のレポートで、ログインしている FF Logs のアカウントでは見られません。見られるアカウントでログインし直すか、持ち主に Unlisted にしてもらってください".into();
     }
     if msgs.iter().any(|m| m.contains("does not exist")) {
         return "そのレポートはありません。URL が途中で切れていないか確かめてください".into();
@@ -538,9 +550,10 @@ mod tests {
     fn api_errors_are_explained() {
         let archived = json!([{ "message": "This report has been archived. Subscribing users can access the report content via the /user API endpoint." }]);
         assert!(explain_errors(&archived).contains("保管庫"));
-        // 配る版に「FF Logs でログイン」はないので、勧めない
         let private = json!([{ "message": "You do not have permission to view this report." }]);
-        assert!(explain_errors(&private).contains("Unlisted") && !explain_errors(&private).contains("ログイン"));
+        assert!(explain_errors(&private).contains("Unlisted") && explain_errors(&private).contains("ログイン"));
+        let expired = raid_room_net::Response { status: 401, body: Vec::new() };
+        assert!(matches!(read_json(expired), Err(Error::Auth(_))), "ログインし直すと直る");
         assert_eq!(explain_errors(&json!([{ "message": "Something else" }])), "Something else");
         let limited = raid_room_net::Response { status: 429, body: b"Too Many Requests".to_vec() };
         assert!(matches!(read_json(limited), Err(Error::Limit)), "上限のときは、いつ戻るかを出す");
@@ -605,6 +618,8 @@ mod tests {
         assert_eq!(r.fight, Some(12));
         let r = ReportRef::parse("https://ja.fflogs.com/reports/a:AbCd1234?fight=2").unwrap();
         assert_eq!((r.code.as_str(), r.fight), ("a:AbCd1234", Some(2)));
-        assert!(ReportRef::parse("https://example.com/reports/abc").is_err());
+        for other in ["example.com", "evilfflogs.com", "example.com?.fflogs.com", "example.com#.fflogs.com", "example.com\\.fflogs.com"] {
+            assert!(ReportRef::parse(&format!("https://{other}/reports/abc")).is_err(), "{other}");
+        }
     }
 }

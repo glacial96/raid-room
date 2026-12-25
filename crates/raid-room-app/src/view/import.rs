@@ -134,7 +134,7 @@ impl PlannerView {
                 self.import_msg = Some(summary.into());
             }
             Ok(Fetched::Choose(choices)) => self.import_ask = Some(Ask::Fight { choices, then: PickFor::Import(mode) }),
-            Err(e) => self.import_msg = Some(e.to_string().into()),
+            Err(e) => self.import_msg = Some(self.fflogs_failed(&e).into()),
         }
         cx.notify();
     }
@@ -268,15 +268,9 @@ impl PlannerView {
     }
 
     pub(super) fn render_import(&self, cx: &mut Context<Self>) -> AnyElement {
-        let has_creds = self.fflogs_credentials().is_some();
         let has_auth = self.fflogs_auth().is_some();
         // 照合の結果があるときは、接続を消したあとでも結果のほうを出す
         if (!has_auth && self.review_log.is_none()) || self.ff_setup_open {
-            // ログインできる版ならログインの案内、そうでなければ自分のクライアントを作る案内
-            let setup = match self.fflogs_login().filter(|_| !self.ff_custom) {
-                Some(login) => self.render_fflogs_login(&login, cx).into_any_element(),
-                None => self.render_fflogs_setup(has_creds, cx).into_any_element(),
-            };
             return div()
                 .flex()
                 .flex_col()
@@ -289,21 +283,7 @@ impl PlannerView {
                         .child(Icon::new(Ic::CloudDownload).size(px(16.0)).text_color(accent()))
                         .child(div().text_base().font_weight(FontWeight::BOLD).child("FF Logs")),
                 )
-                .when(self.ff_custom && self.fflogs_login().is_some(), |d| {
-                    d.child(
-                        Button::new("ff-back-to-login")
-                            .xsmall()
-                            .ghost()
-                            .icon(Ic::ChevronLeft)
-                            .label("FF Logs にログインする方法に戻る")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.ff_custom = false;
-                                this.ff_msg = None;
-                                cx.notify();
-                            })),
-                    )
-                })
-                .child(setup)
+                .child(self.render_fflogs_setup(cx))
                 .into_any_element();
         }
         // チェックボックスは短いラベルにして、詳しい説明はツールチップに
@@ -330,9 +310,8 @@ impl PlannerView {
                     .child(Icon::new(Ic::CloudDownload).size(px(16.0)).text_color(accent()))
                     .child(div().text_base().font_weight(FontWeight::BOLD).child("FF Logs"))
                     .child(div().flex_1().text_xs().text_color(text_dim()).child("レポートの URL"))
-                    .child(Button::new("ff-settings").xsmall().ghost().icon(Ic::KeyRound).tooltip("FF Logs との接続の設定").on_click(cx.listener(|this, _, _, cx| {
+                    .child(Button::new("ff-settings").xsmall().ghost().icon(Ic::KeyRound).tooltip("FF Logs のログイン").on_click(cx.listener(|this, _, _, cx| {
                         this.ff_setup_open = true;
-                        this.ff_custom = false;
                         this.ff_msg = None;
                         cx.notify();
                     }))),

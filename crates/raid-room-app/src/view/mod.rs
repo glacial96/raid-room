@@ -242,20 +242,16 @@ pub struct PlannerView {
     live: live::LiveLog,
     importing: bool,
     import_msg: Option<import::Note>,
-    /// FF Logs の接続設定（Client ID / Secret の入力）
+    /// FF Logs へのログイン（ID を保存してあるとき）
+    ff_login: Option<std::sync::Arc<raid_room_fflogs::login::UserLogin>>,
     ff_id_input: Entity<InputState>,
-    ff_secret_input: Entity<InputState>,
-    /// 接続設定を開いている（認証情報があっても、変えるために開いたとき）
+    /// ログインの設定を開いている（ログインしていても、変えるために開いたとき）
     ff_setup_open: bool,
-    /// 入力した ID / Secret で FF Logs につながるか確かめている
-    ff_checking: bool,
     ff_msg: Option<String>,
     /// Redirect URLs の値を写した（アイコンで知らせる）
     ff_copied: bool,
-    /// FF Logs へのログインを待っている
-    ff_login_busy: bool,
-    /// ログインできる版でも、自分のクライアント（ID と Secret）の設定を開いている
-    ff_custom: bool,
+    /// ブラウザで FF Logs にログインするのを待っている
+    ff_wait: Option<fflogs_login::LoginWait>,
     author: String,
     status: SharedString,
     /// 通信をせず、この PC の認証情報も読まない（テスト用）
@@ -359,11 +355,12 @@ impl PlannerView {
             }
         });
         let url_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://ja.fflogs.com/reports/...?fight=6"));
-        let ff_id_input = cx.new(|cx| InputState::new(window, cx).placeholder("Client ID"));
-        let ff_secret_input = cx.new(|cx| InputState::new(window, cx).placeholder("Client Secret").masked(true));
-        let sub_ff = cx.subscribe_in(&ff_secret_input, window, |this, _, ev: &InputEvent, window, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) && !this.ff_checking {
-                this.save_fflogs_setup(window, cx);
+        let ff_client_id = storage.fflogs_client_id().unwrap_or_default();
+        let ff_login = (!offline && !ff_client_id.is_empty()).then(|| platform::fflogs_login(&ff_client_id));
+        let ff_id_input = cx.new(|cx| InputState::new(window, cx).placeholder("Client ID").default_value(ff_client_id));
+        let sub_ff = cx.subscribe_in(&ff_id_input, window, |this, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                this.fflogs_login_start(cx);
             }
         });
         let sheets = sheets::SheetPanel::new(&meta.sheet_url, window, cx);
@@ -423,14 +420,12 @@ impl PlannerView {
             live: live::LiveLog::new(window, cx),
             importing: false,
             import_msg: None,
+            ff_login,
             ff_id_input,
-            ff_secret_input,
             ff_setup_open: false,
-            ff_checking: false,
             ff_msg: None,
             ff_copied: false,
-            ff_login_busy: false,
-            ff_custom: false,
+            ff_wait: None,
             author: platform::author(),
             // ステータスバーは知らせる必要があるときだけ出す（普段の読み込み・保存は出さない）
             status: status.into(),
@@ -550,7 +545,7 @@ impl Render for PlannerView {
             self.focus.focus(window, cx);
         }
         // 入力欄で文字を打っているときは、矢印キーや Delete を時間軸の操作に使わない
-        let input_focused = [&self.comments.input, &self.url_input, &self.sheets.input, &self.live.url]
+        let input_focused = [&self.comments.input, &self.url_input, &self.sheets.input, &self.live.url, &self.ff_id_input]
             .iter()
             .any(|i| i.focus_handle(cx).is_focused(window))
             || [&self.event_name, &self.member_name, &self.plan_title].into_iter().any(|b| b.is_focused(window, cx))

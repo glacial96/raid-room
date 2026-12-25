@@ -43,7 +43,7 @@ impl PlannerView {
                     Ok(Fetched::Done(night)) if this.plan_id == plan_id => this.set_night_review(night, cx),
                     Ok(Fetched::Choose(choices)) => this.import_ask = Some(Ask::Fight { choices, then: PickFor::Night }),
                     Ok(Fetched::Done(_)) => {}
-                    Err(e) => this.import_msg = Some(e.to_string().into()),
+                    Err(e) => this.import_msg = Some(this.fflogs_failed(&e).into()),
                 }
                 cx.notify();
             })
