@@ -124,8 +124,8 @@
 3. 設定フォルダの `google_client.json` … 自分の OAuth クライアントを使う人向け
 4. ビルドに入れた OAuth クライアント … 通常はこれ。`build.rs` が `secrets/` の `client_secret_*.json` を読む（[release.md](runbooks/release.md)）
 
-通常の流れはユーザーの OAuth（PKCE ＋ ループバック）で、スコープは `spreadsheets` と `drive.file`。
-`spreadsheets` で、共有されたどのシートも読み書きできる（複数人でアプリから同じシートを編集するため）。
+通常の流れはユーザーの OAuth（PKCE ＋ ループバック）で、スコープは `drive.file` だけ。触れるのは、アプリで作ったシートと、本人がブラウザで選んだシート。
+ほかの人が作ったシートは、ログインの URL に `trigger_onepick` とシートの ID を付けて、Google の画面で選んでもらう（`InstalledApp::start_login`）。貼った URL があるログインではその場で、なければ、同期で開けなかったとき（403・404）に案内を出す（`view/google_login.rs`）。
 「作る」は Sheets API でシートを作り、Drive API（`drive.file`）で「リンクを知っている全員・編集者」の権限を付ける。
 スコープを変えると、保存済みのトークンは使わずにログインし直しになる。
 
@@ -142,7 +142,7 @@
 | `time_input.rs` | 選んでいる攻撃・スキルの時刻を打ち込む欄 |
 | `mine.rs` | 「自分」を選ぶ、自分の担当 |
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
-| `sheets.rs`・`plans.rs` | スプレッドシート、プランの一覧 |
+| `sheets.rs`・`google_login.rs`・`plans.rs` | スプレッドシート、Google のログインとシートを選ぶところ、プランの一覧 |
 | `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |
 | `schedule_history.rs` | 日程の元に戻す / やり直し（部屋ごと。画面に依存しない） |
 | `live.rs` | ライブログの「直前の回」（保存しない） |

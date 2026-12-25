@@ -44,6 +44,21 @@ pub struct Pending {
     cancel: Cancel,
 }
 
+/// ブラウザから戻ってきたもの
+#[derive(Debug, PartialEq)]
+pub struct Returned {
+    /// 認可コード
+    pub code: String,
+    query: String,
+}
+
+impl Returned {
+    /// 認可コードと一緒に戻ってきた値（サービスごとのもの）
+    pub fn param(&self, key: &str) -> Option<String> {
+        query_param(&self.query, key)
+    }
+}
+
 /// 待つのをやめるための印。`cancel` すると [`Pending::wait_for_code`] が終わり、ポートが空く
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<AtomicBool>);
@@ -93,6 +108,11 @@ impl Pending {
 
     /// ブラウザから戻ってくるのを待ち、認可コードを返す（待つ間はブロックするので、裏のスレッドで呼ぶ）
     pub fn wait_for_code(&self, timeout: Duration) -> Result<String, String> {
+        self.wait(timeout).map(|r| r.code)
+    }
+
+    /// [`Pending::wait_for_code`] と同じ。一緒に戻ってきた値も読める
+    pub fn wait(&self, timeout: Duration) -> Result<Returned, String> {
         let deadline = std::time::Instant::now() + timeout;
         self.listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         loop {
@@ -115,10 +135,13 @@ impl Pending {
                     let state_ok = query_param(query, "state").as_deref() == Some(self.state.as_str());
                     let err = query_param(query, "error");
                     let (msg, result) = match (code, state_ok, err) {
-                        (Some(c), true, _) => ("許可しました。このタブを閉じて、アプリに戻ってください。", Some(Ok(c))),
+                        (Some(c), true, _) => (
+                            "許可しました。このタブを閉じて、アプリに戻ってください。",
+                            Some(Ok(Returned { code: c, query: query.to_string() })),
+                        ),
                         (_, _, Some(e)) if e == "access_denied" => (
                             "許可しませんでした。このタブを閉じて、アプリに戻ってください。",
-                            Some(Err("ブラウザで許可されなかったので、ログインしていません".into())),
+                            Some(Err("ブラウザで許可されませんでした".into())),
                         ),
                         (_, _, Some(e)) => ("ログインが中止されました。", Some(Err(format!("ログインが中止されました: {e}")))),
                         // やめたあとの、前のタブから戻ってきた
@@ -212,9 +235,10 @@ mod tests {
             std::io::Read::read_to_string(&mut old, &mut reply).unwrap();
             assert!(reply.contains("古いログイン"));
             let mut s = std::net::TcpStream::connect(addr).unwrap();
-            write!(s, "GET /?code=abc&state={state} HTTP/1.1\r\n\r\n").unwrap();
+            write!(s, "GET /?code=abc&state={state}&picked=x%2Cy HTTP/1.1\r\n\r\n").unwrap();
         });
-        assert_eq!(p.wait_for_code(Duration::from_secs(5)).as_deref(), Ok("abc"));
+        let r = p.wait(Duration::from_secs(5)).unwrap();
+        assert_eq!((r.code.as_str(), r.param("picked").as_deref(), r.param("none")), ("abc", Some("x,y"), None));
         t.join().unwrap();
     }
 

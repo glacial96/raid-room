@@ -66,7 +66,7 @@ Web 版を始めるときに、`raid-room-app` を画面と、デスクトップ
 
 | | デスクトップ | Web |
 |---|---|---|
-| Google | 今の方式（PKCE ＋ ループバック、デスクトップ型のクライアント） | Google Identity Services のトークンクライアント（**Web 型の OAuth クライアント**を別に作る。承認済みの JavaScript 生成元にホストの URL を登録）。リフレッシュトークンは持たず、切れたらポップアップで取り直す |
+| Google | 今の方式（PKCE ＋ ループバック、デスクトップ型のクライアント） | Google Identity Services のトークンクライアント（**Web 型の OAuth クライアント**を別に作る。承認済みの JavaScript 生成元にホストの URL を登録）。リフレッシュトークンは持たず、切れたらポップアップで取り直す。ほかの人のシートを選ぶのは、Web 用の Google Picker（`drive.file` だけなのは同じ） |
 | FF Logs | 今の方式（PKCE ＋ ループバック、各自の Public Client の ID） | **PKCE が必須**（Secret をブラウザに置けない）。FF Logs の API がブラウザからの呼び出し（CORS）を許すか要確認。だめなら小さな中継（Cloudflare Workers など）が要る |
 
 

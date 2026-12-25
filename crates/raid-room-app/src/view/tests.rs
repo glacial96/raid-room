@@ -988,6 +988,72 @@ fn help_shows_about_and_copyright(cx: &mut TestAppContext) {
     assert!(has(cx, window, "about-licenses"), "部品のライセンスは、配るものから見られるようにする決まり");
 }
 
+/// ほかの人が作ったシートを開けなかったら、ブラウザで選ぶ案内を出す。選んでも開けなければ、共有のしかたを伝える
+#[gpui_kit::test]
+fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
+    const ID: &str = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdEf";
+    let (window, view) = open(cx, small_plan());
+    let dir = std::env::temp_dir().join(format!("raid-room-pick-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let token = dir.join("google_token.json");
+    let login = |token: &std::path::Path| {
+        let client = raid_room_sheets::ClientSecret { client_id: "id".into(), client_secret: "s".into() };
+        let app = raid_room_sheets::InstalledApp::new(client, token, crate::platform::http());
+        Some(Ok(crate::platform::google::GoogleAuth::User(std::sync::Arc::new(app))))
+    };
+    // ログインの前でも、もらった URL を貼る欄がある
+    view.update(cx, |v, cx| {
+        v.sheets.google = login(&token);
+        v.selection = Selection::Sheets;
+        cx.notify();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "g-login") && !has(cx, window, "sheet-sync"));
+
+    let scope = raid_room_sheets::auth::USER_SCOPE;
+    std::fs::write(&token, format!(r#"{{"refresh_token":"r","scope":"{scope}"}}"#)).unwrap();
+    let denied = raid_room_sheets::Error::Api("スプレッドシートが見つかりません: not found".into());
+    window
+        .update(cx, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                v.sheets.google = login(&token);
+                v.sheets.input.update(cx, |s, cx| s.set_value(ID, window, cx));
+                v.sheet_failed("other", &denied);
+                cx.notify();
+            })
+        })
+        .unwrap();
+    frame(cx, window);
+    assert!(!has(cx, window, "sheet-allow"), "別のシートの案内は出さない");
+    view.update(cx, |v, cx| {
+        v.sheet_failed(ID, &denied);
+        cx.notify();
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "sheet-allow") && has(cx, window, "sheet-pick"));
+    // 選ばずに戻ったら、案内を残す
+    view.update(cx, |v, cx| v.google_opened(Some(ID.into()), &[], true, cx));
+    view.read_with(cx, |v, _| {
+        assert!(matches!(v.sheets.confirm, Some(super::sheets::SheetConfirm::Allow(_))));
+        assert!(v.sheets.msg.as_ref().is_some_and(|m| m.contains("選ばれなかった")));
+    });
+    view.update(cx, |v, cx| {
+        v.google_opened(Some(ID.into()), &[ID.to_string()], false, cx);
+        assert!(v.sheets.confirm.is_none());
+        v.sheet_failed(ID, &denied);
+        assert!(v.sheets.confirm.is_none() && v.sheets.msg.as_ref().is_some_and(|m| m.contains("編集者")));
+        // 別のシートは、また選んでもらう
+        v.sheet_failed("other", &denied);
+        assert!(v.sheets.confirm.is_some());
+        // ログインし直したら（別のアカウントかもしれない）、同じシートでもまた選んでもらう
+        v.sheets.confirm = None;
+        v.google_opened(None, &[], false, cx);
+        v.sheet_failed(ID, &denied);
+        assert!(matches!(v.sheets.confirm, Some(super::sheets::SheetConfirm::Allow(_))));
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 同期でぶつかったら、1つずつアプリ / シートを選べる。やめると選んだ内容も消える
 #[gpui_kit::test]
 fn sync_conflicts_are_chosen_one_by_one(cx: &mut TestAppContext) {

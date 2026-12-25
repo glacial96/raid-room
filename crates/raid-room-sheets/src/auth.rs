@@ -20,14 +20,12 @@ use crate::Error;
 
 /// サービスアカウント（開発用）のスコープ: 共有されたシートとリンク共有のシートを読み書きする
 pub const SCOPE: &str = "https://www.googleapis.com/auth/spreadsheets";
-/// 利用者のログインのスコープ（空白区切り）。
-/// - spreadsheets: 共有されたスプレッドシートを読み書きする（ほかの人が作ったシートも、複数人でアプリから編集できるように）
-/// - drive.file: アプリで作ったシートに「リンクを知っている全員・編集者」の権限を付ける（ドライブのほかのファイルには触れない）
+/// 利用者のログインのスコープ。触れるのは、アプリで作ったシートと、本人がブラウザで選んだシートだけ
+/// （ほかの人が作ったシートは、`InstalledApp::start_login` に ID を渡して選んでもらう）。
 ///
-/// spreadsheets は Google の「センシティブなスコープ」。同意画面は「本番環境」・審査なしで使う
-/// （ログインのときに警告が出る。許可できるのは累計100人まで。docs/runbooks/release.md）。
+/// Google の「機密でないスコープ」なので、審査も警告もいらない。ほかのスコープを足すと、シートを選ぶ画面も使えなくなる（docs/decisions.md）。
 /// 変えると、保存済みのログインは使わずにログインし直しになる（`SavedToken::scope` と比べる）。
-pub const USER_SCOPE: &str = "https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file";
+pub const USER_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 pub(crate) const TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 
 /// アクセストークンを返すもの
