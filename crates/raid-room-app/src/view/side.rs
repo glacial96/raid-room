@@ -62,6 +62,9 @@ impl PlannerView {
                     panel_div = panel_div.child(el);
                 }
             }
+            Selection::NewSessions => {
+                panel_div = panel_div.child(self.render_new_sessions(cx));
+            }
             Selection::Notes => {
                 panel_div = panel_div
                     .child(

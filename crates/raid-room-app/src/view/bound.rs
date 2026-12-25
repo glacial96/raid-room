@@ -52,6 +52,13 @@ impl BoundInput {
             .map(|(v, how)| format!("「{v}」は読めません。{how}"))
     }
 
+    /// 書きかけを捨てる（ほかの方法で値を決めたとき）
+    pub fn discard(&mut self, cx: &App) {
+        self.bound = self.input.read(cx).value().trim().to_string();
+        self.refused = None;
+        self.stale = true;
+    }
+
     /// 確定したことを覚える
     pub fn committed(&mut self, value: String) {
         self.bound = value;

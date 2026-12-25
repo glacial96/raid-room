@@ -337,6 +337,7 @@ impl PlannerView {
             | Selection::Sheets
             | Selection::Patch
             | Selection::Mine
+            | Selection::NewSessions
             | Selection::Session(_) => CommentTarget::Plan,
         }
     }
