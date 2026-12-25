@@ -247,7 +247,8 @@ pub struct Comment {
     pub reply_to: Option<String>,
 }
 
-/// 返信の付いたコメントを消したあとに残す、元のコメントの本文（書いた人は空）
+/// 返信の付いたコメントを消したあとに残す、元のコメントの本文（書いた人は空）。
+/// 保存される値で、前の版もそのまま表示する。変えるなら、`is_removed` で前の文も認める
 const REMOVED_BODY: &str = "（消されたコメント）";
 
 impl Comment {

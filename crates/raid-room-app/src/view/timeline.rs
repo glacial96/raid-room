@@ -258,7 +258,7 @@ impl PlannerView {
                 && c.reply_to.is_none()
             {
                 let y = self.y_of(t);
-                let replies = self.plan.comments.iter().filter(|r| r.reply_to.as_deref() == Some(c.id.as_str())).count();
+                let replies = self.plan.replies_to(&c.id).count();
                 let mut tip = format!("{}  {}", format_time(t), c.body);
                 if !c.author.is_empty() {
                     tip = format!("{tip}\n— {}", c.author);

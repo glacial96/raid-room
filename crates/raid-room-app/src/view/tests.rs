@@ -1828,7 +1828,7 @@ fn a_sync_that_cannot_be_saved_does_not_move_the_base(cx: &mut TestAppContext) {
             let from_sheet = synced.add_placement("m2", "whm_temperance", 50.0);
             finish_sync(v, &sent, Some(&sent), &synced, &Default::default(), cx);
             assert!(v.disk_changed && v.meta.synced.is_none());
-            assert!(v.merge_disk(window, cx));
+            assert_eq!(v.merge_disk(window, cx), Ok(Vec::new()));
             assert!(!v.disk_changed);
             assert!(v.plan.placement(&in_other_window).is_some() && v.plan.placement(&from_sheet).is_some());
         })
@@ -2347,7 +2347,71 @@ fn closing_shows_what_could_not_be_kept(cx: &mut TestAppContext) {
     mine(cx, "読めない");
     assert!(!close(cx));
     view.read_with(cx, |v, _| assert!(v.disk_changed && v.plan.title == "読めない"));
+    // 知らせたあとも編集を続けたら、もう一度知らせる
+    mine(cx, "続き");
+    assert!(!close(cx));
     assert!(close(cx));
+    // ほかのプランへ移るなら、別のプランとして残す
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.new_plan(8, w, cx);
+            assert!(v.plan.title == "新しいプラン" && v.status.contains("続き（保存できなかった編集）"), "{}", v.status);
+            assert!(v.storage.list_plans().iter().any(|p| p.title == "続き（保存できなかった編集）"));
+        })
+    })
+    .unwrap();
+}
+
+/// 書き込めないとき: 移らず、閉じる前に知らせ、書けるようになったら保存する
+#[gpui_kit::test]
+fn edits_that_cannot_be_written_are_not_dropped(cx: &mut TestAppContext) {
+    use raid_room_store::{Area, Store};
+    #[derive(Default)]
+    struct Full {
+        inner: raid_room_store::MemoryStore,
+        full: std::sync::atomic::AtomicBool,
+    }
+    impl Store for Full {
+        fn read(&self, area: Area, key: &str) -> Option<Vec<u8>> {
+            self.inner.read(area, key)
+        }
+        fn write(&self, area: Area, key: &str, data: &[u8]) -> Result<(), String> {
+            if self.full.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("空きがありません".into());
+            }
+            self.inner.write(area, key, data)
+        }
+        fn delete(&self, area: Area, key: &str) {
+            self.inner.delete(area, key)
+        }
+        fn list(&self, area: Area, dir: &str) -> Vec<raid_room_store::Entry> {
+            self.inner.list(area, dir)
+        }
+    }
+    let store = std::sync::Arc::new(Full::default());
+    let (window, view) = open_with(cx, Startup { storage: raid_room_store::Storage::new(store.clone()), ..Startup::offline(small_plan()) });
+    edit_in_another_window(cx, &view, |p| p.event_mut("e2").unwrap().name = "ほかで直した".into());
+    let full = |on| store.full.store(on, std::sync::atomic::Ordering::Relaxed);
+    full(true);
+    let close = |cx: &mut TestAppContext| gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close();
+    let id = view.read_with(cx, |v, _| v.plan_id.clone());
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.plan.title = "ここ".into();
+            v.changed(cx);
+            assert!(v.merge_disk(w, cx).is_err());
+            v.new_plan(8, w, cx);
+            assert!(v.plan_id == id && v.plan.title == "ここ" && v.status.contains("移りませんでした"), "{}", v.status);
+        })
+    })
+    .unwrap();
+    assert!(!close(cx));
+    full(false);
+    assert!(close(cx));
+    view.read_with(cx, |v, _| {
+        let saved = v.storage.load_plan(&id).unwrap();
+        assert_eq!((saved.title.as_str(), saved.event("e2").unwrap().name.as_str()), ("ここ", "ほかで直した"));
+    });
 }
 
 /// 保存していない編集があるままほかのプランへ移っても、合わせて保存する。片方しか残せなかったら知らせる。消したプランは戻さない

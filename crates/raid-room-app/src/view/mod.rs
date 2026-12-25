@@ -160,7 +160,9 @@ pub struct PlannerView {
     disk_text: Option<String>,
     /// ほかのウィンドウ（もう1つ起動したアプリ）が同じプランを保存した。合わせるまで保存しない（`disk.rs`）
     disk_changed: bool,
-    /// 合わせられなかったことを、閉じる前にもう知らせた
+    /// このウィンドウの編集が、まだファイルに入っていない（ほかのウィンドウとのぶつかり、書き込みの失敗）
+    unsaved: bool,
+    /// 保存できていないことを、閉じる前にもう知らせた（編集すると、また知らせる）
     close_told: bool,
     conflicts: HashMap<String, f32>,
     /// 軽減が足りない攻撃（時刻順の ID。死ぬ見込みの攻撃は除く）
@@ -373,6 +375,7 @@ impl PlannerView {
             patch_target: None,
             disk_text: storage.plan_file_text(&plan_id),
             disk_changed: false,
+            unsaved: false,
             close_told: false,
             conflicts: HashMap::new(),
             shortfalls: Vec::new(),

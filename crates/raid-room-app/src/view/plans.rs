@@ -17,15 +17,23 @@ impl PlannerView {
     /// ほかのプランへ移る。今のプランに保存していない編集があれば、保存してから
     pub(super) fn open_plan(&mut self, id: String, plan: Plan, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_inputs(cx);
-        let left = self.save_before_leaving();
-        self.open_plan_file(id, plan, window, cx);
-        if let Some(left) = left {
-            self.status = left.into();
+        match self.save_before_leaving() {
+            Ok(note) => {
+                // 保存の失敗は `open_plan_file` が下の帯に出す。前のプランの知らせがあれば、並べる
+                let saved = self.open_plan_file(id, plan, window, cx);
+                if let Some(note) = note {
+                    self.status = [Some(note), saved.err()].into_iter().flatten().collect::<Vec<_>>().join(" / ").into();
+                }
+            }
+            Err(e) => {
+                self.status = format!("今のプランを保存できないので、移りませんでした: {e}").into();
+                cx.notify();
+            }
         }
     }
 
-    /// `plan` を `id` のファイルとして開き、保存する
-    pub(super) fn open_plan_file(&mut self, id: String, plan: Plan, window: &mut Window, cx: &mut Context<Self>) {
+    /// `plan` を `id` のファイルとして開き、保存する。保存できなければ、知らせを出して Err
+    pub(super) fn open_plan_file(&mut self, id: String, plan: Plan, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         self.history.switch((&self.plan_id, &self.plan), (&id, &plan));
         self.plan_id = id;
         self.meta = self.storage.load_meta(&self.plan_id);
@@ -50,15 +58,17 @@ impl PlannerView {
         self.refresh();
         self.ui.current_plan = self.plan_id.clone();
         self.disk_changed = false;
-        self.close_told = false;
         self.storage.save_ui_settings(&self.ui);
-        if let Err(e) = self.storage.save_plan_file(&self.plan_id, &self.plan) {
-            self.status = format!("保存に失敗: {e}").into();
+        let saved = self.storage.save_plan_file(&self.plan_id, &self.plan).map_err(|e| format!("保存に失敗: {e}"));
+        if let Err(e) = &saved {
+            self.status = e.clone().into();
         }
+        self.unsaved = saved.is_err();
         // 書けなくても、`plan` は今のファイルの内容から作ったものなので、次に合わせるときの元になる
         self.disk_text = self.storage.plan_file_text(&self.plan_id);
         self.refresh_plan_list();
         cx.notify();
+        saved
     }
 
     pub(super) fn refresh_plan_list(&mut self) {
@@ -127,6 +137,8 @@ impl PlannerView {
             cx.notify();
             return;
         }
+        // 消したプランの編集は、移る前に書き戻さない
+        self.unsaved = false;
         let next = self.storage.list_plans().into_iter().find(|p| p.id != id);
         match next.and_then(|p| self.storage.load_plan_file(&p.id).map(|plan| (p.id, plan))) {
             Some((id, plan)) => self.open_plan(id, plan, window, cx),

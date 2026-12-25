@@ -492,8 +492,7 @@ pub(super) fn comments_in_order<'a>(plan: &'a Plan, book: &SkillBook) -> Vec<&'a
     let mut roots: Vec<_> = plan.comments.iter().filter(|c| c.reply_to.is_none()).collect();
     let sort_time = |c: &&raid_room_core::Comment| crate::layout::parse_time(&comment_row(plan, book, c)[C_TIME]).unwrap_or(-1.0);
     roots.sort_by(|a, b| sort_time(a).total_cmp(&sort_time(b)));
-    let replies = |id: &str| plan.comments.iter().filter(|c| c.reply_to.as_deref() == Some(id)).collect::<Vec<_>>();
-    roots.into_iter().flat_map(|r| std::iter::once(r).chain(replies(&r.id))).collect()
+    roots.into_iter().flat_map(|r| std::iter::once(r).chain(plan.replies_to(&r.id))).collect()
 }
 
 pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {

@@ -13,61 +13,66 @@ impl PlannerView {
         self.disk_changed
     }
 
-    /// ファイルの内容に、このウィンドウの保存していない編集を足したもの。どちらかしか残せなかったところは、知らせの文にして返す
+    /// 保存する中身: このウィンドウの内容に、ほかのウィンドウの保存した編集を足したもの（ほかが書いていなければ、そのまま）。
+    /// どちらかしか残せなかったところは、知らせの文にして返す
     fn with_disk(&self) -> Result<(Plan, Vec<String>), String> {
+        let Some(base) = self.disk_text.as_deref() else { return Ok((self.plan.clone(), Vec::new())) };
+        if !raid_room_store::changed_elsewhere(Some(base), self.storage.plan_file_text(&self.plan_id).as_deref()) {
+            return Ok((self.plan.clone(), Vec::new()));
+        }
         let disk = self.storage.load_plan(&self.plan_id)?;
-        let base = self.disk_text.as_deref().ok_or("前に保存した内容がありません")?;
         let base = Plan::from_json(base).map_err(|e| e.to_string())?;
         raid_room_sheets::rebase_plan(&self.skills, &base, &self.plan, &disk).map_err(|e| e.to_string())
     }
 
-    /// 両方の編集を合わせて保存し、開き直す。知らせることなく済んだら true。
-    /// 合わせられなければ何も変えない（このウィンドウの編集を捨てない）
-    pub(super) fn merge_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// 両方の編集を合わせて保存し、開き直す。片方しか残せなかったところの知らせを返す（下の帯にも出す）。
+    /// 合わせられなければ Err で、何も変えない（このウィンドウの編集を捨てない）
+    pub(super) fn merge_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<Vec<String>, String> {
         self.commit_inputs(cx);
-        match self.with_disk() {
-            Ok((plan, notes)) => {
-                let selected = self.selection.clone();
-                self.open_plan_file(self.plan_id.clone(), plan, window, cx);
-                self.selection = selected; // なくなっていれば、次の描画で外れる
-                if !self.status.is_empty() {
-                    return false; // 保存できなかった
-                }
-                let clean = notes.is_empty();
-                self.status = [vec!["両方の編集を合わせて保存しました".to_string()], notes].concat().join("。").into();
-                clean
-            }
-            Err(e) => {
-                self.status = format!("合わせられませんでした: {e}").into();
-                cx.notify();
-                false
-            }
+        let done = self.with_disk().and_then(|(plan, notes)| {
+            let selected = self.selection.clone();
+            let saved = self.open_plan_file(self.plan_id.clone(), plan, window, cx);
+            self.selection = selected; // なくなっていれば、次の描画で外れる
+            saved.map(|_| notes)
+        });
+        self.status = match &done {
+            Ok(notes) => [vec!["両方の編集を合わせて保存しました".to_string()], notes.clone()].concat().join("。"),
+            Err(e) => format!("まだ保存できていません: {e}"),
         }
+        .into();
+        cx.notify();
+        done
     }
 
     /// ウィンドウを閉じてよいか。保存していない編集は、合わせて保存してから閉じる。
-    /// 知らせることがあれば、1度は閉じずに見せる
+    /// 片方しか残せなかった・保存できなかったときは、1度は閉じずに知らせる
     pub(super) fn ready_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.commit_inputs(cx);
-        if !self.disk_changed || self.merge_disk(window, cx) {
+        if !self.unsaved {
             return true;
         }
-        std::mem::replace(&mut self.close_told, true)
+        match self.merge_disk(window, cx) {
+            Ok(notes) => notes.is_empty(),
+            Err(_) => std::mem::replace(&mut self.close_told, true),
+        }
     }
 
-    /// ほかのプランへ移る前に、今のプランの保存していない編集を合わせて保存する。知らせることがあれば返す
-    pub(super) fn save_before_leaving(&mut self) -> Option<String> {
-        // 消したプランは書き戻さない
-        if !self.disk_changed || self.storage.plan_file_text(&self.plan_id).is_none() {
-            return None;
+    /// ほかのプランへ移る前に、保存していない編集を保存する。元のプランに合わせられなければ、別のプランとして残す。
+    /// 知らせることがあれば Some。どこにも保存できなければ Err（移らない）
+    pub(super) fn save_before_leaving(&self) -> Result<Option<String>, String> {
+        if !self.unsaved {
+            return Ok(None);
         }
         let title = &self.plan.title;
-        let saved = self.with_disk().and_then(|(plan, notes)| self.storage.save_plan_file(&self.plan_id, &plan).map(|_| notes));
-        match saved {
-            Ok(notes) if notes.is_empty() => None,
-            Ok(notes) => Some(format!("「{title}」: {}", notes.join("。"))),
-            Err(e) => Some(format!("「{title}」の、このウィンドウでの編集を保存できませんでした: {e}")),
-        }
+        let merged = self.with_disk().and_then(|(plan, notes)| self.storage.save_plan_file(&self.plan_id, &plan).map(|_| notes));
+        let Err(why) = merged else {
+            return Ok(merged.ok().filter(|n| !n.is_empty()).map(|n| format!("「{title}」: {}", n.join("。"))));
+        };
+        let copy = Plan { title: format!("{title}（保存できなかった編集）"), ..self.plan.clone() };
+        // 移る先の新しいプランの ID は、まだファイルがないだけで決まっていることがある。重ならないように先の時刻で作る
+        let id = self.storage.new_plan_id(platform::now_secs() + 1.0);
+        self.storage.save_plan_file(&id, &copy)?;
+        Ok(Some(format!("「{title}」に保存できなかったので、編集を「{}」に残しました: {why}", copy.title)))
     }
 
     /// 合わせるまで保存しないことの知らせ。右のパネルや画面の切り替えで隠れないよう、ツールバーの下に帯で出す

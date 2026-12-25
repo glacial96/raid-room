@@ -130,6 +130,8 @@ impl PlannerView {
                 Err(raid_room_store::SaveError::Io(e)) => self.status = format!("保存に失敗: {e}").into(),
             }
         }
+        self.unsaved = !saved;
+        self.close_told = false;
         cx.notify();
         saved
     }

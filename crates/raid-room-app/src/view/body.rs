@@ -445,7 +445,7 @@ impl PlannerView {
         let mut last_bottom = f32::MIN;
         let mut out = Vec::new();
         for (i, (t, c, sel)) in items.into_iter().enumerate() {
-            let replies = self.plan.comments.iter().filter(|r| r.reply_to.as_deref() == Some(c.id.as_str())).count();
+            let replies = self.plan.replies_to(&c.id).count();
             // 本文は折り返して3行まで（1行にだいたい全角10文字）
             let per_line = ((memo_w - 12.0) / 12.0).floor().max(1.0) as usize;
             let lines = if show { c.body.chars().count().div_ceil(per_line).clamp(1, 3) } else { 1 };
