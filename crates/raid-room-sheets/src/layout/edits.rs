@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use super::phase_edits::{PhaseEdits, apply_phase_edits};
+use super::unsort::{FIXED, unsort};
 use super::*;
 
 /// シートでの人の編集を当てた結果
@@ -24,6 +26,8 @@ pub struct SheetEdits {
     /// 行ごと消されていた行（どのタブか（`IN_…`）, ID）。軽減表の攻撃と、スキルの入った時刻だけの行、メンバーの枠。
     /// 正本からは消さず、次に書くと戻る
     pub deleted_rows: Vec<(&'static str, String)>,
+    /// 軽減表で、攻撃の列だけが並べ替えられていたところ（元に戻して読んだ）
+    pub(crate) unsorted: Option<Unsorted>,
 }
 
 impl SheetEdits {
@@ -38,6 +42,7 @@ impl SheetEdits {
         self.dropped.extend(e.dropped);
         self.adopted.extend(e.adopted);
         self.deleted_rows.extend(e.deleted_rows);
+        self.unsorted = e.unsorted.or(self.unsorted.take());
     }
 }
 
@@ -132,6 +137,29 @@ fn read_cell(plan: &Plan, col: &ReadCol, v: Option<&serde_json::Value>) -> Resul
     }
 }
 
+/// 攻撃の列だけが並べ替えられていたときの知らせ
+const UNSORTED: &str = "軽減表で攻撃の列だけが並べ替えられていたので、元の並びに戻しました（スキルは元の攻撃のまま）。並べ替えるときは、スキルの列も選んでください";
+
+/// 書き出したときのセルの値。`col` はスキルの列、なければ `k` 番目の項目（時間・名前・区分・種類・フェーズ）
+fn written_cell(plan: &Plan, id: &str, snap: &RowSnap, col: Option<&ReadCol>, k: usize) -> serde_json::Value {
+    let e = snap.event.as_ref();
+    let free = id.strip_prefix(FREE_PREFIX).and_then(|t| t.parse::<f32>().ok());
+    if let Some(col) = col {
+        return match snap.cells.get(&col.key) {
+            None => serde_json::Value::Null,
+            Some(_) if !col.targeted => true.into(),
+            Some(c) => plan.member(c.target.as_ref().unwrap_or(&col.member)).map(|m| m.name.clone()).unwrap_or_default().into(),
+        };
+    }
+    match k {
+        0 => e.map(|e| e.time).or(free).map(|t| f64::from(t) / 1440.0).into(),
+        1 => e.map(|e| e.name.clone()).or(free.map(|t| free_label(t).to_string())).into(),
+        2 => e.map(|e| e.tag.clone()).into(),
+        3 => e.map(|e| e.damage_type.clone()).into(),
+        _ => snap.phase.as_ref().map(|p| p.name.clone()).into(),
+    }
+}
+
 /// 足す攻撃（書かれていた行, 名前, 時刻, 区分, 種類, 区分と種類の欄の写し, チェックもあるか）
 type NewEvent = (usize, String, f32, (bool, bool), DamageType, Vec<(String, String)>, bool);
 
@@ -147,6 +175,7 @@ type Add = (String, String, f32, Option<String>);
 /// - フェーズの欄: 名前を直したらフェーズの名前を直し、消したら前のフェーズに含め、始まりでない行に書いたらそこから始める
 /// - 行ごとコピーした行（同じ ID が2つ）: 名前か時刻を直してあれば、人が足した行として読む。直していなければ、足さずに残して知らせる
 /// - 見えている列だけを並べ替えた: 中身がどの行のものかを見分けてから、上のとおりに読む（[`whose`]）
+/// - 攻撃の列だけを並べ替えた: 元の組み合わせに戻してから、上のとおりに読む（[`unsort`]）
 /// - ID のない行（人が足した行）: 時刻があれば、名前があれば攻撃を足し、チェックしたスキルをその時刻に使う
 ///
 /// 同じ編集を2回当てても結果は同じ（足すのは同じものがまだないときだけ、消すのはまだあるときだけ、直すのはまだ直っていないときだけ）。
@@ -220,8 +249,37 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         });
         Line { id, now, was }
     };
-    let lines: Vec<Line> =
-        grid.iter().enumerate().map(|(r, x)| if r < HEADER_ROWS { Line::default() } else { trace(x, text(x, Some(c_id))) }).collect();
+    let trace_all = |grid: &Grid| -> Vec<Line> {
+        let line = |(r, x): (usize, &Vec<_>)| if r < HEADER_ROWS { Line::default() } else { trace(x, text(x, Some(c_id))) };
+        grid.iter().enumerate().map(line).collect()
+    };
+    let mut lines = trace_all(grid);
+    // 攻撃の列だけが並べ替えられていたら、元の組み合わせに戻してから読む
+    let at: Vec<Option<usize>> =
+        [Some(c_time), c_name, c_tag, c_type, c_phase].into_iter().chain(cols.iter().map(|c| Some(c.index))).collect();
+    let beside: Vec<usize> = [COL_TYPE_ICON, COL_DAMAGE, COL_MITIGATION].iter().filter_map(|c| find(FIXED_KEYS[*c])).collect();
+    let restored = unsort(grid, &lines, &at, &beside, |r, k| {
+        let row = &grid[r];
+        written_cell(plan, &text(row, Some(c_id)), &snap_of(row).unwrap_or_default(), k.checked_sub(FIXED).map(|k| &cols[k]), k)
+    })?;
+    let grid = match &restored {
+        Some(x) => {
+            out.notes.push(Notice::from(UNSORTED.to_string()));
+            for (r, c, name) in &x.unclear {
+                let shown = if name.is_empty() { "攻撃のない行".to_string() } else { format!("「{name}」の行") };
+                let why = format!(
+                    "並べ替えた表の{shown}で直したものは、どの攻撃のことか分からないので、取り込んでいません。もう一度直してください"
+                );
+                out.warnings.push(Notice::cell(IN_MITIGATION, *r, *c, why));
+            }
+            out.unsorted = Some(x.unsorted.clone());
+            &x.grid
+        }
+        None => grid,
+    };
+    if out.unsorted.is_some() {
+        lines = trace_all(grid);
+    }
     // 中身がどの行のものか（並べ替えとコピー）
     let owners = whose(&lines, 2);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_MITIGATION, r, id)));
@@ -696,67 +754,6 @@ pub fn deleted_rows(plan: &Plan, book: &SkillBook, grid: &Grid) -> Vec<(&'static
             }
     };
     table.rows.iter().zip(&table.snapshots).filter(gone).map(|(r, _)| (IN_MITIGATION, r.id.clone())).collect()
-}
-
-/// フェーズの欄で人が直したもの
-#[derive(Debug, Default)]
-struct PhaseEdits {
-    /// 名前を直した（フェーズの ID, 新しい名前）
-    renamed: Vec<(String, String)>,
-    /// 名前を消した（フェーズの ID）
-    cleared: Vec<String>,
-    /// 始まりでない行に書いた（攻撃の行ならその ID, 行の時刻, 名前）
-    typed: Vec<(Option<String>, f32, String)>,
-}
-
-/// フェーズの編集を当てる。攻撃の時刻の編集のあとに呼ぶ（書いた行の、直したあとの時刻から始めるため）
-fn apply_phase_edits(plan: &mut Plan, edits: PhaseEdits, out: &mut SheetEdits) {
-    let before = plan.phases.clone();
-    for (id, name) in edits.renamed {
-        if let Some(p) = plan.phases.iter_mut().find(|p| p.id == id) {
-            p.name = name;
-        }
-    }
-    // 消した名前が別の行に書いてあれば、同じフェーズを動かしたとみなす
-    let (mut cleared, rest): (Vec<Phase>, Vec<Phase>) =
-        std::mem::take(&mut plan.phases).into_iter().partition(|p| edits.cleared.contains(&p.id));
-    plan.phases = rest;
-    // (始まり, 名前, 人が足した行に書いたか)
-    let mut typed: Vec<(f32, String, bool)> = edits
-        .typed
-        .into_iter()
-        .map(|(id, t, name)| (id.as_ref().and_then(|id| plan.event(id)).map_or(t, |e| e.time), name, id.is_none()))
-        .collect();
-    typed.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (start, name, on_new_row) in typed {
-        // もうそのフェーズの中（下の行まで同じ名前で埋めたときなど）
-        if plan.phase_at(start).is_some_and(|p| p.name == name) {
-            continue;
-        }
-        if let Some(i) = cleared.iter().position(|p| p.name == name) {
-            plan.phases.push(Phase { start, ..cleared.remove(i) });
-            continue;
-        }
-        // すぐ次のフェーズと同じ名前なら、その始まりを早めた
-        let next = plan.phases.iter_mut().filter(|p| p.start > start).min_by(|a, b| a.start.total_cmp(&b.start));
-        if let Some(p) = next.filter(|p| p.name == name) {
-            p.start = start;
-            continue;
-        }
-        if on_new_row {
-            out.notes.push(format!("軽減表の足した行から、フェーズ「{name}」を {} から始めました", format_time(start)).into());
-        }
-        let id = plan.new_id("ph");
-        plan.phases.push(Phase { id, name, start });
-    }
-    for p in &plan.phases {
-        match before.iter().find(|b| b.id == p.id) {
-            None => out.added += 1,
-            Some(b) if b.name != p.name || b.start != p.start => out.changed += 1,
-            Some(_) => {}
-        }
-    }
-    out.removed += before.iter().filter(|b| plan.phases.iter().all(|p| p.id != b.id)).count();
 }
 
 /// 攻撃の行で人が直した項目

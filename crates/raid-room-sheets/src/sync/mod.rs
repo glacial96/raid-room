@@ -23,6 +23,8 @@ mod request;
 mod tabs;
 #[cfg(test)]
 mod time_tests;
+#[cfg(test)]
+mod unsort_tests;
 
 use std::collections::HashMap;
 
@@ -694,6 +696,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     rows: table.rows.iter().map(|r| r.id.clone()).collect(),
                     ours: &|_| true,
                     adopted: adopted(&edits, IN_MITIGATION),
+                    unsorted: edits.unsorted.clone(),
                     kept: kept(&edits, IN_MITIGATION),
                     spare: SPARE_ROWS,
                     marks: vec![COL_ID, COL_SNAP],
@@ -714,6 +717,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     rows: comments_in_order(&merged, book).iter().map(|c| c.id.clone()).collect(),
                     ours: &|_| false,
                     adopted: adopted(&edits, IN_COMMENTS),
+                    unsorted: None,
                     kept: kept(&edits, IN_COMMENTS),
                     spare: SPARE_ROWS,
                     marks: std::iter::once(0).chain(n..n + COMMENT_SNAP_HEADERS.len()).collect(),
@@ -768,6 +772,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                     rows: merged.members.iter().map(|m| m.id.clone()).collect(),
                     ours: &|_| false,
                     adopted: adopted(&edits, IN_MEMBERS),
+                    unsorted: None,
                     kept: kept(&edits, IN_MEMBERS),
                     spare: MEMBER_SPARE_ROWS,
                     marks: vec![M_ID, M_SNAP],
@@ -806,6 +811,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
             rows: schedule.sessions.iter().map(|s| s.id.clone()).collect(),
             ours: &|name| before.iter().any(|b| b == name),
             adopted: adopted(&edits, IN_SCHEDULE),
+            unsorted: None,
             kept: kept(&edits, IN_SCHEDULE),
             spare: SPARE_ROWS,
             marks: vec![S_ID, S_SNAP],
@@ -1182,6 +1188,7 @@ mod tests {
             rows: vec![String::new(); rows],
             ours: &|_| true,
             adopted: Vec::new(),
+            unsorted: None,
             kept: kept.to_vec(),
             spare: SPARE_ROWS,
             marks: Vec::new(),

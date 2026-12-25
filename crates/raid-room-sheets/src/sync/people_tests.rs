@@ -324,7 +324,7 @@ fn edited_copies_in_the_other_tabs_are_added() {
 // ─── 見えている列だけの並べ替え ───
 
 /// `rows` 行を、隠した ID の列（`cols` の外）を動かさずに、`cols` 列目だけ並べ替える
-fn sort_visible(book: &mut Book, tab: &str, rows: std::ops::Range<usize>, cols: std::ops::Range<usize>, by: usize, down: bool) {
+pub(super) fn sort_visible(book: &mut Book, tab: &str, rows: std::ops::Range<usize>, cols: std::ops::Range<usize>, by: usize, down: bool) {
     let t = book.tab(tab);
     let empty = |v: &Value| v.is_null() || v == "" || v == &json!(false);
     let mut order: Vec<usize> = rows.clone().collect();
