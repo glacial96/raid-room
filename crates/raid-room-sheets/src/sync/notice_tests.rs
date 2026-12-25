@@ -334,7 +334,7 @@ fn places_in_notices_are_where_things_are_now() {
     let texts = crate::notice_texts(&a.sync(&s).sheet_edits.warnings);
     let now = attack_row(&mut s.book(), "強攻撃");
     assert_eq!(now, before + 1);
-    assert_eq!(texts[0], format!("D{}: 時間が読めないので、時間は変えませんでした", now + 1));
+    assert_eq!(texts[0], format!("E{}: 時間が読めないので、時間は変えませんでした", now + 1));
     let row = row_of(&mut s.book(), "コメント", "北で受ける");
     assert!(texts[1].starts_with(&format!("コメントの {}行目: ", row + 1)), "{texts:?}");
 }
@@ -353,7 +353,7 @@ fn a_row_that_is_gone_has_no_number() {
 #[test]
 fn the_same_cell_is_named_once() {
     let odd = |r| crate::layout::Notice::cell(crate::layout::IN_MITIGATION, r, COL_TIME, "読めません");
-    assert_eq!(crate::notice_texts(&[odd(12), odd(14), odd(12)]), ["D13・D15: 読めません"]);
+    assert_eq!(crate::notice_texts(&[odd(12), odd(14), odd(12)]), ["E13・E15: 読めません"]);
 }
 
 /// どんな直し方をしても、知らせの番地のセルに、知らせた値がある

@@ -37,21 +37,23 @@ pub const HEADER_ROWS: usize = 9;
 pub const VISIBLE_HEADER_ROWS: usize = 3;
 /// 列キーの行（0始まり）
 pub const KEY_ROW: usize = 3;
-/// 左の固定列: ID（非表示） / 書き出したときの値（非表示） / フェーズ / 時間 / ボスの攻撃 / 種類（アイコン） / 種類（物理・魔法のプルダウン） /
+/// 左の固定列: ID（非表示） / 書き出したときの値（非表示） / 書き出したときの時間（非表示。式が使う） / フェーズ / 時間 / ボスの攻撃 / 種類（アイコン） / 種類（物理・魔法のプルダウン） /
 /// 区分（全体・T強） / ダメージ / 軽減
-pub const FIXED_COLS: usize = 10;
+pub const FIXED_COLS: usize = 11;
 pub const COL_ID: usize = 0;
 pub const COL_SNAP: usize = 1;
-pub const COL_PHASE: usize = 2;
-pub const COL_TIME: usize = 3;
-pub const COL_NAME: usize = 4;
-pub const COL_TYPE_ICON: usize = 5;
-pub const COL_TYPE: usize = 6;
-pub const COL_TAG: usize = 7;
-pub const COL_DAMAGE: usize = 8;
-pub const COL_MITIGATION: usize = 9;
+pub const COL_TIME_WAS: usize = 2;
+pub const COL_PHASE: usize = 3;
+pub const COL_TIME: usize = 4;
+pub const COL_NAME: usize = 5;
+pub const COL_TYPE_ICON: usize = 6;
+pub const COL_TYPE: usize = 7;
+pub const COL_TAG: usize = 8;
+pub const COL_DAMAGE: usize = 9;
+pub const COL_MITIGATION: usize = 10;
 /// 固定列の印（非表示の列キーの行に書く）。人が列を消したり動かしたりしても、印で列を見つける
-pub const FIXED_KEYS: [&str; FIXED_COLS] = ["key", "snap", "phase", "time", "name", "type_icon", "type", "tag", "damage", "mitigation"];
+pub const FIXED_KEYS: [&str; FIXED_COLS] =
+    ["key", "snap", "time_was", "phase", "time", "name", "type_icon", "type", "tag", "damage", "mitigation"];
 /// 手で入れたチェックを攻撃の何秒前に置くか
 pub const CHECK_LEAD: f32 = 1.0;
 /// 使った直後この秒数以内に攻撃があれば、その攻撃の行に書く
