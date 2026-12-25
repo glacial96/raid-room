@@ -36,7 +36,8 @@ impl PlannerView {
             saved.map(|_| notes)
         });
         self.status = match &done {
-            Ok(notes) => [vec!["両方の編集を合わせて保存しました".to_string()], notes.clone()].concat().join("。"),
+            // うまく合わせられただけなら、上の帯が消えるだけで伝わる
+            Ok(notes) => notes.join("\n"),
             Err(e) => format!("まだ保存できていません: {e}"),
         }
         .into();
@@ -51,10 +52,14 @@ impl PlannerView {
         if !self.unsaved {
             return true;
         }
-        match self.merge_disk(window, cx) {
+        let close = match self.merge_disk(window, cx) {
             Ok(notes) => notes.is_empty(),
             Err(_) => std::mem::replace(&mut self.close_told, true),
+        };
+        if !close {
+            self.status = format!("{}\n確かめたら、もう一度閉じてください", self.status).into();
         }
+        close
     }
 
     /// ほかのプランへ移る前に、保存していない編集を保存する。元のプランに合わせられなければ、別のプランとして残す。
@@ -89,7 +94,7 @@ impl PlannerView {
             .bg(warn().opacity(0.14))
             .text_sm()
             .child(Icon::new(Ic::TriangleAlert).size(px(15.0)).flex_none().text_color(warn()))
-            .child(div().min_w_0().child("軽減表が、ほかのウィンドウでも直されました。ここでの編集はまだ保存していません"))
+            .child(div().min_w_0().child("まだ保存していません。軽減表がほかのウィンドウでも直されました"))
             .child(Button::new("merge-disk").xsmall().primary().flex_none().label("両方を合わせて保存").on_click(cx.listener(
                 |this, _, window, cx| {
                     // 結果は下の帯に出る

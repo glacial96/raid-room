@@ -448,7 +448,8 @@ impl PlannerView {
             let replies = self.plan.replies_to(&c.id).count();
             // 本文は折り返して3行まで（1行にだいたい全角10文字）
             let per_line = ((memo_w - 12.0) / 12.0).floor().max(1.0) as usize;
-            let lines = if show { c.body.chars().count().div_ceil(per_line).clamp(1, 3) } else { 1 };
+            let preview = self.plan.comment_preview(c);
+            let lines = if show { preview.chars().count().div_ceil(per_line).clamp(1, 3) } else { 1 };
             let h = if show { lines as f32 * 14.0 + 4.0 } else { 16.0 };
             // 近いメモは下にずらして重ならないようにする
             let y = self.y_of(t).max(last_bottom + 2.0);
@@ -492,8 +493,11 @@ impl PlannerView {
                     .overflow_hidden()
                     .flex()
                     .gap_1()
-                    .child(div().flex_1().min_w_0().child(c.body.clone()))
-                    .when(replies > 0, |d| d.child(div().flex_none().text_color(warn()).child(format!("↳{replies}"))))
+                    .child(div().flex_1().min_w_0().child(preview))
+                    // 消されたコメントなら、最初の返信はもう出ている
+                    .when(replies > usize::from(c.is_removed()), |d| {
+                        d.child(div().flex_none().text_color(warn()).child(format!("↳{replies}")))
+                    })
             } else {
                 // 本文を出さないときは、コメントのアイコンだけ（ホバーで本文）
                 card.flex()

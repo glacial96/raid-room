@@ -1836,6 +1836,29 @@ fn a_sync_that_cannot_be_saved_does_not_move_the_base(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// 練習日のパネルを開いたまま、ほかのウィンドウで直された: 次に保存したら欄も新しくなり、古い文で上書きしない
+#[gpui_kit::test]
+fn session_inputs_follow_the_other_window(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let day = view.update(cx, |v, cx| {
+        v.add_session(cx);
+        let day = v.room.schedule.sessions[0].id.clone();
+        v.mode = super::Mode::Schedule;
+        v.selection = Selection::Session(day.clone());
+        cx.notify();
+        day
+    });
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        let mut disk = v.storage.load_room(&v.room_id);
+        disk.schedule.get_mut(&day).unwrap().memo = "集合は20時".into();
+        v.storage.save_room(&v.room_id, &disk);
+        v.cycle_reply(&day, "MT", cx);
+    });
+    frame(cx, window);
+    view.read_with(cx, |v, cx| assert_eq!(v.days.inputs[3].input.read(cx).value(), "集合は20時"));
+}
+
 /// 2つのウィンドウで同じ部屋の日程を直しても、あとから保存したほうが、先の分を消さない
 #[gpui_kit::test]
 fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
@@ -2340,7 +2363,9 @@ fn closing_shows_what_could_not_be_kept(cx: &mut TestAppContext) {
     edit_in_another_window(cx, &view, |p| p.title = "ほか".into());
     mine(cx, "ここ");
     assert!(!close(cx));
-    view.read_with(cx, |v, _| assert!(v.status.contains("ほか") && v.plan.title == "ここ", "{}", v.status));
+    view.read_with(cx, |v, _| {
+        assert!(v.status.contains("ほか") && v.status.contains("もう一度閉じて") && v.plan.title == "ここ", "{}", v.status)
+    });
     assert!(close(cx));
     // ファイルが読めない: 編集は手元に残したまま知らせる
     store.write(raid_room_store::Area::Data, "plans/test.json", b"{").unwrap();

@@ -502,6 +502,14 @@ impl Plan {
         self.comments.iter().filter(move |c| c.reply_to.as_deref() == Some(id))
     }
 
+    /// 表に出す1行。消されたコメントなら、残っている最初の返信
+    pub fn comment_preview(&self, c: &Comment) -> String {
+        match self.replies_to(&c.id).next().filter(|_| c.is_removed()) {
+            Some(reply) => format!("↳ {}", reply.body),
+            None => c.body.clone(),
+        }
+    }
+
     /// コメントを消す。返信が付いていれば、ほかの人の書いたものと会話のまとまりを残すため、本文と書いた人だけを消す
     pub fn remove_comment(&mut self, id: &str) {
         if self.replies_to(id).next().is_none() {
@@ -714,6 +722,8 @@ mod tests {
         p.remove_comment(&a);
         assert!(p.comments[0].is_removed() && p.comments[0].line() == "（消されたコメント）");
         assert_eq!(p.comment_threads(&CommentTarget::Time(3.0)).iter().map(|(_, r)| *r).collect::<Vec<_>>(), [false, true, true]);
+        assert_eq!(p.comment_preview(&p.comments[0]), "↳ 了解");
+        assert_eq!(p.comment_preview(&p.comments[1]), "了解");
         p.remove_comment(&r);
         assert_eq!(p.comments.len(), 2);
         p.remove_comment(&rr);

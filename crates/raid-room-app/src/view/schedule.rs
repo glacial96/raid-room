@@ -153,6 +153,8 @@ impl PlannerView {
         {
             let (schedule, notes) = raid_room_sheets::rebase_schedule(&self.room_seen.schedule, &self.room.schedule, &disk.schedule);
             self.room.schedule = schedule;
+            // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかのウィンドウの分を古い文で上書きしないように）
+            self.days.inputs_stale();
             // 控えと名前は、このウィンドウで同期したばかりならこちら、そうでなければファイルのほうが新しい
             if self.room.synced_schedule == self.room_seen.synced_schedule {
                 self.room.synced_schedule = disk.synced_schedule;

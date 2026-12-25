@@ -643,7 +643,9 @@ impl Render for PlannerView {
             .when(!self.status.is_empty(), |d| {
                 d.child(
                     div()
-                        .h(px(26.0))
+                        // 知らせが何行かあれば、その分だけ高くする
+                        .min_h(px(26.0))
+                        .py_1()
                         .px_3()
                         .flex()
                         .items_center()
@@ -651,8 +653,8 @@ impl Render for PlannerView {
                         .bg(warn().opacity(0.12))
                         .text_xs()
                         .text_color(text_main())
-                        .child(Icon::new(Ic::CircleAlert).size(px(13.0)).text_color(warn()))
-                        .child(self.status.clone()),
+                        .child(Icon::new(Ic::CircleAlert).size(px(13.0)).flex_none().text_color(warn()))
+                        .child(div().min_w_0().child(self.status.clone())),
                 )
             })
     }
