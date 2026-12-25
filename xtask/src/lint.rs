@@ -44,6 +44,7 @@ pub fn run(root: &Path) -> Vec<String> {
         }
     }
     docs(root, &mut out);
+    out.extend(crate::licenses::stale(root));
     out
 }
 

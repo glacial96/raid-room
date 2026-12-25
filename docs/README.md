@@ -58,6 +58,7 @@
 | 文書 | いつ読むか |
 |---|---|
 | [guide/usage.md](guide/usage.md) | 操作のしかたを知りたい。操作が変わったら直す |
+| [guide/privacy.md](guide/privacy.md) | 送る先・保存するもの・権限を変える（使う人への約束なので、同じ PR で直す） |
 
 ## 文書を足すとき
 

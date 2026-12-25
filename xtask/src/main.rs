@@ -3,7 +3,9 @@
 //! - `lint`: 構成の決まり（クレートの依存の向き、書いてはいけない場所の処理、ファイルの大きさ、文書のリンク）を確かめる。1秒ほど
 //! - `check --fast`: `lint` と、画面以外のクレートのテスト。直しながら何度も回す用
 //! - `check`: 書式・clippy・すべてのテスト・Web 向けのコンパイル。PR の前に1回。CI も同じものを回す
+//! - `licenses`: exe に入れる「使っている部品のライセンス」を作り直す（部品を足した・版を上げたとき。cargo-about が要る）
 
+mod licenses;
 mod lint;
 
 use std::path::{Path, PathBuf};
@@ -26,8 +28,9 @@ fn main() -> ExitCode {
                 && cargo(&root, &["test", "--workspace"])
                 && cargo(&root, &with_packages(&["check", "--lib", "--target", "wasm32-unknown-unknown"]))
         }
+        ["licenses"] => licenses::write(&root).inspect_err(|e| eprintln!("✗ {e}")).is_ok(),
         _ => {
-            eprintln!("使い方: cargo xtask lint | check [--fast]");
+            eprintln!("使い方: cargo xtask lint | check [--fast] | licenses");
             false
         }
     };

@@ -985,6 +985,7 @@ fn help_shows_about_and_copyright(cx: &mut TestAppContext) {
     click(cx, window, "help-btn");
     frame(cx, window);
     assert!(has(cx, window, "about"));
+    assert!(has(cx, window, "about-licenses"), "部品のライセンスは、配るものから見られるようにする決まり");
 }
 
 /// ほかの人が作ったシートを開けなかったら、ブラウザで選ぶ案内を出す。選んでも開けなければ、共有のしかたを伝える

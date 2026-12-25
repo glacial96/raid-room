@@ -68,6 +68,14 @@ pub fn fetch_icons(files: &[String]) -> Vec<String> {
     })
 }
 
+/// exe に入れてある、使っている部品のライセンスをファイルに書き出し、その場所を返す（文字のファイルを開くアプリで見せる）
+pub fn write_licenses() -> std::io::Result<PathBuf> {
+    let path = cache_dir().join("third-party-licenses.txt");
+    std::fs::create_dir_all(cache_dir())?;
+    std::fs::write(&path, include_str!("../../assets/third-party-licenses.txt"))?;
+    Ok(path)
+}
+
 /// コメントの書き手の名前
 pub fn author() -> String {
     std::env::var("RAID_ROOM_AUTHOR").unwrap_or_else(|_| "自分".into())
