@@ -57,13 +57,15 @@ impl PlannerView {
                 cx.background_executor().spawn(async move { app.finish_login(pending, std::time::Duration::from_secs(300)).await }).await;
             this.update(cx, |this, cx| {
                 this.sheets.busy = None;
-                this.sheets.cancel = None;
+                let canceled = this.sheets.cancel.take().is_none();
                 match result {
                     // 待つあいだに別のプランやシートに変えていたら、頼まれていない同期はしない
                     Ok(picked) => {
                         let same = this.plan_id == plan_id && this.sheet_id(cx) == sheet;
                         this.google_opened(sheet, &picked, sync && same, cx);
                     }
+                    // 自分でやめたのは、エラーとして見せない
+                    Err(_) if canceled => {}
                     Err(e) => this.sheets.msg = Some(e.to_string()),
                 }
                 cx.notify();
@@ -119,7 +121,7 @@ impl PlannerView {
             .flex_col()
             .gap_3()
             .child(div().text_xs().text_color(text_dim()).child("メンバーと共有するには、最初に一度だけ Google にログインします。"))
-            .child(div().text_xs().text_color(text_faint()).child("シートの URL をもらっているなら、先に貼る"))
+            .child(div().text_xs().text_color(text_faint()).child("シートの URL をもらっているなら、先に貼ってください"))
             .child(url_input)
             .child(
                 Button::new("g-login")
