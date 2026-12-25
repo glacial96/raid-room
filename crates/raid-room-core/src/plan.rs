@@ -135,6 +135,15 @@ pub fn party_template(size: usize) -> Vec<(&'static str, SlotRole)> {
     }
 }
 
+/// 新しい空のプラン（攻撃なし、`size` 人の枠。ジョブは未定でロールだけ）
+pub fn blank_plan(size: usize, game_version: &str) -> Plan {
+    let mut plan = Plan { title: "新しい軽減表".into(), game_version: game_version.into(), ..Default::default() };
+    for (name, role) in party_template(size) {
+        plan.add_member(name, Some(role));
+    }
+    plan
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Phase {
     pub id: String,
@@ -644,7 +653,7 @@ impl Plan {
         let version = format_version_of(&v);
         if version > FORMAT_VERSION {
             return Err(serde_json::Error::custom(format!(
-                "新しい版のアプリで保存されたプランです（保存形式 {version}、このアプリは {FORMAT_VERSION} まで）。アプリを新しい版にしてください"
+                "新しい版のアプリで保存された軽減表です（保存形式 {version}、このアプリは {FORMAT_VERSION} まで）。アプリを新しい版にしてください"
             )));
         }
         let mut plan: Self = serde_json::from_value(v)?;

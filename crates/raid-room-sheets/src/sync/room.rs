@@ -1,0 +1,252 @@
+//! 部屋（スプレッドシート）をまとめて同期する: 部屋の軽減表すべて・日程・部屋の名前（docs/specs/sheet-sync.md の 5.11）。
+//!
+//! 軽減表は1つずつ [`super::sync`] で同期し、どちらも変えていないものは書かない。途中で止まっても、そこまでの分は済んでいる。
+
+use super::*;
+use crate::layout::Notice;
+
+/// 部屋の、手元の軽減表1つ
+pub struct RoomPlan {
+    /// 呼ぶ側での見分け（ファイルの ID など）
+    pub key: String,
+    pub plan: Plan,
+    /// 前回の同期の控え
+    pub base: Option<Plan>,
+    /// シートの中のプランの ID（まだシートになければ、この ID で足す）
+    pub id: String,
+}
+
+pub struct RoomRequest<'a> {
+    /// 部屋の軽減表（この順に同期する）
+    pub plans: Vec<RoomPlan>,
+    /// 部屋から消した軽減表（シートの中の ID と、最後に同期した中身）
+    pub removed: Vec<(String, Plan)>,
+    /// 付け直した部屋の名前
+    pub title: Option<String>,
+    /// ぶつかりを選んだ軽減表（`RoomPlan::key`）と、選んだ結果
+    pub choices: Option<(String, HashMap<String, Choice>)>,
+    pub schedule: &'a Schedule,
+    pub schedule_base: Option<&'a Schedule>,
+    /// 手元で足すものの ID に付ける文字列（`Plan::id_salt`）
+    pub id_salt: &'a str,
+    pub client: &'a str,
+    /// 今の時刻（秒）。1つ書くたびに見る（同期中の印の期限のため）
+    pub now: fn() -> f64,
+    pub today: &'a str,
+}
+
+/// 同期した軽減表1つ
+#[derive(Debug)]
+pub struct TakenPlan {
+    /// `RoomPlan::key`。シートにあって、手元になかったものは None
+    pub key: Option<String>,
+    pub report: SyncReport,
+}
+
+/// 途中で止まったわけ
+#[derive(Debug)]
+pub enum RoomStop {
+    /// `key` の軽減表か日程で、選んでもらうものがある
+    Conflicts {
+        key: String,
+        conflicts: Vec<Conflict>,
+    },
+    Busy(String),
+    Failed(Error),
+}
+
+/// 部屋の同期の結果。`stop` があっても、ほかの項目は済んだこと
+#[derive(Debug, Default)]
+pub struct RoomReport {
+    /// 部屋の名前
+    pub title: String,
+    /// 名前を付け直す前の、スプレッドシートの名前
+    pub replaced_title: Option<String>,
+    /// 変わった軽減表（どちらも変えていなかったものは入れない）
+    pub plans: Vec<TakenPlan>,
+    /// ほかの人が部屋から消していた軽減表（`RoomPlan::key`）
+    pub gone: Vec<String>,
+    /// 消し終わった軽減表（シートの中の ID）
+    pub removed: Vec<String>,
+    /// 消したあとにほかの人が直していたので、消さずに戻した軽減表（シートの中の ID と名前。中身は `plans` にある）
+    pub kept: Vec<(String, String)>,
+    /// 部屋の日程（同期していれば）
+    pub schedule: Option<Schedule>,
+    /// 「日程」タブの書き込みについての知らせ（軽減表がいくつあっても、1回だけ）
+    pub schedule_notices: Vec<Notice>,
+    pub stop: Option<RoomStop>,
+}
+
+/// 部屋をまとめて同期する。何もできなかったときだけ Err
+pub async fn sync_room(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>) -> Result<RoomReport, Error> {
+    let f = fetch(sheets).await?;
+    check_schema(&f)?;
+    let mut out = RoomReport { title: book_title(&f.info).to_string(), ..Default::default() };
+    if let Err(stop) = run(sheets, skills, req, f, &mut out).await {
+        out.stop = Some(stop);
+        // まだ手元に戻せていない軽減表は、次の同期で戻してから知らせる
+        let back: Vec<String> = out.plans.iter().map(|p| p.report.plan_id.clone()).collect();
+        out.kept.retain(|k| back.contains(&k.0));
+    }
+    Ok(out)
+}
+
+fn book_title(info: &Value) -> &str {
+    info["properties"]["title"].as_str().unwrap_or_default()
+}
+
+async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut f: Fetched, out: &mut RoomReport) -> Result<(), RoomStop> {
+    if let Some(title) = req.title.as_ref().filter(|t| **t != out.title) {
+        let change = json!({ "updateSpreadsheetProperties": { "properties": { "title": title }, "fields": "title" } });
+        sheets.batch_update(vec![change]).await.map_err(RoomStop::Failed)?;
+        out.replaced_title = Some(std::mem::replace(&mut out.title, title.clone()));
+    }
+    for (id, base) in &req.removed {
+        if !f.canon.plans().iter().any(|p| &p.id == id) {
+            out.removed.push(id.clone());
+        } else if remove(sheets, skills, req, id, base).await? {
+            out.removed.push(id.clone());
+            f = fetch(sheets).await.map_err(RoomStop::Failed)?;
+        } else {
+            // 部屋に残っているので、手元にないものとして下で取り込む
+            out.kept.extend(f.canon.plans().into_iter().find(|p| &p.id == id).map(|p| (p.id, p.title)));
+        }
+    }
+
+    // 手元の軽減表のあとに、シートにだけあるもの
+    let there = f.canon.plans();
+    let new_here = there.iter().filter(|p| !req.plans.iter().any(|x| x.id == p.id));
+    let empty = Plan::default().with_id_salt(req.id_salt);
+    let mut work: Vec<(Option<&str>, &Plan, Option<&Plan>, &str)> = Vec::new();
+    for p in &req.plans {
+        if p.base.is_some() && !there.iter().any(|x| x.id == p.id) {
+            out.gone.push(p.key.clone());
+        } else {
+            // 控えがないのにシートにもあるのは、前の同期が、書いたあとの結果を受け取れずに終わったとき。
+            // そのあと手元で直したものを捨てないように、空の控えで合わせる
+            let base = p.base.as_ref().or(there.iter().any(|x| x.id == p.id).then_some(&empty));
+            work.push((Some(&p.key), &p.plan, base, &p.id));
+        }
+    }
+    work.extend(new_here.map(|p| (None, &empty, None, p.id.as_str())));
+    // 部屋にはいつも軽減表が1つある（日程も一緒に同期するため）。全部なくなっていたら、空のものを足す
+    let blank = raid_room_core::blank_plan(8, &skills.latest().game_version).with_id_salt(req.id_salt);
+    let blank_id = format!("b{}{}", f.canon.revision() + 1, req.id_salt);
+    if work.is_empty() {
+        work.push((None, &blank, None, &blank_id));
+    }
+
+    let no_choices = HashMap::new();
+    let (mut schedule, mut schedule_base) = (req.schedule.clone(), req.schedule_base.cloned());
+    let mut stale = false;
+    for (key, local, base, id) in work {
+        if std::mem::take(&mut stale) {
+            f = fetch(sheets).await.map_err(RoomStop::Failed)?;
+        }
+        let one = SyncRequest {
+            local,
+            base,
+            plan: if there.iter().any(|p| p.id == id) { PlanChoice::Existing(id.into()) } else { PlanChoice::New(id.into()) },
+            choices: req.choices.as_ref().filter(|(k, _)| Some(k.as_str()) == key).map_or(&no_choices, |(_, c)| c),
+            client: req.client,
+            now: (req.now)(),
+            today: req.today,
+            schedule: &schedule,
+            schedule_base: schedule_base.as_ref(),
+        };
+        // 書くものがなければ、シートには触らない（待つ時間と、API の回数の上限のため）
+        let quiet = match plan_sync(&f, skills, &one).map_err(RoomStop::Failed)? {
+            Planned::Write(mut w) => {
+                // 「日程」の読めない書き込みは、直されるまで毎回残る。この同期でもう知らせたなら、それだけのためには書かない
+                let days = w.report.sheet_edits.take_notices(IN_SCHEDULE);
+                let told = !out.schedule_notices.is_empty() || days.is_empty();
+                (told && nothing_to_write(&f, &w, &one)).then_some(w.report)
+            }
+            _ => None,
+        };
+        let mut report = match quiet {
+            Some(r) => r,
+            None => match sync(sheets, skills, &one).await.map_err(RoomStop::Failed)? {
+                SyncOutcome::Done(r) => {
+                    stale = true;
+                    r
+                }
+                SyncOutcome::Conflicts(conflicts) => {
+                    return Err(RoomStop::Conflicts { key: key.unwrap_or_default().to_string(), conflicts });
+                }
+                SyncOutcome::Busy(who) => return Err(RoomStop::Busy(who)),
+                // 読んだあとに、ほかの人がこの軽減表を消した。次の同期で、消えたものとして扱う
+                SyncOutcome::ChoosePlan(_) => return Err(RoomStop::Busy("ほかの人".into())),
+            },
+        };
+        let days = report.sheet_edits.take_notices(IN_SCHEDULE);
+        if out.schedule_notices.is_empty() {
+            out.schedule_notices = days;
+        }
+        schedule = report.schedule.clone();
+        schedule_base = Some(schedule.clone());
+        out.schedule = Some(schedule.clone());
+        if stale || base.is_none() {
+            out.plans.push(TakenPlan { key: key.map(str::to_string), report: *report });
+        }
+    }
+    Ok(())
+}
+
+/// 同期しても、シートも手元も変わらないか（初めて取り込むだけのときも、書くものはない）
+fn nothing_to_write(f: &Fetched, w: &Write<Box<SyncReport>>, req: &SyncRequest<'_>) -> bool {
+    let PlanChoice::Existing(id) = &req.plan else { return false };
+    let r = &w.report;
+    let e = &r.sheet_edits;
+    let current = |plan: &str, kind| find_view(&f.info, plan, kind).and_then(view_mark).is_some_and(|m| m.2 == VIEW_VERSION);
+    let views = ViewKind::ALL.iter().all(|k| current(id, *k)) && current(ROOM, ViewKind::Schedule);
+    let quiet = w.tabs.is_empty() && r.notes.is_empty() && e.warnings.is_empty() && e.added + e.changed + e.removed == 0;
+    let plan = req.base.is_none_or(|b| [req.local, &r.plan].iter().all(|p| p.to_json() == b.to_json()));
+    // 日程は、手元に何もないか、控え・手元・シートのどれも同じ
+    let there = f.canon.read_schedule(&mut Vec::new());
+    let days = r.schedule == there
+        && match req.schedule_base {
+            Some(b) => *b == there && *req.schedule == there,
+            None => req.schedule.sessions.is_empty(),
+        };
+    views && quiet && plan && days
+}
+
+/// 軽減表を部屋から消す。`base` のあとにシートで直されていたら、消さずに false。
+/// 表示用のタブは、人が書いたものが残っているかもしれないので消さず、名前を変えて隠す
+async fn remove(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, id: &str, base: &Plan) -> Result<bool, RoomStop> {
+    let plan = |f: &Fetched| -> Result<Planned<bool>, Error> {
+        // 「日程」は軽減表を消しても残るので、そこの編集は見ない（次の同期で取り込む）
+        let now = read_remote(f, skills, id, req.id_salt, req.today)?;
+        let edits = now.edits.added + now.edits.changed + now.edits.removed;
+        let same = now.plan.as_ref().is_none_or(|p| p.to_json() == base.to_json());
+        if !same || edits > 0 || !now.edits.kept.is_empty() || !now.broken.is_empty() {
+            return Ok(Planned::Write(Write { requests: Vec::new(), report: false, tabs: Vec::new() }));
+        }
+        let mut canon = f.canon.clone();
+        canon.remove_plan(id);
+        canon.set_meta("revision", &(f.canon.revision() + 1).to_string());
+        canon.clear_locks();
+        let (mut requests, mut next_id) = (Vec::new(), sheets_of(&f.info).map(sheet_id_of).max().unwrap_or(0).max(1000));
+        for (name, _) in canon::TABS {
+            let there = sheets_of(&f.info).find(|s| sheet_title(s) == name);
+            if there.is_some() && !canon.tab(name).same_as(&f.canon.tab(name)) {
+                canon_tab_requests(there, name, &canon.tab(name), &mut next_id, &mut requests);
+            }
+        }
+        let mut taken: Vec<String> = sheets_of(&f.info).map(|s| sheet_title(s).to_string()).collect();
+        for s in sheets_of(&f.info).filter(|s| view_mark(s).is_some_and(|m| m.0 == id)) {
+            let aside = unique_title(&format!("{}（消した軽減表）", sheet_title(s)), &taken);
+            requests.push(json!({ "updateSheetProperties": {
+                "properties": { "sheetId": sheet_id_of(s), "title": aside, "hidden": true }, "fields": "title,hidden" } }));
+            requests.extend(view_mark(s).map(|m| delete_mark(m.3)));
+            taken.push(aside);
+        }
+        Ok(Planned::Write(Write { requests, report: true, tabs: Vec::new() }))
+    };
+    match write_locked(sheets, (req.client, (req.now)()), None, plan).await.map_err(RoomStop::Failed)? {
+        Step::Written(done, _) => Ok(done),
+        Step::Outcome(SyncOutcome::Busy(who)) => Err(RoomStop::Busy(who)),
+        Step::Outcome(_) => Ok(false),
+    }
+}

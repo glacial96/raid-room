@@ -196,11 +196,14 @@ pub(super) fn open_tab(
     let id = props["sheetId"].as_i64().unwrap_or(0);
     let count = |k: &str| props["gridProperties"][k].as_u64().unwrap_or(0) as usize;
     delete_rules(sheet, id, reqs);
-    let new = json!({ "sheetId": id, "title": title, "hidden": false,
-        "gridProperties": { "frozenRowCount": frozen.0, "frozenColumnCount": frozen.1 } });
+    // 固定する列の境目をまたぐ結合（前の版の表や、人が結合したもの）があると、固定できない。
+    // 固定した中で列を足す・消すと固定する数も動くので、そろえるあいだは外しておく
+    let freeze = |(rows, cols): (usize, usize)| json!({ "sheetId": id, "title": title, "hidden": false, "gridProperties": { "frozenRowCount": rows, "frozenColumnCount": cols } });
     let fields = "title,hidden,gridProperties(frozenRowCount,frozenColumnCount)";
-    reqs.push(json!({ "updateSheetProperties": { "properties": new, "fields": fields } }));
+    reqs.push(json!({ "unmergeCells": { "range": { "sheetId": id } } }));
+    reqs.push(json!({ "updateSheetProperties": { "properties": freeze((0, 0)), "fields": fields } }));
     let tab = shape.align(id, now, (count("rowCount"), count("columnCount")), reqs);
+    reqs.push(json!({ "updateSheetProperties": { "properties": freeze(frozen), "fields": fields } }));
     let table = grid_range(id, 0, tab.end, 0, cols);
     reqs.push(json!({ "setDataValidation": { "range": table } }));
     reqs.push(json!({ "updateCells": { "range": table, "fields": FORMAT_FIELDS } }));
@@ -306,7 +309,6 @@ impl Shape<'_> {
         };
         let kept: Vec<usize> = self.kept.iter().copied().chain((self.head..table).filter(left)).collect();
 
-        reqs.push(json!({ "unmergeCells": { "range": { "sheetId": id } } }));
         for (dim, steps) in [("ROWS", &rows), ("COLUMNS", &cols)] {
             let range = |a: usize, b: usize| json!({ "sheetId": id, "dimension": dim, "startIndex": a, "endIndex": b });
             for (p, k) in &steps.inserts {

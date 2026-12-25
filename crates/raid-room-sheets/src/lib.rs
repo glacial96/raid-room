@@ -25,7 +25,10 @@ pub use layout::{SheetEdits, notice_texts};
 pub use merge::{Choice, Conflict};
 pub use rebase::{rebase_plan, rebase_schedule};
 pub use step::{Theirs, apply_step};
-pub use sync::{PlanChoice, SyncOutcome, SyncReport, SyncRequest, list_plans, preview, sync};
+pub use sync::{
+    PlanChoice, RoomPlan, RoomReport, RoomRequest, RoomStop, SyncOutcome, SyncReport, SyncRequest, TakenPlan, list_plans, preview, sync,
+    sync_room,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

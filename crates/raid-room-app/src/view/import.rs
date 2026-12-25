@@ -87,7 +87,7 @@ impl PlannerView {
         // 照合では、プランに入れるかどうかの設定によらず、詠唱も時刻を合わせる手がかりにする
         let include_casts = self.ui.import_casts || mode == ImportMode::Compare;
         let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts };
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
@@ -95,7 +95,7 @@ impl PlannerView {
                     raid_room_fflogs::import_with(&client, &url, &book, &opts).await
                 })
                 .await;
-            this.update_in(cx, |this, window, cx| this.import_done(result, mode, window, cx)).ok();
+            this.update(cx, |this, cx| this.import_done(result, mode, cx)).ok();
         })
         .detach();
     }
@@ -105,7 +105,6 @@ impl PlannerView {
         &mut self,
         result: Result<Fetched<(Fight, Report)>, raid_room_fflogs::Error>,
         mode: ImportMode,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.importing = false;
@@ -130,7 +129,7 @@ impl PlannerView {
                     r.plan.events.len(),
                     r.matched_casts
                 );
-                self.apply_import(r.plan, mode, window, cx);
+                self.apply_import(r.plan, mode, cx);
                 self.import_msg = Some(summary.into());
             }
             Ok(Fetched::Choose(choices)) => self.import_ask = Some(Ask::Fight { choices, then: PickFor::Import(mode) }),
@@ -216,7 +215,7 @@ impl PlannerView {
             .gap_1()
             .text_xs()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(label.to_string()))
-            .child(warn_line("プランと攻撃が合いません。違うボスのログかもしれません。差し替えると、合わない攻撃とコメントが消えます"))
+            .child(warn_line("軽減表と攻撃が合いません。違うボスのログかもしれません。差し替えると、合わない攻撃とコメントが消えます"))
             .child(div().flex().child(Button::new("swap-anyway").xsmall().danger().label("このまま差し替える").on_click(cx.listener(
                 |this, _, window, cx| {
                     if let Some(Ask::OtherBoss { log, .. }) = this.import_ask.take() {
@@ -242,7 +241,7 @@ impl PlannerView {
     }
 
     /// 取り込んだプランを、選んだ方法で反映する
-    pub(super) fn apply_import(&mut self, imported: Plan, mode: ImportMode, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_import(&mut self, imported: Plan, mode: ImportMode, cx: &mut Context<Self>) {
         if mode != ImportMode::Compare {
             // 取り込みを待つ間に書いたものは、今のプランに確定する（同じ ID が別の攻撃を指す、新しいプランに書かないように）
             self.commit_inputs(cx);
@@ -257,7 +256,7 @@ impl PlannerView {
                 self.changed(cx);
             }
             ImportMode::NewPlan => {
-                self.open_plan(self.storage.new_plan_id(platform::now_secs()), imported, window, cx);
+                self.add_plan(imported, false, cx);
                 self.selection = Selection::Import;
             }
             ImportMode::Compare => {
@@ -336,8 +335,8 @@ impl PlannerView {
             .child({
                 // 反映のしかた（概念なので文字で。説明はツールチップ）
                 let modes = [
-                    (ImportMode::NewPlan, "新しいプラン", "新しいプランとして開きます（今のプランはそのまま残ります）"),
-                    (ImportMode::Replace, "置き換え", "今のプランを、取り込んだ内容で置き換えます"),
+                    (ImportMode::NewPlan, "新しい軽減表", "新しい軽減表として開きます（今の軽減表はそのまま残ります）"),
+                    (ImportMode::Replace, "置き換え", "今の軽減表を、取り込んだ内容で置き換えます"),
                     (ImportMode::EventsOnly, "攻撃だけ差し替え", "攻撃のタイムラインだけ差し替えます（メンバーと割り当ては残ります。同じ名前で時刻が近い攻撃へのコメントも残ります）"),
                 ];
                 let mut group = ButtonGroup::new("imp-mode").small();
@@ -388,7 +387,7 @@ impl PlannerView {
                             .ghost()
                             .icon(Ic::ListChecks)
                             .label("ログと照合")
-                            .tooltip("プランは変えずに、練習のログで使わなかった・早すぎた・遅すぎた軽減を一覧にします")
+                            .tooltip("軽減表は変えずに、練習のログで使わなかった・早すぎた・遅すぎた軽減を一覧にします")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if !this.importing {
                                     this.start_import(ImportMode::Compare, window, cx);
@@ -401,7 +400,7 @@ impl PlannerView {
                             .ghost()
                             .icon(Ic::Layers)
                             .label("まとめて照合")
-                            .tooltip("プランは変えずに、レポートの中の同じボスの戦闘すべてと照合して、何度もずれた軽減を多い順に並べます。結果はこの PC に残り、次の練習日の照合で比べられます")
+                            .tooltip("軽減表は変えずに、レポートの中の同じボスの戦闘すべてと照合して、何度もずれた軽減を多い順に並べます。結果はこの PC に残り、次の練習日の照合で比べられます")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if !this.importing {
                                     this.start_night_review(window, cx);
@@ -412,7 +411,7 @@ impl PlannerView {
                     .when_some(
                         match self.import_mode {
                             ImportMode::NewPlan | ImportMode::Compare => None,
-                            ImportMode::Replace => Some("今のプランは置き換わります（Ctrl+Z で戻せます）"),
+                            ImportMode::Replace => Some("今の軽減表は置き換わります（Ctrl+Z で戻せます）"),
                             ImportMode::EventsOnly => Some("なくなった攻撃のコメントは消えます"),
                         },
                         |d, warning| {

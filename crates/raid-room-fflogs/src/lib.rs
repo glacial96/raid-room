@@ -99,14 +99,14 @@ pub async fn pulls_with(
     Ok(Fetched::Done(Night { report: r.code, start_ms, boss, pulls }))
 }
 
-/// ライブログの直前の回
+/// ログの1回分（「振り返り」と「ログから軽減を見る」に出す）
 #[derive(Debug, Clone, Default)]
 pub struct LatestPull {
     pub fight: Fight,
     pub pull: raid_room_core::Pull,
 }
 
-/// レポートの中で、いちばん新しい終わった戦闘を読む。`known`（もう表示している戦闘の番号）から変わっていなければ読まない
+/// `report.fight` の戦闘か、なければレポートの中でいちばん新しい終わった戦闘を読む。`known`（もう表示している戦闘の番号）から変わっていなければ読まない
 pub async fn latest_pull(
     client: &Client,
     report: &ReportRef,

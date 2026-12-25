@@ -42,19 +42,19 @@ impl PlannerView {
         platform::fflogs_env_credentials().map(|(id, secret)| FfAuth::Creds(id, secret))
     }
 
-    /// 接続の設定を閉じる。直前の回の画面では、軽減表に取り込むパネルは出さずに閉じる
+    /// 接続の設定を閉じる。振り返りとログの画面では、軽減表に取り込むパネルは出さずに閉じる
     fn close_fflogs_setup(&mut self) {
         self.ff_setup_open = false;
-        if self.mode == Mode::Live {
+        if self.mode.shows_log() {
             self.selection = Selection::None;
         }
     }
 
-    /// FF Logs にログインしたあと。直前の回の画面から来たのなら、続けて最新の回を取る
+    /// FF Logs にログインしたあと。振り返りかログの画面から来たのなら、続けて最新の回を取る
     pub(super) fn fflogs_connected(&mut self, cx: &mut Context<Self>) {
         self.close_fflogs_setup();
-        if self.mode == Mode::Live {
-            self.fetch_live(cx);
+        if self.mode.shows_log() {
+            self.fetch_live(self.mode != Mode::Log, cx);
         } else {
             self.import_msg = Some("FF Logs にログインしました。レポートの URL を貼って取り込めます".into());
         }
@@ -154,7 +154,7 @@ impl PlannerView {
                     } else {
                         "FF Logs にログイン（最初に1回だけ）"
                     }))
-                    .when(self.mode == Mode::Live || self.fflogs_auth().is_some(), |d| {
+                    .when(self.mode.shows_log() || self.fflogs_auth().is_some(), |d| {
                         d.child(Button::new("ff-setup-close").xsmall().ghost().icon(Ic::X).tooltip("閉じる").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.close_fflogs_setup();

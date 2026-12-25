@@ -696,7 +696,7 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab
     header[S_COUNT]["note"] = json!("○ の人数");
     if let Some(first) = header.get_mut(SCHEDULE_HEADERS.len()) {
         first["note"] = json!(
-            "○ 参加 / △ 未定・遅れる / × 不参加。\n印のあとに一言を書けます（例: △ 30分遅れ）。\n名前のない人（野良・助っ人）は、右の空いた列の1行目に名前を書いて答えてもらえます。"
+            "○ 参加 / △ 未定・遅れる / × 不参加。\n印のあとに一言を書けます（例: △ 30分遅れ）。\n名前のない人（助っ人など）は、右の空いた列の1行目に名前を書いて答えてもらえます。"
         );
     }
     let last = col_name(SCHEDULE_HEADERS.len() + members.len().max(1) - 1);

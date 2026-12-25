@@ -35,6 +35,14 @@ impl Notice {
     }
 }
 
+impl SheetEdits {
+    /// `tab` の知らせだけを取り出す（ここには残さない）
+    pub(crate) fn take_notices(&mut self, tab: &str) -> Vec<Notice> {
+        let of = |n: &mut Notice| n.spot.as_ref().is_some_and(|s| s.tab == tab);
+        self.warnings.extract_if(.., of).chain(self.notes.extract_if(.., of)).collect()
+    }
+}
+
 /// 場所のない知らせ
 impl From<String> for Notice {
     fn from(why: String) -> Self {

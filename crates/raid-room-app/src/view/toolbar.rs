@@ -9,48 +9,37 @@ impl PlannerView {
         let n_conf = self.conflicts.len();
         let sel = self.selection.clone();
         let sep = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(line());
-        // 直前の回の画面: ログの URL と取得、ヘルプだけ（軽減表がなくても使えるので、プランの名前は出さない）
-        if self.mode == Mode::Live {
-            return div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .px_4()
-                .h(px(46.0))
-                .bg(panel())
-                .child(self.render_live_bar(cx))
-                .child(self.render_help(cx))
-                .into_any_element();
+        let bar = || div().flex().flex_none().items_center().gap_1().px_4().h(px(46.0)).bg(panel());
+        match self.mode {
+            Mode::Plan => {}
+            Mode::Start => {
+                return bar().child(div().flex_1()).children(self.render_update(cx)).child(self.render_help(cx)).into_any_element();
+            }
+            // ログの URL と取得だけ（軽減表の道具は出さない）
+            Mode::Review => {
+                return bar()
+                    .child(self.render_plan_tabs(cx))
+                    .child(self.render_live_bar(cx))
+                    .child(self.render_help(cx))
+                    .into_any_element();
+            }
+            Mode::Log => return bar().child(self.render_live_bar(cx)).child(self.render_help(cx)).into_any_element(),
+            Mode::Schedule => {
+                return bar()
+                    .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
+                    .child(div().flex_1().ml_1().text_base().font_weight(FontWeight::BOLD).child("日程"))
+                    .children(self.schedule_add_buttons(cx))
+                    .child(sep())
+                    .children(self.schedule_undo_buttons(cx))
+                    .child(sep())
+                    .child(self.mine_button(cx))
+                    .child(sep())
+                    .child(self.render_help(cx))
+                    .into_any_element();
+            }
         }
-        // 日程の画面: 部屋の名前と、元に戻す・同期・ヘルプだけ（軽減表の道具は出さない）
-        if self.mode == Mode::Schedule {
-            return div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .px_4()
-                .h(px(46.0))
-                .bg(panel())
-                .child(div().min_w_0().mr_1().child(self.render_plan_menu(cx)))
-                .child(div().flex_1())
-                .children(self.schedule_undo_buttons(cx))
-                .child(sep())
-                .child(self.mine_button(cx))
-                .child(self.sheets_button("Google スプレッドシート（日程も、開いているプランと一緒に同期します）", cx))
-                .child(sep())
-                .child(self.render_help(cx))
-                .into_any_element();
-        }
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .px_4()
-            .h(px(46.0))
-            .bg(panel())
-            .child(div().min_w_0().mr_1().child(self.render_plan_menu(cx)))
+        bar()
+            .child(self.render_plan_tabs(cx))
             // 競合は1件以上のときだけ出す。押すと最初の競合へ
             .when(n_conf > 0, |d| {
                 d.child(
@@ -90,23 +79,7 @@ impl PlannerView {
                 )
             })
             .child(div().flex_1())
-            // 新しい版があるときだけ出す。押すとダウンロードのページを開く
-            .when_some(self.update_available.clone(), |d, rel| {
-                d.child(
-                    Button::new("update-available")
-                        .small()
-                        .ghost()
-                        .icon(Icon::new(Ic::CircleArrowUp).text_color(accent()))
-                        .label(rel.version.clone())
-                        .tooltip(format!(
-                            "新しい版（{}）があります。押すとダウンロードのページを開きます（今の版: {}）",
-                            rel.version,
-                            platform::update::CURRENT
-                        ))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&rel.url))),
-                )
-                .child(sep())
-            })
+            .children(self.render_update(cx))
             .child(
                 icon_btn("undo", Ic::Undo2, "元に戻す（Ctrl+Z）")
                     .disabled(!self.history.can_undo())
@@ -195,7 +168,6 @@ impl PlannerView {
                     })
             })
             .child(self.render_view_menu(cx))
-            .child(self.sheets_button("Google スプレッドシート", cx))
             .child(
                 icon_btn("open-import", Ic::CloudDownload, "FF Logs から取り込み")
                     .selected(sel == Selection::Import)
@@ -206,23 +178,53 @@ impl PlannerView {
             .into_any_element()
     }
 
-    /// シートのパネルを開くボタン。点は、赤がまだ見ていない同期の知らせ、黄色が書き出していない変更
-    fn sheets_button(&self, tip: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
-        let (tip, dot) = if self.sheets.unread {
-            ("Google スプレッドシート（同期の知らせがあります）", Some(danger()))
-        } else if self.mode == Mode::Plan && self.sheet_dirty() {
-            ("Google スプレッドシート（書き出していない変更があります）", Some(warn()))
-        } else {
-            (tip, None)
+    /// 新しい版があるときだけ出す。押すとダウンロードのページを開く
+    fn render_update(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let rel = self.update_available.clone()?;
+        Some(
+            Button::new("update-available")
+                .small()
+                .ghost()
+                .icon(Icon::new(Ic::CircleArrowUp).text_color(accent()))
+                .label(rel.version.clone())
+                .tooltip(format!(
+                    "新しい版（{}）があります。押すとダウンロードのページを開きます（今の版: {}）",
+                    rel.version,
+                    platform::update::CURRENT
+                ))
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&rel.url))),
+        )
+    }
+
+    /// 軽減表の名前と、その軽減表の画面の切り替え
+    fn render_plan_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tab = |id: &'static str, label: &'static str, tip: &'static str, mode: Mode, cx: &mut Context<Self>| {
+            let on = self.mode == mode;
+            div()
+                .id(id)
+                .test_support()
+                .px_3()
+                .py_0p5()
+                .rounded_md()
+                .text_sm()
+                .cursor_pointer()
+                .when(on, |d| d.bg(accent().opacity(0.22)).font_weight(FontWeight::SEMIBOLD))
+                .when(!on, |d| d.text_color(text_dim()).hover(|d| d.text_color(text_main())))
+                .child(label)
+                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .on_click(cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)))
         };
-        div()
-            .relative()
-            .child(
-                icon_btn("open-sheets", Ic::Sheet, tip)
-                    .selected(self.selection == Selection::Sheets)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Selection::Sheets, cx))),
-            )
-            .when_some(dot, |d, color| d.child(div().absolute().top(px(3.0)).right(px(3.0)).size(px(6.0)).rounded_full().bg(color)))
+        div().flex().min_w_0().items_center().gap_1().mr_2().child(div().min_w_0().child(self.render_plan_menu(cx))).child(
+            div()
+                .flex()
+                .flex_none()
+                .gap_0p5()
+                .p_0p5()
+                .rounded_lg()
+                .bg(bg())
+                .child(tab("tab-plan", "軽減表", "だれが、いつ、何を使うかの予定", Mode::Plan, cx))
+                .child(tab("tab-review", "振り返り", "この予定と、練習のログで実際に使った軽減を比べる", Mode::Review, cx)),
+        )
     }
 
     /// 右パネルの切り替え。同じボタンをもう一度押すと閉じる（概要に戻る）
@@ -433,11 +435,11 @@ impl PlannerView {
                                 .xsmall()
                                 .ghost()
                                 .icon(Ic::FilePlus)
-                                .label("サンプルを開く")
-                                .tooltip("見本のプランを新しく開きます（今のプランはそのまま残ります）")
+                                .label("見本の軽減表を開く")
+                                .tooltip("見本の軽減表を、この PC だけに足します")
                                 .on_click({
                                     let v = view.clone();
-                                    move |_, window, cx| v.update(cx, |this, cx| this.open_sample(window, cx))
+                                    move |_, _, cx| v.update(cx, |this, cx| this.open_sample(cx))
                                 }),
                         ),
                     )
@@ -463,7 +465,7 @@ fn about(view: Entity<PlannerView>) -> impl IntoElement {
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(text_main()).child("レイドルーム"))
                 .child(div().text_xs().text_color(text_dim()).child(platform::update::CURRENT)),
         )
-        .child(small("固定パーティ・野良で、レイドの作戦や予定を相談する場所です。今は軽減表と、日程・出欠ができます。"))
+        .child(small("レイドの作戦や予定を、パーティのメンバーと相談する部屋です。今は軽減表と、日程・出欠ができます。"))
         .child(small("FINAL FANTASY XIV の非公式のファンツールです。株式会社スクウェア・エニックスとは関係がなく、商用ではありません。"))
         .child(small("ゲームの名前・スキルの名前やアイコンなど、ゲームの素材の著作権は株式会社スクウェア・エニックスにあります。FINAL FANTASY は株式会社スクウェア・エニックス・ホールディングスの登録商標です。"))
         .child(small("© SQUARE ENIX"))
