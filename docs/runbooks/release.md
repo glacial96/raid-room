@@ -15,6 +15,7 @@ FF Logs のクライアントは入れません（作者の決定、2026-12-25�
 1. プロジェクトを作り、「API とサービス」で「Google Sheets API」と「Google Drive API」を有効にする
 2. 「Google Auth Platform」（OAuth 同意画面）を始める
    - アプリ名は、ログインする人に見える（例: レイドルーム）
+   - ロゴは入れない。公開したアプリでロゴを入れると審査が要り、通るまで表示されない（[Google の説明](https://support.google.com/cloud/answer/15549049)）。審査を出すときは `crates/raid-room-app/assets/icon.svg` から作る
    - 対象（Audience）は「**外部**（External）」。「個人」（Personal）は選ばない。作った本人しかログインできず、**あとから外部に変えられない**
 3. 「データアクセス」で、スコープに `https://www.googleapis.com/auth/spreadsheets` と `https://www.googleapis.com/auth/drive.file` を足して保存する
 4. 「対象」で「**アプリを公開**」を押し、公開ステータスを「**本番環境**」にする。審査は出さない（作者の決定、2026-12-25）。テストユーザーの登録は要らず、7日でログインが切れることもない
