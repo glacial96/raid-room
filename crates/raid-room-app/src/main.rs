@@ -55,6 +55,7 @@ icon_assets!(
         KeyRound,
         Mail,
         Info,
+        FileText,
         Circle,
         Heart,
         LogIn,

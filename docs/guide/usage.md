@@ -158,6 +158,7 @@
 
 何をどこに送るか、消し方は[データの扱い](privacy.md)にあります。
 
-- 編集内容はプランごとに自動保存されます（Windows: `%LOCALAPPDATA%\RaidRoom\plans\`）。
+- 編集内容はプランごとに自動保存されます（Windows: `%LOCALAPPDATA%\RaidRoom\plans\`）。日程は `rooms\`、まとめて照合の結果は `practice\` に入ります。
+- ログインの情報と画面の設定は `%APPDATA%\RaidRoom\` に入ります。このフォルダの中身は人に渡さないでください。
 - スキルアイコンは初回起動時に FF Logs の画像配信から取得し、キャッシュ（`%LOCALAPPDATA%\RaidRoom\icons`）に保存します。
 - 設定フォルダ（Windows: `%APPDATA%\RaidRoom\skills.toml`）にスキル定義を置くと、同梱の定義にスキル1つずつ重ねて上書きできます（`game_version` を書くとそのパッチに、書かなければ最新のパッチに）。

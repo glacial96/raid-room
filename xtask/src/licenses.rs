@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -14,6 +14,8 @@ use serde_json::Value;
 const FILE: &str = "crates/raid-room-app/assets/third-party-licenses.txt";
 /// どの `Cargo.lock` から作ったかの印の行
 const MARK: &str = "部品の一覧の印: ";
+/// 一覧の作り方の版。集め方・書き方を直したら上げる（作り直し忘れを `stale` で見つけるため）
+const FORMAT: &str = "2";
 const RULE: &str = "────────────────────────────────────────";
 
 /// 今の部品の一覧と合っていなければ、直し方を返す
@@ -81,12 +83,9 @@ fn extra_notices(about: &Value) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for c in list(&about["crates"]).iter().map(|c| &c["package"]).filter(|c| !c["source"].is_null()) {
         let Some(dir) = Path::new(str(&c["manifest_path"])).parent() else { continue };
-        let mut files: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
-        files.sort();
-        for path in files {
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            if is_extra_notice(&name)
-                && let Ok(text) = fs::read_to_string(&path)
+        for path in notice_files(dir) {
+            let name = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            if let Ok(text) = fs::read_to_string(&path)
                 && seen.insert(text.clone())
             {
                 out.push((format!("{} {} の {name}", str(&c["name"]), str(&c["version"])), text));
@@ -96,8 +95,37 @@ fn extra_notices(about: &Value) -> Vec<(String, String)> {
     out
 }
 
+/// 部品の直下の著作権表示と、`src/` の下に置かれたライセンス（取り込んだ表やコードに付くもの）
+fn notice_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = entries(dir).into_iter().filter(|p| p.is_file() && is_extra_notice(&file_name(p))).collect();
+    let mut dirs = vec![dir.join("src")];
+    while let Some(d) = dirs.pop() {
+        for p in entries(&d) {
+            let name = file_name(&p);
+            if p.is_dir() {
+                dirs.extend((!["tests", "examples"].contains(&name.as_str())).then_some(p));
+            } else if !name.ends_with(".rs") && (is_extra_notice(&name) || name.to_uppercase().starts_with("LICEN")) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect()
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 fn is_extra_notice(file: &str) -> bool {
     let upper = file.to_uppercase();
+    if upper.ends_with(".JSON") {
+        return false;
+    }
     ["NOTICE", "COPYRIGHT", "LUCIDE", "THIRD-PARTY", "THIRD_PARTY", "THIRDPARTY"].iter().any(|k| upper.contains(k))
 }
 
@@ -119,6 +147,7 @@ fn fingerprint(lock: &str) -> String {
         .map(|p| format!("{} {}\n", get(p, "name"), get(p, "version")))
         .collect();
     packages.sort();
+    packages.push(FORMAT.into());
     let hash = packages.concat().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
 }
@@ -163,6 +192,6 @@ mod tests {
     #[test]
     fn extra_notice_files_are_told_from_plain_licenses() {
         assert!(["LICENSE-LUCIDE", "NOTICE.txt", "COPYRIGHT", "LICENSE-THIRD-PARTY"].iter().all(|f| is_extra_notice(f)));
-        assert!(!["LICENSE", "LICENSE-MIT", "README.md"].iter().any(|f| is_extra_notice(f)));
+        assert!(!["LICENSE", "LICENSE-MIT", "README.md", "lucide.json"].iter().any(|f| is_extra_notice(f)));
     }
 }

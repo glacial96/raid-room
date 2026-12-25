@@ -476,9 +476,8 @@ fn about(view: Entity<PlannerView>) -> impl IntoElement {
                     Button::new("about-licenses")
                         .xsmall()
                         .ghost()
-                        .icon(Ic::Info)
-                        .label("使っている部品のライセンス")
-                        .tooltip("文字のファイルとして開きます")
+                        .icon(Ic::FileText)
+                        .label("部品のライセンス")
                         .on_click(move |_, _, cx| match platform::write_licenses() {
                             Ok(path) => cx.open_with_system(&path),
                             Err(e) => view.update(cx, |this, cx| {
