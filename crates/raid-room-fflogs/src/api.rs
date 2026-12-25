@@ -472,7 +472,7 @@ impl Client {
         Ok(Fetched::Done((boss, raws)))
     }
 
-    /// レポートの中で、いちばん新しい終わった戦闘。`known` と同じなら中身は取らない（繰り返し確かめるので、軽い問い合わせを先にする）
+    /// レポートの中で、いちばん新しい終わった戦闘。`known` と同じなら中身は取らない（先に一覧だけを問い合わせる）
     pub async fn fetch_latest(&self, r: &ReportRef, known: Option<u64>) -> Result<Latest<(Fight, RawFight)>, Error> {
         let rep = self
             .gql(
