@@ -39,8 +39,8 @@
 | 文書 | いつ読むか |
 |---|---|
 | [process/cycle.md](process/cycle.md) | 自分で次の開発を選んで進める（定期実行もこれ）。任されている範囲を確かめる |
-| [process/cycle-log.md](process/cycle-log.md) | これまでのサイクルの結果と、次の候補を見る |
-| [process/issues.md](process/issues.md) | 不具合・技術課題・未検証のものを見る、足す |
+| [process/cycle-log.md](process/cycle-log.md) | これまでに学んだこと（次から変えること）と、作者に聞くことを見る |
+| [process/issues.md](process/issues.md) | まだ直していない不具合・技術課題・未検証のものを、触る場所ごとに見る、足す |
 
 ## 手順（`runbooks/`）
 
