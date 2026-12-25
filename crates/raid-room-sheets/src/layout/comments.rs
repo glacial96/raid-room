@@ -110,10 +110,13 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     if c_answer.is_none()
         && let Some(title) = renamed_reply(&head, c_reply, grid)
     {
-        out.warnings.push(format!(
-            "コメントの見出し「{title}」の列に書いたものは取り込んでいません。返信は「{}」の列に書いてください",
-            COMMENT_HEADERS[C_REPLY]
-        ));
+        out.warnings.push(
+            format!(
+                "コメントの見出し「{title}」の列に書いたものは取り込んでいません。返信は「{}」の列に書いてください",
+                COMMENT_HEADERS[C_REPLY]
+            )
+            .into(),
+        );
     }
     let (s_time, s_member, s_body, s_author) = (c[6], c[7], c[8], c[9]);
     let c_target = find(COMMENT_HEADERS[C_TARGET]).unwrap_or(usize::MAX);
@@ -148,7 +151,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             answers.push(Answer { row: ri, to: id.clone(), body: answer.clone() });
         }
         if same_copy {
-            out.warnings.push(format!("コメントの {}行目: 同じコメントが2行あります。元の行と同じなので、足しませんでした", ri + 1));
+            out.warnings.push(Notice::row(IN_COMMENTS, ri, "同じコメントが2行あります。元の行と同じなので、足しませんでした"));
             continue;
         }
         // 新しいコメントと返信を1つの行に書いたら、そのコメントへの返信にする（黙って捨てない）
@@ -162,7 +165,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                         adds.push((ri, target, body, get(row, c_author), reply, new_answer));
                     }
                     Err(reason) => {
-                        out.warnings.push(format!("コメントの {}行目: {}ので、取り込んでいません", ri + 1, reason.0));
+                        out.warnings.push(Notice::row(IN_COMMENTS, ri, format!("{}ので、取り込んでいません", reason.0)));
                         out.kept.extend(kept_line(
                             IN_COMMENTS,
                             &head,
@@ -181,15 +184,18 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                     "返信先が分からないので、取り込んでいません。返信したいコメントの行に書いてください"
                 };
                 if !new_answer.is_empty() {
-                    out.warnings
-                        .push(format!("コメントの {}行目: 返信先が分からないので、返信「{new_answer}」は取り込んでいません", ri + 1));
+                    out.warnings.push(Notice::row(
+                        IN_COMMENTS,
+                        ri,
+                        format!("返信先が分からないので、返信「{new_answer}」は取り込んでいません"),
+                    ));
                 }
                 let mut skip = skip.clone();
                 if row.get(c_target).is_some_and(|v| !cell_str(v).is_empty()) {
                     // 隣の「対象」に書いた。アプリが書く列だが、書いた文が消えないように残す
                     skip.retain(|h| *h != COMMENT_HEADERS[C_TARGET]);
                     why = "取り込んでいません。文は「内容」の列に書いてください";
-                    out.warnings.push(format!("コメントの {}行目: 内容がないので、取り込んでいません", ri + 1));
+                    out.warnings.push(Notice::row(IN_COMMENTS, ri, "内容がないので、取り込んでいません"));
                 }
                 out.kept.extend(kept_line(IN_COMMENTS, &head, ri, row, &skip, why));
             }
@@ -211,7 +217,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         let target = match retarget.then(|| comment_target(plan, &get(row, c_time), time, &member)).transpose() {
             Ok(t) => t,
             Err(reason) => {
-                out.warnings.push(format!("コメントの {}行目: {}ので、時刻とメンバーは変えていません", ri + 1, reason.0));
+                out.warnings.push(Notice::row(IN_COMMENTS, ri, format!("{}ので、時刻とメンバーは変えていません", reason.0)));
                 // 時刻とメンバーはひと組なので、直したほうはどちらも、書かれたまま残す
                 let edited = [(COMMENT_HEADERS[C_TIME], c_time, s_time), (COMMENT_HEADERS[C_MEMBER], c_member, s_member)];
                 for (key, now, was) in edited {
@@ -296,7 +302,7 @@ fn add_answers(plan: &mut Plan, answers: Vec<Answer>, head: &[String], grid: &Gr
         if plan.add_reply(&to, SHEET_AUTHOR, &body).is_some() {
             out.added += 1;
         } else {
-            out.warnings.push(format!("コメントの {}行目: 返信先が消されたので、返信「{body}」は取り込んでいません", row + 1));
+            out.warnings.push(Notice::row(IN_COMMENTS, row, format!("返信先が消されたので、返信「{body}」は取り込んでいません")));
             let others: Vec<&str> = head.iter().map(String::as_str).filter(|h| *h != COMMENT_HEADERS[C_REPLY]).collect();
             let reason = "返信先が消されたので、取り込んでいません。「内容」に移すと、新しいコメントになります";
             out.kept.extend(kept_line(IN_COMMENTS, head, row, &grid[row], &others, reason));

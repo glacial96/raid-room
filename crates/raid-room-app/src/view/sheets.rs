@@ -429,7 +429,7 @@ impl PlannerView {
             notes.push(format!("付ける先が消えた書きかけ {moved}件を、プラン全体のコメントの欄に移しました"));
         }
         self.sheets.warnings = Vec::new();
-        for w in r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes) {
+        for w in raid_room_sheets::notice_texts(&r.sheet_edits.warnings).into_iter().chain(r.notes).chain(notes) {
             // 同期の最中に直したものを合わせたときに、同じ知らせがもう一度出る
             if !self.sheets.warnings.contains(&w) {
                 self.sheets.warnings.push(w);
