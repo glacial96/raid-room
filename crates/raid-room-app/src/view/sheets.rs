@@ -317,13 +317,16 @@ impl PlannerView {
             self.keep_gone_plan(id, &mut taken);
         }
         for (_, title) in &r.kept {
-            taken.warn("", [format!("「{title}」は、消したあとにほかの人が直していたので、部屋に残しました")]);
+            taken.warn("", [format!("「{title}」は、ほかの人が直していたので、部屋から外さずに残しました")]);
         }
 
         let mut room = if here { std::mem::take(&mut self.room) } else { self.storage.load_room(&sent.sheet) };
         room.removed.retain(|x| !r.removed.contains(&x.id) && !r.kept.iter().any(|k| k.0 == x.id));
         if room.new_title.as_ref() == Some(&r.title) {
             room.new_title = None;
+        }
+        if let Some(theirs) = r.replaced_title.filter(|t| *t != room.title && *t != r.title) {
+            taken.warn("", [format!("部屋の名前は、ほかの人が「{theirs}」に変えていました。「{}」にそろえました", r.title)]);
         }
         room.title = r.title;
         if let Some(there) = r.schedule {
@@ -547,6 +550,9 @@ impl PlannerView {
         if let Some(m) = self.sheets.msg.clone() {
             panel = panel.child(div().text_xs().child(m));
         }
+        if self.room_dirty() && !syncing && self.sheets.confirm.is_none() {
+            panel = panel.child(div().text_xs().text_color(warn()).child("まだ同期していない変更があります"));
+        }
         for w in self.sheets.warnings.clone() {
             // 1行目は起きたこと、2行目からはなくなったメモなどの中身
             let mut lines = w.lines().map(str::to_string);
@@ -569,6 +575,12 @@ impl PlannerView {
     /// ぶつかりを1つずつ選んでもらう（アプリの値 / シートの値）。全部選んだら、選んだ内容で同期する
     fn render_conflicts(&self, title: &str, cs: Vec<raid_room_sheets::Conflict>, cx: &mut Context<Self>) -> impl IntoElement {
         let all_chosen = cs.iter().all(|c| self.sheets.choices.contains_key(&c.key));
+        // どこのことか（日程は部屋のもので、軽減表のものではない）
+        let place = match (cs.iter().any(|c| c.in_schedule()), cs.iter().all(|c| c.in_schedule())) {
+            (_, true) => "日程".to_string(),
+            (true, _) => format!("「{title}」と日程"),
+            _ => format!("「{title}」"),
+        };
         let mut list = div().flex().flex_col().gap_2();
         for (i, c) in cs.iter().enumerate() {
             let chosen = self.sheets.choices.get(&c.key).copied();
@@ -605,7 +617,7 @@ impl PlannerView {
             .rounded_md()
             .bg(warn().opacity(0.14))
             .child(div().text_xs().text_color(text_main()).child(format!(
-                "「{title}」か日程で、同じところがアプリとスプレッドシートで違う内容に直されています（{}件）。残すほうを選んでください。まだ書き込んでいません。",
+                "{place}で、同じところがアプリとスプレッドシートで違う内容に直されています（{}件）。残すほうを選んでください。まだ書き込んでいません。",
                 cs.len()
             )))
             .child(list)

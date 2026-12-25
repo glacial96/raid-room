@@ -28,6 +28,13 @@ pub struct Conflict {
     pub remote: String,
 }
 
+impl Conflict {
+    /// 日程のぶつかりか（そうでなければ軽減表）
+    pub fn in_schedule(&self) -> bool {
+        ["schedule:", "replies:"].iter().any(|k| self.key.starts_with(k))
+    }
+}
+
 /// 合わせた結果の、知らせること（片方が消し、もう片方が直したので残した、など）
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct MergeNotes(Vec<Note>);
