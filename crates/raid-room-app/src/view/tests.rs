@@ -832,9 +832,21 @@ fn comments_reply_edit_delete(cx: &mut TestAppContext) {
         assert_eq!(v.plan.comments.len(), 2);
         assert!(v.plan.comments.iter().any(|x| x.body == "散開は北"));
     });
-    // 削除すると返信も消える
+    // 書き直しているあいだに消しても、返信は残る。消したものには返信だけができる
     frame(cx, window);
+    click(cx, window, ElementId::Name(format!("edit-{c}").into()));
     click(cx, window, ElementId::Name(format!("del-{c}").into()));
+    frame(cx, window);
+    let reply = view.read_with(cx, |v, _| {
+        assert!(v.plan.comments.len() == 2 && v.plan.comments[0].is_removed());
+        assert_eq!(v.plan.comments[1].body, "了解");
+        v.plan.comments[1].id.clone()
+    });
+    assert!(has(cx, window, ElementId::Name(format!("reply-{c}").into())));
+    assert!(!has(cx, window, ElementId::Name(format!("edit-{c}").into())));
+    assert!(!has(cx, window, ElementId::Name(format!("del-{c}").into())));
+    // 返信がなくなれば、元のコメントも消える
+    click(cx, window, ElementId::Name(format!("del-{reply}").into()));
     view.read_with(cx, |v, _| assert!(v.plan.comments.is_empty()));
     // 表示の切り替え
     let before = view.read_with(cx, |v, _| v.ui.show_notes);
@@ -1046,7 +1058,7 @@ fn unknown_patch_is_warned(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.plan_patch(), "100.0"));
 }
 
-/// ほかのウィンドウで同じプランが直されたら、右パネルに知らせと読み直すボタンを出す
+/// ほかのウィンドウで同じプランが直されたら、何を選んでいても、どの画面でも知らせを出す
 #[gpui_kit::test]
 fn a_plan_changed_in_another_window_is_shown(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
@@ -1057,9 +1069,21 @@ fn a_plan_changed_in_another_window_is_shown(cx: &mut TestAppContext) {
         cx.notify();
     });
     frame(cx, window);
-    assert!(has(cx, window, "side"), "何も選んでいなくても右パネルを開く");
+    assert!(has(cx, window, "disk-changed") && !has(cx, window, "side"));
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
+    frame(cx, window);
     assert!(has(cx, window, "disk-changed"));
-    assert!(has(cx, window, "reload-plan"));
+    for mode in ["mode-schedule", "mode-live"] {
+        click(cx, window, mode);
+        frame(cx, window);
+        assert!(has(cx, window, "disk-changed"), "{mode}");
+    }
+    click(cx, window, "merge-disk");
+    frame(cx, window);
+    assert!(!has(cx, window, "disk-changed"));
 }
 
 /// 左端の列で日程に切り替え、練習日を足し、出欠をクリックで変え、日付をパネルで直す
@@ -1791,7 +1815,7 @@ fn undoing_past_the_first_sync_unlinks_the_sheet(cx: &mut TestAppContext) {
 }
 
 /// 同期の最中にほかのウィンドウが保存した: 控えを進めない（進めると、次の同期でシートの分を「消した」と取り違える）。
-/// 読み直すと、両方の編集が合わさる
+/// 合わせると、両方の編集が残る
 #[gpui_kit::test]
 fn a_sync_that_cannot_be_saved_does_not_move_the_base(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
@@ -1806,12 +1830,35 @@ fn a_sync_that_cannot_be_saved_does_not_move_the_base(cx: &mut TestAppContext) {
             let from_sheet = synced.add_placement("m2", "whm_temperance", 50.0);
             finish_sync(v, &sent, Some(&sent), &synced, &Default::default(), cx);
             assert!(v.disk_changed && v.meta.synced.is_none());
-            v.reload_plan(window, cx);
+            assert_eq!(v.merge_disk(window, cx), Ok(Vec::new()));
             assert!(!v.disk_changed);
             assert!(v.plan.placement(&in_other_window).is_some() && v.plan.placement(&from_sheet).is_some());
         })
     })
     .unwrap();
+}
+
+/// 練習日のパネルを開いたまま、ほかのウィンドウで直された: 次に保存したら欄も新しくなり、古い文で上書きしない
+#[gpui_kit::test]
+fn session_inputs_follow_the_other_window(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let day = view.update(cx, |v, cx| {
+        v.add_session(cx);
+        let day = v.room.schedule.sessions[0].id.clone();
+        v.mode = super::Mode::Schedule;
+        v.selection = Selection::Session(day.clone());
+        cx.notify();
+        day
+    });
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        let mut disk = v.storage.load_room(&v.room_id);
+        disk.schedule.get_mut(&day).unwrap().memo = "集合は20時".into();
+        v.storage.save_room(&v.room_id, &disk);
+        v.cycle_reply(&day, "MT", cx);
+    });
+    frame(cx, window);
+    view.read_with(cx, |v, cx| assert_eq!(v.days.inputs[3].input.read(cx).value(), "集合は20時"));
 }
 
 /// 2つのウィンドウで同じ部屋の日程を直しても、あとから保存したほうが、先の分を消さない
@@ -2300,21 +2347,154 @@ fn a_typed_time_survives_the_plan_being_replaced(cx: &mut TestAppContext) {
     assert_eq!(shown_time(cx, &view), "0:44");
 }
 
-/// 閉じるときの保存が、ほかのウィンドウの編集とぶつかったら、1度は閉じずに知らせる
+/// `view` が今のプランを開いているあいだに、ほかのウィンドウが `edit` をして保存した
+fn edit_in_another_window(cx: &mut TestAppContext, view: &Entity<PlannerView>, edit: impl FnOnce(&mut Plan)) {
+    view.update(cx, |v, cx| {
+        if v.disk_text.is_none() {
+            v.persist(cx);
+        }
+        let mut other = v.storage.load_plan(&v.plan_id).unwrap();
+        edit(&mut other);
+        v.storage.save_plan_file(&v.plan_id, &other).unwrap();
+    });
+}
+
+/// 保存していない編集があるまま閉じても、両方の編集を合わせて保存する
 #[gpui_kit::test]
-fn closing_shows_a_save_that_did_not_go_through(cx: &mut TestAppContext) {
+fn closing_saves_the_edits_of_both_windows(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
         v.selection = Selection::Event("e1".into());
         cx.notify();
     });
     type_time(cx, window, &view, "0:22");
-    view.update(cx, |v, _| {
-        let mut other = v.plan.clone();
-        other.title = "ほかのウィンドウで直した".into();
-        v.storage.save_plan_file(&v.plan_id, &other).unwrap();
+    edit_in_another_window(cx, &view, |p| p.title = "ほかのウィンドウで直した".into());
+    assert!(gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close());
+    view.read_with(cx, |v, _| {
+        let saved = v.storage.load_plan(&v.plan_id).unwrap();
+        assert_eq!((saved.title.as_str(), saved.event("e1").unwrap().time), ("ほかのウィンドウで直した", 22.0));
     });
-    let close = || gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close();
-    assert!(!close());
-    assert!(close());
+}
+
+/// 同じところを直していて片方しか残せなかった・合わせられなかったときは、1度は閉じずに知らせる
+#[gpui_kit::test]
+fn closing_shows_what_could_not_be_kept(cx: &mut TestAppContext) {
+    use raid_room_store::Store;
+    let store = std::sync::Arc::new(raid_room_store::MemoryStore::default());
+    let (window, view) = open_with(cx, Startup { storage: raid_room_store::Storage::new(store.clone()), ..Startup::offline(small_plan()) });
+    let mine = |cx: &mut TestAppContext, title: &str| {
+        view.update(cx, |v, cx| {
+            v.plan.title = title.into();
+            v.changed(cx);
+            assert!(v.disk_changed);
+        })
+    };
+    let close = |cx: &mut TestAppContext| gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close();
+    edit_in_another_window(cx, &view, |p| p.title = "ほか".into());
+    mine(cx, "ここ");
+    assert!(!close(cx));
+    view.read_with(cx, |v, _| {
+        assert!(v.status.contains("ほか") && v.status.contains("もう一度閉じて") && v.plan.title == "ここ", "{}", v.status)
+    });
+    assert!(close(cx));
+    // ファイルが読めない: 編集は手元に残したまま知らせる
+    store.write(raid_room_store::Area::Data, "plans/test.json", b"{").unwrap();
+    mine(cx, "読めない");
+    assert!(!close(cx));
+    view.read_with(cx, |v, _| assert!(v.disk_changed && v.plan.title == "読めない"));
+    // 知らせたあとも編集を続けたら、もう一度知らせる
+    mine(cx, "続き");
+    assert!(!close(cx));
+    assert!(close(cx));
+    // ほかのプランへ移るなら、別のプランとして残す
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.new_plan(8, w, cx);
+            assert!(v.plan.title == "新しいプラン" && v.status.contains("続き（保存できなかった編集）"), "{}", v.status);
+            assert!(v.storage.list_plans().iter().any(|p| p.title == "続き（保存できなかった編集）"));
+        })
+    })
+    .unwrap();
+}
+
+/// 書き込めないとき: 移らず、閉じる前に知らせ、書けるようになったら保存する
+#[gpui_kit::test]
+fn edits_that_cannot_be_written_are_not_dropped(cx: &mut TestAppContext) {
+    use raid_room_store::{Area, Store};
+    #[derive(Default)]
+    struct Full {
+        inner: raid_room_store::MemoryStore,
+        full: std::sync::atomic::AtomicBool,
+    }
+    impl Store for Full {
+        fn read(&self, area: Area, key: &str) -> Option<Vec<u8>> {
+            self.inner.read(area, key)
+        }
+        fn write(&self, area: Area, key: &str, data: &[u8]) -> Result<(), String> {
+            if self.full.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("空きがありません".into());
+            }
+            self.inner.write(area, key, data)
+        }
+        fn delete(&self, area: Area, key: &str) {
+            self.inner.delete(area, key)
+        }
+        fn list(&self, area: Area, dir: &str) -> Vec<raid_room_store::Entry> {
+            self.inner.list(area, dir)
+        }
+    }
+    let store = std::sync::Arc::new(Full::default());
+    let (window, view) = open_with(cx, Startup { storage: raid_room_store::Storage::new(store.clone()), ..Startup::offline(small_plan()) });
+    edit_in_another_window(cx, &view, |p| p.event_mut("e2").unwrap().name = "ほかで直した".into());
+    let full = |on| store.full.store(on, std::sync::atomic::Ordering::Relaxed);
+    full(true);
+    let close = |cx: &mut TestAppContext| gpui_kit::VisualTestContext::from_window(window.into(), cx).simulate_close();
+    let id = view.read_with(cx, |v, _| v.plan_id.clone());
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.plan.title = "ここ".into();
+            v.changed(cx);
+            assert!(v.merge_disk(w, cx).is_err());
+            v.new_plan(8, w, cx);
+            assert!(v.plan_id == id && v.plan.title == "ここ" && v.status.contains("移りませんでした"), "{}", v.status);
+        })
+    })
+    .unwrap();
+    assert!(!close(cx));
+    full(false);
+    assert!(close(cx));
+    view.read_with(cx, |v, _| {
+        let saved = v.storage.load_plan(&id).unwrap();
+        assert_eq!((saved.title.as_str(), saved.event("e2").unwrap().name.as_str()), ("ここ", "ほかで直した"));
+    });
+}
+
+/// 保存していない編集があるままほかのプランへ移っても、合わせて保存する。片方しか残せなかったら知らせる。消したプランは戻さない
+#[gpui_kit::test]
+fn leaving_a_plan_saves_the_edits_of_both_windows(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let first = view.read_with(cx, |v, _| v.plan_id.clone());
+    edit_in_another_window(cx, &view, |p| {
+        p.title = "ほか".into();
+        p.event_mut("e2").unwrap().name = "ほかで直した".into();
+    });
+    let run = |cx: &mut TestAppContext, f: &dyn Fn(&mut PlannerView, &mut gpui_kit::Window, &mut gpui_kit::Context<PlannerView>)| {
+        cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| f(v, w, cx))).unwrap();
+    };
+    run(cx, &|v, w, cx| {
+        v.plan.title = "ここ".into();
+        v.changed(cx);
+        v.new_plan(8, w, cx);
+        assert!(v.plan_id != first && v.status.contains("ほか"), "{}", v.status);
+        let saved = v.storage.load_plan(&first).unwrap();
+        assert_eq!((saved.title.as_str(), saved.event("e2").unwrap().name.as_str()), ("ここ", "ほかで直した"));
+    });
+    edit_in_another_window(cx, &view, |p| p.title = "ほか".into());
+    run(cx, &|v, w, cx| {
+        let gone = v.plan_id.clone();
+        v.plan.title = "ここ".into();
+        v.changed(cx);
+        v.delete_plan(gone.clone(), w, cx);
+        assert!(v.plan_id == first && v.storage.load_plan(&gone).is_err());
+    });
 }

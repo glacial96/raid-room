@@ -47,12 +47,14 @@ impl CommentBox {
 }
 
 impl PlannerView {
-    /// 返信・編集の相手が、今表示しているコメントのものでなければ（選び直した・消えたなど）新しいコメントに戻す
+    /// 返信・編集の相手が、今表示しているコメントのものでなければ（選び直した・消えたなど）新しいコメントに戻す。
+    /// 返信を残して消されたコメントには、返信はできるが、書き直しはできない
     fn effective_comment_mode(&self) -> CommentMode {
         let target = self.comment_target();
-        let ok = |id: &str| self.plan.comments.iter().any(|c| c.id == id && c.target == target);
+        let find = |id: &str| self.plan.comments.iter().find(|c| c.id == id && c.target == target);
         match &self.comments.mode {
-            CommentMode::Reply(id) | CommentMode::Edit(id) if !ok(id) => CommentMode::New,
+            CommentMode::Reply(id) if find(id).is_none() => CommentMode::New,
+            CommentMode::Edit(id) if find(id).is_none_or(|c| c.is_removed()) => CommentMode::New,
             m => m.clone(),
         }
     }
@@ -195,6 +197,7 @@ impl PlannerView {
             let btn = |kind: &str, icon: Ic, tip: &'static str| {
                 Button::new(ElementId::Name(format!("{kind}-{}", c.id).into())).xsmall().ghost().icon(icon).tooltip(tip)
             };
+            let (removed, has_replies) = (c.is_removed(), self.plan.replies_to(&c.id).next().is_some());
             let (edit_id, del_id, reply_id) = (c.id.clone(), c.id.clone(), c.id.clone());
             list = list.child(
                 // 返信は、字下げと左の線で返信先の下に付ける
@@ -217,8 +220,8 @@ impl PlannerView {
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()
-                                .child(div().child(c.body.clone()))
-                                .child(div().text_xs().text_color(text_faint()).child(c.author.clone())),
+                                .child(div().when(removed, |d| d.text_color(text_faint())).child(c.body.clone()))
+                                .when(!removed, |d| d.child(div().text_xs().text_color(text_faint()).child(c.author.clone()))),
                         )
                         .child(
                             div()
@@ -230,13 +233,15 @@ impl PlannerView {
                                         this.start_comment(CommentMode::Reply(reply_id.clone()), window, cx)
                                     })))
                                 })
-                                .child(btn("edit", Ic::Pencil, "書き直す").on_click(cx.listener(move |this, _, window, cx| {
-                                    this.start_comment(CommentMode::Edit(edit_id.clone()), window, cx)
-                                })))
-                                .child(
-                                    btn("del", Ic::Trash, if is_reply { "削除" } else { "削除（返信も消えます）" })
-                                        .on_click(cx.listener(move |this, _, _, cx| this.delete_comment(&del_id, cx))),
-                                ),
+                                .when(!removed, |d| {
+                                    d.child(btn("edit", Ic::Pencil, "書き直す").on_click(cx.listener(move |this, _, window, cx| {
+                                        this.start_comment(CommentMode::Edit(edit_id.clone()), window, cx)
+                                    })))
+                                    .child(
+                                        btn("del", Ic::Trash, if has_replies { "削除（返信は残ります）" } else { "削除" })
+                                            .on_click(cx.listener(move |this, _, _, cx| this.delete_comment(&del_id, cx))),
+                                    )
+                                }),
                         ),
                 ),
             );
@@ -245,7 +250,8 @@ impl PlannerView {
         let banner = match &mode {
             CommentMode::New => None,
             CommentMode::Reply(id) => {
-                let who = self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.author.clone()).unwrap_or_default();
+                let to = self.plan.comments.iter().find(|c| &c.id == id);
+                let who = to.map(|c| if c.is_removed() { c.body.clone() } else { c.author.clone() }).unwrap_or_default();
                 Some((Ic::Reply, format!("{who} への返信")))
             }
             CommentMode::Edit(_) => Some((Ic::Pencil, "書き直し中（Enter で確定）".to_string())),

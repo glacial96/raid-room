@@ -118,7 +118,7 @@ impl PlannerView {
         self.drop_stale_selection();
         self.refresh();
         let mut saved = false;
-        // ほかのウィンドウが同じプランを直していたら、読み直すまで保存しない（黙って上書きしない）
+        // ほかのウィンドウが同じプランを直していたら、合わせるまで保存しない（黙って上書きしない。`disk.rs`）
         if !self.disk_changed {
             match self.storage.save_plan_checked(&self.plan_id, &self.plan, self.disk_text.as_deref()) {
                 Ok(text) => {
@@ -130,35 +130,10 @@ impl PlannerView {
                 Err(raid_room_store::SaveError::Io(e)) => self.status = format!("保存に失敗: {e}").into(),
             }
         }
+        self.unsaved = !saved;
+        self.close_told = false;
         cx.notify();
         saved
-    }
-
-    /// ファイルがほかのウィンドウで直されていないかを見る。直されていたら知らせを出す
-    pub(super) fn check_disk(&mut self) -> bool {
-        self.disk_changed |=
-            raid_room_store::changed_elsewhere(self.disk_text.as_deref(), self.storage.plan_file_text(&self.plan_id).as_deref());
-        self.disk_changed
-    }
-
-    /// ほかのウィンドウで直されたプランを読み直す。このウィンドウの、保存していない編集は、読んだものに足す
-    pub(super) fn reload_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_inputs(cx);
-        match self.storage.load_plan(&self.plan_id) {
-            Ok(disk) => {
-                let base = self.disk_text.as_deref().and_then(|t| Plan::from_json(t).ok());
-                let (plan, notes) = base
-                    .and_then(|b| raid_room_sheets::rebase_plan(&self.skills, &b, &self.plan, &disk).ok())
-                    .unwrap_or((disk, Vec::new()));
-                let id = self.plan_id.clone();
-                self.open_plan(id, plan, window, cx);
-                self.status = [vec!["ほかのウィンドウで直された内容を読み直しました".to_string()], notes].concat().join("。").into();
-            }
-            Err(e) => {
-                self.status = format!("プランを読み込めませんでした: {e}").into();
-                cx.notify();
-            }
-        }
     }
 
     /// Ctrl+Z: 見えている画面のものだけを戻す（日程の画面で、見えない軽減表を変えないように）
@@ -319,8 +294,6 @@ impl PlannerView {
             || !self.conflicts.is_empty()
             // このアプリにないパッチのプラン（概要に警告を出す）
             || self.skills.for_plan(&self.plan).is_none()
-            // ほかのウィンドウで同じプランが直された（概要に読み直すボタンを出す）
-            || self.disk_changed
             || (self.plan.placements.is_empty() && !self.plan.events.is_empty())
     }
 

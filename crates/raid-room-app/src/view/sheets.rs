@@ -213,7 +213,7 @@ impl PlannerView {
         self.commit_inputs(cx);
         // ほかのウィンドウで直される前の古い中身を、シートに書かない
         if self.check_disk() {
-            self.status = "ほかのウィンドウでこのプランが直されています。読み直してから同期してください".into();
+            self.status = "上の「両方を合わせて保存」を押してから、同期してください".into();
             cx.notify();
             return;
         }

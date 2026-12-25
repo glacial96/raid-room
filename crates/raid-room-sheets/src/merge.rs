@@ -299,10 +299,25 @@ pub fn merge3(
     let mut plan: Plan = serde_json::from_value(out).unwrap_or_else(|_| remote.clone());
     plan.id_salt = local.id_salt.clone();
     drop_orphans(&mut plan, base, local, remote, book, &mut cx.notes);
+    keep_authors(&mut plan, local, remote);
     plan.fix_replies();
     plan.sort();
     tell_moved_takers(&plan, local, &mut cx.notes);
     (plan, cx.conflicts, cx.notes)
+}
+
+/// 片方が消した（返信を残して本文を空けた）コメントで、もう片方の直した本文を選んだら、書いた人もそちらのものにする。
+/// 項目ごとに合わせると、書いた人だけが消えたほうになる
+fn keep_authors(plan: &mut Plan, local: &Plan, remote: &Plan) {
+    for (removed, other) in [(local, remote), (remote, local)] {
+        for c in plan.comments.iter_mut().filter(|c| c.author.is_empty() && !c.is_removed()) {
+            if removed.comments.iter().any(|x| x.id == c.id && x.is_removed())
+                && let Some(o) = other.comments.iter().find(|x| x.id == c.id)
+            {
+                c.author = o.author.clone();
+            }
+        }
+    }
 }
 
 /// 相手がタンクを足した・消したために、T強を受ける人が変わったことを知らせる（攻撃ごとに、前と後）
@@ -407,7 +422,8 @@ fn drop_orphans(plan: &mut Plan, base: &Plan, local: &Plan, remote: &Plan, book:
     }
 
     // 手元にあったのに、付いていたものごと消えたメモ（自分で消したものは手元にない）
-    let gone: Vec<&raid_room_core::Comment> = local.comments.iter().filter(|c| plan.comments.iter().all(|x| x.id != c.id)).collect();
+    let gone: Vec<&raid_room_core::Comment> =
+        local.comments.iter().filter(|c| !c.is_removed() && plan.comments.iter().all(|x| x.id != c.id)).collect();
     let memos = |on: &dyn Fn(&CommentTarget) -> bool| -> Vec<String> {
         gone.iter().filter(|c| on(&c.target)).map(|c| format!("「{}」", c.body)).collect()
     };
@@ -902,5 +918,22 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert!(c[0].key.starts_with(&format!("replies:{a}|MT:answer:")), "{}", c[0].key);
         assert!(c[0].label.contains("MT の出欠"), "{}", c[0].label);
+    }
+
+    /// 片方が返信の付いたコメントを消し、もう片方が本文を直した: 直したほうを選べば、書いた人も残る
+    #[test]
+    fn a_rewritten_comment_keeps_its_author_when_the_other_side_removed_it() {
+        let mut b = Plan::default();
+        let id = b.add_comment(CommentTarget::Plan, "A", "散開");
+        b.add_reply(&id, "B", "了解");
+        let (mut l, mut r) = (b.clone(), b.clone());
+        l.comments[0].body = "散開は北".into();
+        r.remove_comment(&id);
+        let (book, none) = (SkillBook::bundled(), HashMap::new());
+        let (p, conflicts, _) = merge3(&b, &l, &r, &book, &none);
+        assert_eq!((p.comments[0].body.as_str(), p.comments[0].author.as_str(), conflicts.len()), ("散開は北", "A", 1));
+        let choices = HashMap::from([(conflicts[0].key.clone(), Choice::Remote)]);
+        let (p, _, _) = merge3(&b, &l, &r, &book, &choices);
+        assert!(p.comments[0].is_removed());
     }
 }

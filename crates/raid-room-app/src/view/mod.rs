@@ -26,6 +26,7 @@ use raid_room_store::{Storage, UiSettings};
 
 mod body;
 mod bound;
+mod disk;
 mod edit;
 mod fflogs_login;
 mod header;
@@ -157,8 +158,12 @@ pub struct PlannerView {
     patch_target: Option<String>,
     /// このウィンドウが最後に読んだ・保存したプランのファイルの中身（ほかのウィンドウが書いたかを見分ける）
     disk_text: Option<String>,
-    /// ほかのウィンドウ（もう1つ起動したアプリ）が同じプランを保存した。読み直すまで保存しない
+    /// ほかのウィンドウ（もう1つ起動したアプリ）が同じプランを保存した。合わせるまで保存しない（`disk.rs`）
     disk_changed: bool,
+    /// このウィンドウの編集が、まだファイルに入っていない（ほかのウィンドウとのぶつかり、書き込みの失敗）
+    unsaved: bool,
+    /// 保存できていないことを、閉じる前にもう知らせた（編集すると、また知らせる）
+    close_told: bool,
     conflicts: HashMap<String, f32>,
     /// 軽減が足りない攻撃（時刻順の ID。死ぬ見込みの攻撃は除く）
     shortfalls: Vec<String>,
@@ -333,16 +338,7 @@ impl PlannerView {
         let days = schedule::Days::new(window, cx);
         // 書きかけのまま閉じても、書いたものを残す
         let closing = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            closing
-                .update(cx, |this, cx| {
-                    let known = this.disk_changed;
-                    this.commit_inputs(cx);
-                    // ほかのウィンドウの編集とぶつかって保存できなかったら、1度は閉じずに知らせを見せる
-                    known || !this.disk_changed
-                })
-                .unwrap_or(true)
-        });
+        window.on_window_should_close(cx, move |window, cx| closing.update(cx, |this, cx| this.ready_to_close(window, cx)).unwrap_or(true));
         let room_id = meta.synced.as_ref().map(|s| s.spreadsheet_id.clone()).unwrap_or_else(|| raid_room_store::LOCAL_ROOM.to_string());
         let event_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("攻撃の名前"));
         let sub_ev = cx.subscribe_in(&event_name_input, window, |this, _, ev: &InputEvent, _, cx| {
@@ -379,6 +375,8 @@ impl PlannerView {
             patch_target: None,
             disk_text: storage.plan_file_text(&plan_id),
             disk_changed: false,
+            unsaved: false,
+            close_told: false,
             conflicts: HashMap::new(),
             shortfalls: Vec::new(),
             lethal: Vec::new(),
@@ -619,6 +617,7 @@ impl Render for PlannerView {
                 }),
             )
             .child(self.render_toolbar(cx))
+            .when(self.disk_changed, |d| d.child(self.render_disk_changed(cx)))
             .child(
                 div()
                     .flex_1()
@@ -644,7 +643,9 @@ impl Render for PlannerView {
             .when(!self.status.is_empty(), |d| {
                 d.child(
                     div()
-                        .h(px(26.0))
+                        // 知らせが何行かあれば、その分だけ高くする
+                        .min_h(px(26.0))
+                        .py_1()
                         .px_3()
                         .flex()
                         .items_center()
@@ -652,8 +653,8 @@ impl Render for PlannerView {
                         .bg(warn().opacity(0.12))
                         .text_xs()
                         .text_color(text_main())
-                        .child(Icon::new(Ic::CircleAlert).size(px(13.0)).text_color(warn()))
-                        .child(self.status.clone()),
+                        .child(Icon::new(Ic::CircleAlert).size(px(13.0)).flex_none().text_color(warn()))
+                        .child(div().min_w_0().child(self.status.clone())),
                 )
             })
     }

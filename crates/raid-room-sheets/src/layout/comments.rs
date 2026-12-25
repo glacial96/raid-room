@@ -88,6 +88,7 @@ pub const COMMENT_SNAP_HEADERS: [&str; 4] = ["書き出し:時刻", "書き出�
 /// - ID のない行と、行ごとコピーして直した行: 内容があれば新しいコメント
 /// - 「返信」の欄に書いた: その行のコメントへの返信を足す
 /// - 正本にあるのに、タブから行ごと消えたコメント: 削除
+/// - 削除したコメントに返信があれば、返信はその下に残す（[`Plan::remove_comment`]）
 /// - 時刻・メンバーが読めない: 対象を決めつけず、書かれたまま残して知らせる
 ///
 /// 列は1行目の名前で探す。見つからなければ Err（理由）
@@ -134,6 +135,8 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     let owners = whose(&lines, 0);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_COMMENTS, r, id)));
     let mut adds = Vec::new();
+    // 内容を空にした・行ごと消したコメント
+    let mut gone: Vec<String> = Vec::new();
     let skip: Vec<&str> = [C_ID, C_TARGET, C_REPLY_TO].map(|i| COMMENT_HEADERS[i]).into_iter().chain(COMMENT_SNAP_HEADERS).collect();
     let mut answers: Vec<Answer> = Vec::new();
     for (ri, row) in grid.iter().enumerate().skip(1) {
@@ -206,8 +209,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             continue; // ほかで消されたコメント
         }
         if body.is_empty() {
-            plan.comments.retain(|x| x.id != id);
-            out.removed += 1;
+            gone.push(id);
             continue;
         }
         let time = row.get(c_time).and_then(time_value);
@@ -247,11 +249,16 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             out.changed += 1;
         }
     }
-    // 行ごと消したコメント（返信を消すと返信だけ、返信先を消すと返信はふつうのコメントに）
-    let gone: Vec<String> = plan.comments.iter().filter(|x| !seen.contains(&x.id)).map(|x| x.id.clone()).collect();
-    for id in gone {
-        plan.comments.retain(|x| x.id != id);
-        out.removed += 1;
+    gone.extend(plan.comments.iter().filter(|x| !seen.contains(&x.id)).map(|x| x.id.clone()));
+    // 返信が残っていれば、元のコメントは「（消されたコメント）」として残る
+    let already: Vec<String> = plan.comments.iter().filter(|x| x.is_removed()).map(|x| x.id.clone()).collect();
+    for id in &gone {
+        plan.remove_comment(id);
+    }
+    let back = gone.iter().filter(|id| already.contains(id) && plan.comments.iter().any(|x| x.id == **id)).count();
+    out.removed += gone.len() - back;
+    if back > 0 {
+        out.warnings.push("「（消されたコメント）」の行は、返信があるあいだは残ります".to_string().into());
     }
     for (ri, target, body, author, reply, answer) in adds {
         let author = if author.is_empty() { SHEET_AUTHOR.to_string() } else { author };
