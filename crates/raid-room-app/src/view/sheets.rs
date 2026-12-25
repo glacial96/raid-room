@@ -17,8 +17,8 @@ pub(super) enum SheetBusy {
 pub(super) enum SheetConfirm {
     /// アプリとシートで同じところを違う内容に直している。1つずつ選んでもらう
     Conflicts(Vec<raid_room_sheets::Conflict>),
-    /// ほかの人が作ったシートを、アプリで使えるようにブラウザで選んでもらう
-    Allow,
+    /// ほかの人が作ったシートを、アプリで使えるようにブラウザで選んでもらう（シートの ID）
+    Allow(String),
     /// シートにプランがあり、どれと同期するか選んでもらう
     ChoosePlan(Vec<raid_room_sheets::PlanSummary>),
 }
@@ -559,15 +559,17 @@ impl PlannerView {
                             }
                         })),
                 )
-                .child(div().text_xs().text_color(text_faint()).child("または、使っているシートの URL を貼る"))
+                .child(div().text_xs().text_color(text_dim()).child("または、使っているシートの URL を貼る"))
                 .child(url_input);
         } else {
             let syncing = busy == Some(SheetBusy::Sync);
+            // 先にシートを選んでもらうあいだは、そちらを目立たせる
+            let pick_first = matches!(&self.sheets.confirm, Some(SheetConfirm::Allow(id)) if self.sheet_id(cx).as_ref() == Some(id));
             panel = panel.child(url_input).child(
                 div().flex().gap_2().child(
                     Button::new("sheet-sync")
                         .small()
-                        .primary()
+                        .when(!pick_first, |b| b.primary())
                         .icon(Ic::RefreshCw)
                         .label("同期")
                         .loading(syncing)
@@ -582,7 +584,9 @@ impl PlannerView {
         }
         match self.sheets.confirm.clone() {
             Some(SheetConfirm::Conflicts(cs)) => panel = panel.child(self.render_conflicts(cs, cx)),
-            Some(SheetConfirm::Allow) => panel = panel.child(self.render_allow(cx)),
+            // 別の URL に貼り替えたら出さない
+            Some(SheetConfirm::Allow(id)) if self.sheet_id(cx) == Some(id.clone()) => panel = panel.child(self.render_allow(cx)),
+            Some(SheetConfirm::Allow(_)) => {}
             Some(SheetConfirm::ChoosePlan(ps)) => panel = panel.child(self.render_choose_plan(ps, cx)),
             None => {}
         }

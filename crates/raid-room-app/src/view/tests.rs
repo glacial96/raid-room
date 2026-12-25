@@ -1012,8 +1012,19 @@ fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
     let scope = raid_room_sheets::auth::USER_SCOPE;
     std::fs::write(&token, format!(r#"{{"refresh_token":"r","scope":"{scope}"}}"#)).unwrap();
     let denied = raid_room_sheets::Error::Api("スプレッドシートが見つかりません: not found".into());
+    window
+        .update(cx, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                v.sheets.google = login(&token);
+                v.sheets.input.update(cx, |s, cx| s.set_value(ID, window, cx));
+                v.sheet_failed("other", &denied);
+                cx.notify();
+            })
+        })
+        .unwrap();
+    frame(cx, window);
+    assert!(!has(cx, window, "sheet-allow"), "別のシートの案内は出さない");
     view.update(cx, |v, cx| {
-        v.sheets.google = login(&token);
         v.sheet_failed(ID, &denied);
         cx.notify();
     });
@@ -1022,7 +1033,7 @@ fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
     // 選ばずに戻ったら、案内を残す
     view.update(cx, |v, cx| v.google_opened(Some(ID.into()), &[], true, cx));
     view.read_with(cx, |v, _| {
-        assert!(matches!(v.sheets.confirm, Some(super::sheets::SheetConfirm::Allow)));
+        assert!(matches!(v.sheets.confirm, Some(super::sheets::SheetConfirm::Allow(_))));
         assert!(v.sheets.msg.as_ref().is_some_and(|m| m.contains("選ばれなかった")));
     });
     view.update(cx, |v, cx| {
@@ -1032,7 +1043,12 @@ fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
         assert!(v.sheets.confirm.is_none() && v.sheets.msg.as_ref().is_some_and(|m| m.contains("編集者")));
         // 別のシートは、また選んでもらう
         v.sheet_failed("other", &denied);
-        assert!(matches!(v.sheets.confirm, Some(super::sheets::SheetConfirm::Allow)));
+        assert!(v.sheets.confirm.is_some());
+        // ログインし直したら（別のアカウントかもしれない）、同じシートでもまた選んでもらう
+        v.sheets.confirm = None;
+        v.google_opened(None, &[], false, cx);
+        v.sheet_failed(ID, &denied);
+        assert!(matches!(v.sheets.confirm, Some(super::sheets::SheetConfirm::Allow(_))));
     });
     let _ = std::fs::remove_dir_all(&dir);
 }

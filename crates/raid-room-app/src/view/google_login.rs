@@ -3,9 +3,6 @@
 use super::sheets::{SheetBusy, SheetConfirm};
 use super::*;
 
-/// シートを選ぶ画面が開いているあいだの案内。共有されているシートなら、一度もブラウザで開いていなくても出る（本物で確かめた）
-const PICK_HINT: &str = "ブラウザで、このシートを選んで許可してください。出ないときは、シートをブラウザで開けるか確かめてください。";
-
 /// 「アクセス権がない」「見つからない」（共有されていないシート）のエラーか
 fn is_access_error(e: &raid_room_sheets::Error) -> bool {
     matches!(e, raid_room_sheets::Error::Api(m) if m.contains("アクセス権がありません") || m.contains("見つかりません"))
@@ -61,10 +58,11 @@ impl PlannerView {
                     // 待つあいだに別のプランやシートに変えていたら、頼まれていない同期はしない
                     Ok(picked) => {
                         let same = this.plan_id == plan_id && this.sheet_id(cx) == sheet;
-                        this.google_opened(sheet, &picked, sync && same, cx);
+                        this.google_opened(sheet, &picked, sync && same && !canceled, cx);
                     }
                     // 自分でやめたのは、エラーとして見せない
                     Err(_) if canceled => {}
+                    Err(raid_room_sheets::Error::Auth(m)) => this.sheets.msg = Some(m),
                     Err(e) => this.sheets.msg = Some(e.to_string()),
                 }
                 cx.notify();
@@ -76,15 +74,16 @@ impl PlannerView {
 
     /// ブラウザから戻った。`sheet` は選んでほしかったシート、`picked` は選んだもの
     pub(super) fn google_opened(&mut self, sheet: Option<String>, picked: &[String], sync: bool, cx: &mut Context<Self>) {
+        // 別のアカウントかもしれないので、前に選んだものは忘れる
+        self.sheets.allowed = sheet.clone().filter(|id| picked.contains(id));
         match sheet {
-            Some(id) if !picked.contains(&id) => {
+            Some(id) if self.sheets.allowed.is_none() => {
                 self.sheets.msg = Some("シートが選ばれなかったので、まだ同期できません".into());
-                self.sheets.confirm = Some(SheetConfirm::Allow);
+                self.sheets.confirm = Some(SheetConfirm::Allow(id));
             }
-            sheet => {
+            _ => {
                 self.sheets.msg = Some("Google にログインしました".into());
-                if sheet.is_some() {
-                    self.sheets.allowed = sheet;
+                if self.sheets.allowed.is_some() {
                     self.sheets.clear_confirm();
                 }
                 if sync {
@@ -105,7 +104,7 @@ impl PlannerView {
     pub(super) fn sheet_failed(&mut self, sheet: &str, e: &raid_room_sheets::Error) {
         let user = matches!(&self.sheets.google, Some(Ok(g)) if g.user().is_some());
         if user && is_access_error(e) && self.sheets.allowed.as_deref() != Some(sheet) {
-            self.sheets.confirm = Some(SheetConfirm::Allow);
+            self.sheets.confirm = Some(SheetConfirm::Allow(sheet.to_string()));
         } else {
             self.sheets.msg = Some(self.explain_sheet_error(e));
         }
@@ -119,20 +118,34 @@ impl PlannerView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_xs().text_color(text_dim()).child("メンバーと共有するには、最初に一度だけ Google にログインします。"))
-            .child(div().text_xs().text_color(text_faint()).child("シートの URL をもらっているなら、先に貼ってください"))
+            .when(self.sheet_id(cx).is_none(), |d| {
+                d.child(div().text_xs().text_color(text_dim()).child("メンバーと共有するには、ログインが必要です"))
+                    .child(div().text_xs().text_color(text_dim()).child("もらったシートの URL があれば、先に貼る"))
+            })
             .child(url_input)
             .child(
-                Button::new("g-login")
-                    .primary()
-                    .icon(Ic::LogIn)
-                    .label("Google でログイン")
-                    .loading(waiting)
-                    .on_click(cx.listener(|this, _, _, cx| this.google_login(cx))),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("g-login")
+                            .flex_1()
+                            .primary()
+                            .icon(Ic::LogIn)
+                            .label("Google でログイン")
+                            .loading(waiting)
+                            .on_click(cx.listener(|this, _, _, cx| this.google_login(cx))),
+                    )
+                    .when(waiting, |d| d.child(self.render_google_cancel(cx))),
             )
             .when(waiting, |d| {
-                let hint = if picking { PICK_HINT } else { "開いたブラウザで Google にログインしてください" };
-                d.child(div().text_xs().text_color(text_dim()).child(hint)).child(div().flex().child(self.render_google_cancel(cx)))
+                let hint = if picking {
+                    "ブラウザで、このシートを選んで許可してください"
+                } else {
+                    "開いたブラウザで Google にログインしてください"
+                };
+                d.child(div().text_xs().text_color(text_dim()).child(hint))
             })
             .when_some(self.sheets.msg.clone(), |d, m| d.child(div().text_xs().child(m)))
     }
@@ -149,12 +162,7 @@ impl PlannerView {
             .p_2()
             .rounded_md()
             .bg(accent().opacity(0.10))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(text_main())
-                    .child("最初に一度だけ、このシートをブラウザで選んでください。アプリが使えるのは、選んだシートだけです。"),
-            )
+            .child(div().text_xs().text_color(text_main()).child("最初に一度だけ、ブラウザでこのシートを選びます"))
             .child(
                 div()
                     .flex()
@@ -173,7 +181,9 @@ impl PlannerView {
                     )
                     .when(waiting, |d| d.child(self.render_google_cancel(cx))),
             )
-            .when(waiting, |d| d.child(div().text_xs().text_color(text_dim()).child(PICK_HINT)))
+            .when(waiting, |d| {
+                d.child(div().text_xs().text_color(text_dim()).child("シートが出ないときは、シートをブラウザで開けるか確かめてください"))
+            })
     }
 
     fn render_google_cancel(&self, cx: &mut Context<Self>) -> impl IntoElement {
