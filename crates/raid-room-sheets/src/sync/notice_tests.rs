@@ -148,10 +148,10 @@ fn text_written_on_the_duty_tab_is_kept_as_a_note() {
     s.edit(|b| {
         let t = b.tab("担当");
         let r = t.cells.iter().position(|r| r.iter().any(|v| v == "ランパート")).unwrap();
-        t.put(r, 1, json!("ここは無敵")); // 上書き
-        t.put(r, 4, json!("ST も備える")); // 空いている欄
-        t.put(r + 1, 0, json!("表の下")); // 表の下
-        t.resize(true, true, 2, 3).unwrap(); // 行の挿入だけでは、書いたことにならない
+        t.put(r, 2, json!("ここは無敵")); // 上書き
+        t.put(r, 5, json!("ST も備える")); // 空いている欄
+        t.put(r + 1, 1, json!("表の下")); // 表の下
+        t.resize(true, true, 3, 4).unwrap(); // 行の挿入だけでは、書いたことにならない
     });
     let r = a.sync(&s);
     assert_eq!(r.sheet_edits.warnings.len(), 3, "{:?}", r.sheet_edits.warnings);
@@ -168,6 +168,37 @@ fn text_written_on_the_duty_tab_is_kept_as_a_note() {
         }
         assert!(b.tab("担当").cells.iter().flatten().all(|v| v != "ここは無敵"));
     }
+}
+
+/// 「担当」の表の外（左の名前の列と、上の案内）に書かれたものも、黙って消さない。行・列の挿入だけでは知らせない
+#[test]
+fn text_written_around_the_duty_table_is_kept_as_a_note() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let t = b.tab("担当");
+        t.resize(true, true, 0, 1).unwrap();
+        t.resize(true, false, 0, 1).unwrap();
+    });
+    let r = a.sync(&s);
+    assert!(r.sheet_edits.warnings.is_empty(), "{:?}", r.sheet_edits.warnings);
+    s.edit(|b| {
+        let t = b.tab("担当");
+        t.put(0, 0, json!("集合21時"));
+        t.put(0, 1, json!("案内を書き換えた"));
+        t.put(DUTY_HEAD_ROWS + 1, 0, json!("ST さん"));
+        t.put(DUTY_HEAD_ROWS + 2, 0, json!("名前の下"));
+    });
+    let r = a.sync(&s);
+    let texts = [("A1", "集合21時"), ("B1", "案内を書き換えた"), ("A5", "ST さん"), ("A6", "名前の下")];
+    assert_eq!(r.sheet_edits.warnings.len(), 4, "{:?}", r.sheet_edits.warnings);
+    for (cell, text) in texts {
+        assert!(r.sheet_edits.warnings.iter().any(|w| w.contains(&format!("{cell}: 「{text}」"))), "{:?}", r.sheet_edits.warnings);
+        assert!(noted(&mut s.book(), "担当", text), "{text}");
+    }
+    let note = |r: usize| s.book().tab("担当").paint(r, 0).cell()["note"].as_str().unwrap_or_default().to_string();
+    assert!(note(DUTY_HEAD_ROWS + 1).contains("ST さん"), "書いたセルに付く");
+    assert!((DUTY_HEAD_ROWS..DUTY_HEAD_ROWS + 3).any(|r| note(r).contains("名前の下")), "名前の列に付く");
+    assert!(a.sync(&s).sheet_edits.warnings.is_empty());
 }
 
 /// 出欠の答えと一言は、ひと組で選ぶ。片方の印に、もう片方の一言が付かない

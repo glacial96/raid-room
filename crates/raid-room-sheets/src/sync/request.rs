@@ -164,8 +164,6 @@ pub(super) fn write_rows(sheet: i64, rows: Vec<Vec<Value>>) -> Value {
 
 pub(super) struct TabSpec<'a> {
     pub(super) title: &'a str,
-    /// 並び位置（None なら動かさない）
-    pub(super) index: Option<usize>,
     pub(super) rows: usize,
     pub(super) cols: usize,
     pub(super) frozen_rows: usize,
@@ -183,10 +181,7 @@ pub(super) fn prepare_tab(existing: Option<&Value>, spec: &TabSpec, next_id: &mu
     let Some(sheet) = existing else {
         *next_id += 1;
         let id = *next_id;
-        let mut props = json!({ "sheetId": id, "title": spec.title, "hidden": spec.hidden, "gridProperties": grid });
-        if let Some(i) = spec.index {
-            props["index"] = json!(i);
-        }
+        let props = json!({ "sheetId": id, "title": spec.title, "hidden": spec.hidden, "gridProperties": grid });
         reqs.push(json!({ "addSheet": { "properties": props } }));
         return id;
     };
@@ -194,14 +189,11 @@ pub(super) fn prepare_tab(existing: Option<&Value>, spec: &TabSpec, next_id: &mu
     let whole = json!({ "sheetId": id });
     delete_rules(sheet, id, reqs);
     // 先に広げてから消す（書き込み範囲が収まるように）
-    let mut props = json!({ "sheetId": id, "title": spec.title, "hidden": spec.hidden, "gridProperties": grid });
-    let mut fields = "title,hidden,gridProperties(rowCount,columnCount,frozenRowCount,frozenColumnCount)".to_string();
-    if let Some(i) = spec.index {
-        props["index"] = json!(i);
-        fields.push_str(",index");
-    }
-    reqs.push(json!({ "updateSheetProperties": { "properties": props, "fields": fields } }));
+    let props = json!({ "sheetId": id, "title": spec.title, "hidden": spec.hidden, "gridProperties": grid });
+    let fields = "title,hidden,gridProperties(rowCount,columnCount,frozenRowCount,frozenColumnCount)";
+    // 固定する列の境目をまたぐ結合があると、固定できない
     reqs.push(json!({ "unmergeCells": { "range": whole } }));
+    reqs.push(json!({ "updateSheetProperties": { "properties": props, "fields": fields } }));
     reqs.push(json!({ "setDataValidation": { "range": whole } }));
     reqs.push(json!({ "updateCells": { "range": whole, "fields": "*" } }));
     reset_sizes(id, None, reqs);

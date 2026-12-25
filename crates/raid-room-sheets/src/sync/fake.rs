@@ -32,7 +32,7 @@ pub(super) struct Tab {
     cols: usize,
     protections: Vec<i64>,
     /// (ID, 鍵, 値)
-    metadata: Vec<(i64, String, String)>,
+    pub(super) metadata: Vec<(i64, String, String)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -233,6 +233,11 @@ impl Book {
                 (tab.rows, tab.cols) = (size("rowCount", tab.rows), size("columnCount", tab.cols));
                 tab.cells.truncate(tab.rows);
                 tab.cells.iter_mut().for_each(|r| r.truncate(tab.cols));
+                if let Some(to) = p["index"].as_u64() {
+                    let from = self.tabs.iter().position(|t| Some(t.id) == p["sheetId"].as_i64()).unwrap();
+                    let tab = self.tabs.remove(from);
+                    self.tabs.insert(to as usize, tab);
+                }
             }
             "insertDimension" | "deleteDimension" => {
                 let g = &q["range"];

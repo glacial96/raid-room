@@ -174,18 +174,18 @@ pub(super) struct Tab {
     rest: usize,
 }
 
-/// 表示用のタブを開く（`index` は並び位置。None なら動かさない）。今あるタブなら（`now` はその中身）、行と列をそろえ、書式・保護・入力規則を消す（値と、色とメモと、人が足した列はそのまま）。
+/// 表示用のタブを開く。今あるタブなら（`now` はその中身）、行と列をそろえ、書式・保護・入力規則を消す（値と、色とメモと、人が足した列はそのまま）。
 /// なければ作る。シートIDは変えないので、タブへのリンクは切れない
 pub(super) fn open_tab(
     existing: Option<&Value>,
     now: Option<(&Grid, &Paints)>,
-    (title, index): (&str, Option<usize>),
+    title: &str,
     shape: &Shape,
     next_id: &mut i64,
     reqs: &mut Vec<Value>,
 ) -> Tab {
     let (cols, frozen) = (shape.cols.len(), shape.frozen);
-    let spec = TabSpec { title, index, rows: shape.size(), cols, frozen_rows: frozen.0, frozen_cols: frozen.1, hidden: false };
+    let spec = TabSpec { title, rows: shape.size(), cols, frozen_rows: frozen.0, frozen_cols: frozen.1, hidden: false };
     let (Some(sheet), Some(now)) = (existing, now.filter(|g| !g.0.is_empty())) else {
         return shape.fresh(prepare_tab(existing, &spec, next_id, reqs));
     };
@@ -193,13 +193,9 @@ pub(super) fn open_tab(
     let id = props["sheetId"].as_i64().unwrap_or(0);
     let count = |k: &str| props["gridProperties"][k].as_u64().unwrap_or(0) as usize;
     delete_rules(sheet, id, reqs);
-    let mut new = json!({ "sheetId": id, "title": title, "hidden": false,
+    let new = json!({ "sheetId": id, "title": title, "hidden": false,
         "gridProperties": { "frozenRowCount": frozen.0, "frozenColumnCount": frozen.1 } });
-    let mut fields = "title,hidden,gridProperties(frozenRowCount,frozenColumnCount)".to_string();
-    if let Some(i) = index {
-        new["index"] = json!(i);
-        fields.push_str(",index");
-    }
+    let fields = "title,hidden,gridProperties(frozenRowCount,frozenColumnCount)";
     reqs.push(json!({ "updateSheetProperties": { "properties": new, "fields": fields } }));
     let tab = shape.align(id, now, (count("rowCount"), count("columnCount")), reqs);
     let table = grid_range(id, 0, tab.end, 0, cols);

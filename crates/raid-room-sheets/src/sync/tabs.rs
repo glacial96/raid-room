@@ -5,6 +5,10 @@ use raid_room_core::{Plan, Schedule, SkillBook, format_time};
 use serde_json::{Value, json};
 
 use super::align::Tab;
+use super::guide::{
+    ARRANGED_SINCE, DUTY_COLUMNS, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, DUTY_TABLE_HEAD, DUTY_WIDTH, attack_head, attack_head_style, duty_col,
+    duty_corner,
+};
 use super::paint::DutyPaints;
 use super::request::*;
 use crate::canon::RawTab;
@@ -17,14 +21,12 @@ use crate::layout::{
 use crate::member_view::{M_ID, M_JOB, M_NAME, M_SNAP, MEMBER_HEADERS, job_choices, snapshot as member_snapshot};
 use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
 
-/// 「担当」タブの見出しの行の数（だれの列か、時刻・スキル・攻撃）
-pub(super) const DUTY_HEAD_ROWS: usize = 2;
 /// 手で行を足せるよう、空行を残しておく
 pub(super) const SPARE_ROWS: usize = 40;
 /// メンバーのタブの空行（枠を足す用）
 pub(super) const MEMBER_SPARE_ROWS: usize = 8;
 /// メンバー名の見出しに付ける、書き方の案内
-pub(super) const HOW_TO_FILL: &str = "スキルを使い始める行にチェックを入れてください。効果が続く行は自動で色が付きます。\n\n対象を選ぶスキル（インターベンションなど）は、チェックの代わりに対象のメンバーを選んでください。\n\nメンバーの名前・ジョブ・並び順は「メンバー」タブで直せます。\n\n攻撃と関係ない時刻に入れたいときは、表の下の空いている行の「時間」に 1:23 のように書いて、チェックを入れてください。\n\n細かい時刻（何秒前か）はアプリで直せます。チェックの行を変えなければ、アプリで決めた時刻のまま残ります。\n\n同期すると、行は時刻順に並べ直されます（足した行も、その時刻の場所に移ります）。同期の直後は、行番号ではなく攻撃の名前と時間で探してください。";
+pub(super) const HOW_TO_FILL: &str = "対象を選ぶスキル（インターベンションなど）は、チェックの代わりに対象のメンバーを選んでください。\n\nメンバーの名前・ジョブ・並び順は「メンバー」タブで直せます。\n\n攻撃と関係ない時刻に入れたいときは、表の下の空いている行の「時間」に 1:23 のように書いて、チェックを入れてください。\n\n細かい時刻（何秒前か）はアプリで直せます。チェックの行を変えなければ、アプリで決めた時刻のまま残ります。\n\n同期すると、行は時刻順に並べ直されます（足した行も、その時刻の場所に移ります）。同期の直後は、行番号ではなく攻撃の名前と時間で探してください。";
 /// スキルのアイコン（FF Logs の画像配信）と、物理 / 魔法のアイコン
 pub(super) const ICON_BASE: &str = "https://assets.rpglogs.com/img/ff/abilities/";
 pub(super) const PHYSICAL_ICON: &str = "https://xivapi.com/i/060000/060011.png";
@@ -103,10 +105,11 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     let end = tab.end;
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let plain = Fmt::default();
+    let attack = attack_head();
     let mut fixed_heads = [""; FIXED_COLS];
     fixed_heads[COL_PHASE] = "フェーズ";
     fixed_heads[COL_TIME] = "時間";
-    fixed_heads[COL_NAME] = "ボスの攻撃";
+    fixed_heads[COL_NAME] = &attack;
     fixed_heads[COL_TYPE_ICON] = "種類";
     fixed_heads[COL_TAG] = "区分";
     fixed_heads[COL_DAMAGE] = "ダメージ";
@@ -118,14 +121,13 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         (0..FIXED_COLS).map(|_| cell("", &head)).collect(),
         (0..FIXED_COLS).map(|_| cell("", &head)).collect(),
     ];
-    hdr[0][COL_PHASE]["note"] = json!(
-        "フェーズの名前は直せます。途中の行に名前を書くと、その行から新しいフェーズになり、消すと前のフェーズに含まれます。\n始まりを動かすときは、名前を消して、始めたい行に同じ名前を書いてください。"
-    );
+    hdr[0][COL_NAME]["userEnteredFormat"]["wrapStrategy"] = json!("WRAP");
+    // フェーズの見出しにはメモを付けない。シートを開くと左上のセルが選ばれ、そのメモが開いて、書き方の案内に重なるため
     hdr[0][COL_TIME]["note"] = json!(
         "攻撃の時間を直すと、その行にチェックしたスキルも一緒に動きます。\n攻撃と関係ない時刻に入れたいときは、空いている行のこの列に時刻（例: 1:23）を書き、スキルの列にチェックを入れてください。"
     );
     hdr[0][COL_NAME]["note"] = json!(
-        "攻撃の名前は直せます。名前を消すと、次の同期で攻撃が消えます。\n空いている行に時間と名前を書くと、攻撃が増えます（種類・区分も選べます）。"
+        "名前を消すと、次の同期で攻撃も消えます。\n空いている行に時間と名前を書くと増えます。\n\nフェーズは、始まる行に名前を書きます。消すと、前のフェーズに入ります。"
     );
     hdr[0][COL_TYPE_ICON]["note"] = json!("物理 / 魔法。右のプルダウンで選び直せます。");
     hdr[0][COL_TAG]["note"] = json!("全体攻撃か、タンクへの強攻撃（T強）か。選び直せます。");
@@ -310,6 +312,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         put_row(&mut rows, tab.place(*row), out);
     }
     tab.write(rows, reqs);
+    reqs.push(attack_head_style(sheet, 0, COL_NAME));
 
     // 見出しの結合（固定列は縦に3行、メンバー名は横に）
     // 種類はアイコンとプルダウンの2列で1つの見出し
@@ -496,10 +499,10 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, ..Default::default() };
     let mut rows = vec![COMMENT_HEADERS.iter().chain(COMMENT_SNAP_HEADERS.iter()).map(|h| cell(h, &head)).collect::<Vec<_>>()];
-    rows[0][2]["note"] = json!("メンバー名か「全体」。新しい行を足すときは、時刻・メンバー・内容を書いてください。");
-    rows[0][4]["note"] = json!(
-        "新しいコメントは、空いている行に時刻・メンバー・内容を書きます（ID は空のまま）。\nメンバーを書くとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。\n行を消すとコメントも削除されます。"
-    );
+    // 開いたときに選ばれるセルなので、このメモは開いた人に最初から見える
+    rows[0][1]["note"] = json!("空いている行の「内容」に書くと増えます。\n攻撃のことなら、時刻（例: 1:23）も書きます。");
+    rows[0][2]["note"] = json!("メンバーを選ぶとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。");
+    rows[0][4]["note"] = json!("内容か行を消すと、コメントも削除されます。");
     for c in comments_in_order(plan, book) {
         let r = comment_row(plan, book, c);
         let mut row: Vec<Value> = vec![
@@ -585,7 +588,7 @@ pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, edits: &SheetEdits
 pub(super) fn duty_cells(plan: &Plan, book: &SkillBook) -> Vec<Vec<Value>> {
     let duties = duty_rows(plan, book);
     let n_rows = duties.iter().map(|(_, r)| r.len()).max().unwrap_or(0);
-    let mut grid: Vec<Vec<Value>> = vec![Vec::new(); DUTY_HEAD_ROWS + n_rows];
+    let mut grid: Vec<Vec<Value>> = vec![Vec::new(); DUTY_TABLE_HEAD + n_rows];
     let sub = Fmt { fg: Some(DIM_TEXT), size: Some(9), ..Default::default() };
     for (mid, rows) in &duties {
         let role = plan.member(mid).and_then(|m| m.role());
@@ -593,15 +596,13 @@ pub(super) fn duty_cells(plan: &Plan, book: &SkillBook) -> Vec<Vec<Value>> {
         grid[0].push(cell(&member_label(plan, mid), &head));
         grid[0].push(cell("", &head));
         grid[0].push(cell("", &head));
-        grid[1].push(cell("時刻", &sub));
-        grid[1].push(cell("スキル", &sub));
-        grid[1].push(cell("攻撃", &sub));
+        grid[1].extend(DUTY_COLUMNS.iter().map(|h| cell(h, &sub)));
         for i in 0..n_rows {
             let r = rows.get(i);
-            grid[DUTY_HEAD_ROWS + i]
+            grid[DUTY_TABLE_HEAD + i]
                 .push(cell(&r.map(|r| format_time(r.time)).unwrap_or_default(), &Fmt { center: true, ..Default::default() }));
-            grid[DUTY_HEAD_ROWS + i].push(cell(r.map(|r| r.skill.as_str()).unwrap_or(""), &Fmt { bold: true, ..Default::default() }));
-            grid[DUTY_HEAD_ROWS + i]
+            grid[DUTY_TABLE_HEAD + i].push(cell(r.map(|r| r.skill.as_str()).unwrap_or(""), &Fmt { bold: true, ..Default::default() }));
+            grid[DUTY_TABLE_HEAD + i]
                 .push(cell(r.map(|r| r.attack.as_str()).unwrap_or(""), &Fmt { fg: Some(DIM_TEXT), ..Default::default() }));
         }
     }
@@ -610,18 +611,23 @@ pub(super) fn duty_cells(plan: &Plan, book: &SkillBook) -> Vec<Vec<Value>> {
 
 /// 担当タブ: メンバーごとに「時刻・スキル・攻撃」の3列を横に並べる（読むだけ。読み込みでは使わない）。
 /// 毎回作り直すので、人が付けた色やメモ（`paints`）は、同じ担当の行に付け直す
+/// `grid` は案内の行と名前の列まで付けたもの（[`frame_duties`]）
 pub(super) fn duty_tab_requests(plan: &Plan, mut grid: Vec<Vec<Value>>, sheet: i64, paints: &DutyPaints, reqs: &mut Vec<Value>) {
-    let (n_rows, n_cols) = (grid.len(), plan.members.len() * 3);
-    paints.put_on(&mut grid);
+    let (n_rows, n_cols) = (grid.len(), duty_col(plan.members.len()));
+    paints.put_on(&mut grid, duty_corner(ARRANGED_SINCE));
     reqs.push(write_rows(sheet, grid));
-    for c in (0..n_cols).step_by(3) {
-        reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 0, 1, c, c + 3), "mergeType": "MERGE_ALL" } }));
+    if n_cols > DUTY_INDEX_COLS {
+        reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 0, 1, DUTY_INDEX_COLS, n_cols), "mergeType": "MERGE_ALL" } }));
+    }
+    reqs.push(col_width(sheet, 0, DUTY_INDEX_COLS, 136));
+    for c in (0..plan.members.len()).map(duty_col) {
+        reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 1, 2, c, c + DUTY_WIDTH), "mergeType": "MERGE_ALL" } }));
         reqs.push(col_width(sheet, c, c + 1, 52));
         // 最長のスキル名（「エウクラシア・プログノシスII」など）が切れない幅
         reqs.push(col_width(sheet, c + 1, c + 2, 200));
         reqs.push(col_width(sheet, c + 2, c + 3, 170));
         reqs.push(json!({ "updateBorders": {
-            "range": grid_range(sheet, 0, n_rows, c, c + 3),
+            "range": grid_range(sheet, 1, n_rows, c, c + DUTY_WIDTH),
             "left": { "style": "SOLID_MEDIUM", "color": rgb(0x9aa3b2) } } }));
     }
     reqs.push(text_format(grid_range(sheet, DUTY_HEAD_ROWS, n_rows, 0, n_cols)));
@@ -634,12 +640,8 @@ pub(super) fn duty_tab_requests(plan: &Plan, mut grid: Vec<Vec<Value>>, sheet: i
 pub(super) fn canon_tab_requests(existing: Option<&Value>, title: &str, tab: &RawTab, next_id: &mut i64, reqs: &mut Vec<Value>) {
     let grid = tab.to_grid();
     let cols = grid.iter().map(Vec::len).max().unwrap_or(1);
-    let id = prepare_tab(
-        existing,
-        &TabSpec { title, index: None, rows: grid.len() + 1, cols, frozen_rows: 1, frozen_cols: 0, hidden: true },
-        next_id,
-        reqs,
-    );
+    let id =
+        prepare_tab(existing, &TabSpec { title, rows: grid.len() + 1, cols, frozen_rows: 1, frozen_cols: 0, hidden: true }, next_id, reqs);
     reqs.push(text_format(grid_range(id, 0, grid.len() + 1, 0, cols)));
     let plain = Fmt::default();
     let rows: Vec<Vec<Value>> = grid.iter().map(|r| r.iter().map(|v| cell(v, &plain)).collect()).collect();
@@ -652,9 +654,8 @@ pub(super) fn schedule_tab_requests(schedule: &Schedule, members: &[String], tab
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = SCHEDULE_HEADERS.iter().map(|h| cell(h, &head)).chain(members.iter().map(|m| cell(m, &head))).collect();
-    header[S_DATE]["note"] = json!(
-        "空いている行に日付（例: 2027/1/8）を書くと、練習日が増えます。日付を消すと、その練習日は消えます。\n同期すると、日付の順に並べ直されます。"
-    );
+    header[S_DATE]["note"] = json!("出欠は、自分の名前の列で選びます。");
+    header[S_MEMO]["note"] = json!("練習日は、空いている行に日付（例: 1/8）を書くと増えます。日付を消すと、その練習日も消えます。");
     header[S_START]["note"] = json!("21:00 のように書きます");
     header[S_COUNT]["note"] = json!("○ の人数");
     if let Some(first) = header.get_mut(SCHEDULE_HEADERS.len()) {
