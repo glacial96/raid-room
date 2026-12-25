@@ -550,7 +550,7 @@ impl PlannerView {
     /// 枠やジョブを変えて、受ける人が分からなくなった T強の知らせ（`before` は変える前の `lost_takers`）
     fn retake_note(&self, before: usize) -> Option<String> {
         let n = self.plan.lost_takers().saturating_sub(before);
-        (n > 0).then(|| format!("T強 {n} 件は、受ける人が決まっていない状態になりました"))
+        (n > 0).then(|| format!("T強 {n} 件は、受ける人が未定になりました"))
     }
 
     /// 名前の入力欄を、選んでいるもの（攻撃・メンバー・プラン）に合わせる（描画の最初に呼ぶ）。

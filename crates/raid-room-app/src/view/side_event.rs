@@ -103,9 +103,9 @@ impl PlannerView {
             let takers: Option<Vec<String>> = self.plan.takers(ev).map(|t| t.iter().map(|m| m.id.clone()).collect());
             if choosable {
                 d = d.child(div().text_xs().text_color(text_dim()).child(if takers.is_some() {
-                    "受ける人（1人でも足りなければ「不足」）"
+                    "受ける人"
                 } else {
-                    "受ける人を選べます（今は、軽減の厚い方で判定）"
+                    "受ける人は未定（軽減の厚い方で判定）"
                 }));
             }
             for (mid, name) in tanks {
@@ -120,7 +120,6 @@ impl PlannerView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .when(choosable && takers.is_some() && !takes, |d| d.opacity(0.5))
                         .child(if choosable {
                             let (eid, tank) = (id.to_string(), mid.clone());
                             Button::new(SharedString::from(format!("taker-{mid}")))
@@ -136,12 +135,20 @@ impl PlannerView {
                         } else {
                             div().w(px(28.0)).font_weight(FontWeight::SEMIBOLD).child(name).into_any_element()
                         })
-                        .child(if c.invuln {
-                            div().text_color(good()).font_weight(FontWeight::SEMIBOLD).child("無敵").into_any_element()
-                        } else {
-                            coverage_value(ev.damage_type, c.physical, c.magic).into_any_element()
-                        })
-                        .child(icons),
+                        .child(
+                            // 受けない人の値は薄く（ボタンは押せるので薄くしない）
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(choosable && takers.is_some() && !takes, |d| d.opacity(0.5))
+                                .child(if c.invuln {
+                                    div().text_color(good()).font_weight(FontWeight::SEMIBOLD).child("無敵").into_any_element()
+                                } else {
+                                    coverage_value(ev.damage_type, c.physical, c.magic).into_any_element()
+                                })
+                                .child(icons),
+                        ),
                 );
             }
         } else {
