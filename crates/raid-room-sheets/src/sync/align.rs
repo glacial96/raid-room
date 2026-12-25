@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::paint::{FORMAT_FIELDS, PAINT_FIELDS, Paint, Paints};
 use super::request::*;
-use crate::layout::{Grid, cell_str};
+use crate::layout::{Grid, Unsorted, cell_str};
 
 /// 今の行（列）の1つが、何か
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -140,6 +140,8 @@ pub(super) struct Shape<'a> {
     pub(super) ours: &'a dyn Fn(&str) -> bool,
     /// 中身の持ち主が、隠し列の ID と違う行（今の行, 本当の ID。持ち主がなければ空）
     pub(super) adopted: Vec<(usize, String)>,
+    /// 一部の列だけが並べ替えられていたところ（中身の値は、もう戻してある。色と、人の足した列を戻す）
+    pub(super) unsorted: Option<Unsorted>,
     /// 読み取れなかった書き込みのある行（今の行）
     pub(super) kept: Vec<usize>,
     /// 表の下に残しておく空行の数
@@ -157,6 +159,7 @@ pub(super) struct Tab {
     paints: Paints,
     rows: Vec<Line>,
     cols: Vec<Line>,
+    unsorted: Option<Unsorted>,
     /// 行か列を挿入・削除した（式の中の番地が変わる）
     moved: bool,
     /// アプリが書く列の数
@@ -241,6 +244,7 @@ impl Shape<'_> {
             paints: Paints::new(),
             rows: Vec::new(),
             cols: Vec::new(),
+            unsorted: None,
             moved: false,
             n_cols: self.cols.len(),
             places,
@@ -297,7 +301,8 @@ impl Shape<'_> {
         // なくなる行の、人の列に書いてあるもの（途中に足した行、アプリで消した攻撃の行など）: 読み取れなかった行と同じく、表の下に残す
         let left = |r: &usize| {
             let gone = !self.kept.contains(r) && rows.lines.iter().all(|l| l.source() != Some(*r));
-            gone && theirs.iter().any(|c| !blank(at(now, *r, *c), false))
+            let from = |c: usize| self.unsorted.as_ref().map_or(*r, |u| u.source(*r, c));
+            gone && theirs.iter().any(|c| !blank(at(now, from(*c), *c), false))
         };
         let kept: Vec<usize> = self.kept.iter().copied().chain((self.head..table).filter(left)).collect();
 
@@ -352,6 +357,7 @@ impl Shape<'_> {
             paints: paints.clone(),
             rows: rows.lines,
             cols: cols.lines,
+            unsorted: self.unsorted.clone(),
             moved,
             n_cols: self.cols.len(),
             places,
@@ -471,6 +477,11 @@ impl Tab {
         row.old.is_some_and(|r| self.rows.iter().any(|l| l.from == Some(r)))
     }
 
+    /// もとの行・列にあるはずの中身が、今ある行（一部の列だけが並べ替えられていたら、別の行）
+    fn origin(&self, row: usize, col: usize) -> usize {
+        self.unsorted.as_ref().map_or(row, |u| u.source(row, col))
+    }
+
     /// 書く値（書かないセルは None）
     fn new_values(&self, rows: &[Vec<Value>]) -> Vec<Vec<Option<Value>>> {
         let Some(now) = &self.now else { return Vec::new() };
@@ -485,6 +496,7 @@ impl Tab {
             } else {
                 // 人が足した列: その行の中身を、行と一緒に移す
                 let (Some(sr), Some(sc)) = (row.source(), col.source().filter(|c| *c < width)) else { return None };
+                let sr = self.origin(sr, sc);
                 Some(if left { Value::Null } else { as_written(at(now, sr, sc)) }).filter(|v| !v.is_null())
             };
             let is_formula = want.as_ref().is_some_and(|w| w.get("formulaValue").is_some());
@@ -513,7 +525,12 @@ impl Tab {
         // 書かれた場所に残したままの、読めなかった行。理由は、はじめに書いたもののまま（元の値が書いてあることがある）
         let stays = |r: usize, row: &Line| row.old.is_some_and(|k| self.places.get(&k) == Some(&r));
         let cell = |r: usize, row: &Line, left: bool, (c, col): (usize, Line)| {
-            let was = if left { none.clone() } else { get(&self.paints, row.source(), col.source()) };
+            let was = if left {
+                none.clone()
+            } else {
+                let from = row.source().zip(col.source()).map(|(r, c)| self.origin(r, c));
+                get(&self.paints, from, col.source())
+            };
             let want = if c < self.n_cols {
                 let mut app = get(app, Some(r), Some(c));
                 if stays(r, row) {
