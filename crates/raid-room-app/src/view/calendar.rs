@@ -17,6 +17,8 @@ pub(super) struct Calendar {
     month: (i32, u32),
     /// 足す日として選んだ日。足すか選び直すまで残す（途中でほかを見ても、選び直さずに済むように）
     pub(super) picked: BTreeSet<String>,
+    /// 選んだ日を足す部屋（別の部屋に持ち越さない）
+    room: String,
     /// 足す練習日の開始・終了
     pub(super) clock: [Entity<InputState>; 2],
     /// カレンダーで日付を直している練習日
@@ -44,7 +46,7 @@ impl Calendar {
             })
         });
         // 月は、開くときに `show` で決める
-        Self { month: (2027, 1), picked: BTreeSet::new(), clock, moving: None, _subs }
+        Self { month: (2027, 1), picked: BTreeSet::new(), room: String::new(), clock, moving: None, _subs }
     }
 
     pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
@@ -71,8 +73,13 @@ impl PlannerView {
         self.commit_session_inputs(cx);
         if self.selection != Selection::NewSessions {
             let today = platform::today();
-            self.days.calendar.picked.retain(|d| *d >= today);
-            if self.days.calendar.picked.is_empty() {
+            let c = &mut self.days.calendar;
+            let same_room = c.room == self.room_id;
+            c.room.clone_from(&self.room_id);
+            c.picked.retain(|d| same_room && *d >= today);
+            if let Some(first) = c.picked.first().cloned() {
+                c.show(&first);
+            } else {
                 let last = self.room.schedule.sessions.last();
                 let next = last.and_then(|s| add_days(&s.date, 1)).filter(|d| *d > today).unwrap_or(today);
                 self.days.calendar.show(&next);
@@ -139,7 +146,8 @@ impl PlannerView {
             }
             Use::Move => {
                 let Some(id) = self.days.calendar.moving.take() else { return };
-                // 書きかけの時刻やメモを先に入れる。書きかけの日付は、いま選んだ日に変わる
+                // 書きかけの日付は、いま選んだ日に変わる。書きかけの時刻やメモは先に入れる
+                self.days.inputs[0].discard(cx);
                 self.commit_session_inputs(cx);
                 self.edit_schedule(cx, |schedule, _| {
                     if let Some(s) = schedule.get_mut(&id) {
@@ -147,7 +155,6 @@ impl PlannerView {
                     }
                     schedule.sort();
                 });
-                self.days.inputs[0].mark_stale();
             }
         }
         cx.notify();
@@ -277,7 +284,7 @@ impl PlannerView {
             if how == Use::Move {
                 return cell;
             }
-            let tip = SharedString::from(format!("この月の{name}曜をすべて選ぶ"));
+            let tip = SharedString::from(format!("この月の{name}曜をすべて選ぶ・外す"));
             cell.bg(surface())
                 .cursor_pointer()
                 .hover(|d| d.bg(surface_hover()))

@@ -1250,6 +1250,21 @@ fn a_month_of_practice_is_added_from_the_calendar(cx: &mut TestAppContext) {
     });
     click(cx, window, format!("day-{yesterday}"));
     assert!(picked(cx).is_empty());
+    // 選んだ日は、閉じて開いても残るが、別の部屋には持ち越さない
+    click(cx, window, "month-next");
+    click(cx, window, "month-next");
+    click(cx, window, "pick-every-day");
+    let chosen = picked(cx);
+    assert!(!chosen.is_empty());
+    click(cx, window, "schedule-add");
+    click(cx, window, "schedule-add");
+    assert_eq!(picked(cx), chosen);
+    view.update(cx, |v, _| {
+        v.selection = Selection::None;
+        v.open_room("ほかの部屋".into());
+    });
+    click(cx, window, "schedule-add");
+    assert!(picked(cx).is_empty());
 }
 
 /// 練習日の日付を、カレンダーで選び直す。書きかけのメモも一緒に入る
@@ -1260,7 +1275,11 @@ fn a_practice_moves_to_a_day_picked_on_the_calendar(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.add_sessions(&["2090-01-10".to_string()].into(), "21:00", "", cx));
     frame(cx, window);
     cx.update_window(window.into(), |_, window, cx| {
-        view.update(cx, |v, cx| v.days.inputs[3].input.update(cx, |s, cx| s.set_value("零式4層", window, cx)))
+        view.update(cx, |v, cx| {
+            v.days.inputs[3].input.update(cx, |s, cx| s.set_value("零式4層", window, cx));
+            v.days.inputs[0].input.update(cx, |s, cx| s.set_value("来月", window, cx));
+            v.commit_session_inputs(cx);
+        })
     })
     .unwrap();
     click(cx, window, "session-calendar");
@@ -1271,6 +1290,7 @@ fn a_practice_moves_to_a_day_picked_on_the_calendar(cx: &mut TestAppContext) {
         let s = &v.room.schedule.sessions[0];
         assert_eq!((s.date.as_str(), s.memo.as_str()), ("2090-02-03", "零式4層"));
         assert_eq!(v.days.inputs[0].input.read(cx).value().to_string(), "2090/2/3");
+        assert!(v.days.inputs[0].refusal(cx).is_none() && v.status.is_empty(), "書きかけの読めない日付は捨てる: {}", v.status);
     });
     assert!(!has(cx, window, "day-2090-02-03"), "選んだらカレンダーを閉じる");
 }
