@@ -23,14 +23,15 @@
 |---|---|
 | [specs/sheet-sync.md](specs/sheet-sync.md) | スプレッドシートの正本・同期・合わせ方を変える |
 | [specs/sheet-layout.md](specs/sheet-layout.md) | 「軽減表」タブの見た目・列・行を変える |
-| [specs/schedule.md](specs/schedule.md) | 部屋・日程・出欠を変える、部屋に1つのデータを足す |
+| [specs/rooms.md](specs/rooms.md) | 部屋に入る・作る・移る、左の列、初めの画面を変える |
+| [specs/schedule.md](specs/schedule.md) | 日程・出欠を変える、部屋に1つのデータを足す |
 | [specs/mine.md](specs/mine.md) | 「自分」の選び方・目立たせ方を変える |
 | [specs/party-slots.md](specs/party-slots.md) | 枠（ジョブ未定・空き・人数）を変える |
 | [specs/hp-check.md](specs/hp-check.md) | HP・バリアの判定を変える |
 | [specs/tankbuster-takers.md](specs/tankbuster-takers.md) | T強の判定（だれが受けるか）を変える |
 | [specs/usable-skills.md](specs/usable-skills.md) | 攻撃のパネルの「この攻撃に使える軽減」の中身・見せ方を変える |
 | [specs/practice-review.md](specs/practice-review.md) | ログとの照合・まとめて照合を変える |
-| [specs/live-review.md](specs/live-review.md) | ライブログの「直前の回」（ワイプの直後の振り返り）を変える |
+| [specs/live-review.md](specs/live-review.md) | 「振り返り」と「ログから軽減を見る」を変える |
 | [specs/web.md](specs/web.md) | Web 版を始める |
 
 ## 進め方（`process/`）

@@ -51,7 +51,7 @@ pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<P
     let versions = lib.versions();
     let from_book = lib.for_plan(plan).ok_or_else(|| {
         format!(
-            "このプランはパッチ {} の定義で作られていますが、このアプリにはその定義がありません。新しい版のアプリにしてください",
+            "この軽減表はパッチ {} の定義で作られていますが、このアプリにはその定義がありません。新しい版のアプリにしてください",
             plan.game_version
         )
     })?;

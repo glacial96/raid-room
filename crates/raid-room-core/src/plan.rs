@@ -644,7 +644,7 @@ impl Plan {
         let version = format_version_of(&v);
         if version > FORMAT_VERSION {
             return Err(serde_json::Error::custom(format!(
-                "新しい版のアプリで保存されたプランです（保存形式 {version}、このアプリは {FORMAT_VERSION} まで）。アプリを新しい版にしてください"
+                "新しい版のアプリで保存された軽減表です（保存形式 {version}、このアプリは {FORMAT_VERSION} まで）。アプリを新しい版にしてください"
             )));
         }
         let mut plan: Self = serde_json::from_value(v)?;

@@ -334,7 +334,7 @@ pub async fn preview(sheets: &Sheets, skills: &SkillLibrary, plan_id: &str) -> R
     let f = fetch(sheets).await?;
     let mut warnings = Vec::new();
     let mut plan =
-        f.canon.read_plan(plan_id, &mut warnings).ok_or_else(|| Error::Format(format!("シートにプラン {plan_id} がありません")))?;
+        f.canon.read_plan(plan_id, &mut warnings).ok_or_else(|| Error::Format(format!("シートに軽減表 {plan_id} がありません")))?;
     let mut edits = SheetEdits { warnings: warnings.into_iter().map(Into::into).collect(), ..Default::default() };
     let broken = apply_views(&f, plan_id, skills, &mut plan, &mut edits)?;
     edits.warnings.extend(broken.iter().map(|(_, kind, r)| format!("{}: {r}", kind.label()).into()));
@@ -522,7 +522,7 @@ enum Planned<R> {
 pub(crate) fn book_for<'a>(skills: &'a SkillLibrary, plan: &Plan) -> Result<&'a SkillBook, Error> {
     skills.for_plan(plan).ok_or_else(|| {
         Error::Format(format!(
-            "このプランは新しいパッチ（{}）のスキル定義で作られています。アプリを新しい版にしてから同期してください",
+            "この軽減表は新しいパッチ（{}）のスキル定義で作られています。アプリを新しい版にしてから同期してください",
             plan.game_version
         ))
     })

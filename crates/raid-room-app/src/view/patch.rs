@@ -29,9 +29,9 @@ impl PlannerView {
         let version = self.plan_patch();
         let color = if known { text_dim() } else { danger() };
         let tip: SharedString = if known {
-            format!("このプランのスキル定義のパッチ: {version}").into()
+            format!("この軽減表のスキル定義のパッチ: {version}").into()
         } else {
-            format!("このプランはパッチ {version} のスキル定義で作られています。このアプリにはその定義がないので、新しい版のアプリにしてください").into()
+            format!("この軽減表はパッチ {version} のスキル定義で作られています。このアプリにはその定義がないので、新しい版のアプリにしてください").into()
         };
         div()
             .flex()

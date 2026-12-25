@@ -36,7 +36,7 @@
 2. core: データと計算、テスト。保存形式に足す項目は `#[serde(default)]`
 3. sheets: 正本タブ（`canon.rs`）→ 表示用のタブと人の編集の当て方 → 合わせ方（`merge.rs`）→ 流れ（`sync/`）
 4. store: 手元に保存するものがあれば
-5. app: `view/<機能>.rs` に画面、`view/tests.rs` に操作のテスト、左端の列にアイコン
+5. app: `view/<機能>.rs` に画面、`view/tests.rs` に操作のテスト、部屋のものなら左の列（`sidebar.rs`）に行
 
 画面の状態は、機能のファイルに構造体を置き、`PlannerView` には1項目だけ足す（見本: `live.rs` の `LiveLog`、`side_comments.rs` の `CommentBox`、`schedule.rs` の `Days`）。入力欄と購読もその構造体の `new` で作り、ほかのファイルから触るものだけ `pub(super)` にする。`PlannerView` に直接置くのは、開いているプランと部屋、選択、スクロールのような、どの機能も使うものだけ。
 入力欄を足したら、`view/mod.rs` の `input_focused`（入力中の Delete や矢印が、選んでいる攻撃や軽減に効かないように）、`bound.rs` の `commit_inputs`（閉じる・同期の前に確定する）、`edit.rs` の `names_stale` にも足す。
@@ -59,14 +59,14 @@
 - 足すだけの項目は `#[serde(default)]` にして、版は上げない。消した項目（コメントの `resolved`）は読み飛ばす
 - ID は文字列で、プランの中だけで一意（`p12`、`c3`）。アプリで足したものは末尾に起動ごとのでたらめな文字列が付く（`p12x7k`）。2人が別々のアプリで同時に足しても ID がぶつからないように
 
-### 部屋と日程（`schedule.md`）
+### 部屋と日程（`rooms.md`・`schedule.md`）
 
 部屋 ＝ 1つのスプレッドシート。日程・出欠（`Schedule`・`Session`・`Reply`。`raid-room-core` の `schedule.rs`）は部屋に1つで、プランとは別に持つ。
-出欠はメンバーの名前で結ぶ。手元では部屋ごとのファイル（`storage::Room`: 部屋の名前、日程、前回の同期の控え）。シートとつないでいないプランは「この PC」の部屋。
+出欠はメンバーの名前で結ぶ。手元では部屋ごとのファイル（`storage::Room`: 部屋の名前と変えた名前、日程、前回の同期の控え、部屋から外したプラン）。部屋に出していないプランは「自分だけ」（`LOCAL_ROOM`）。
 
 ### PlanMeta（その PC だけのもの。共有しない）
 
-シートの URL、シートの中のプランの ID（`sheet_plan`）、最後に同期した状態（`synced`。次の同期で、アプリで直したところを見分ける控え）、隠しているメンバー。
+入っている部屋（`room`）、シートの中のプランの ID（`sheet_plan`）、最後に同期した状態（`synced`。次の同期で、アプリで直したところを見分ける控え）、隠しているメンバー。
 
 ### SkillLibrary（パッチごとの SkillBook）
 
@@ -79,9 +79,9 @@
 | もの | 場所（Windows） | 備考 |
 |---|---|---|
 | プラン | `%LOCALAPPDATA%\RaidRoom\plans\<ID>.json` と `.meta.json` | 編集のたびに自動保存 |
-| 部屋（日程） | `%LOCALAPPDATA%\RaidRoom\rooms\<シートの ID>.json`（つないでいなければ `local.json`） | 編集のたびに自動保存 |
+| 部屋（日程） | `%LOCALAPPDATA%\RaidRoom\rooms\<シートの ID>.json`（部屋に入っていなければ `local.json`） | 編集のたびに自動保存 |
 | 練習日の控え | `%LOCALAPPDATA%\RaidRoom\practice\<プランの ID>.json` | 「まとめて照合」のたびに保存。共有しない（`specs/practice-review.md`） |
-| 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後に開いたプラン、部屋ごとの「自分」の名前 |
+| 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後にいた部屋と開いたプラン、入ったことのある部屋、部屋ごとの「自分」の名前 |
 | FF Logs のログイン | `%APPDATA%\RaidRoom\fflogs.toml`（自分のクライアントの ID）と `fflogs_token.json` | ログインしたときに保存。ログアウトするとトークンだけ消す |
 | Google のトークン | `%APPDATA%\RaidRoom\google_token.json` | リフレッシュトークンとスコープ |
 | スキルアイコン | `%LOCALAPPDATA%\RaidRoom\icons\` | 初回に FF Logs の画像配信から取得 |
@@ -142,16 +142,18 @@
 | `time_input.rs` | 選んでいる攻撃・スキルの時刻を打ち込む欄 |
 | `mine.rs` | 「自分」を選ぶ、自分の担当 |
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
-| `sheets.rs`・`google_login.rs`・`plans.rs` | スプレッドシート、Google のログインとシートを選ぶところ、プランの一覧 |
-| `schedule.rs` | 部屋の名前、左端の機能の列、日程の画面と練習日のパネル |
+| `room.rs`・`sidebar.rs`・`start.rs` | 部屋に入る・作る・移る、左の列、初めの画面 |
+| `sheets.rs`・`google_login.rs` | 部屋の同期とそのパネル、Google のログインとシートを選ぶところ |
+| `plans.rs` | プランを開く・足す・複製・部屋に出す・削除 |
+| `schedule.rs` | 日程の画面と練習日のパネル |
 | `schedule_history.rs` | 日程の元に戻す / やり直し（部屋ごと。画面に依存しない） |
-| `live.rs` | ライブログの「直前の回」（保存しない） |
+| `live.rs` | 「振り返り」と「ログから軽減を見る」（保存しない） |
 | `patch.rs` | スキル定義のパッチを見る・変える |
 | `bound.rs` | 入力欄と、選んでいるものの名前の結び付け。書いて確定する欄は `bound_field` で出し、`commit_inputs` で確定する |
-| `tests.rs` | ヘッドレスのウィンドウでクリックして確かめるテスト |
+| `tests.rs`・`room_tests.rs` | ヘッドレスのウィンドウでクリックして確かめるテスト |
 
 - `PlannerView` は、共通の状態と、機能ごとの構造体を持つ（「機能を足すときの型」）。プランの変更は `changed()` を通し、そこで保存・元に戻す用の記録・分析の再計算をする
-- 通信の途中でプランを切り替えさせない（結果の書き先を取り違えないため）
+- 通信の途中でプランや部屋を切り替えさせない（結果の書き先を取り違えないため）
 
 ## 未決の設計
 

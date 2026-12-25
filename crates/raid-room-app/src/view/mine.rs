@@ -112,7 +112,7 @@ impl PlannerView {
                                 cx.notify();
                             }))),
                     )
-                    .when(empty, |d| d.child(div().text_xs().text_color(text_dim()).child("このプランには、まだ担当がありません")))
+                    .when(empty, |d| d.child(div().text_xs().text_color(text_dim()).child("この軽減表には、まだ担当がありません")))
                     .child(self.render_duties(&m.id, true, cx))
                     .into_any_element()
             }

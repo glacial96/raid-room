@@ -324,6 +324,10 @@ impl PlannerView {
                             cx.open_url(&url);
                         }
                     })))
+                    .child(menu_item("room-panel", Ic::RefreshCw, "同期の知らせとログイン").on_click(menu.act(|this, _, cx| {
+                        this.selection = Selection::Sheets;
+                        cx.notify();
+                    })))
                     .child(div().h(px(1.0)).bg(line()))
                     .children(known)
                     .child(

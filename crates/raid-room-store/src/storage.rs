@@ -81,7 +81,7 @@ impl Storage {
                         if raid_room_core::format_version_of(&v) <= raid_room_core::FORMAT_VERSION {
                             return None;
                         }
-                        format!("{}（新しい版のアプリが必要）", v["title"].as_str().unwrap_or("プラン"))
+                        format!("{}（新しい版のアプリが必要）", v["title"].as_str().unwrap_or("軽減表"))
                     }
                 };
                 let meta = self.load_meta(&id);
@@ -99,7 +99,7 @@ impl Storage {
 
     /// プランを読む（読めなければ理由）
     pub fn load_plan(&self, id: &str) -> Result<Plan, String> {
-        let text = self.store.read_text(Area::Data, &plan_key(id)).ok_or("プランが見つかりません")?;
+        let text = self.store.read_text(Area::Data, &plan_key(id)).ok_or("軽減表が見つかりません")?;
         let mut plan = Plan::from_json(&text).map_err(|e| e.to_string())?;
         plan.sort();
         Ok(plan)

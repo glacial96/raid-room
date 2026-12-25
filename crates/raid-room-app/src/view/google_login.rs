@@ -89,7 +89,7 @@ impl PlannerView {
                 this.sheets.busy = None;
                 let canceled = this.sheets.cancel.take().is_none();
                 match result {
-                    Ok(picked) => this.google_opened(sheet, &picked, Some(then).filter(|_| !canceled), cx),
+                    Ok(picked) => this.google_opened(sheet, &picked, (!canceled).then_some(then), cx),
                     // 自分でやめたのは、エラーとして見せない
                     Err(_) if canceled => {}
                     Err(raid_room_sheets::Error::Auth(m)) => this.sheets.msg = Some(m),
