@@ -45,6 +45,10 @@ pub fn surface() -> Hsla {
 pub fn surface_hover() -> Hsla {
     pick(0x262b35, 0xcbd0d8)
 }
+/// 倒れていた間の帯（ログを映した表）
+pub fn down_band() -> Hsla {
+    text_faint().opacity(0.22)
+}
 /// 区切り線（最小限にしか使わない）
 pub fn line() -> Hsla {
     pick(0x22262e, 0xc5cad2)

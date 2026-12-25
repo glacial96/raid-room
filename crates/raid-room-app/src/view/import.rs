@@ -251,7 +251,7 @@ impl PlannerView {
                 self.review_log = None;
                 self.plan = imported;
                 self.selection = Selection::Import;
-                self.lanes.clear();
+                self.board.lanes.clear();
                 self.names_stale();
                 self.changed(cx);
             }

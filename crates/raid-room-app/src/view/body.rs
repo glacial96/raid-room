@@ -2,24 +2,24 @@
 
 use super::*;
 
-impl PlannerView {
+impl Table<'_> {
     // ─── 描画: 本体 ───
 
     /// いま見えている時間の範囲（上下に1画面分の余裕を持たせる）。
     /// 画面外の要素を作らないことで、スクロールやマウス移動を軽くする。
     pub(super) fn visible_range(&self, window: &Window) -> (f32, f32) {
         let view_h = f32::from(window.viewport_size().height);
-        let top = -f32::from(self.scroll.offset().y);
-        let lo = self.t0 + (top - view_h) / self.pps;
-        let hi = self.t0 + (top + view_h * 2.0) / self.pps;
+        let top = -f32::from(self.board.scroll.offset().y);
+        let lo = self.board.t0 + (top - view_h) / self.board.pps;
+        let hi = self.board.t0 + (top + view_h * 2.0) / self.board.pps;
         (lo, hi)
     }
 
-    pub(super) fn render_body(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_body(&self, window: &Window, cx: &mut Context<PlannerView>) -> impl IntoElement {
         let (vis_lo, vis_hi) = self.visible_range(window);
         let end = self.plan.end_time().max(60.0);
         let content_h = self.y_of(end + 40.0);
-        let bounds_cell = self.body_bounds.clone();
+        let bounds_cell = self.board.body_bounds.clone();
 
         let mut content = div()
             .relative()
@@ -27,18 +27,20 @@ impl PlannerView {
             .h(px(content_h))
             .child(canvas(move |bounds, _, _| bounds_cell.set(bounds), |_, _, _, _| {}).absolute().size_full())
             // 攻撃の列の空きをダブルクリック → 攻撃を追加（攻撃の行はこの上に重なるので、行のクリックとは混ざらない）
-            .child(div().id("event-lane").test_support().absolute().left(px(TIME_W)).top_0().w(px(EVENT_W)).h_full().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                    if ev.click_count < 2 {
-                        return;
-                    }
-                    let t = (this.time_at_window_y(ev.position.y) * 10.0).round() / 10.0;
-                    let id = this.plan.add_event("新しい攻撃", t, DamageType::Magic);
-                    this.selection = Selection::Event(id);
-                    this.changed(cx);
-                }),
-            ));
+            .when(self.editable(), |d| {
+                d.child(div().id("event-lane").test_support().absolute().left(px(TIME_W)).top_0().w(px(EVENT_W)).h_full().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        if ev.click_count < 2 {
+                            return;
+                        }
+                        let t = (this.shown_board().time_at_window_y(ev.position.y) * 10.0).round() / 10.0;
+                        let id = this.plan.add_event("新しい攻撃", t, DamageType::Magic);
+                        this.selection = Selection::Event(id);
+                        this.changed(cx);
+                    }),
+                ))
+            });
 
         content = self.paint_grid(content, (vis_lo, vis_hi), end);
 
@@ -48,7 +50,7 @@ impl PlannerView {
 
         // メンバー列（左3列は固定、ここだけ横スクロール）
         let mut members_area = div().absolute().left(px(LEFT_W)).right_0().top_0().h(px(content_h)).overflow_hidden();
-        let mut x = -self.h_off;
+        let mut x = -self.board.h_off;
         for m in self.visible_members() {
             let w = self.column_width(&m.id);
             members_area = members_area.child(self.render_member_column(&m.id, x, w, content_h, (vis_lo, vis_hi), cx));
@@ -69,7 +71,7 @@ impl PlannerView {
             }
             let dx = if ev.modifiers.shift { if x != 0.0 { x } else { y } } else { x };
             if dx != 0.0 && (ev.modifiers.shift || x.abs() > y.abs()) {
-                this.set_h_off(this.h_off - dx);
+                this.set_h_off(this.shown_board().h_off - dx);
                 cx.stop_propagation();
             }
             // 縦スクロールでも描く範囲を更新する
@@ -84,19 +86,19 @@ impl PlannerView {
             .w_full()
             .bg(bg())
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .track_scroll(&self.board.scroll)
             .child(content)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !*hovered {
-                    this.hover_t = None;
+                    this.shown_board_mut().hover_t = None;
                     cx.notify();
                 }
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                 if this.drag.is_none() {
-                    let t = (this.time_at_window_y(ev.position.y) * 10.0).round() / 10.0;
-                    if this.hover_t != Some(t) {
-                        this.hover_t = Some(t);
+                    let t = (this.shown_board().time_at_window_y(ev.position.y) * 10.0).round() / 10.0;
+                    if this.shown_board().hover_t != Some(t) {
+                        this.shown_board_mut().hover_t = Some(t);
                         cx.notify();
                     }
                     return;
@@ -111,7 +113,7 @@ impl PlannerView {
                 if dy.abs() < 3.0 && !drag.moved {
                     return;
                 }
-                let new_t = this.snap(drag.start_time + dy / this.pps);
+                let new_t = this.snap(drag.start_time + dy / this.board.pps);
                 let id = drag.id.clone();
                 if let Some(d) = this.drag.as_mut() {
                     d.moved = true;
@@ -161,7 +163,7 @@ impl PlannerView {
             let takers = self.plan.takers(ev).unwrap_or_else(|| self.plan.members.iter().filter(|m| m.is_tank()).collect());
             let mut barrier = false;
             for (i, raid_room_core::Member { id, name, .. }) in takers.into_iter().enumerate() {
-                let c = member_coverage_at(&self.plan, &self.book, id, ev.time);
+                let c = member_coverage_at(self.plan, self.book, id, ev.time);
                 barrier |= !c.barriers.is_empty();
                 let v = if c.invuln { 1.0 } else { c.for_type(ev.damage_type) };
                 let value = if c.invuln { "無敵".to_string() } else { pct(v) };
@@ -173,9 +175,9 @@ impl PlannerView {
                     .child(div().text_color(text_dim()).font_weight(FontWeight::NORMAL).child(name.clone()))
                     .child(div().text_color(coverage_color(v)).child(value));
             }
-            (raid_room_core::event_coverage(&self.plan, &self.book, ev).0, barrier)
+            (raid_room_core::event_coverage(self.plan, self.book, ev).0, barrier)
         } else {
-            let cov = coverage_at(&self.plan, &self.book, ev.time);
+            let cov = coverage_at(self.plan, self.book, ev.time);
             let types: &[DamageType] = match ev.damage_type {
                 DamageType::Physical => &[DamageType::Physical],
                 DamageType::Magic => &[DamageType::Magic],
@@ -196,9 +198,17 @@ impl PlannerView {
             tip.push("バリアあり".into());
             pill = pill.child(Icon::new(Ic::ShieldPlus).size(px(11.0)).text_color(accent()));
         }
+        // 予定の軽減率は、画面の数字（%）で見て、実際より高いときだけ添える
+        if let Some(p) = self.log.and_then(|l| l.planned.get(&ev.id)).map(|p| p.coverage).filter(|p| *p > value && pct(*p) != pct(value)) {
+            tip.push(format!("予定: {}", pct(p)));
+            // タンクが2人並ぶ行には入りきらないので、ツールチップだけに出す
+            if tip.len() == 2 {
+                pill = pill.child(div().text_color(warn()).font_weight(FontWeight::NORMAL).child(format!("予定 {}", pct(p))));
+            }
+        }
         // HP の判定: 倒れる見込みならドクロ、余裕がなければハート（どちらでもなければ何も足さない）
         let mut bg = coverage_color(value);
-        if let Some(s) = self.hp.get(&ev.id).filter(|s| self.ui.show_hp && (s.lethal() || s.risky())) {
+        if let Some(s) = self.board.hp.get(&ev.id).filter(|s| self.ui.show_hp && (s.lethal() || s.risky())) {
             let name = self.plan.member(&s.member_id).map(|m| m.name.clone()).unwrap_or_default();
             let color = if s.lethal() { danger() } else { warn() };
             tip.push(super::side_event::hp_summary(&name, s));
@@ -218,11 +228,11 @@ impl PlannerView {
         w: f32,
         h: f32,
         (vis_lo, vis_hi): (f32, f32),
-        cx: &mut Context<Self>,
+        cx: &mut Context<PlannerView>,
     ) -> impl IntoElement {
         let member = self.plan.member(member_id).cloned().expect("member");
         let color = member_color(&member);
-        let lanes = self.lanes.get(member_id).cloned().unwrap_or_default();
+        let lanes = self.board.lanes.get(member_id).cloned().unwrap_or_default();
         let mid = member_id.to_string();
         let lane_w = self.lane_w();
         let icon_only = self.icon_only();
@@ -236,24 +246,27 @@ impl PlannerView {
             .top_0()
             .w(px(w))
             .h(px(h))
-            .cursor_crosshair()
             .child(div().absolute().left(px(2.0)).top_0().w(px(w - 4.0)).h_full().bg(if self.is_me(&member) {
                 my_column(color)
             } else {
                 column()
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    let t = this.snap(this.time_at_window_y(ev.position.y));
-                    this.selection = Selection::Slot { member_id: mid.clone(), time: t };
-                    this.focus.focus(window, cx);
-                    cx.notify();
-                }),
-            );
+            .when(self.editable(), |d| {
+                d.cursor_crosshair().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        let t = this.snap(this.board.time_at_window_y(ev.position.y));
+                        this.selection = Selection::Slot { member_id: mid.clone(), time: t };
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    }),
+                )
+            });
+        // 倒れていた間は、スキルの後ろに帯を敷く
+        col = self.paint_downs(col, member_id, w);
 
         // 選択中の空き枠
-        if let Selection::Slot { member_id: sel, time } = &self.selection
+        if let Selection::Slot { member_id: sel, time } = &self.app.selection
             && sel == member_id
         {
             col = col.child(
@@ -278,10 +291,10 @@ impl PlannerView {
             );
         }
 
-        let selected = match &self.selection {
-            Selection::Placement(id) => Some(id.clone()),
+        let selected = match &self.app.selection {
+            Selection::Placement(id) | Selection::LogUse(id) => Some(id.clone()),
             // 照合の一覧で押した行の軽減
-            Selection::Import => self.review_log.as_ref().and_then(|l| l.pointed.as_ref()?.1.clone()),
+            Selection::Import => self.app.review_log.as_ref().and_then(|l| l.pointed.as_ref()?.1.clone()),
             _ => None,
         };
 
@@ -291,25 +304,34 @@ impl PlannerView {
                 continue;
             }
             let Some(skill_lane) = lanes.iter().position(|l| l == &p.skill_id) else { continue };
-            let lane = if self.compact() { self.packed.get(&p.id).copied().unwrap_or(0) } else { skill_lane };
+            let lane = if self.compact() { self.board.packed.get(&p.id).copied().unwrap_or(0) } else { skill_lane };
             let lx = COL_PAD + lane as f32 * lane_w + 1.0;
             let y = self.y_of(p.time);
-            let conflict = self.conflicts.get(&p.id).copied();
+            let conflict = self.board.conflicts.get(&p.id).copied();
+            let slip = self.slip_of(&p.id);
             let is_sel = selected.as_deref() == Some(p.id.as_str());
             // 名前つき表示では、チップと帯を列の幅いっぱいにする（列の空白を埋め、時間の帯を読みやすく）
             let band_w = if icon_only { chip_h } else { lane_w - 8.0 };
-            let look = ChipLook { lx, y, band_w, chip_h, color, icon_only, is_sel, conflict };
+            let look = ChipLook { lx, y, band_w, chip_h, color, icon_only, is_sel, conflict, slip };
             col = self.paint_placement(col, p, skill, look, cx);
         }
+        col = self.paint_unused(col, member_id, &lanes, (vis_lo, vis_hi), cx);
         col.children(self.render_memos(member_id, w, (vis_lo, vis_hi), cx))
     }
 
     /// 置いたスキル1つ（効果時間の帯・リキャストの線・チップ・競合の残り秒数）
-    fn paint_placement(&self, mut col: Div, p: &raid_room_core::Placement, skill: &Skill, look: ChipLook, cx: &mut Context<Self>) -> Div {
-        let ChipLook { lx, y, band_w, chip_h, color, icon_only, is_sel, conflict } = look;
+    fn paint_placement(
+        &self,
+        mut col: Div,
+        p: &raid_room_core::Placement,
+        skill: &Skill,
+        look: ChipLook<'_>,
+        cx: &mut Context<PlannerView>,
+    ) -> Div {
+        let ChipLook { lx, y, band_w, chip_h, color, icon_only, is_sel, conflict, slip } = look;
 
         // 効果時間（帯）
-        let dur_h = (skill.duration * self.pps).max(chip_h);
+        let dur_h = (skill.duration * self.board.pps).max(chip_h);
         if skill.duration > 0.0 {
             col = col.child(div().absolute().left(px(lx)).top(px(y)).w(px(band_w)).h(px(dur_h)).rounded_md().bg(color.opacity(
                 match (is_sel, theme::is_dark()) {
@@ -330,19 +352,20 @@ impl PlannerView {
                     .left(px(lx + band_w / 2.0 - 0.5))
                     .top(px(start))
                     .w(px(1.0))
-                    .h(px((y + skill.recast * self.pps - start).max(0.0)))
+                    .h(px((y + skill.recast * self.board.pps - start).max(0.0)))
                     .bg(if conflict.is_some() { danger().opacity(0.7) } else { color.opacity(0.22) }),
             );
         }
         // チップ
         let pid = p.id.clone();
         let start_time = p.time;
+        let (select, editable) = (self.placement_selection(), self.editable());
         let ring = if is_sel {
             Some(accent())
         } else if conflict.is_some() {
             Some(danger())
         } else {
-            None
+            slip.map(|_| warn())
         };
         let mut chip = div()
             .id(ElementId::Name(format!("chip-{}", p.id).into()))
@@ -354,11 +377,11 @@ impl PlannerView {
             .items_center()
             .rounded_md()
             .overflow_hidden()
-            .cursor_grab()
+            .map(|d| if self.editable() { d.cursor_grab() } else { d.cursor_pointer() })
             .shadow_sm()
             .when_some(ring, |d, c| d.border_2().border_color(c));
         // 名前つき表示では、チップの帯に正式名称を出す（1行に全部収まるときだけ。途中で切れた名前は出さない）
-        chip = chip.w(px(band_w)).bg(color).child(self.icon(skill, chip_h));
+        chip = chip.w(px(band_w)).bg(color).child(self.app.icon(skill, chip_h));
         let name_in_chip = !icon_only && skill.name.chars().count() as f32 * 10.5 <= band_w - chip_h - 6.0;
         if name_in_chip {
             {
@@ -388,21 +411,32 @@ impl PlannerView {
         }
         chip = chip
             .tooltip({
-                let tip = format!("{}　{}\n{}", skill.name, format_time(p.time), skill_summary(skill));
+                let mut tip = format!("{}　{}\n{}", skill.name, format_time(p.time), skill_summary(skill));
+                if let Some(s) = slip {
+                    tip.push_str(&format!("\n{}", super::log_marks::slip_text(&s.kind)));
+                }
                 move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
             })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    this.selection = Selection::Placement(pid.clone());
-                    this.drag = Some(Drag { id: pid.clone(), start_y: f32::from(ev.position.y), start_time, moved: false });
+                    this.selection = select(pid.clone());
+                    if editable {
+                        this.drag = Some(Drag { id: pid.clone(), start_y: f32::from(ev.position.y), start_time, moved: false });
+                    }
                     this.focus.focus(window, cx);
                     cx.stop_propagation();
                     cx.notify();
                 }),
             );
         col = col.child(chip);
-        if let Some(at) = conflict {
+        // チップの下の短い文字（リキャストの残り、予定より早い・遅い）
+        let below = match (conflict, slip) {
+            (Some(at), _) => Some((format!("{}{:.0}秒", if icon_only { "" } else { "あと" }, at - p.time), danger())),
+            (None, Some(s)) => super::log_marks::slip_label(&s.kind, icon_only).map(|text| (text, warn())),
+            (None, None) => None,
+        };
+        if let Some((text, color)) = below {
             col = col.child(
                 div()
                     .absolute()
@@ -410,18 +444,24 @@ impl PlannerView {
                     .top(px(y + chip_h + 2.0))
                     .px_1()
                     .rounded_sm()
-                    .bg(danger())
+                    .bg(color)
                     .text_size(px(10.0))
                     .text_color(on_bubble())
                     .whitespace_nowrap()
-                    .child(if icon_only { format!("{:.0}秒", at - p.time) } else { format!("あと{:.0}秒", at - p.time) }),
+                    .child(text),
             );
         }
         col
     }
 
     /// メンバー列の右端のメモ欄（その人へのメモと、その人のスキルへのコメント）
-    pub(super) fn render_memos(&self, member_id: &str, w: f32, (vis_lo, vis_hi): (f32, f32), cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_memos(
+        &self,
+        member_id: &str,
+        w: f32,
+        (vis_lo, vis_hi): (f32, f32),
+        cx: &mut Context<PlannerView>,
+    ) -> Vec<AnyElement> {
         let mut items: Vec<(f32, &raid_room_core::Comment, Selection)> = Vec::new();
         // 返信は返信先のカードに数だけ出す
         for c in self.plan.comments.iter().filter(|c| c.reply_to.is_none()) {
@@ -456,7 +496,7 @@ impl PlannerView {
             if t < vis_lo || t > vis_hi {
                 continue;
             }
-            let is_sel = self.selection == sel;
+            let is_sel = self.app.selection == sel;
             let mut tip = format!("{}  {}", format_time(t), c.line());
             for r in self.plan.replies_to(&c.id) {
                 tip.push_str(&format!("\n  ↳ {}", r.line()));
@@ -514,7 +554,7 @@ impl PlannerView {
 
 /// チップの描き方（`paint_placement` に渡す）
 #[derive(Clone, Copy)]
-struct ChipLook {
+struct ChipLook<'a> {
     /// 左端と上端（列の中の位置）
     lx: f32,
     y: f32,
@@ -527,4 +567,6 @@ struct ChipLook {
     is_sel: bool,
     /// リキャストが間に合わないとき、使えるようになる時刻
     conflict: Option<f32>,
+    /// 予定とのずれ（ログを映した表だけ）
+    slip: Option<&'a raid_room_core::Slip>,
 }

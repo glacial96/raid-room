@@ -22,7 +22,7 @@ impl PlannerView {
         self.plan.members.iter().find(|m| m.name == name)
     }
 
-    pub(super) fn is_me(&self, m: &raid_room_core::Member) -> bool {
+    fn is_me(&self, m: &raid_room_core::Member) -> bool {
         self.my_member().is_some_and(|me| me.id == m.id)
     }
 
@@ -55,18 +55,21 @@ impl PlannerView {
 
     /// メンバーの列が見えるところまで、横にスクロールする
     pub(super) fn scroll_to_member(&mut self, id: &str) {
+        let table = self.table();
         let mut x = 0.0;
-        for m in self.visible_members() {
+        for m in table.visible_members() {
             if m.id == id {
                 break;
             }
-            x += self.column_width(&m.id);
+            x += table.column_width(&m.id);
         }
-        let w = self.column_width(id);
+        let w = table.column_width(id);
         // 右のパネルがこれから開くなら、その分だけ狭くなる
-        let view = self.viewport_members_width() - if self.side_visible() { 0.0 } else { SIDE_W };
-        if x < self.h_off || x + w > self.h_off + view {
-            self.h_off = x.min((self.members_width() - view).max(0.0));
+        let view = table.viewport_members_width() - if self.side_visible() { 0.0 } else { SIDE_W };
+        let max = (table.members_width() - view).max(0.0);
+        let board = self.shown_board_mut();
+        if x < board.h_off || x + w > board.h_off + view {
+            board.h_off = x.min(max);
         }
     }
 

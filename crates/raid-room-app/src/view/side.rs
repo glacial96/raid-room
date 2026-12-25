@@ -35,7 +35,7 @@ impl PlannerView {
                 panel_div = panel_div.child(self.render_comments(CommentTarget::Placement(id), cx));
             }
             Selection::Event(id) => {
-                if let Some(el) = self.render_event_detail(&id, cx) {
+                if let Some(el) = self.table().render_event_detail(&id, cx) {
                     panel_div = panel_div.child(el);
                 }
                 panel_div = panel_div.child(self.render_comments(CommentTarget::Event(id), cx));
@@ -77,6 +77,8 @@ impl PlannerView {
                     )
                     .child(self.render_comments(CommentTarget::Plan, cx));
             }
+            Selection::LogEvent(id) => panel_div = panel_div.children(self.render_log_event(&id, cx)),
+            Selection::LogUse(id) => panel_div = panel_div.children(self.render_log_use(&id)),
             Selection::None => {
                 panel_div = panel_div.child(self.render_overview(cx));
             }
@@ -145,7 +147,7 @@ impl PlannerView {
         let skill = self.book.get(&p.skill_id)?;
         let member = self.plan.member(&p.member_id)?;
         let color = member_color(member);
-        let conflict = self.conflicts.get(id).copied();
+        let conflict = self.board.conflicts.get(id).copied();
         Some(
             div()
                 .flex()
@@ -240,7 +242,8 @@ impl PlannerView {
     }
 
     pub(super) fn render_overview(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut confs: Vec<_> = self.conflicts.iter().filter_map(|(id, at)| self.plan.placement(id).map(|p| (p.clone(), *at))).collect();
+        let mut confs: Vec<_> =
+            self.board.conflicts.iter().filter_map(|(id, at)| self.plan.placement(id).map(|p| (p.clone(), *at))).collect();
         confs.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
         let mut list = div().flex().flex_col().gap_1();
         for (p, at) in confs {
@@ -269,7 +272,7 @@ impl PlannerView {
                     .child(stat(Ic::Hourglass, format!("{:.0}", at - t), danger()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selection = Selection::Placement(pid.clone());
-                        this.scroll_to_time(t);
+                        this.board.scroll_to_time(t);
                         cx.notify();
                     })),
             );

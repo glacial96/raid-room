@@ -484,7 +484,7 @@ fn short_attack_offers_skills_to_add_on_the_spot(cx: &mut TestAppContext) {
     let before = view.read_with(cx, |v, _| v.plan.placements.len());
     click(cx, window, "cand-m1-reprisal");
     click(cx, window, "cand-m2-whm_temperance");
-    let (after, sel, short) = view.read_with(cx, |v, _| (v.plan.placements.len(), v.selection.clone(), v.shortfalls.clone()));
+    let (after, sel, short) = view.read_with(cx, |v, _| (v.plan.placements.len(), v.selection.clone(), v.board.shortfalls.clone()));
     assert_eq!(after, before + 2);
     assert_eq!(sel, Selection::Event("e1".into()), "選択は攻撃のまま（続けて足せる）");
     assert!(short.is_empty());
@@ -501,10 +501,10 @@ fn fit_all_switches_to_compact_icons_and_back(cx: &mut TestAppContext) {
         v.ui.icon_only = false;
     });
     click(cx, window, "fit-all");
-    assert!(view.read_with(cx, |v, _| v.compact() && v.icon_only()));
+    assert!(view.read_with(cx, |v, _| v.table().compact() && v.table().icon_only()));
     click(cx, window, "fit-all");
     // 元の表示（スキル別・名前つき）に戻る
-    assert!(view.read_with(cx, |v, _| !v.compact() && !v.icon_only()));
+    assert!(view.read_with(cx, |v, _| !v.table().compact() && !v.table().icon_only()));
 }
 
 #[gpui_kit::test]
@@ -726,10 +726,10 @@ fn pressing_a_deviation_shows_whose_and_which(cx: &mut TestAppContext) {
     view.update(cx, |v, _| v.selection = Selection::Import);
     plan.placement_mut(&far).unwrap().time += 5.0;
     import_done(cx, window, &view, super::ImportMode::Compare, Ok(raid_room_fflogs::Fetched::Done(plan)));
-    assert_eq!(view.read_with(cx, |v, _| v.h_off), 0.0);
+    assert_eq!(view.read_with(cx, |v, _| v.board.h_off), 0.0);
     click(cx, window, "rev-0");
     view.read_with(cx, |v, _| {
-        assert!(v.h_off > 0.0, "右の端の人の列まで動く");
+        assert!(v.board.h_off > 0.0, "右の端の人の列まで動く");
         assert_eq!(v.review_log.as_ref().unwrap().pointed.as_ref().unwrap().1.as_ref(), Some(&far));
         assert_eq!(v.selection, Selection::Import, "一覧は残る");
     });
@@ -953,12 +953,12 @@ fn hp_check_is_hidden_until_turned_on(cx: &mut TestAppContext) {
     assert!(has(cx, window, "show-hp"), "HP の分かる攻撃があるので切り替えのボタンを出す");
     assert!(!has(cx, window, "lethal"), "初めは出さない");
     // 出さないあいだは、今までどおり「軽減が足りない攻撃」に数える
-    assert!(view.read_with(cx, |v, _| v.shortfalls.contains(&"e1".to_string())));
+    assert!(view.read_with(cx, |v, _| v.board.shortfalls.contains(&"e1".to_string())));
     click(cx, window, "show-hp");
     view.read_with(cx, |v, _| {
         assert!(v.ui.show_hp);
-        assert_eq!(v.lethal, vec!["e1".to_string()]);
-        assert!(!v.shortfalls.contains(&"e1".to_string()));
+        assert_eq!(v.board.lethal, vec!["e1".to_string()]);
+        assert!(!v.board.shortfalls.contains(&"e1".to_string()));
     });
     frame(cx, window);
     assert!(has(cx, window, "lethal"));
@@ -2131,7 +2131,7 @@ fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppCont
     assert_eq!(view.read_with(cx, |v, _| v.my_member().map(|m| m.id.clone())), Some("m8".to_string()));
     assert!(has(cx, window, format!("duty-{mine}")), "担当が並ぶ");
     assert!(!has(cx, window, "duty-p1"), "ほかの人の担当は出ない");
-    assert!(view.read_with(cx, |v, _| v.h_off > 0.0), "右の端にある自分の列まで動く");
+    assert!(view.read_with(cx, |v, _| v.board.h_off > 0.0), "右の端にある自分の列まで動く");
     click(cx, window, format!("duty-{mine}"));
     assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Mine, "押しても一覧は残る");
     // 名前を変えても自分のまま。選んだことは設定に残り、プランは変わらない
@@ -2156,66 +2156,105 @@ fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppCont
     assert_eq!(view.read_with(cx, |v, _| v.my_name().map(str::to_string)), Some("MT".to_string()));
 }
 
-/// ライブログの直前の回。`names`: ログの攻撃の名前（20秒と60秒）
-fn live_pull(id: u64, names: [&str; 2]) -> raid_room_fflogs::LatestPull {
+/// 1回分のログ。`names`: ログの攻撃の名前（20秒と60秒）
+fn log_pull(names: [&str; 2]) -> raid_room_core::Pull {
     let mut log = small_plan();
     log.placements.clear();
     for (e, n) in log.events.iter_mut().zip(names) {
         e.name = n.into();
     }
-    raid_room_fflogs::LatestPull { fight: fight(id, 3), pull: raid_room_core::Pull { plan: log, downs: Vec::new() } }
+    raid_room_core::Pull { plan: log, downs: Vec::new() }
 }
 
-fn live_report() -> raid_room_fflogs::ReportRef {
-    raid_room_fflogs::ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight: None }
+/// レポート「abc」の戦闘 `ids`（新しい順）のうち、いちばん新しいものを読んだ
+fn show_log(cx: &mut TestAppContext, view: &Entity<PlannerView>, against_plan: bool, ids: &[u64], pull: Option<raid_room_core::Pull>) {
+    let fights = ids.iter().map(|id| fight(*id, *id as usize)).collect();
+    let listed = raid_room_fflogs::Listed { fights, picked: ids.first().copied(), log: pull };
+    let report = raid_room_fflogs::ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight: None };
+    view.update(cx, |v, cx| v.live_fetched(against_plan, (report, false), Ok(listed), cx));
 }
 
+/// 「振り返り」は、読むだけの軽減表。予定とのずれを重ね、攻撃のパネルから軽減表へ移って直せる
 #[gpui_kit::test]
-fn latest_pull_is_shown_against_the_plan_and_opens_the_attack(cx: &mut TestAppContext) {
-    use raid_room_core::{DeviationKind, MarkState};
-    use raid_room_fflogs::Latest;
+fn a_review_is_a_read_only_plan_with_the_slips(cx: &mut TestAppContext) {
+    use raid_room_core::DeviationKind;
     let (window, view) = open(cx, small_plan());
     let before = view.read_with(cx, |v, _| v.plan.to_json());
     // 取っているあいだに軽減表へ移っても、画面は変えない
-    view.update(cx, |v, cx| v.live_fetched(true, &live_report(), Ok(Latest::New(live_pull(7, ["全体攻撃", "強攻撃"]))), cx));
+    show_log(cx, &view, true, &[7], Some(log_pull(["全体攻撃", "強攻撃"])));
     assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan));
     click(cx, window, "tab-review");
     frame(cx, window);
-    assert!(view.read_with(cx, |v, _| v.review.table.compared));
-    assert!(has(cx, window, "live-summary") && has(cx, window, "live-row-1"));
-    // 予定していたランパートを使っていない
+    assert!(has(cx, window, "live-summary") && has(cx, window, "mhead-m1"));
+    assert!(!has(cx, window, "event-lane"), "攻撃は足せない");
+    // 予定していたランパートを使っていない。軽減が足りない攻撃は、軽減表と同じボタンで回れる
     view.read_with(cx, |v, _| {
-        let marks = &v.review.table.rows[1].cells[0].marks;
-        assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0].state, MarkState::Missed(DeviationKind::Missing));
-        assert_eq!(v.plan.to_json(), before, "プランは変えない");
+        assert!(v.review.view.compared);
+        assert_eq!(v.review.view.slips.iter().map(|s| s.kind.clone()).collect::<Vec<_>>(), vec![DeviationKind::Missing]);
+        assert_eq!(v.review.board.shortfalls, vec!["e1".to_string(), "e2".to_string()]);
     });
-    // 行を押すと、軽減表のその攻撃へ
-    click(cx, window, "live-row-1");
+    click(cx, window, "shortfalls");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::LogEvent("e1".into()));
+    click(cx, window, "shortfalls");
+    frame(cx, window);
+    assert!(has(cx, window, "log-slips"));
+    // 選んだまま編集のキーを押しても、軽減表は変わらない（攻撃の ID は軽減表と同じ）
+    for key in ["down", "delete", "ctrl-z"] {
+        cx.simulate_keystrokes(window.into(), key);
+    }
+    assert_eq!(view.read_with(cx, |v, _| v.plan.to_json()), before);
+    // 軽減表のその攻撃へ
+    click(cx, window, "log-open-plan");
     assert!(view.read_with(cx, |v, _| v.mode == super::Mode::Plan && v.selection == Selection::Event("e2".into())));
     // 違うボスのログなら、比べずに使ったものだけを出す
-    view.update(cx, |v, cx| v.live_fetched(true, &live_report(), Ok(Latest::New(live_pull(8, ["別の攻撃", "ほかの攻撃"]))), cx));
+    show_log(cx, &view, true, &[8, 7], Some(log_pull(["別の攻撃", "ほかの攻撃"])));
     click(cx, window, "tab-review");
     frame(cx, window);
-    assert!(view.read_with(cx, |v, _| !v.review.table.compared && v.review.table.rows.iter().all(|r| r.cells[0].marks.is_empty())));
+    assert!(view.read_with(cx, |v, _| !v.review.view.compared && v.review.view.slips.is_empty()));
     assert!(has(cx, window, "live-other-boss"), "予定どおりだったと取り違えないように、比べていないと伝える");
+}
+
+/// 最新でない回も選べる。一度読んだ回は問い合わせずに出し、最新の回を取ると最新に戻る
+#[gpui_kit::test]
+fn older_pulls_can_be_picked(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "tab-review");
+    show_log(cx, &view, true, &[7], Some(log_pull(["全体攻撃", "強攻撃"])));
+    show_log(cx, &view, true, &[8, 7], Some(log_pull(["別の攻撃", "ほかの攻撃"])));
+    let first = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.review.view.plan.events[0].name.clone());
+    assert_eq!(first(cx), "別の攻撃");
+    click(cx, window, "live-older");
+    assert_eq!(first(cx), "全体攻撃");
+    assert!(view.read_with(cx, |v, _| !v.ff_setup_open), "もう読んだ回なので、FF Logs にはつながない");
+    // 一覧からも選べる
+    click(cx, window, "live-fights-btn");
+    click(cx, window, "live-fight-8");
+    assert_eq!(first(cx), "別の攻撃");
+    click(cx, window, "live-older");
+    // 最新が読んだ回のままなら、中身は取らずに出す
+    show_log(cx, &view, true, &[8, 7], None);
+    assert_eq!(first(cx), "別の攻撃");
+    // 選んでいた攻撃は、別の回では別のもの
+    view.update(cx, |v, _| v.selection = Selection::LogEvent("e1".into()));
+    click(cx, window, "live-older");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::None);
 }
 
 /// 部屋や軽減表と関係なく、ログに入っていた軽減を見られる。軽減表と同じボスでも比べない。振り返りのログとは混ざらない
 #[gpui_kit::test]
 fn a_log_can_be_read_without_a_plan(cx: &mut TestAppContext) {
     use super::Mode;
-    use raid_room_fflogs::Latest;
     let (window, view) = open(cx, small_plan());
     click(cx, window, "mode-log");
-    let pull = live_pull(7, ["全体攻撃", "強攻撃"]);
-    view.update(cx, |v, cx| v.live_fetched(false, &live_report(), Ok(Latest::New(pull)), cx));
+    show_log(cx, &view, false, &[7], Some(log_pull(["全体攻撃", "強攻撃"])));
     frame(cx, window);
-    assert!(has(cx, window, "live-row-1") && !has(cx, window, "live-other-boss"));
-    view.read_with(cx, |v, _| assert!(!v.log.table.compared && v.log.table.columns.len() == 2 && v.review.table.rows.is_empty()));
-    // 行を押しても、関係のない軽減表へは移らない
-    click(cx, window, "live-row-1");
-    assert!(view.read_with(cx, |v, _| v.mode == Mode::Log));
+    assert!(has(cx, window, "live-summary") && has(cx, window, "mhead-m1") && !has(cx, window, "live-other-boss"));
+    view.read_with(cx, |v, _| assert!(!v.log.view.compared && v.log.view.plan.members.len() == 2 && v.review.view.plan.members.is_empty()));
+    // 攻撃を選んでも、関係のない軽減表への入口は出ない
+    click(cx, window, "shortfalls");
+    frame(cx, window);
+    assert!(view.read_with(cx, |v, _| v.mode == Mode::Log && v.selection == Selection::LogEvent("e1".into())));
+    assert!(has(cx, window, "side") && !has(cx, window, "log-open-plan"));
     // FF Logs の接続が済んだら、軽減表に取り込むパネルを残さない
     view.update(cx, |v, _| {
         v.ff_setup_open = true;
@@ -2227,7 +2266,7 @@ fn a_log_can_be_read_without_a_plan(cx: &mut TestAppContext) {
     click(cx, window, "plan-test");
     click(cx, window, "tab-review");
     frame(cx, window);
-    assert!(!has(cx, window, "live-row-1"));
+    assert!(!has(cx, window, "live-summary"));
 }
 
 #[gpui_kit::test]
@@ -2282,7 +2321,7 @@ fn choosing_who_takes_a_buster_changes_the_shortfall(cx: &mut TestAppContext) {
         cx.notify();
     });
     frame(cx, window);
-    let short = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.shortfalls.contains(&"e2".to_string()));
+    let short = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.board.shortfalls.contains(&"e2".to_string()));
     assert!(!short(cx), "決めていなければ、ランパートを入れた MT が受ける前提");
     click(cx, window, "taker-m3");
     frame(cx, window);

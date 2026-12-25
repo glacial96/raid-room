@@ -12,98 +12,15 @@ impl PlannerView {
         if self.plan.id_salt != self.id_salt {
             self.plan.id_salt = self.id_salt.clone();
         }
-        self.conflicts = conflicts(&self.plan, &self.book).into_iter().map(|c| (c.placement_id, c.available_at)).collect();
         // いないメンバーの非表示の印は捨てる（中身を置き換えたとき、同じ ID の新しいメンバーが隠れないように）
         let ids: Vec<String> = self.plan.members.iter().map(|m| m.id.clone()).collect();
         self.meta.hidden_members.retain(|h| ids.contains(h));
         if self.meta.hidden_members.len() >= ids.len() {
             self.meta.hidden_members.clear();
         }
-        self.hp = self
-            .plan
-            .events
-            .iter()
-            .filter_map(|e| raid_room_core::worst_survival(&self.plan, &self.book, e).map(|s| (e.id.clone(), s)))
-            .collect();
-        // HP の判定を出さないときは、倒れる見込みの攻撃も「軽減が足りない攻撃」に数える（今までどおり）
-        self.lethal = if self.ui.show_hp {
-            self.plan.events.iter().filter(|e| self.hp.get(&e.id).is_some_and(|s| s.lethal())).map(|e| e.id.clone()).collect()
-        } else {
-            Vec::new()
-        };
-        self.shortfalls = raid_room_core::shortfalls(&self.plan, &self.book)
-            .into_iter()
-            .filter(|e| !self.lethal.contains(&e.id))
-            .map(|e| e.id.clone())
-            .collect();
+        self.board.refresh(&self.plan, &self.book, &self.ui, self.drag.is_some(), None);
         self.refresh_review();
         self.refresh_live();
-        let t_min = self.plan.events.iter().map(|e| e.time).fold(0.0f32, f32::min);
-        self.t0 = (t_min - 10.0).min(-10.0);
-        let mut lanes = HashMap::new();
-        for m in &self.plan.members {
-            let order: Vec<&Skill> = self.book.for_member(m);
-            let mut used: Vec<String> = order
-                .iter()
-                .filter(|s| !self.ui.mit_only || matches!(s.kind, Kind::Mit | Kind::Barrier | Kind::Invuln))
-                .filter(|s| self.plan.placements.iter().any(|p| p.member_id == m.id && p.skill_id == s.id))
-                .map(|s| s.id.clone())
-                .collect();
-            // ドラッグ中などでレーンが消えないよう、既存レーンは保持
-            if let Some(prev) = self.lanes.get(&m.id) {
-                for id in prev {
-                    if !used.contains(id) && self.drag.is_some() {
-                        used.push(id.clone());
-                    }
-                }
-            }
-            lanes.insert(m.id.clone(), used);
-        }
-        self.lanes = lanes;
-        // ドラッグ中は割り当てを固定して、チップが列を飛び回らないようにする
-        if self.compact() && self.drag.is_none() {
-            self.pack();
-        }
-    }
-
-    /// 圧縮表示: 時間が重ならない配置を同じレーンに詰める（効果時間とチップの高さで判定）
-    pub(super) fn pack(&mut self) {
-        let chip_sec = self.chip_h() / self.pps;
-        let gap_sec = 3.0 / self.pps;
-        let label_sec = 14.0 / self.pps;
-        self.packed.clear();
-        self.packed_lanes.clear();
-        for m in &self.plan.members {
-            let visible = self.lanes.get(&m.id).cloned().unwrap_or_default();
-            let mut items: Vec<(f32, f32, &str)> = self
-                .plan
-                .placements
-                .iter()
-                .filter(|p| p.member_id == m.id && visible.contains(&p.skill_id))
-                .filter_map(|p| {
-                    let skill = self.book.get(&p.skill_id)?;
-                    let mut end = p.time + skill.duration.max(chip_sec) + gap_sec;
-                    if self.conflicts.contains_key(&p.id) {
-                        end = end.max(p.time + chip_sec + label_sec + gap_sec);
-                    }
-                    Some((p.time, end, p.id.as_str()))
-                })
-                .collect();
-            items.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut lane_end: Vec<f32> = Vec::new();
-            for (start, end, id) in items {
-                let lane = match lane_end.iter().position(|e| *e <= start) {
-                    Some(i) => i,
-                    None => {
-                        lane_end.push(f32::MIN);
-                        lane_end.len() - 1
-                    }
-                };
-                lane_end[lane] = end;
-                self.packed.insert(id.to_string(), lane);
-            }
-            self.packed_lanes.insert(m.id.clone(), lane_end.len());
-        }
     }
 
     /// 変更を元に戻す記録に積んで、保存する。保存できたら true
@@ -174,7 +91,7 @@ impl PlannerView {
     fn go_to(&mut self, moved: Option<history::Moved>, cx: &mut Context<Self>) {
         let Some(history::Moved { plan, blocked }) = moved else { return };
         self.plan = plan;
-        self.lanes.clear();
+        self.board.lanes.clear();
         self.names_stale();
         if self.persist(cx) {
             self.status = if blocked { history::KEPT.into() } else { SharedString::default() };
@@ -189,62 +106,11 @@ impl PlannerView {
         }
     }
 
-    pub(super) fn y_of(&self, t: f32) -> f32 {
-        (t - self.t0) * self.pps
-    }
-
-    pub(super) fn time_at_window_y(&self, y: Pixels) -> f32 {
-        let b = self.body_bounds.get();
-        (f32::from(y) - f32::from(b.origin.y)) / self.pps + self.t0
-    }
-
-    pub(super) fn lane_count(&self, member_id: &str) -> usize {
-        if self.compact() {
-            return self.packed_lanes.get(member_id).copied().unwrap_or(0).max(2);
-        }
-        self.lanes.get(member_id).map_or(0, |l| l.len()).max(MIN_LANES) + 1
-    }
-
-    pub(super) fn lane_w(&self) -> f32 {
-        if self.ui.fit_all {
-            // 「全員」: 表示中のメンバーが画面の幅に収まるよう、列を少しだけ（22〜30px）縮める
-            let members = self.visible_members();
-            let lanes: usize = members.iter().map(|m| self.lane_count(&m.id)).sum();
-            let fixed = members.len() as f32 * (self.memo_w() + COL_PAD * 2.0);
-            let avail = f32::from(self.body_bounds.get().size.width) - LEFT_W - fixed;
-            if lanes > 0 && avail > 0.0 {
-                return (avail / lanes as f32).clamp(22.0, LANE_W_ICON);
-            }
-            return LANE_W_ICON;
-        }
-        if self.icon_only() { LANE_W_ICON } else { LANE_W_NAME }
-    }
-
-    /// チップの高さ（圧縮の詰め方もこれで決める）。「全員」も通常のアイコン表示と同じ大きさ。
-    /// 列幅には左右されない（列幅は詰め方で決まるので、ここが列幅で変わると詰め方と列幅が互いに揺れる）
-    pub(super) fn chip_h(&self) -> f32 {
-        if self.icon_only() { 24.0 } else { 20.0 }
-    }
-
-    /// メンバー列のメモ欄に本文を出すか（隠したとき・「全員」のときはコメントのアイコンだけ）
-    pub(super) fn memo_text(&self) -> bool {
-        self.ui.show_notes && !self.ui.fit_all
-    }
-
-    /// メンバー列の右端にあるメモ欄の幅
-    pub(super) fn memo_w(&self) -> f32 {
-        if self.memo_text() { 132.0 } else { 18.0 }
-    }
-
-    pub(super) fn column_width(&self, member_id: &str) -> f32 {
-        self.lane_count(member_id) as f32 * self.lane_w() + self.memo_w() + COL_PAD * 2.0
-    }
-
     pub(super) fn save_ui(&mut self, cx: &mut Context<Self>) {
         self.storage.save_ui_settings(&self.ui);
-        self.lanes.clear();
+        self.board.lanes.clear();
         self.refresh();
-        self.set_h_off(self.h_off);
+        self.set_h_off(self.shown_board().h_off);
         cx.notify();
     }
 
@@ -256,21 +122,6 @@ impl PlannerView {
         self.save_ui(cx);
     }
 
-    /// 圧縮表示か（「全員」のときは常に圧縮）
-    pub(super) fn compact(&self) -> bool {
-        self.ui.compact || self.ui.fit_all
-    }
-
-    /// アイコンのみの表示か（「全員」のときは常にアイコンのみ）
-    pub(super) fn icon_only(&self) -> bool {
-        self.ui.icon_only || self.ui.fit_all
-    }
-
-    /// 時間軸に出すメンバー（表示メニューで隠した人を除く）
-    pub(super) fn visible_members(&self) -> Vec<&raid_room_core::Member> {
-        self.plan.members.iter().filter(|m| !self.meta.hidden_members.contains(&m.id)).collect()
-    }
-
     /// メンバーの表示・非表示を切り替える（全員は隠せない）
     pub(super) fn toggle_member_visible(&mut self, member_id: &str, cx: &mut Context<Self>) {
         let hidden = &mut self.meta.hidden_members;
@@ -280,7 +131,8 @@ impl PlannerView {
             hidden.push(member_id.to_string());
         }
         self.storage.save_meta(&self.plan_id, &self.meta);
-        self.set_h_off(self.h_off);
+        self.refresh_live();
+        self.set_h_off(self.shown_board().h_off);
         cx.notify();
     }
 
@@ -292,36 +144,10 @@ impl PlannerView {
             return self.selection != Selection::None;
         }
         self.selection != Selection::None
-            || !self.conflicts.is_empty()
+            || !self.board.conflicts.is_empty()
             // このアプリにないパッチのプラン（概要に警告を出す）
             || self.skills.for_plan(&self.plan).is_none()
             || (self.plan.placements.is_empty() && !self.plan.events.is_empty())
-    }
-
-    pub(super) fn members_width(&self) -> f32 {
-        self.visible_members().iter().map(|m| self.column_width(&m.id)).sum::<f32>()
-    }
-
-    pub(super) fn viewport_members_width(&self) -> f32 {
-        (f32::from(self.body_bounds.get().size.width) - LEFT_W).max(1.0)
-    }
-
-    pub(super) fn max_h_off(&self) -> f32 {
-        (self.members_width() - self.viewport_members_width()).max(0.0)
-    }
-
-    pub(super) fn set_h_off(&mut self, v: f32) {
-        self.h_off = v.clamp(0.0, self.max_h_off());
-    }
-
-    /// 時刻の表示（通し時間 + フェーズ内時間）
-    pub(super) fn time_label(&self, t: f32) -> (String, Option<String>) {
-        let rel = self.plan.phase_at(t).filter(|ph| ph.start > 0.0).map(|ph| format!("{} {}", ph.name, format_time(t - ph.start)));
-        (format_time(t), rel)
-    }
-
-    pub(super) fn tanks(&self) -> Vec<(String, String)> {
-        self.plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.clone(), m.name.clone())).collect()
     }
 
     /// 今選んでいるものについたコメントの対象
@@ -338,38 +164,10 @@ impl PlannerView {
             | Selection::Patch
             | Selection::Mine
             | Selection::NewSessions
-            | Selection::Session(_) => CommentTarget::Plan,
+            | Selection::Session(_)
+            | Selection::LogEvent(_)
+            | Selection::LogUse(_) => CommentTarget::Plan,
         }
-    }
-
-    /// 画面上の y 位置の時刻を動かさずにズームする
-    pub(super) fn zoom_at(&mut self, factor: f32, window_y: Pixels) {
-        let t = self.time_at_window_y(window_y);
-        let new_pps = (self.pps * factor).clamp(2.0, 40.0);
-        if new_pps == self.pps {
-            return;
-        }
-        let b = self.body_bounds.get();
-        let offset = f32::from(self.scroll.offset().y);
-        let view_top = f32::from(b.origin.y) - offset;
-        let mouse_rel = f32::from(window_y) - view_top;
-        self.pps = new_pps;
-        self.refresh();
-        let y = ((t - self.t0) * new_pps - mouse_rel).max(0.0);
-        self.scroll.set_offset(point(px(0.0), px(-y)));
-    }
-
-    /// 時刻が画面の外なら、見えるところまで動かす（打ち込んで遠くへ動かしたものを見失わないように）
-    pub(super) fn show_time(&mut self, t: f32) {
-        let y = self.y_of(t) + f32::from(self.scroll.offset().y);
-        if !(0.0..f32::from(self.scroll.bounds().size.height)).contains(&y) {
-            self.scroll_to_time(t);
-        }
-    }
-
-    pub(super) fn scroll_to_time(&mut self, t: f32) {
-        let y = (self.y_of(t) - 200.0).max(0.0);
-        self.scroll.set_offset(point(px(0.0), px(-y)));
     }
 
     pub(super) fn move_selected(&mut self, delta: f32, cx: &mut Context<Self>) {
@@ -471,7 +269,7 @@ impl PlannerView {
     /// ジョブを未定に戻す（ロールだけの枠か、空き枠にする）
     pub(super) fn set_member_slot_role(&mut self, member_id: &str, role: Option<raid_room_core::SlotRole>, cx: &mut Context<Self>) {
         let removed = self.plan.set_member_slot_role(&self.book, member_id, role);
-        self.lanes.clear();
+        self.board.lanes.clear();
         self.changed(cx);
         if removed > 0 {
             self.status = format!("ジョブを未定にしたので、置けなくなったスキルを {removed} 件消しました（元に戻すで戻せます）").into();
@@ -487,7 +285,7 @@ impl PlannerView {
             self.plan.members.insert(i + 1, m);
         }
         self.selection = Selection::Member(id);
-        self.lanes.clear();
+        self.board.lanes.clear();
         self.changed(cx);
     }
 
@@ -502,7 +300,7 @@ impl PlannerView {
         let retake = self.retake_note(&before);
         self.meta.hidden_members.retain(|h| h != member_id);
         self.selection = Selection::None;
-        self.lanes.clear();
+        self.board.lanes.clear();
         self.changed(cx);
         let gone = (n > 0).then(|| format!("割り当て {n} 件も消えました"));
         let turned = (aimed > 0).then(|| format!("この枠に向けたスキル {aimed} 件は対象が外れました"));
@@ -516,7 +314,7 @@ impl PlannerView {
         let before = self.plan.clone();
         let removed = self.plan.set_member_job(&self.book, member_id, job);
         let retake = self.retake_note(&before);
-        self.lanes.clear();
+        self.board.lanes.clear();
         self.changed(cx);
         let gone = (removed > 0).then(|| format!("使えなくなったスキルを {removed} 件消しました"));
         let more: Vec<String> = gone.into_iter().chain(retake).collect();
@@ -574,6 +372,8 @@ impl PlannerView {
             Selection::Placement(id) => self.plan.placement(id).is_some(),
             Selection::Event(id) => self.plan.event(id).is_some(),
             Selection::Session(id) => self.room.schedule.get(id).is_some(),
+            Selection::LogEvent(id) => self.shown_log().is_some_and(|l| l.view.plan.event(id).is_some()),
+            Selection::LogUse(id) => self.shown_log().is_some_and(|l| l.view.plan.placement(id).is_some()),
             _ => true,
         };
         if !here {

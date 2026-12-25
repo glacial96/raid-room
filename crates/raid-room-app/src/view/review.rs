@@ -178,7 +178,7 @@ impl PlannerView {
     /// 一覧の行を押したとき: その人の列とその時刻まで動き、軽減表のその軽減に枠を付ける。
     /// 一覧を残したまま見られるよう、選択は変えない
     fn point_at(&mut self, row: String, member: &str, placement: Option<String>, t: f32, cx: &mut Context<Self>) {
-        self.scroll_to_time(t);
+        self.board.scroll_to_time(t);
         if self.meta.hidden_members.iter().any(|m| m == member) {
             let name = self.plan.member(member).map(|m| m.name.clone()).unwrap_or_default();
             self.status = format!("{name} の列は隠しています（右上の「表示」で出せます）").into();

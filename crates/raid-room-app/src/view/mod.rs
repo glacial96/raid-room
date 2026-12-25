@@ -22,8 +22,10 @@ use raid_room_core::{
 
 use crate::platform;
 use crate::theme::{self, *};
+use board::{Board, Table};
 use raid_room_store::{Storage, UiSettings};
 
+mod board;
 mod body;
 mod bound;
 mod calendar;
@@ -35,6 +37,8 @@ mod header;
 mod history;
 mod import;
 mod live;
+mod live_side;
+mod log_marks;
 mod mine;
 mod patch;
 mod plans;
@@ -99,6 +103,20 @@ enum Selection {
     NewSessions,
     /// 自分の担当（選んでいなければ、だれが自分かを選ぶ）
     Mine,
+    /// 「振り返り」「ログから軽減を見る」の攻撃と、使った軽減（ログの ID）。
+    /// 軽減表のものと別にして、編集の操作（移動・削除・名前など）が効かないようにする
+    LogEvent(String),
+    LogUse(String),
+}
+
+impl Selection {
+    /// 表の行として選んでいる攻撃
+    fn event_id(&self) -> Option<&str> {
+        match self {
+            Selection::Event(id) | Selection::LogEvent(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// 見ている画面（docs/specs/rooms.md）
@@ -188,30 +206,12 @@ pub struct PlannerView {
     unsaved: bool,
     /// 保存できていないことを、閉じる前にもう知らせた（編集すると、また知らせる）
     close_told: bool,
-    conflicts: HashMap<String, f32>,
-    /// 軽減が足りない攻撃（時刻順の ID。死ぬ見込みの攻撃は除く）
-    shortfalls: Vec<String>,
-    /// 死ぬ見込みの攻撃（時刻順の ID）
-    lethal: Vec<String>,
-    /// 攻撃ごとの HP の判定（判定に使う1人。docs/specs/hp-check.md）
-    hp: HashMap<String, raid_room_core::Survival>,
-    /// メンバーID → レーン（スキルID）の並び
-    lanes: HashMap<String, Vec<String>>,
-    /// 圧縮表示でのレーン割り当て（配置ID → レーン番号）とメンバーごとのレーン数
-    packed: HashMap<String, usize>,
-    packed_lanes: HashMap<String, usize>,
+    /// 開いている軽減表の、計算した結果と見ている位置
+    board: board::Board,
     /// 元に戻す / やり直し
     history: history::History,
-    pps: f32,
-    t0: f32,
     selection: Selection,
     drag: Option<Drag>,
-    body_bounds: Rc<Cell<Bounds<Pixels>>>,
-    scroll: ScrollHandle,
-    /// メンバー領域の横スクロール量
-    h_off: f32,
-    /// マウス位置の時刻
-    hover_t: Option<f32>,
     /// テーマ・表示モード（保存される）
     ui: UiSettings,
     /// 横スクロールバーをドラッグ中なら、つまみの左端からつかんだ位置までの幅
@@ -400,6 +400,8 @@ impl PlannerView {
                 this.fflogs_login_start(cx);
             }
         });
+        let review = live::LiveLog::new(true, book.clone(), window, cx);
+        let log = live::LiveLog::new(false, book.clone(), window, cx);
         let mut this = Self {
             history: history::History::new(&plan),
             plan,
@@ -410,21 +412,9 @@ impl PlannerView {
             disk_changed: false,
             unsaved: false,
             close_told: false,
-            conflicts: HashMap::new(),
-            shortfalls: Vec::new(),
-            lethal: Vec::new(),
-            hp: HashMap::new(),
-            lanes: HashMap::new(),
-            packed: HashMap::new(),
-            packed_lanes: HashMap::new(),
-            pps: 7.0,
-            t0: -10.0,
+            board: board::Board::new(),
             selection: Selection::None,
             drag: None,
-            body_bounds: Rc::new(Cell::new(Bounds::default())),
-            scroll: ScrollHandle::new(),
-            h_off: 0.0,
-            hover_t: None,
             ui,
             hbar_drag: None,
             icons_ready: HashSet::new(),
@@ -457,8 +447,8 @@ impl PlannerView {
             import_ask: None,
             review_log: None,
             show_fixed: false,
-            review: live::LiveLog::new(true, window, cx),
-            log: live::LiveLog::new(false, window, cx),
+            review,
+            log,
             importing: false,
             import_msg: None,
             ff_login,
@@ -671,18 +661,9 @@ impl Render for PlannerView {
                         d.child(self.render_sidebar(cx))
                     })
                     .child(match self.mode {
-                        Mode::Plan => div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(self.render_header(cx))
-                            .child(self.render_body(window, cx))
-                            .children(self.render_hbar(cx))
-                            .into_any_element(),
+                        Mode::Plan => self.table().render(window, cx),
                         Mode::Schedule => self.render_schedule(cx).into_any_element(),
-                        Mode::Review | Mode::Log => self.render_live(cx).into_any_element(),
+                        Mode::Review | Mode::Log => self.render_live(window, cx),
                         Mode::Start => self.render_start(cx).into_any_element(),
                     })
                     .when(self.side_visible(), |d| d.child(self.render_side(cx))),

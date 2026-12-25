@@ -213,6 +213,8 @@ impl PlannerView {
             self.focus.focus(window, cx);
             // 選んでいたものは、それぞれの機能のもの
             self.selection = Selection::None;
+            // ログの表は、見えているものだけを作り直している
+            self.refresh_live();
         }
         cx.notify();
     }

@@ -6,7 +6,7 @@ pub mod convert;
 #[cfg(feature = "desktop")]
 pub mod login;
 
-pub use api::{BossFights, Choices, Client, Fetched, Fight, Latest, RawFight, ReportRef, fetch_icon};
+pub use api::{BossFights, Choices, Client, Fetched, Fight, Listed, RawFight, ReportRef, fetch_icon};
 pub use audit::Audit;
 pub use convert::{Options, Report, to_plan};
 
@@ -99,32 +99,23 @@ pub async fn pulls_with(
     Ok(Fetched::Done(Night { report: r.code, start_ms, boss, pulls }))
 }
 
-/// ログの1回分（「振り返り」と「ログから軽減を見る」に出す）
-#[derive(Debug, Clone, Default)]
-pub struct LatestPull {
-    pub fight: Fight,
-    pub pull: raid_room_core::Pull,
-}
-
-/// `report.fight` の戦闘か、なければレポートの中でいちばん新しい終わった戦闘を読む。`known`（もう表示している戦闘の番号）から変わっていなければ読まない
-pub async fn latest_pull(
+/// `report.fight` の戦闘か、なければレポートの中でいちばん新しい終わった戦闘を、戦闘の一覧といっしょに読む
+/// （「振り返り」と「ログから軽減を見る」に出す）。いちばん新しい戦闘が `known`（もう読んだ戦闘の番号）にあれば、中身は読まない
+pub async fn listed_pull(
     client: &Client,
     report: &ReportRef,
-    known: Option<u64>,
+    known: &[u64],
     skills: &raid_room_core::SkillLibrary,
     opts: &Options,
-) -> Result<Latest<LatestPull>, Error> {
-    Ok(match client.fetch_latest(report, known).await? {
-        Latest::None => Latest::None,
-        Latest::Same => Latest::Same,
-        Latest::New((fight, raw)) => {
-            let book = skills.for_date(&utc_date(raw.report_start_ms));
-            let mut r = to_plan(&raw, book, opts);
-            r.plan.game_version = book.game_version.clone();
-            let pull = raid_room_core::Pull { plan: r.plan, downs: r.downs };
-            Latest::New(LatestPull { fight, pull })
-        }
-    })
+) -> Result<Listed<raid_room_core::Pull>, Error> {
+    let Listed { fights, picked, log } = client.fetch_listed(report, known).await?;
+    let log = log.map(|raw| {
+        let book = skills.for_date(&utc_date(raw.report_start_ms));
+        let mut r = to_plan(&raw, book, opts);
+        r.plan.game_version = book.game_version.clone();
+        raid_room_core::Pull { plan: r.plan, downs: r.downs }
+    });
+    Ok(Listed { fights, picked, log })
 }
 
 /// UNIX ミリ秒を UTC の日付（"2027-06-15"）に。パッチの始まった日と比べるだけなので、時差は気にしない
