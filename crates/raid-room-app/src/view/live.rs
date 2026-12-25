@@ -200,12 +200,16 @@ impl PlannerView {
             live.shown = None;
         }
         let chosen = report.0.fight == Some(id);
+        // 頼んだ戦闘を見ているつもりにならないように
+        let instead =
+            report.0.fight.filter(|_| !chosen).map(|n| format!("{n}番の戦闘は、ないか終わっていないので、最新の回を出しています"));
         live.report = Some(report);
         live.fights = fights;
         live.pulls.extend(log.map(|pull| (id, pull)));
         if live.shown == Some(id) {
-            live.msg = Some("これが最新の回です".into());
+            live.msg = instead.or_else(|| (!chosen).then(|| "これが最新の回です".into()));
         } else {
+            live.msg = instead;
             self.show_live(against_plan, id, chosen);
         }
     }
@@ -226,6 +230,9 @@ impl PlannerView {
             }
         };
         self.refresh_log(against_plan);
+        // はじめて出すときは、まだ描いていないので、軽減表の表の高さで見積もる
+        let height = |b: &Board| f32::from(b.scroll.bounds().size.height);
+        let view_h = [height(&self.live_of(against_plan).board), height(&self.board), 600.0].into_iter().find(|h| *h > 0.0).unwrap_or(0.0);
         let live = self.live_mut(against_plan);
         let same = picked.and_then(|(e, y)| raid_room_core::same_attack(&before, &e, &live.view.plan).map(|e| (e.id.clone(), e.time, y)));
         if let Some((event, t, y)) = same {
@@ -234,8 +241,8 @@ impl PlannerView {
             self.selection = Selection::LogEvent(event);
         } else if against_plan {
             // 倒れたあたり（終わり）から見る
-            let end = live.view.plan.end_time() + 40.0;
-            live.board.scroll_to_end(end);
+            let end = live.view.end;
+            live.board.scroll_to_end(end, view_h);
         } else {
             live.board.scroll.set_offset(point(px(0.0), px(0.0)));
         }
@@ -300,6 +307,7 @@ impl PlannerView {
                 d.child(
                     div()
                         .id("live-msg")
+                        .test_support()
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -411,7 +419,9 @@ impl PlannerView {
         let at = live.shown_index();
         let fights = live.fights.clone();
         let shown = live.shown;
-        let label = at.map(|i| fights[i].label()).unwrap_or_default();
+        // 予定と比べているなら、ボスの名前は軽減表と同じ
+        let compared = live.view.compared;
+        let label = at.map(|i| if compared { fights[i].short_label() } else { fights[i].label() }).unwrap_or_default();
         let step = |id: &'static str, icon: Ic, tip: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
             let to = to.and_then(|i| fights.get(i)).map(|f| f.id);
             icon_btn(id, icon, tip).disabled(to.is_none() || live.busy).on_click(cx.listener(move |this, _, _, cx| {
@@ -440,6 +450,7 @@ impl PlannerView {
                 let mixed = fights.iter().any(|f| f.boss != fights[0].boss);
                 let mut list =
                     div().id("live-fight-list").flex().flex_col().gap_0p5().min_w(px(230.0)).max_h(px(420.0)).overflow_y_scroll();
+                let cell = |w: f32| div().w(px(w)).flex().justify_end().text_xs();
                 let mut boss = "";
                 for f in &fights {
                     // ボスが何種類もあるレポートだけ、見出しを付ける
@@ -464,7 +475,9 @@ impl PlannerView {
                             .hover(|d| d.bg(surface_hover()))
                             .when(Some(id) == shown, |d| d.bg(surface()).font_weight(FontWeight::SEMIBOLD))
                             .child(Icon::new(icon).size(px(13.0)).text_color(color))
-                            .child(div().text_xs().child(f.short_label()))
+                            .child(cell(56.0).child(format!("{}回目", f.number)))
+                            .child(cell(48.0).child(format_time(f.secs.floor())))
+                            .child(cell(76.0).child(f.result()))
                             .on_click(menu.act(move |this, _, cx| this.pick_live(against_plan, id, cx))),
                     );
                 }

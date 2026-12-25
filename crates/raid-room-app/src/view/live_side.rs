@@ -34,7 +34,8 @@ impl PlannerView {
                 .when(ev.tankbuster, |d| d.child(tag("T強", danger())))
                 .when(ev.raidwide, |d| d.child(tag("全体", color))),
         );
-        let mut d = table.event_facts(div().flex().flex_col().gap_3().child(head), ev, cx);
+        // 何が足りなかったかを先に、そのときの軽減と HP はあとに
+        let mut d = div().flex().flex_col().gap_3().child(head);
 
         let slips: Vec<_> = log.slips.iter().filter(|s| s.event_id == id).collect();
         if !slips.is_empty() {
@@ -61,23 +62,21 @@ impl PlannerView {
             }
             d = d.child(list);
         }
-        let planned = log.planned.get(id).map(|p| (p.event.clone(), p.coverage));
-        Some(d.when_some(planned, |d, (event, coverage)| {
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_xs().text_color(text_dim()).child(format!("予定の軽減率 {:.0}%", coverage * 100.0)))
-                    .child(
-                        Button::new("log-open-plan")
-                            .small()
-                            .icon(Ic::Pencil)
-                            .label("軽減表で直す")
-                            .on_click(cx.listener(move |this, _, window, cx| this.open_planned_attack(&event, window, cx))),
-                    ),
-            )
-        }))
+        let actual = raid_room_core::event_coverage(table.plan, table.book, ev).0;
+        if let Some(p) = log.planned.get(id) {
+            let (event, low) = (p.event.clone(), p.coverage > actual + 0.005);
+            let text = low.then(|| format!("予定の軽減率 {:.0}%", p.coverage * 100.0));
+            d = d.child(
+                div().flex().items_center().justify_between().child(div().text_xs().text_color(text_dim()).children(text)).child(
+                    Button::new("log-open-plan")
+                        .small()
+                        .icon(Ic::Pencil)
+                        .label("軽減表で直す")
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_planned_attack(&event, window, cx))),
+                ),
+            );
+        }
+        Some(table.event_facts(d, ev, cx))
     }
 
     /// 使った軽減

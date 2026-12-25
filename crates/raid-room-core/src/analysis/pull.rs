@@ -10,6 +10,8 @@ pub struct PullView {
     pub plan: Plan,
     /// 倒れていた間
     pub downs: Vec<Down>,
+    /// 戦闘の終わり（秒）。分からなければ、最後の攻撃か使用の時刻
+    pub end: f32,
     /// 予定と比べたか
     pub compared: bool,
     /// 結び付いたメンバー（ログの ID, 予定の ID）。比べたときだけ
@@ -137,8 +139,9 @@ pub fn comparable(plan: &Plan, pull: &Pull) -> bool {
 /// `planned`（予定とその定義）を渡すと、予定との違いを足す。比べられるかは先に `comparable` で確かめる
 pub fn pull_view(planned: Option<(&Plan, &SkillBook)>, pull: &Pull, log_book: &SkillBook) -> PullView {
     let mut log = with_late_raidwides(&pull.plan, &pull.downs);
+    let end = pull.end.max(log.end_time());
     let Some((plan, book)) = planned else {
-        return PullView { plan: log, downs: pull.downs.clone(), ..Default::default() };
+        return PullView { plan: log, downs: pull.downs.clone(), end, ..Default::default() };
     };
     let pairs = match_members(plan, &log);
     let links = linked_events(plan, &log);
@@ -169,6 +172,7 @@ pub fn pull_view(planned: Option<(&Plan, &SkillBook)>, pull: &Pull, log_book: &S
     PullView {
         plan: log,
         downs: pull.downs.clone(),
+        end,
         compared: true,
         members: pairs.into_iter().map(|(p, l)| (l, p)).collect(),
         unmatched_members,
@@ -270,7 +274,7 @@ mod tests {
         plan.add_placement("m1", "rampart", 58.0);
         log.events[0].takers = vec!["x2".into()];
         let planned = |plan: &Plan| {
-            let v = pull_view(Some((plan, &book)), &Pull { plan: log.clone(), downs: vec![] }, &book);
+            let v = pull_view(Some((plan, &book)), &Pull { plan: log.clone(), ..Default::default() }, &book);
             v.planned[&v.plan.events[0].id].coverage
         };
         assert_eq!(planned(&plan), 0.0, "MT のランパートとは比べない");
@@ -286,7 +290,7 @@ mod tests {
         for (n, t) in [("一", 20.0), ("二", 60.0), ("三", 100.0), ("四", 140.0)] {
             attack(&mut log, n, t, true);
         }
-        let ok = |plan: &Plan, log: &Plan| comparable(plan, &Pull { plan: log.clone(), downs: vec![] });
+        let ok = |plan: &Plan, log: &Plan| comparable(plan, &Pull { plan: log.clone(), ..Default::default() });
         assert!(ok(&plan, &log), "前半だけ組んだプランでも比べる");
         plan.members.push(Member::default());
         plan.members.push(Member::default());
@@ -337,7 +341,7 @@ mod tests {
 
     fn view(plan: &Plan, log: Plan, downs: Vec<Down>) -> PullView {
         let book = SkillBook::bundled();
-        let pull = Pull { plan: log, downs };
+        let pull = Pull { plan: log, downs, end: 0.0 };
         pull_view(comparable(plan, &pull).then_some((plan, &book)), &pull, &book)
     }
 
@@ -367,7 +371,7 @@ mod tests {
             log.event_mut(&id).expect("足した攻撃").hits = Some(hits);
         }
         let downs = (1..=3).map(|i| Down { member_id: format!("x{i}"), from: 50.0, to: None }).collect();
-        let v = pull_view(None, &Pull { plan: log, downs }, &SkillBook::bundled());
+        let v = pull_view(None, &Pull { plan: log, downs, end: 0.0 }, &SkillBook::bundled());
         let names: Vec<&str> = v.plan.events.iter().filter(|e| e.raidwide).map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["一", "一", "二"], "起きている5人のうち: 名前を知っている攻撃は3人、知らない攻撃は全員");
     }

@@ -158,6 +158,8 @@ impl Table<'_> {
             .whitespace_nowrap()
             .overflow_hidden();
         let mut tip = Vec::new();
+        // ログの長い名前は入りきらないので、軽減率だけを列の順に出す（名前はツールチップ）
+        let named = !self.long_names();
         let (value, barrier) = if tank_only {
             // 受けるタンクごと（分からなければタンク全員）に、自己軽減・単体軽減も含めて表示
             let takers = self.plan.takers(ev).unwrap_or_else(|| self.plan.members.iter().filter(|m| m.is_tank()).collect());
@@ -172,7 +174,7 @@ impl Table<'_> {
                     pill = pill.child(div().w(px(2.0)));
                 }
                 pill = pill
-                    .child(div().text_color(text_dim()).font_weight(FontWeight::NORMAL).child(name.clone()))
+                    .when(named, |d| d.child(div().text_color(text_dim()).font_weight(FontWeight::NORMAL).child(name.clone())))
                     .child(div().text_color(coverage_color(v)).child(value));
             }
             (raid_room_core::event_coverage(self.plan, self.book, ev).0, barrier)
@@ -443,11 +445,11 @@ impl Table<'_> {
                     .absolute()
                     .left(px(lx))
                     .top(px(y + chip_h + 2.0))
-                    .px_1()
+                    .px(px(if icon_only { 2.0 } else { 4.0 }))
                     .rounded_sm()
                     .bg(color)
                     .text_size(px(10.0))
-                    .text_color(on_bubble())
+                    .text_color(if slip.is_some() { on_warn() } else { on_bubble() })
                     .whitespace_nowrap()
                     .child(text),
             );

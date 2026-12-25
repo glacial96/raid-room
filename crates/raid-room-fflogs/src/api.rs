@@ -231,6 +231,13 @@ pub struct Fight {
     pub remaining: Option<f32>,
 }
 
+impl RawFight {
+    /// 戦闘の長さ（秒）
+    pub fn secs(&self) -> f32 {
+        ((self.end - self.start) / 1000.0) as f32
+    }
+}
+
 impl Fight {
     /// 「ボスの名前　3回目　5:20　残り 41.0%」
     pub fn label(&self) -> String {
@@ -239,12 +246,16 @@ impl Fight {
 
     /// ボスの名前を除いた見出し
     pub fn short_label(&self) -> String {
-        let result = match (self.kill, self.remaining) {
+        format!("{}回目　{}　{}", self.number, raid_room_core::format_time(self.secs), self.result())
+    }
+
+    /// 「撃破」「残り 41.0%」
+    pub fn result(&self) -> String {
+        match (self.kill, self.remaining) {
             (true, _) => "撃破".to_string(),
             (false, Some(r)) => format!("残り {r:.1}%"),
             (false, None) => "ワイプ".to_string(),
-        };
-        format!("{}回目　{}　{result}", self.number, raid_room_core::format_time(self.secs))
+        }
     }
 }
 

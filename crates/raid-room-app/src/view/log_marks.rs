@@ -16,10 +16,10 @@ pub(super) fn unused_color(kind: &DeviationKind) -> Hsla {
 /// ずれの説明
 pub(super) fn slip_text(kind: &DeviationKind) -> String {
     match kind {
-        DeviationKind::Early(s) => format!("予定より {s:.1}秒早く、攻撃に効いていなかった"),
-        DeviationKind::Late(s) => format!("予定より {s:.1}秒遅く、攻撃に効いていなかった"),
-        DeviationKind::Down => "予定していたが、倒れていて使えなかった".into(),
-        DeviationKind::Missing | DeviationKind::Extra => "予定していたが、使われなかった".into(),
+        DeviationKind::Early(s) => format!("{s:.1}秒早く、効かなかった"),
+        DeviationKind::Late(s) => format!("{s:.1}秒遅く、効かなかった"),
+        DeviationKind::Down => "倒れていて使えなかった".into(),
+        DeviationKind::Missing | DeviationKind::Extra => "使わなかった".into(),
     }
 }
 
@@ -42,10 +42,9 @@ impl<'a> Table<'a> {
     /// 倒れていた間の帯と、倒れた印
     pub(super) fn paint_downs(&self, mut col: Div, member_id: &str, w: f32) -> Div {
         let Some(log) = self.log else { return col };
-        let end = self.plan.end_time();
         for (i, d) in log.downs.iter().enumerate().filter(|(_, d)| d.member_id == member_id) {
             let y = self.y_of(d.from);
-            let h = (self.y_of(d.to.unwrap_or(end)) - y).max(16.0);
+            let h = (self.y_of(d.to.unwrap_or(log.end)) - y).max(16.0);
             let tip = match d.to {
                 Some(to) => format!("{} に倒れた（{} には起きていた）", format_time(d.from), format_time(to)),
                 None => format!("{} に倒れた", format_time(d.from)),

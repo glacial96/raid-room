@@ -112,7 +112,7 @@ impl PlannerView {
         self.review_log = None;
         match result {
             Ok(Fetched::Done((fight, r))) if mode == ImportMode::Compare => {
-                self.set_review(fight.label(), vec![raid_room_core::Pull { plan: r.plan, downs: r.downs }], false, cx);
+                self.set_review(fight.label(), vec![raid_room_core::Pull { plan: r.plan, downs: r.downs, end: fight.secs }], false, cx);
             }
             Ok(Fetched::Done((fight, r))) if mode == ImportMode::EventsOnly => {
                 if raid_room_core::same_boss(&self.plan, &r.plan) == Some(false) {
@@ -260,7 +260,7 @@ impl PlannerView {
                 self.selection = Selection::Import;
             }
             ImportMode::Compare => {
-                self.set_review(imported.title.clone(), vec![raid_room_core::Pull { plan: imported, downs: Vec::new() }], false, cx)
+                self.set_review(imported.title.clone(), vec![raid_room_core::Pull { plan: imported, ..Default::default() }], false, cx)
             }
             ImportMode::EventsOnly => self.swap_events(imported, cx),
         }

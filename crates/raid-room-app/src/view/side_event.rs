@@ -113,8 +113,8 @@ impl Table<'_> {
 
         if ev.tankbuster {
             // タンクごと（自己・単体の軽減を含む）。T強だけの攻撃でタンクが2人以上なら、名前を押して受ける人を選べる
-            let tanks: Vec<(String, String)> =
-                self.plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.clone(), m.name.clone())).collect();
+            let tanks: Vec<(String, (String, f32))> =
+                self.plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.clone(), self.row_name(m))).collect();
             let choosable = self.editable() && !ev.raidwide && tanks.len() > 1;
             let takers: Option<Vec<String>> = self.plan.takers(ev).map(|t| t.iter().map(|m| m.id.clone()).collect());
             if choosable {
@@ -124,7 +124,7 @@ impl Table<'_> {
                     "受ける人は未定（軽減の厚い方で判定）"
                 }));
             }
-            for (mid, name) in tanks {
+            for (mid, (name, name_w)) in tanks {
                 let takes = takers.as_ref().is_some_and(|t| t.contains(&mid));
                 let c = member_coverage_at(self.plan, self.book, &mid, ev.time);
                 let mut icons = div().flex().flex_wrap().gap_0p5();
@@ -149,7 +149,7 @@ impl Table<'_> {
                                 }))
                                 .into_any_element()
                         } else {
-                            div().w(px(28.0)).font_weight(FontWeight::SEMIBOLD).child(name).into_any_element()
+                            div().w(px(name_w)).font_weight(FontWeight::SEMIBOLD).child(name).into_any_element()
                         })
                         .child(
                             // 受けない人の値は薄く（ボタンは押せるので薄くしない）
@@ -197,6 +197,7 @@ impl Table<'_> {
                     good()
                 };
                 let fill = if s.invuln { 1.0 } else { (s.remaining.max(0) as f32 / s.max_hp as f32).clamp(0.0, 1.0) };
+                let (name, name_w) = self.row_name(m);
                 let tip: SharedString = hp_breakdown(self.book, s).into();
                 list = list.child(
                     div()
@@ -206,7 +207,7 @@ impl Table<'_> {
                         .items_center()
                         .gap_2()
                         .text_xs()
-                        .child(div().w(px(28.0)).font_weight(FontWeight::SEMIBOLD).text_color(member_color(m)).child(m.name.clone()))
+                        .child(div().w(px(name_w)).font_weight(FontWeight::SEMIBOLD).text_color(member_color(m)).child(name))
                         .child(
                             div()
                                 .flex_1()

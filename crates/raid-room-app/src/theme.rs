@@ -125,6 +125,11 @@ pub fn on_bubble() -> Hsla {
     rgb(0xffffff).into()
 }
 
+/// `warn` の地に載せる字の色（ダークの地は明るいので、暗い字にする）
+pub fn on_warn() -> Hsla {
+    pick(0x1a1400, 0xffffff)
+}
+
 /// 枠の色。ジョブ・ロールの色で、「DPS（どれでも）」の枠は DPS の色、空き枠は灰色
 pub fn member_color(m: &raid_room_core::Member) -> Hsla {
     match (m.role(), m.slot_role) {

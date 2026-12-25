@@ -572,7 +572,7 @@ fn habits_count_misses_over_pulls() {
         if let Some(t) = reprisal {
             log.add_placement("m1", "reprisal", t);
         }
-        Pull { plan: log, downs: vec![] }
+        Pull { plan: log, ..Default::default() }
     };
     let mut dead = pull(None, 60.0);
     dead.downs.push(Down { member_id: "m1".into(), from: 20.0, to: Some(50.0) });

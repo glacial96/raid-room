@@ -750,7 +750,7 @@ fn reviewing_a_night_lists_repeated_deviations(cx: &mut TestAppContext) {
     let pull = |late: f32| {
         let mut plan = small_plan();
         plan.placements[0].time += late;
-        raid_room_core::Pull { plan, downs: vec![] }
+        raid_room_core::Pull { plan, ..Default::default() }
     };
     let before = view.read_with(cx, |v, _| v.plan.to_json());
     view.update(cx, |v, cx| {
@@ -785,7 +785,7 @@ fn reviewing_the_next_night_shows_what_was_fixed(cx: &mut TestAppContext) {
         for (p, s) in log.placements.iter_mut().zip(late) {
             p.time += s;
         }
-        let pull = raid_room_core::Pull { plan: log, downs: vec![] };
+        let pull = raid_room_core::Pull { plan: log, ..Default::default() };
         raid_room_fflogs::Night { report: report.into(), start_ms: day * 86_400_000.0, boss: "ボス".into(), pulls: vec![pull; 3] }
     };
     view.update(cx, |v, cx| {
@@ -812,7 +812,7 @@ fn a_steady_delay_can_be_moved_into_the_plan(cx: &mut TestAppContext) {
     let (window, view) = open(cx, plan.clone());
     let mut log = plan.clone();
     log.placements[0].time += 5.0;
-    let pull = raid_room_core::Pull { plan: log, downs: vec![] };
+    let pull = raid_room_core::Pull { plan: log, ..Default::default() };
     view.update(cx, |v, cx| {
         v.selection = Selection::Import;
         v.set_review("ボス".into(), vec![pull; 3], true, cx);
@@ -2163,7 +2163,7 @@ fn log_pull(names: [&str; 2]) -> raid_room_core::Pull {
     for (e, n) in log.events.iter_mut().zip(names) {
         e.name = n.into();
     }
-    raid_room_core::Pull { plan: log, downs: Vec::new() }
+    raid_room_core::Pull { plan: log, ..Default::default() }
 }
 
 /// レポート「abc」の戦闘 `ids`（新しい順）のうち、いちばん新しいものを読んだ
@@ -2253,15 +2253,34 @@ fn older_pulls_can_be_picked(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::None);
 }
 
+/// URL が指す戦闘を出せないときは、最新の回を出して、そう伝える
+#[gpui_kit::test]
+fn a_missing_fight_in_the_url_is_told(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-log");
+    let listed = |log| raid_room_fflogs::Listed { fights: vec![fight(7, 1)], picked: Some(7), log };
+    let report = |fight| raid_room_fflogs::ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight };
+    let pull = log_pull(["全体攻撃", "強攻撃"]);
+    view.update(cx, |v, cx| v.live_fetched(false, (report(Some(999)), false), Ok(listed(Some(pull))), cx));
+    frame(cx, window);
+    assert!(has(cx, window, "live-msg") && has(cx, window, "live-summary"));
+    view.update(cx, |v, cx| v.live_fetched(false, (report(Some(7)), false), Ok(listed(None)), cx));
+    frame(cx, window);
+    assert!(!has(cx, window, "live-msg"));
+}
+
 /// 長い回でも、出した最初の1枚から終わりのあたりが描かれる
 #[gpui_kit::test]
 fn the_end_of_a_long_pull_is_drawn_at_once(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     click(cx, window, "tab-review");
     frame(cx, window);
+    // 画面に収まる短い回は、始めから見える
+    show_log(cx, &view, true, &[6], Some(log_pull(["全体攻撃", "強攻撃"])));
+    assert_eq!(view.read_with(cx, |v, _| v.review.board.scroll.offset().y), px(0.0));
     let mut log = log_pull(["全体攻撃", "強攻撃"]);
     log.plan.events[1].time = 900.0;
-    show_log(cx, &view, true, &[7], Some(log));
+    show_log(cx, &view, true, &[7, 6], Some(log));
     let (lo, hi) = cx.update_window(window.into(), |_, window, cx| view.read(cx).table().visible_range(window)).unwrap();
     assert!(lo < 900.0 && 900.0 < hi, "{lo}〜{hi}");
 }

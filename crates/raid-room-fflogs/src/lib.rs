@@ -93,7 +93,7 @@ pub async fn pulls_with(
             let book = skills.for_date(&utc_date(raw.report_start_ms));
             let mut report = to_plan(raw, book, opts);
             report.plan.game_version = book.game_version.clone();
-            raid_room_core::Pull { plan: report.plan, downs: report.downs }
+            raid_room_core::Pull { plan: report.plan, downs: report.downs, end: raw.secs() }
         })
         .collect();
     Ok(Fetched::Done(Night { report: r.code, start_ms, boss, pulls }))
@@ -113,7 +113,7 @@ pub async fn listed_pull(
         let book = skills.for_date(&utc_date(raw.report_start_ms));
         let mut r = to_plan(&raw, book, opts);
         r.plan.game_version = book.game_version.clone();
-        raid_room_core::Pull { plan: r.plan, downs: r.downs }
+        raid_room_core::Pull { plan: r.plan, downs: r.downs, end: raw.secs() }
     });
     Ok(Listed { fights, picked, log })
 }

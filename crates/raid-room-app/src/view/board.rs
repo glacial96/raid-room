@@ -165,9 +165,10 @@ impl Board {
         }
     }
 
-    /// 終わりまで動かす（行きすぎは描くときに収まる）。`scroll_to_bottom` は描く範囲を決めたあとに効くので、最初の1枚が空になる
-    pub(super) fn scroll_to_end(&mut self, end: f32) {
-        self.scroll.set_offset(point(px(0.0), px(-self.y_of(end))));
+    /// 時刻 `end` が画面の下から4分の1に来るところを見せる（画面に収まるなら始めから）。`view_h`: 表の高さ。
+    /// `scroll_to_bottom` は、描く範囲を決めたあとに効くので使わない（最初の1枚が空になる）
+    pub(super) fn scroll_to_end(&mut self, end: f32, view_h: f32) {
+        self.scroll.set_offset(point(px(0.0), px((view_h * 0.75 - self.y_of(end)).min(0.0))));
     }
 
     pub(super) fn scroll_to_time(&mut self, t: f32) {
@@ -236,6 +237,16 @@ impl<'a> Table<'a> {
 
     pub(super) fn survival(&self, ev: &BossEvent) -> Vec<Survival> {
         survival(self.plan, self.book, self.log, ev)
+    }
+
+    /// 狭い欄に入らない長い名前があるか（ログのキャラクターの名前）
+    pub(super) fn long_names(&self) -> bool {
+        !self.editable() && self.plan.members.iter().any(|m| m.name.chars().count() > 4)
+    }
+
+    /// 右パネルの行の頭に出す名前と、その幅。名前が長いログでは、だれの役か分かるジョブにする
+    pub(super) fn row_name(&self, m: &Member) -> (String, f32) {
+        if self.long_names() { (m.job_label(), 84.0) } else { (m.name.clone(), 28.0) }
     }
 
     pub(super) fn is_me(&self, m: &Member) -> bool {
