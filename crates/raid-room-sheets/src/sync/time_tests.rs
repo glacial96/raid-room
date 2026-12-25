@@ -16,8 +16,10 @@ fn unreadable_times_count_as_the_time_written_before() {
     let written = time_was(&mut b, r);
     assert_eq!(written, b.tab("軽減表").cells[r][COL_TIME].as_f64().unwrap());
     let rate = b.tab("軽減表").cells[r][COL_MITIGATION].as_str().unwrap().to_string();
-    let n = r + 1;
-    assert!(rate.contains(&format!("IF(ISNUMBER($E$10:$E{n}),$E$10:$E{n},IF(ISNUMBER($C$10:$C{n}),$C$10:$C{n},-1))")), "{rate}");
+    assert!(
+        rate.contains("all,ARRAYFORMULA(IF(ISNUMBER($E$10:$E$") && rate.contains("IF(ISNUMBER($C$10:$C$"),
+        "行の順によらず、表の全部の行を見る: {rate}"
+    );
     assert!(rate.contains("(times<=cur+0.05/1440)*(times>cur-(dur+"), "{rate}");
     // 同期しても字は残り、隠した時間は元のまま
     s.edit(|b| b.tab("軽減表").put(r, COL_TIME, json!("0:2b")));
@@ -35,7 +37,7 @@ fn a_table_without_the_hidden_time_gets_it() {
         let r = attack_row(b, "強攻撃");
         b.tab("軽減表").resize(false, false, COL_TIME_WAS, COL_TIME_WAS + 1).unwrap();
         for m in b.tabs.iter_mut().flat_map(|t| &mut t.metadata) {
-            m.2 = m.2.replace("|4|", "|3|");
+            m.2 = m.2.replace(&format!("|{VIEW_VERSION}|"), "|3|");
         }
         let (time, name) = (COL_TIME - 1, COL_NAME - 1);
         b.tab("軽減表").put(r, time, json!("0:2b"));

@@ -49,8 +49,10 @@ fn in_effect(times: &str, now: &str, dur: &str) -> String {
 
 /// 軽減率の式（その行の攻撃に、効果中の軽減を掛け合わせる。先頭の `=` は付けない）。
 /// `tank`（メンバーID, 名前）があれば、そのタンク自身のスキルと、そのタンクを対象にした単体のスキルも数える（T強の行）。
-/// アプリと同じく、同じスキルは何人が使っても1回分（リプライザル2つなど）
-pub(super) fn mitigation_formula(r: usize, first: &str, last: &str, tank: Option<(&str, &str)>) -> String {
+/// アプリと同じく、同じスキルは何人が使っても1回分（リプライザル2つなど）。
+/// 表の行（`end` まで）を全部見て時間で選ぶので、人が行を並べ替えても値は変わらない。
+/// 列ごとの計算は、いちばん長い効果でも届く行（`near`。自分の行は必ず入る）だけにする（行の多い表で、直すたびに長く待たせないため）
+pub(super) fn mitigation_formula(r: usize, end: usize, first: &str, last: &str, tank: Option<(&str, &str)>) -> String {
     let d0 = HEADER_ROWS + 1;
     // 列ごとの「効いている」: 全体に効く列はチェック、本人だけの列は本人のチェック、対象を選ぶ列は対象の名前
     let hit = match tank {
@@ -62,7 +64,8 @@ pub(super) fn mitigation_formula(r: usize, first: &str, last: &str, tank: Option
     };
     // 列ごとの効いている軽減率（効いていなければ 0）と、列のスキル（列キーの「|」のあと）
     format!(
-        "LET(times,ARRAYFORMULA({times}),cur,{cur},v,BYCOL({first}$4:{last}{r},LAMBDA(c,LET(dur,INDEX(c,2),\
+        "LET(all,ARRAYFORMULA({times}),cur,{cur},near,ARRAYFORMULA({near}>0),times,FILTER(all,near),\
+         v,BYCOL(VSTACK({first}$4:{last}${HEADER_ROWS},FILTER({first}${d0}:{last}${end},near)),LAMBDA(c,LET(dur,INDEX(c,2),\
          rate,IF(${ty}{r}=\"{TYPE_MAGIC}\",INDEX(c,4),IF(${ty}{r}=\"{TYPE_PHYSICAL}\",INDEX(c,3),MIN(INDEX(c,3),INDEX(c,4))))/100,\
          reach,INDEX(c,5),ck,CHOOSEROWS(c,SEQUENCE(ROWS(c)-6,1,7)),\
          act,SUMPRODUCT({hit}*{active})>0,\
@@ -70,8 +73,9 @@ pub(super) fn mitigation_formula(r: usize, first: &str, last: &str, tank: Option
          k,BYCOL({first}$4:{last}$4,LAMBDA(c,REGEXEXTRACT(c,\"[^|]*$\"))),\
          IFERROR(1-PRODUCT(MAP(UNIQUE(TOCOL(FILTER(k,v>0))),LAMBDA(s,1-MAX(FILTER(v,k=s))))),0))",
         ty = col_name(COL_TYPE),
-        times = shown_time(|c| format!("${c}${d0}:${c}{r}"), "-1"),
+        times = shown_time(|c| format!("${c}${d0}:${c}${end}"), "-1"),
         cur = shown_time(|c| format!("${c}{r}"), "-1"),
+        near = in_effect("all", "cur", &format!("MAX({first}$5:{last}$5)")),
         active = in_effect("times", "cur", "dur"),
     )
 }
@@ -80,7 +84,7 @@ pub(super) fn mitigation_formula(r: usize, first: &str, last: &str, tank: Option
 /// 使うのは、チェックか、メンバーの名前のときだけ（読めない値には、残した印の色が見えるように塗らない）。
 /// 表の下に残した行は時刻の順でないので、効果が続くのは、その行の時刻までに使ったものだけ。
 /// 残した行の時間は文字なので、+0 で数にして比べる
-fn use_colors(c: &str, d0: usize, names: Option<&Vec<raid_room_core::Member>>) -> (String, String) {
+fn use_colors(c: &str, d0: usize, end: usize, names: Option<&Vec<raid_room_core::Member>>) -> (String, String) {
     let used = |cells: &str| match names {
         None => format!("({cells}=TRUE)"),
         Some(ms) => {
@@ -91,11 +95,11 @@ fn use_colors(c: &str, d0: usize, names: Option<&Vec<raid_room_core::Member>>) -
     };
     let cell = format!("{c}{d0}");
     let (time, was) = (col_name(COL_TIME), col_name(COL_TIME_WAS));
-    let times = shown_time(|c| format!("${c}${d0}:${c}{d0}"), "-1");
+    let times = shown_time(|c| format!("${c}${d0}:${c}${end}"), "-1");
     let now = shown_time(|c| format!("${c}{d0}"), &format!("${time}{d0}+0"));
     let light = format!(
         "=AND(${time}{d0}&${was}{d0}<>\"\",OR({cell}=\"\",{cell}=FALSE),SUMPRODUCT({hit}*{active})>0)",
-        hit = used(&format!("{c}${d0}:{cell}")),
+        hit = used(&format!("{c}${d0}:{c}${end}")),
         active = in_effect(&times, &now, &format!("{c}$5")),
     );
     (format!("={}", used(&cell)), light)
@@ -267,7 +271,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
                         icon_fmt.clone(),
                     );
                     // 区分を選び直しても計算し直せるよう、T強だけの行かどうかは区分の欄で分ける
-                    let party = mitigation_formula(r, &first, &last, None);
+                    let party = mitigation_formula(r, end, &first, &last, None);
                     let f = if tanks.is_empty() {
                         format!("={party}")
                     } else {
@@ -276,7 +280,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
                         let each: Vec<String> = tanks
                             .iter()
                             .filter(|(id, _)| known.as_ref().is_none_or(|k| k.iter().any(|m| m.id == *id)))
-                            .map(|tk| mitigation_formula(r, &first, &last, Some(*tk)))
+                            .map(|tk| mitigation_formula(r, end, &first, &last, Some(*tk)))
                             .collect();
                         let pick = if known.is_some() { "MIN" } else { "MAX" };
                         format!("=IF(${}{r}=\"{TAG_TANKBUSTER}\",{pick}({}),{party})", col_name(COL_TAG), each.join(","))
@@ -372,7 +376,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
             let role = t.columns[start].role;
             let mut c = c0;
             for run in t.columns[start..i].chunk_by(|a, b| a.targeted() == b.targeted()) {
-                let (dark, light) = use_colors(&col_name(c), d0, run[0].targeted().then_some(&plan.members));
+                let (dark, light) = use_colors(&col_name(c), d0, end, run[0].targeted().then_some(&plan.members));
                 for (at, formula, color) in [(0, dark, role_color(role)), (1, light, role_pastel(role))] {
                     reqs.push(json!({ "addConditionalFormatRule": { "index": at, "rule": {
                         "ranges": [grid_range(sheet, HEADER_ROWS, end, c, c + run.len())],

@@ -7,7 +7,7 @@ use super::fake::{Book, FakeSheets};
 use super::guide::DUTY_TABLE_HEAD;
 use super::race_tests::{App, assert_settled, attack_row, rename_attack, start};
 use super::*;
-use crate::layout::{COL_TAG, COL_TIME};
+use crate::layout::{COL_PHASE, COL_TAG, COL_TIME};
 use crate::member_view::M_NAME;
 use crate::schedule_view::{S_DATE, S_MEMO};
 
@@ -367,7 +367,7 @@ fn sorting_only_the_visible_columns_changes_nothing() {
             let r = attack_row(b, "え");
             b.tab("軽減表").dress(r, COL_NAME, bg(YELLOW));
             let (rows, cols) = (b.tab("軽減表").below(), b.tab("軽減表").cells[KEY_ROW].len());
-            sort_visible(b, "軽減表", HEADER_ROWS..rows, 2..cols, COL_NAME, down);
+            sort_visible(b, "軽減表", HEADER_ROWS..rows, COL_PHASE..cols, COL_NAME, down);
             sort_visible(b, "コメント", 1..10, 1..7, 1, down);
             let end = b.tab("日程").cells[0].len();
             sort_visible(b, "日程", 1..10, 2..end, S_DATE, down);
@@ -411,7 +411,7 @@ fn edits_made_with_a_partial_sort_are_read() {
         let r = attack_row(b, "か");
         b.tab("軽減表").put(r, COL_TIME, json!(250.0 / 1440.0));
         let (rows, cols) = (b.tab("軽減表").below(), b.tab("軽減表").cells[KEY_ROW].len());
-        sort_visible(b, "軽減表", HEADER_ROWS..rows, 2..cols, COL_NAME, false);
+        sort_visible(b, "軽減表", HEADER_ROWS..rows, COL_PHASE..cols, COL_NAME, false);
     });
     a.sync(&s);
     assert_eq!(
@@ -508,7 +508,7 @@ fn tabs_from_the_previous_version_are_brought_up_to_date() {
         b.tab("担当").dress(r, 1, bg(YELLOW));
         for t in &mut b.tabs {
             for m in &mut t.metadata {
-                m.2 = m.2.replace("|4|", "|1|");
+                m.2 = m.2.replace(&format!("|{VIEW_VERSION}|"), "|1|");
                 if t.title == "担当" {
                     // 前の版は、書いたときの要約を残していない
                     m.2 = format!("{}|", m.2.rsplit_once('|').unwrap().0);

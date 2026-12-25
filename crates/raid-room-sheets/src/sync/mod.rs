@@ -1101,7 +1101,9 @@ mod tests {
         assert_eq!(w.report.schedule, mine);
         assert!(w.requests.iter().any(|r| r["addSheet"]["properties"]["title"] == "日程"));
         assert!(w.requests.iter().any(|r| {
-            r["createDeveloperMetadata"]["developerMetadata"]["metadataValue"].as_str().is_some_and(|v| v.starts_with("_room|schedule|4|"))
+            r["createDeveloperMetadata"]["developerMetadata"]["metadataValue"]
+                .as_str()
+                .is_some_and(|v| v.starts_with(&format!("_room|schedule|{VIEW_VERSION}|")))
         }));
         // シートの正本では ST が不参加、アプリでは MT が参加: 両方取る
         let mut canon = Canon::default();
