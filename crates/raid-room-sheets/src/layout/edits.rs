@@ -16,6 +16,8 @@ pub struct SheetEdits {
     pub kept: Vec<Kept>,
     /// 取り込んだ編集について知らせること（ジョブを変えたので外れたスキル、など）
     pub notes: Vec<String>,
+    /// 枠を消した・ジョブを変えたので、外れたスキル。アプリと合わせるときは、メモも数えた知らせ（`merge3`）が出るので使わない
+    pub dropped: Vec<String>,
     /// 中身の持ち主の ID が、隠し列の ID と違う行（どのタブか（`IN_…`）, 何行目か（0始まり）, ID）。
     /// 人が足した行を取り込んで付けた ID、中身だけが並べ替えられた行の本当の ID。どの行のものでもなければ空。同じ行なら後のものが正しい
     pub adopted: Vec<(&'static str, usize, String)>,
@@ -33,6 +35,7 @@ impl SheetEdits {
         self.warnings.extend(e.warnings);
         self.kept.extend(e.kept);
         self.notes.extend(e.notes);
+        self.dropped.extend(e.dropped);
         self.adopted.extend(e.adopted);
         self.deleted_rows.extend(e.deleted_rows);
     }

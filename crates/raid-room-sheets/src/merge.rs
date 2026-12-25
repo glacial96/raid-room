@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use raid_room_core::{CommentTarget, Plan, SkillBook, format_time};
+use raid_room_core::{CommentTarget, Member, Plan, SkillBook, format_time};
+use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
 /// ぶつかりをどちらにするか
@@ -42,7 +43,12 @@ enum Note {
 }
 
 impl MergeNotes {
-    /// 知らせる文。`local` と `remote` は、手元と相手の呼び方（「アプリ」と「シート」など）
+    /// 起きたこと（1行目）と、その中身（メモなど。1行に1件）を知らせる
+    fn tell(&mut self, head: String, details: impl IntoIterator<Item = String>) {
+        self.0.push(Note::Other(std::iter::once(head).chain(details).collect::<Vec<_>>().join("\n")));
+    }
+
+    /// 知らせる文（1行目が起きたこと、2行目からがその中身）。`local` と `remote` は、手元と相手の呼び方（「アプリ」と「シート」など）
     pub fn texts(self, local: &str, remote: &str) -> impl Iterator<Item = String> {
         self.0.into_iter().map(move |n| match n {
             Note::KeptLocal(what) => format!("{what}（{remote}で消されましたが、{local}で直していたので残しました）"),
@@ -188,14 +194,24 @@ pub fn merge3(
     choices: &HashMap<String, Choice>,
 ) -> (Plan, Vec<Conflict>, MergeNotes) {
     let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    let (mine, theirs) = (keep_contents(base, local, remote), keep_contents(base, remote, local));
     let mut out = serde_json::to_value(remote).unwrap_or(Value::Null);
     let empty = Map::new();
+    // メンバーは先に合わせてある。枠ごと・ジョブごとなくなるスキルは、残らない（`drop_orphans`）
+    let stays = |kind: &str, item: &Map<String, Value>, out: &Value| {
+        let s = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or_default();
+        kind != "placements" || {
+            let members = out["members"].as_array().into_iter().flatten();
+            let member = members.filter(|m| m["id"] == s("member_id")).find_map(|m| Member::deserialize(m).ok());
+            member.is_some_and(|m| can_use(&m, s("skill_id"), base, book))
+        }
+    };
     for kind in KINDS {
-        let (b, l, r) = (items(base, kind), items(local, kind), items(remote, kind));
+        let (b, l, r) = (items(base, kind), items(&mine, kind), items(&theirs, kind));
         let bm: HashMap<&str, &Map<String, Value>> = b.iter().map(|(k, v)| (k.as_str(), v)).collect();
         let lm: HashMap<&str, &Map<String, Value>> = l.iter().map(|(k, v)| (k.as_str(), v)).collect();
         let rm: HashMap<&str, &Map<String, Value>> = r.iter().map(|(k, v)| (k.as_str(), v)).collect();
-        // 並び: メンバーはアプリで並べ替えていればアプリの順、そうでなければシートの順。足した件はその後ろ
+        // 並び: メンバーはアプリで並べ替えていればアプリの順、そうでなければシートの順。アプリだけにある件はその間に入れる
         let base_order: Vec<&str> = b.iter().map(|(k, _)| k.as_str()).collect();
         let local_order: Vec<&str> = l.iter().map(|(k, _)| k.as_str()).collect();
         let local_reordered = kind == "members" && {
@@ -204,8 +220,15 @@ pub fn merge3(
             common != base_common
         };
         let mut order: Vec<&str> = if local_reordered { local_order.clone() } else { r.iter().map(|(k, _)| k.as_str()).collect() };
-        for k in local_order.iter().chain(r.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().iter()) {
+        // 足した枠は、アプリで左隣にいた枠の右に（消した枠を戻したときに、元の場所に戻る）
+        for (i, k) in local_order.iter().enumerate() {
             if !order.contains(k) {
+                let left = local_order[..i].iter().rev().find_map(|x| order.iter().position(|o| o == x));
+                order.insert(left.map_or(0, |at| at + 1), k);
+            }
+        }
+        for (k, _) in &r {
+            if !order.contains(&k.as_str()) {
                 order.push(k);
             }
         }
@@ -222,12 +245,16 @@ pub fn merge3(
                 (Some(_), None, None) | (None, None, None) => None,
                 // シートで消した: アプリで直していなければ消す。直していれば残して知らせる
                 (Some(b), Some(l), None) => (l != b).then(|| {
-                    cx.notes.0.push(Note::KeptLocal(describe(kind, l, local, book)));
+                    if stays(kind, l, &out) {
+                        cx.notes.0.push(Note::KeptLocal(describe(kind, l, local, book)));
+                    }
                     l.clone()
                 }),
                 // アプリで消した: シートで直していなければ消す
                 (Some(b), None, Some(r)) => (r != b).then(|| {
-                    cx.notes.0.push(Note::KeptRemote(describe(kind, r, remote, book)));
+                    if stays(kind, r, &out) {
+                        cx.notes.0.push(Note::KeptRemote(describe(kind, r, remote, book)));
+                    }
                     r.clone()
                 }),
                 (Some(b), Some(l), Some(r)) => {
@@ -264,32 +291,167 @@ pub fn merge3(
     out["next_id"] = Value::from(base.next_id.max(local.next_id).max(remote.next_id));
     let mut plan: Plan = serde_json::from_value(out).unwrap_or_else(|_| remote.clone());
     plan.id_salt = local.id_salt.clone();
-    drop_orphans(&mut plan, &[base, local, remote], &mut cx.notes);
+    drop_orphans(&mut plan, base, local, remote, book, &mut cx.notes);
     plan.fix_replies();
     plan.sort();
     (plan, cx.conflicts, cx.notes)
 }
 
-/// 片方がメンバーの枠を消し、もう片方がその枠にスキルやメモを足していたら、行き先がないので外して知らせる
-fn drop_orphans(plan: &mut Plan, sources: &[&Plan], notes: &mut MergeNotes) {
-    let ids: BTreeSet<String> = plan.members.iter().map(|m| m.id.clone()).collect();
-    let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
-    let lost: Vec<(String, String)> =
-        plan.placements.iter().filter(|p| !ids.contains(&p.member_id)).map(|p| (p.id.clone(), p.member_id.clone())).collect();
-    for (id, member) in lost {
-        plan.remove_placement(&id);
-        *dropped.entry(member).or_default() += 1;
-    }
-    plan.comments.retain(|c| match &c.target {
-        CommentTarget::Member { member, .. } if !ids.contains(member) => {
-            *dropped.entry(member.clone()).or_default() += 1;
-            false
+/// 片方が消した枠・攻撃・スキルを、もう片方が直していたので残すとき、そこに付いていたスキルとメモも残す。
+/// 消した側（`gone`）に、付いていたものを控えから戻して返す（残すものだけが残り、中身が消えないように）
+fn keep_contents(base: &Plan, gone: &Plan, other: &Plan) -> Plan {
+    let mut out = gone.clone();
+    let mut kept: BTreeSet<&str> = BTreeSet::new();
+    for m in base.members.iter().filter(|m| gone.member(&m.id).is_none() && other.member(&m.id).is_some_and(|x| x != *m)) {
+        kept.insert(&m.id);
+        for p in base.placements.iter().filter(|p| p.member_id == m.id && gone.placement(&p.id).is_none()) {
+            kept.insert(&p.id);
+            out.placements.push(p.clone());
         }
-        _ => true,
-    });
+    }
+    kept.extend(
+        base.events.iter().filter(|e| gone.event(&e.id).is_none() && other.event(&e.id).is_some_and(|x| x != *e)).map(|e| e.id.as_str()),
+    );
+    // 枠ごとなくなるスキルは、残らない
+    let stays = |member: &str| gone.member(member).is_some() || kept.contains(member);
+    let edited = |p: &&raid_room_core::Placement| {
+        gone.placement(&p.id).is_none() && stays(&p.member_id) && other.placement(&p.id).is_some_and(|x| x != *p)
+    };
+    let placements: Vec<&str> = base.placements.iter().filter(edited).map(|p| p.id.as_str()).collect();
+    kept.extend(placements);
+    for c in &base.comments {
+        let on = match &c.target {
+            CommentTarget::Event(id) | CommentTarget::Placement(id) | CommentTarget::Member { member: id, .. } => {
+                kept.contains(id.as_str())
+            }
+            CommentTarget::Time(_) | CommentTarget::Plan => false,
+        };
+        if on && out.comments.iter().all(|x| x.id != c.id) {
+            out.comments.push(c.clone());
+        }
+    }
+    out
+}
+
+/// 前回の同期からジョブが変わったか
+fn job_changed(m: &Member, before: &Plan) -> bool {
+    before.member(&m.id).is_some_and(|b| (&b.job, b.slot_role) != (&m.job, m.slot_role))
+}
+
+/// ジョブが変わった枠で、そのスキルをまだ使えるか（変わっていなければ、スキルの定義と突き合わせない）
+fn can_use(m: &Member, skill: &str, before: &Plan, book: &SkillBook) -> bool {
+    !job_changed(m, before) || book.for_member(m).iter().any(|s| s.id == skill)
+}
+
+/// 「スキル 2件とメモ 1件」。どちらもなければ None
+fn count(skills: usize, memos: usize) -> Option<String> {
+    let of = |what: &str, n: usize| (n > 0).then(|| format!("{what} {n}件"));
+    let parts: Vec<String> = of("スキル", skills).into_iter().chain(of("メモ", memos)).collect();
+    (!parts.is_empty()).then(|| parts.join("と"))
+}
+
+/// 人に見せる、スキルの場所（「H2 の アクアヴェール（0:50）」）。その枠がなければ None
+fn skill_place(p: &raid_room_core::Placement, plan: &Plan, book: &SkillBook) -> Option<String> {
+    let skill = book.get(&p.skill_id).map_or(p.skill_id.as_str(), |k| k.name.as_str());
+    Some(format!("{} の {skill}（{}）", plan.member(&p.member_id)?.name, format_time(p.time)))
+}
+
+/// 人に見せる、コメントの付いていた場所
+fn place_of(target: &CommentTarget, plan: &Plan, book: &SkillBook) -> Option<String> {
+    match target {
+        CommentTarget::Event(id) => plan.event(id).map(|e| format!("{}（{}）", e.name, format_time(e.time))),
+        CommentTarget::Placement(id) => skill_place(plan.placement(id)?, plan, book),
+        CommentTarget::Member { member, time } => plan.member(member).map(|m| format!("{}（{}）", m.name, format_time(*time))),
+        CommentTarget::Time(_) | CommentTarget::Plan => None,
+    }
+}
+
+/// 枠・攻撃・スキルがなくなった、ジョブが変わったために、行き先のなくなったものを片付けて知らせる。
+/// - スキル: 外す。いない枠に向けていたスキルは、使う人自身に向ける。メモ: 新しく書いた・直したものは、プラン全体のコメントに移す
+/// - 相手が消したのに巻き込まれて消えた手元のメモ（前に同期したものも）は、書いた本人がもう一度書けるように、中身つきで知らせる
+fn drop_orphans(plan: &mut Plan, base: &Plan, local: &Plan, remote: &Plan, book: &SkillBook, notes: &mut MergeNotes) {
+    let mut moved = Vec::new();
+    let (stay, lost): (Vec<_>, Vec<_>) = std::mem::take(&mut plan.placements)
+        .into_iter()
+        .partition(|p| plan.member(&p.member_id).is_some_and(|m| can_use(m, &p.skill_id, base, book)));
+    plan.placements = stay;
+    plan.clear_missing_targets();
+    let dangling: Vec<bool> = plan.comments.iter().map(|c| !plan.has_target(&c.target)).collect();
+    for (c, _) in plan.comments.iter_mut().zip(dangling).filter(|(_, d)| *d) {
+        let place = [local, remote, base].iter().find_map(|p| place_of(&c.target, p, book)).unwrap_or_default();
+        moved.push(format!("{place}「{}」", c.body));
+        c.target = CommentTarget::Plan;
+    }
+
+    // 手元にあったのに、付いていたものごと消えたメモ（自分で消したものは手元にない）
+    let gone: Vec<&raid_room_core::Comment> = local.comments.iter().filter(|c| plan.comments.iter().all(|x| x.id != c.id)).collect();
+    let memos = |on: &dyn Fn(&CommentTarget) -> bool| -> Vec<String> {
+        gone.iter().filter(|c| on(&c.target)).map(|c| format!("「{}」", c.body)).collect()
+    };
+    let known = |m: &Member| base.member(&m.id).is_some() && plan.member(&m.id).is_none();
+    for m in local.members.iter().filter(|m| known(m)) {
+        let theirs: BTreeSet<&str> = local.placements.iter().filter(|p| p.member_id == m.id).map(|p| p.id.as_str()).collect();
+        let memos = memos(&|t| match t {
+            CommentTarget::Member { member, .. } => *member == m.id,
+            CommentTarget::Placement(id) => theirs.contains(id.as_str()),
+            _ => false,
+        });
+        // この枠に向けていた、ほかの人のスキル（自分で消したときは、消した場で知らせている）
+        let to_them = |p: &&raid_room_core::Placement| p.target.as_ref() == Some(&m.id) && plan.placement(&p.id).is_some();
+        let aimed: Vec<String> = local.placements.iter().filter(to_them).filter_map(|p| skill_place(p, plan, book)).collect();
+        let head = match count(theirs.len(), memos.len()) {
+            Some(n) => format!("「{}」の枠が消え、{n}もなくなりました", m.name),
+            None if aimed.is_empty() => continue,
+            None => format!("「{}」の枠が消えました", m.name),
+        };
+        let aimed = (!aimed.is_empty()).then(|| format!("対象が外れたスキル: {}", aimed.join("、")));
+        notes.tell(head, memos.into_iter().chain(aimed));
+    }
+    // 相手がジョブを変えて、使えなくなったスキル
+    let unusable = |p: &raid_room_core::Placement| {
+        plan.placement(&p.id).is_none() && plan.member(&p.member_id).is_some_and(|m| !can_use(m, &p.skill_id, base, book))
+    };
+    for m in &plan.members {
+        let theirs: BTreeSet<&str> =
+            local.placements.iter().filter(|p| p.member_id == m.id && unusable(p)).map(|p| p.id.as_str()).collect();
+        let memos = memos(&|t| matches!(t, CommentTarget::Placement(id) if theirs.contains(id.as_str())));
+        if let Some(n) = count(theirs.len(), memos.len()) {
+            notes.tell(format!("「{}」のジョブが{}に変わり、使えない{n}が外れました", m.name, m.job_label()), memos);
+        }
+    }
+    for e in local.events.iter().filter(|e| plan.event(&e.id).is_none()) {
+        let mut memos = memos(&|t| *t == CommentTarget::Event(e.id.clone()));
+        if !e.memo.is_empty() {
+            memos.insert(0, format!("「{}」", e.memo));
+        }
+        if let Some(n) = count(0, memos.len()) {
+            notes.tell(format!("攻撃「{}」（{}）が消え、{n}もなくなりました", e.name, format_time(e.time)), memos);
+        }
+    }
+    for p in local.placements.iter().filter(|p| plan.placement(&p.id).is_none() && !unusable(p)) {
+        let Some(what) = skill_place(p, plan, book) else { continue };
+        let memos = memos(&|t| *t == CommentTarget::Placement(p.id.clone()));
+        if let Some(n) = count(0, memos.len()) {
+            notes.tell(format!("{what}が消え、{n}もなくなりました"), memos);
+        }
+    }
+    if !moved.is_empty() {
+        notes.tell(format!("付ける先が消えたメモ {}件を、プラン全体のコメントに移しました", moved.len()), moved);
+    }
+    // 自分で消した枠・ジョブを変えた枠に、相手が足していたスキル
+    let mut dropped: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in lost.iter().filter(|p| local.placement(&p.id).is_none()) {
+        *dropped.entry(&p.member_id).or_default() += 1;
+    }
     for (member, n) in dropped {
-        let name = sources.iter().find_map(|p| p.member(&member)).map(|m| m.name.clone()).unwrap_or(member);
-        notes.0.push(Note::Other(format!("「{name}」の枠が消されていたので、その枠に足されていたスキルとメモ {n}件を外しました")));
+        let text = match plan.member(member) {
+            Some(m) => format!("「{}」のジョブが{}に変わったので、足されていた使えないスキル {n}件を外しました", m.name, m.job_label()),
+            None => {
+                let name = [remote, base].iter().find_map(|p| p.member(member)).map_or(member, |m| m.name.as_str());
+                format!("「{name}」の枠が消されていたので、その枠に足されていたスキル {n}件を外しました")
+            }
+        };
+        notes.0.push(Note::Other(text));
     }
 }
 
@@ -423,7 +585,7 @@ pub fn conflict_keys(c: &[Conflict]) -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use raid_room_core::{CommentTarget, DamageType, Member};
+    use raid_room_core::DamageType;
 
     fn base() -> Plan {
         let mut p = Plan { title: "t".into(), ..Default::default() };
@@ -440,10 +602,12 @@ mod tests {
         merge3(b, l, r, &SkillBook::bundled(), &HashMap::new())
     }
 
-    /// シートで枠を消し、アプリでその枠にスキルとメモを足していた: 行き先がないので外して知らせる
+    /// 相手が枠を消した: 手元のスキルとメモは、前に同期したものも含めて、なくなったことをメモの中身つきで知らせる
     #[test]
     fn additions_to_a_removed_member_are_dropped_with_a_note() {
-        let b = base();
+        let mut b = base();
+        let p = b.add_placement("m2", "whm_temperance", 20.0);
+        b.add_comment(CommentTarget::Placement(p), "A", "南へ");
         let mut l = b.clone();
         l.add_placement("m2", "whm_temperance", 30.0);
         l.add_comment(CommentTarget::Member { member: "m2".into(), time: 30.0 }, "A", "メモ");
@@ -451,9 +615,125 @@ mod tests {
         r.remove_member("m2");
         let (p, conflicts, notes) = m(&b, &l, &r);
         assert!(conflicts.is_empty() && p.member("m2").is_none());
-        assert_eq!((p.placements.len(), p.comments.len()), (2, 1));
+        assert_eq!((p.placements.len(), p.comments.len(), &p.comments[1].target), (2, 2, &CommentTarget::Plan), "書いたばかりのメモは残る");
         let notes: Vec<String> = notes.texts("アプリ", "シート").collect();
-        assert_eq!(notes, ["「H1」の枠が消されていたので、その枠に足されていたスキルとメモ 2件を外しました"]);
+        assert_eq!(
+            notes,
+            [
+                "「H1」の枠が消え、スキル 2件とメモ 1件もなくなりました\n「南へ」",
+                "付ける先が消えたメモ 1件を、プラン全体のコメントに移しました\nH1（0:30）「メモ」"
+            ]
+        );
+        // 自分で消した側には、相手が足していたものの件数だけ
+        let notes: Vec<String> = m(&b, &r, &l).2.texts("アプリ", "シート").collect();
+        assert_eq!(
+            notes,
+            [
+                "付ける先が消えたメモ 1件を、プラン全体のコメントに移しました\nH1（0:30）「メモ」",
+                "「H1」の枠が消されていたので、その枠に足されていたスキル 1件を外しました"
+            ]
+        );
+        // 空の枠なら何も言わない
+        let mut r = b.clone();
+        r.members.push(Member::with_job("m3", "D1", "DRG"));
+        let with_empty = r.clone();
+        r.remove_member("m3");
+        assert_eq!(m(&with_empty, &with_empty, &r).2, MergeNotes::default());
+    }
+
+    /// 相手が消した枠を手元で直していたら、枠だけでなく、スキルとメモも残る
+    #[test]
+    fn a_kept_member_keeps_skills_and_notes() {
+        let mut b = base();
+        let p = b.add_placement("m2", "whm_temperance", 20.0);
+        b.add_comment(CommentTarget::Placement(p), "A", "南へ");
+        b.add_comment(CommentTarget::Member { member: "m2".into(), time: 30.0 }, "A", "枠のメモ");
+        let mut l = b.clone();
+        l.members[1].name = "H2".into();
+        let mut r = b.clone();
+        r.remove_member("m2");
+        for (mine, theirs) in [(&l, &r), (&r, &l)] {
+            let (p, _, notes) = m(&b, mine, theirs);
+            assert_eq!((p.placements.len(), p.comments.len()), (3, 3));
+            assert_eq!(notes.texts("アプリ", "シート").count(), 1, "残したことだけ知らせる");
+        }
+    }
+
+    /// 相手が攻撃やスキルを消したら、付いていた手元のメモのことを知らせる
+    #[test]
+    fn notes_lost_with_an_event_or_a_skill_are_quoted() {
+        let mut b = base();
+        let (e, p) = (b.events[0].id.clone(), b.placements[0].id.clone());
+        b.add_comment(CommentTarget::Event(e.clone()), "A", "頭割り");
+        b.add_comment(CommentTarget::Placement(p.clone()), "A", "早めに");
+        let mut r = b.clone();
+        r.remove_event(&e);
+        r.remove_placement(&p);
+        let notes: Vec<String> = m(&b, &b, &r).2.texts("アプリ", "シート").collect();
+        assert_eq!(
+            notes,
+            [
+                "攻撃「全体攻撃」（0:20）が消え、メモ 1件もなくなりました\n「頭割り」",
+                "MT の リプライザル（0:19）が消え、メモ 1件もなくなりました\n「早めに」"
+            ]
+        );
+        // 自分で消した側には言わない
+        assert_eq!(m(&b, &r, &b).2, MergeNotes::default());
+    }
+
+    /// 攻撃そのもののメモも、攻撃と一緒になくなったら知らせる
+    #[test]
+    fn the_memo_of_a_removed_event_is_quoted() {
+        let mut b = base();
+        b.events[0].memo = "中央に集まる".into();
+        let mut r = b.clone();
+        r.remove_event(&b.events[0].id);
+        let notes: Vec<String> = m(&b, &b, &r).2.texts("アプリ", "シート").collect();
+        assert_eq!(notes, ["攻撃「全体攻撃」（0:20）が消え、メモ 1件もなくなりました\n「中央に集まる」"]);
+    }
+
+    /// 相手がジョブを変えたら、使えなくなったスキルのことを知らせる。足したばかりの使えないスキルも、見えないまま残さない
+    #[test]
+    fn skills_lost_with_a_job_change_are_told() {
+        let mut b = base();
+        let p = b.add_placement("m2", "whm_temperance", 20.0);
+        b.add_comment(CommentTarget::Placement(p), "A", "南へ");
+        let mut l = b.clone();
+        let fresh = l.add_placement("m2", "whm_temperance", 90.0);
+        l.add_comment(CommentTarget::Placement(fresh), "A", "書いたばかり");
+        let mut r = b.clone();
+        r.set_member_job(&SkillBook::bundled(), "m2", "AST");
+        let (p, _, notes) = m(&b, &l, &r);
+        assert!(p.placements.iter().all(|x| x.member_id != "m2"));
+        assert_eq!(
+            notes.texts("アプリ", "シート").collect::<Vec<_>>(),
+            [
+                "「H1」のジョブが占星術師に変わり、使えないスキル 2件とメモ 1件が外れました\n「南へ」",
+                "付ける先が消えたメモ 1件を、プラン全体のコメントに移しました\nH1 の テンパランス（1:30）「書いたばかり」"
+            ]
+        );
+        let notes: Vec<String> = m(&b, &r, &l).2.texts("アプリ", "シート").collect();
+        assert_eq!(notes.last().unwrap(), "「H1」のジョブが占星術師に変わったので、足されていた使えないスキル 1件を外しました");
+        assert_eq!(m(&b, &r, &b).2, MergeNotes::default(), "自分で変えた側には言わない");
+    }
+
+    /// 枠を消しても、ほかの人がその枠に向けていたスキルは残る。同期のあとに枠を戻すと、向きも場所も元に戻る
+    #[test]
+    fn skills_for_a_removed_member_stay_and_come_back() {
+        let mut b = base();
+        let id = b.add_placement("m2", "whm_aquaveil", 20.0);
+        b.placement_mut(&id).unwrap().target = Some("m1".into());
+        let mut removed = b.clone();
+        removed.remove_member("m1");
+        let (p, _, notes) = m(&b, &b, &removed);
+        assert_eq!(p.placement(&id).unwrap().target, None);
+        assert!(notes.texts("アプリ", "シート").any(|n| n.ends_with("\n対象が外れたスキル: H1 の アクアヴェール（0:20）")));
+        // 消した側が同期したあとに、元に戻して同期
+        let (back, conflicts, notes) = m(&removed, &b, &removed);
+        assert!(conflicts.is_empty() && notes == MergeNotes::default());
+        assert_eq!(back.members, b.members);
+        assert_eq!(back.placement(&id).unwrap().target.as_deref(), Some("m1"));
+        assert_eq!(back.placements.len(), b.placements.len());
     }
 
     #[test]
