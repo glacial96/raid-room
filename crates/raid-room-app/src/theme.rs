@@ -49,6 +49,10 @@ pub fn surface_hover() -> Hsla {
 pub fn down_band() -> Hsla {
     text_faint().opacity(0.22)
 }
+/// 部屋の枠・カードの地。まわりの `bg` から浮いて見えるように
+pub fn frame() -> Hsla {
+    pick(0x1c2028, 0xeceef1)
+}
 /// 区切り線（最小限にしか使わない）
 pub fn line() -> Hsla {
     pick(0x22262e, 0xc5cad2)

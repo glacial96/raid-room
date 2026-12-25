@@ -45,13 +45,18 @@ fn row(id: impl Into<ElementId>, icon: Ic, current: bool) -> Stateful<Div> {
         .rounded_md()
         .cursor_pointer()
         .text_sm()
-        .hover(|d| d.bg(surface_hover()))
+        .when(!current, |d| d.hover(|d| d.bg(surface_hover())))
         .when(current, |d| d.bg(accent().opacity(0.18)).font_weight(FontWeight::SEMIBOLD))
         .child(Icon::new(icon).size(px(14.0)).flex_none().text_color(if current { accent() } else { text_dim() }))
 }
 
 fn heading(text: &'static str) -> Div {
     div().flex_1().text_xs().text_color(text_dim()).child(text)
+}
+
+/// アイコンの右上に付ける印
+fn dot(color: Hsla) -> Div {
+    div().absolute().top(px(3.0)).right(px(3.0)).size(px(6.0)).rounded_full().bg(color)
 }
 
 /// 答えていない人の数
@@ -82,7 +87,7 @@ impl PlannerView {
     /// 部屋の同期。点は、赤がまだ見ていない知らせ（押すと開く）、黄色がまだ同期していない変更
     fn sync_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let waiting = self.sheets.unread || self.sheets.confirm.is_some();
-        let (tip, dot) = if waiting {
+        let (tip, color) = if waiting {
             ("同期の知らせがあります", Some(danger()))
         } else if self.room_dirty() {
             ("部屋を同期（まだ同期していない変更があります）", Some(warn()))
@@ -104,7 +109,7 @@ impl PlannerView {
                     this.room_sync(cx);
                 }
             })))
-            .when_some(dot, |d, color| d.child(div().absolute().top(px(3.0)).right(px(3.0)).size(px(6.0)).rounded_full().bg(color)))
+            .when_some(color, |d, color| d.child(dot(color)))
     }
 
     fn render_wide(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -166,7 +171,7 @@ impl PlannerView {
             .rounded_lg()
             .border_1()
             .border_color(line())
-            .bg(surface())
+            .bg(frame())
             .child(header)
             .child(schedule)
             .child(plans)
@@ -174,7 +179,6 @@ impl PlannerView {
                 d.child(
                     row("room-invite", if copied { Ic::Check } else { Ic::Link }, false)
                         .child(if copied { "リンクをコピーしました" } else { "メンバーを招く" })
-                        .tooltip(|window, cx| Tooltip::new("招待のリンクをコピーします。メンバーに送ってください").build(window, cx))
                         .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)))
                         .test_support(),
                 )
@@ -183,7 +187,6 @@ impl PlannerView {
             .flex_1()
             .min_w_0()
             .child("ログから軽減を見る")
-            .tooltip(|window, cx| Tooltip::new("どのパーティのログでも、入っていた軽減が分かります").build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Log, window, cx)))
             .test_support();
         div()
@@ -203,12 +206,13 @@ impl PlannerView {
 
     /// 畳んだ列
     fn render_narrow(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |id: &'static str, icon: Ic, tip: &'static str, mode: Mode, cx: &mut Context<Self>| {
+        let item = |id: &'static str, icon: Ic, tip: String, mode: Mode, cx: &mut Context<Self>| {
             icon_btn(id, icon, tip)
                 .selected(self.mode == mode)
                 .on_click(cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)))
         };
         let waiting = self.next_session().map_or(0, |n| n.1);
+        let days = if waiting > 0 { format!("日程（{waiting}人が未回答）") } else { "日程".to_string() };
         div()
             .w(px(NARROW))
             .flex_none()
@@ -232,15 +236,15 @@ impl PlannerView {
                     )
                 }
             })
-            .when(!self.plan_id.is_empty(), |d| d.child(item("mode-plan", Ic::Table2, "軽減表", Mode::Plan, cx)))
+            .when(!self.plan_id.is_empty(), |d| d.child(item("mode-plan", Ic::Table2, "軽減表".into(), Mode::Plan, cx)))
             .child(
                 div()
                     .relative()
-                    .child(item("mode-schedule", Ic::CalendarDays, "日程と出欠", Mode::Schedule, cx))
-                    .when(waiting > 0, |d| d.child(div().absolute().top(px(-2.0)).right(px(-4.0)).child(badge(waiting)))),
+                    .child(item("mode-schedule", Ic::CalendarDays, days, Mode::Schedule, cx))
+                    .when(waiting > 0, |d| d.child(dot(warn()))),
             )
             .child(div().flex_1())
-            .child(item("mode-log", Ic::Timer, "ログから軽減を見る（どのパーティのログでも）", Mode::Log, cx))
+            .child(item("mode-log", Ic::Timer, "ログから軽減を見る".into(), Mode::Log, cx))
     }
 
     fn render_plan_row(&self, p: &raid_room_store::PlanEntry, icon: Ic, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -249,7 +253,8 @@ impl PlannerView {
         let title = if open { self.plan.title.clone() } else { p.title.clone() };
         let id = p.id.clone();
         row(SharedString::from(format!("plan-{}", p.id)), icon, open && self.mode.has_plan())
-            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+            .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.switch_plan(id.clone(), window, cx)))
             .test_support()
     }
@@ -290,13 +295,16 @@ impl PlannerView {
         let input = self.room_name.input.clone();
         let name = self.room_title().to_string();
         let rooms = self.other_rooms();
+        let told = !self.sheets.warnings.is_empty() || self.sheets.confirm.is_some();
+        let panel_label = if told { "同期の知らせ" } else { "Google のログイン" };
         Popover::new("room-menu")
             .anchor(Anchor::TopLeft)
             .trigger(
                 Button::new("room-menu-btn")
                     .ghost()
                     .max_w(px(168.0))
-                    .child(div().min_w_0().truncate().font_weight(FontWeight::BOLD).child(name))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::BOLD).child(name.clone()))
+                    .tooltip(name)
                     .dropdown_caret(true),
             )
             .content(move |_, _, cx| {
@@ -316,14 +324,13 @@ impl PlannerView {
                         view.clone(),
                         Input::new(&input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())),
                     ))
-                    .child(div().px_1().text_xs().text_color(text_dim()).child("次の同期で、シートの名前も変わります"))
                     .child(menu_item("room-copy", Ic::Link, "招待リンクをコピー").on_click(menu.act(|this, _, cx| this.copy_invite(cx))))
                     .child(menu_item("room-open", Ic::ExternalLink, "スプレッドシートを開く").on_click(menu.act(|this, _, cx| {
                         if let Some(url) = this.room_url() {
                             cx.open_url(&url);
                         }
                     })))
-                    .child(menu_item("room-panel", Ic::RefreshCw, "同期の知らせとログイン").on_click(menu.act(|this, _, cx| {
+                    .child(menu_item("room-panel", Ic::RefreshCw, panel_label).on_click(menu.act(|this, _, cx| {
                         this.selection = Selection::Sheets;
                         cx.notify();
                     })))
@@ -358,7 +365,7 @@ pub(super) fn known_room(place: &str, room: &KnownRoom, view: &Entity<PlannerVie
                 .xsmall()
                 .ghost()
                 .icon(Ic::X)
-                .tooltip("一覧から外す（部屋はなくなりません。リンクでまた入れます）")
+                .tooltip("一覧から外す（部屋は残ります）")
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     forget.update(cx, |this, cx| this.forget_room(&forget_id, cx));

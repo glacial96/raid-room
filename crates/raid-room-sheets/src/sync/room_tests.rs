@@ -194,6 +194,9 @@ fn the_room_can_be_renamed_from_either_side() {
     a.title = Some("絶の固定".into());
     assert_eq!(a.ok(&s).title, "絶の固定");
     assert_eq!(s.book().title, "絶の固定");
+    // 2人が別々に変えたら、あとの人に、前の人の名前を伝える
+    b.title = Some("水曜固定".into());
+    assert_eq!(b.ok(&s).replaced_title.as_deref(), Some("絶の固定"));
     s.edit(|book| book.title = "ブラウザで".into());
     assert_eq!(b.ok(&s).title, "ブラウザで");
 }
@@ -289,4 +292,36 @@ fn the_schedule_travels_even_without_plans() {
     assert_eq!((r.removed.len(), a.titles()), (2, vec!["新しい軽減表"]));
     b.ok(&s);
     assert_eq!((b.titles(), b.schedule.sessions.len()), (vec!["新しい軽減表"], 2));
+}
+
+/// 「日程」の読めない書き込みは、軽減表がいくつあっても1回だけ、日程のこととして知らせる
+#[test]
+fn schedule_notices_are_told_once() {
+    let (s, mut a, _) = start();
+    a.ok(&s);
+    s.edit(|book| {
+        let t = book.tab("日程");
+        let (r, c) = t.cells.iter().enumerate().find_map(|(r, row)| Some((r, row.iter().position(|v| v == "MT")?))).unwrap();
+        t.put(r + 1, c, json!("参加します"));
+    });
+    for _ in 0..2 {
+        let r = a.ok(&s);
+        assert_eq!(r.schedule_notices.len(), 1, "{r:?}");
+        assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()));
+        assert!(r.plans.len() <= 1, "ほかの軽減表は書き直さない");
+    }
+}
+
+/// 消した軽減表がほかの人に直されていて、手元に戻す前に止まったら、まだ「残した」と言わない（次の同期で戻して、言う）
+#[test]
+fn a_kept_plan_is_told_when_it_is_back() {
+    let (s, mut a, mut b) = start();
+    b.plan("p2").add_placement("m1", "rampart", 30.0);
+    b.plan("p1").events[0].name = "アプリ B".into();
+    b.ok(&s);
+    a.plan("p1").events[0].name = "アプリ A".into();
+    let gone = a.plans.remove(1);
+    a.removed.push((gone.3, gone.2.unwrap()));
+    let r = a.sync(&s);
+    assert!(matches!(r.stop, Some(RoomStop::Conflicts { .. })) && r.kept.is_empty() && r.removed.is_empty(), "{r:?}");
 }

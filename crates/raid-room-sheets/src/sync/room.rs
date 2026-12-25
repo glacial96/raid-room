@@ -3,6 +3,7 @@
 //! 軽減表は1つずつ [`super::sync`] で同期し、どちらも変えていないものは書かない。途中で止まっても、そこまでの分は済んでいる。
 
 use super::*;
+use crate::layout::Notice;
 
 /// 部屋の、手元の軽減表1つ
 pub struct RoomPlan {
@@ -59,6 +60,8 @@ pub enum RoomStop {
 pub struct RoomReport {
     /// 部屋の名前
     pub title: String,
+    /// 名前を付け直す前の、スプレッドシートの名前
+    pub replaced_title: Option<String>,
     /// 変わった軽減表（どちらも変えていなかったものは入れない）
     pub plans: Vec<TakenPlan>,
     /// ほかの人が部屋から消していた軽減表（`RoomPlan::key`）
@@ -69,6 +72,8 @@ pub struct RoomReport {
     pub kept: Vec<(String, String)>,
     /// 部屋の日程（同期していれば）
     pub schedule: Option<Schedule>,
+    /// 「日程」タブの書き込みについての知らせ（軽減表がいくつあっても、1回だけ）
+    pub schedule_notices: Vec<Notice>,
     pub stop: Option<RoomStop>,
 }
 
@@ -79,6 +84,9 @@ pub async fn sync_room(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest
     let mut out = RoomReport { title: book_title(&f.info).to_string(), ..Default::default() };
     if let Err(stop) = run(sheets, skills, req, f, &mut out).await {
         out.stop = Some(stop);
+        // まだ手元に戻せていない軽減表は、次の同期で戻してから知らせる
+        let back: Vec<String> = out.plans.iter().map(|p| p.report.plan_id.clone()).collect();
+        out.kept.retain(|k| back.contains(&k.0));
     }
     Ok(out)
 }
@@ -91,7 +99,7 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
     if let Some(title) = req.title.as_ref().filter(|t| **t != out.title) {
         let change = json!({ "updateSpreadsheetProperties": { "properties": { "title": title }, "fields": "title" } });
         sheets.batch_update(vec![change]).await.map_err(RoomStop::Failed)?;
-        out.title = title.clone();
+        out.replaced_title = Some(std::mem::replace(&mut out.title, title.clone()));
     }
     for (id, base) in &req.removed {
         if !f.canon.plans().iter().any(|p| &p.id == id) {
@@ -148,10 +156,15 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
         };
         // 書くものがなければ、シートには触らない（待つ時間と、API の回数の上限のため）
         let quiet = match plan_sync(&f, skills, &one).map_err(RoomStop::Failed)? {
-            Planned::Write(w) if nothing_to_write(&f, &w, &one) => Some(w.report),
+            Planned::Write(mut w) => {
+                // 「日程」の読めない書き込みは、直されるまで毎回残る。この同期でもう知らせたなら、それだけのためには書かない
+                let days = w.report.sheet_edits.take_notices(IN_SCHEDULE);
+                let told = !out.schedule_notices.is_empty() || days.is_empty();
+                (told && nothing_to_write(&f, &w, &one)).then_some(w.report)
+            }
             _ => None,
         };
-        let report = match quiet {
+        let mut report = match quiet {
             Some(r) => r,
             None => match sync(sheets, skills, &one).await.map_err(RoomStop::Failed)? {
                 SyncOutcome::Done(r) => {
@@ -166,6 +179,10 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
                 SyncOutcome::ChoosePlan(_) => return Err(RoomStop::Busy("ほかの人".into())),
             },
         };
+        let days = report.sheet_edits.take_notices(IN_SCHEDULE);
+        if out.schedule_notices.is_empty() {
+            out.schedule_notices = days;
+        }
         schedule = report.schedule.clone();
         schedule_base = Some(schedule.clone());
         out.schedule = Some(schedule.clone());

@@ -888,12 +888,12 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     }))
 }
 
-/// タブの名前に付ける、プランの短い名前。プランの名前と同じだったものは、名前を変えたら付いていく。
+/// タブの名前に付ける、プランの短い名前。プランの名前に付いていく。
 /// ほかのプランと同じ名前なら、数字を付ける（タブの名前は重ねられない）
 fn short_name(plans: &[PlanSummary], plan_id: &str, title: &str) -> String {
     let numbered = |p: &&PlanSummary| p.short.strip_prefix(&p.title).is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()));
     let own = plans.iter().find(|p| p.id == plan_id).filter(|p| !p.short.is_empty());
-    if let Some(p) = own.filter(|p| p.title == title || !numbered(p)) {
+    if let Some(p) = own.filter(|p| p.title == title && numbered(p)) {
         return p.short.clone();
     }
     let taken: Vec<String> = plans.iter().filter(|p| p.id != plan_id).map(|p| p.short.clone()).collect();

@@ -313,9 +313,9 @@ impl PlannerView {
                         .text_color(text_dim())
                         .child(Icon::new(Ic::Timer).size(px(16.0)).flex_none().text_color(accent()))
                         .child(div().flex_1().min_w_0().child(if self.live().against_plan {
-                            "ライブログの URL を貼り、ワイプしたら「最新の回を取得」を押すと、この軽減表の予定と、実際に使った軽減を比べます"
+                            "練習のログを、この軽減表の予定と比べます"
                         } else {
-                            "FF Logs の URL を貼ると、どのパーティのログでも、攻撃ごとに入っていた軽減が分かります。部屋の軽減表とは比べません"
+                            "どのパーティのログでも、入っていた軽減が分かります"
                         })),
                 )
                 .into_any_element();

@@ -270,7 +270,8 @@ impl PlannerView {
             .trigger(
                 Button::new("plan-menu-btn")
                     .ghost()
-                    .label(self.plan.title.clone())
+                    .max_w(px(320.0))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::BOLD).child(self.plan.title.clone()))
                     .dropdown_caret(true)
                     .tooltip("この軽減表の名前・複製・削除"),
             )
@@ -337,7 +338,7 @@ impl PlannerView {
                         ))
                     })
                     .when(shared, |d| {
-                        let tip = "部屋から外して、この PC だけに置きます（次の同期で、ほかの人にも伝わります）";
+                        let tip = "次の同期で、部屋から外れます";
                         d.child(item("plan-private", Ic::Lock, "自分だけにする", tip, |this, cx| this.share_plan(false, cx)))
                     })
                     .when(!confirm, |d| {
