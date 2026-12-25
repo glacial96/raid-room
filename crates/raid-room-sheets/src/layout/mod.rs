@@ -980,7 +980,7 @@ mod tests {
         for c in &p.comments {
             let r = comment_row(p, &book, c);
             let mut row: Vec<serde_json::Value> = r.iter().map(|x| json!(x)).collect();
-            row.extend([json!(r[1]), json!(r[2]), json!(r[4]), json!(r[5])]);
+            row.extend([C_TIME, C_MEMBER, C_BODY, C_AUTHOR].map(|c| json!(r[c])));
             g.push(row);
         }
         g

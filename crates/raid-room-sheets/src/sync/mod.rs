@@ -50,7 +50,8 @@ const VIEW_META_KEY: &str = "raid-room-view";
 /// 上げたら、1つ前の版の表からも人の編集を読めるようにしておく（docs/specs/sheet-sync.md の 6）
 /// - 1: 最初の版
 /// - 2: 初めて開いた人への案内。タブの並びを変え、「担当」の上に案内の行、左に自分の列へのリンクの列を足した
-const VIEW_VERSION: u32 = 2;
+/// - 3: 「コメント」に、返信を書く欄を足した
+const VIEW_VERSION: u32 = 3;
 /// 同期中の印の有効な長さ（秒）
 const LOCK_SECS: f64 = 30.0;
 /// 書いたあとの確かめで読めなかったとき、読み直すまでに待つ秒数（API の回数の上限は1分ごと）
@@ -1056,7 +1057,7 @@ mod tests {
         assert_eq!(w.report.schedule, mine);
         assert!(w.requests.iter().any(|r| r["addSheet"]["properties"]["title"] == "日程"));
         assert!(w.requests.iter().any(|r| {
-            r["createDeveloperMetadata"]["developerMetadata"]["metadataValue"].as_str().is_some_and(|v| v.starts_with("_room|schedule|2|"))
+            r["createDeveloperMetadata"]["developerMetadata"]["metadataValue"].as_str().is_some_and(|v| v.starts_with("_room|schedule|3|"))
         }));
         // シートの正本では ST が不参加、アプリでは MT が参加: 両方取る
         let mut canon = Canon::default();

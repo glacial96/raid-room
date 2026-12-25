@@ -13,10 +13,11 @@ use super::paint::DutyPaints;
 use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
-    COL_DAMAGE, COL_ID, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TYPE, COL_TYPE_ICON, COMMENT_HEADERS,
-    COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS, FIXED_KEYS, HEADER_ROWS, IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE,
-    KEPT_ROW_LABEL, KEY_ROW, Kept, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
-    TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row, damage_type_key, duty_rows, free_label, member_label, tag_text,
+    C_AUTHOR, C_BODY, C_ID, C_MEMBER, C_REPLY, C_REPLY_TO, C_TARGET, C_TIME, COL_DAMAGE, COL_ID, COL_MITIGATION, COL_NAME, COL_PHASE,
+    COL_SNAP, COL_TAG, COL_TIME, COL_TYPE, COL_TYPE_ICON, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS, FIXED_KEYS,
+    HEADER_ROWS, IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL, KEY_ROW, Kept, REACH_PARTY, REACH_SELF, REACH_TARGET,
+    RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row, damage_type_key,
+    duty_rows, free_label, member_label, tag_text,
 };
 use crate::member_view::{M_ID, M_JOB, M_NAME, M_SNAP, MEMBER_HEADERS, job_choices, snapshot as member_snapshot};
 use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
@@ -489,7 +490,7 @@ fn kept_lines(kept: &[Kept], tab: &Tab, name: &str, headers: &[&str]) -> Vec<(us
 /// コメントを、タブに書く順に: 時刻の順に並べ、返信は返信先のすぐ後ろに置く
 pub(super) fn comments_in_order<'a>(plan: &'a Plan, book: &SkillBook) -> Vec<&'a raid_room_core::Comment> {
     let mut roots: Vec<_> = plan.comments.iter().filter(|c| c.reply_to.is_none()).collect();
-    let sort_time = |c: &&raid_room_core::Comment| crate::layout::parse_time(&comment_row(plan, book, c)[1]).unwrap_or(-1.0);
+    let sort_time = |c: &&raid_room_core::Comment| crate::layout::parse_time(&comment_row(plan, book, c)[C_TIME]).unwrap_or(-1.0);
     roots.sort_by(|a, b| sort_time(a).total_cmp(&sort_time(b)));
     let replies = |id: &str| plan.comments.iter().filter(|c| c.reply_to.as_deref() == Some(id)).collect::<Vec<_>>();
     roots.into_iter().flat_map(|r| std::iter::once(r).chain(replies(&r.id))).collect()
@@ -500,25 +501,23 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, ..Default::default() };
     let mut rows = vec![COMMENT_HEADERS.iter().chain(COMMENT_SNAP_HEADERS.iter()).map(|h| cell(h, &head)).collect::<Vec<_>>()];
     // 開いたときに選ばれるセルなので、このメモは開いた人に最初から見える
-    rows[0][1]["note"] = json!("空いている行の「内容」に書くと増えます。\n攻撃のことなら、時刻（例: 1:23）も書きます。");
-    rows[0][2]["note"] = json!("メンバーを選ぶとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。");
-    rows[0][4]["note"] = json!("内容か行を消すと、コメントも削除されます。");
+    rows[0][C_TIME]["note"] = json!("空いている行の「内容」に書くと増えます。\n攻撃のことなら、時刻（例: 1:23）も書きます。");
+    rows[0][C_MEMBER]["note"] = json!("メンバーを選ぶとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。");
+    rows[0][C_BODY]["note"] = json!("内容か行を消すと、コメントも削除されます。");
+    rows[0][C_REPLY]["note"] = json!("次の同期で、下の行に移ります。\n名前は、移ったあとに「書いた人」で直せます。");
     for c in comments_in_order(plan, book) {
         let r = comment_row(plan, book, c);
-        let mut row: Vec<Value> = vec![
-            cell(&r[0], &Fmt { fg: Some(DIM_TEXT), ..Default::default() }),
-            cell(&r[1], &Fmt { center: true, ..Default::default() }),
-            cell(&r[2], &Fmt::default()),
-            cell(&r[3], &Fmt { fg: Some(DIM_TEXT), ..Default::default() }),
-            cell(&r[4], &Fmt { wrap: true, ..Default::default() }),
-            cell(&r[5], &Fmt::default()),
-            cell(&r[6], &Fmt { fg: Some(DIM_TEXT), ..Default::default() }),
-            // 書き出したときの値（非表示。読むときに比べる）
-            cell(&r[1], &Fmt::default()),
-            cell(&r[2], &Fmt::default()),
-            cell(&r[4], &Fmt::default()),
-            cell(&r[5], &Fmt::default()),
-        ];
+        let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };
+        let mut row: Vec<Value> = r.iter().map(|v| cell(v, &Fmt::default())).collect();
+        for c in [C_ID, C_TARGET, C_REPLY_TO] {
+            row[c] = cell(&r[c], &dim);
+        }
+        row[C_TIME] = cell(&r[C_TIME], &Fmt { center: true, ..Default::default() });
+        for c in [C_BODY, C_REPLY] {
+            row[c] = cell(&r[c], &Fmt { wrap: true, ..Default::default() });
+        }
+        // 書き出したときの値（非表示。読むときに比べる）
+        row.extend([C_TIME, C_MEMBER, C_BODY, C_AUTHOR].map(|c| cell(&r[c], &Fmt::default())));
         put_kept_cells(&mut row, kept, &c.id, &COMMENT_HEADERS);
         rows.push(row);
     }
@@ -526,21 +525,22 @@ pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab,
         put_row(&mut rows, at, row);
     }
     tab.write(rows, reqs);
-    reqs.push(text_format(grid_range(sheet, 1, end, 1, 2)));
-    reqs.push(col_width(sheet, 1, 2, 60));
-    reqs.push(col_width(sheet, 2, 3, 80));
-    reqs.push(col_width(sheet, 3, 4, 170));
-    reqs.push(col_width(sheet, 4, 5, 380));
-    reqs.push(col_width(sheet, 5, 6, 90));
-    reqs.push(hide(sheet, "COLUMNS", 0, 1));
-    reqs.push(hide(sheet, "COLUMNS", 6, 11));
+    // 「2:15」とだけ書いた返信も、時刻の数に変えられず、書いたとおりに読めるように
+    reqs.extend([C_TIME, C_BODY, C_REPLY].map(|c| text_format(grid_range(sheet, 1, end, c, c + 1))));
+    for (c, px) in [(C_TIME, 60), (C_MEMBER, 80), (C_TARGET, 170), (C_BODY, 380), (C_AUTHOR, 125), (C_REPLY, 260)] {
+        reqs.push(col_width(sheet, c, c + 1, px));
+    }
+    reqs.push(fit_rows(sheet, 1, end));
+    let n_cols = COMMENT_HEADERS.len() + COMMENT_SNAP_HEADERS.len();
+    reqs.push(hide(sheet, "COLUMNS", C_ID, C_ID + 1));
+    reqs.push(hide(sheet, "COLUMNS", C_REPLY_TO, n_cols));
     let mut names = vec![json!({ "userEnteredValue": EVERYONE })];
     names.extend(plan.members.iter().map(|m| json!({ "userEnteredValue": m.name })));
-    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, 2, 3),
+    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, C_MEMBER, C_MEMBER + 1),
         "rule": { "condition": { "type": "ONE_OF_LIST", "values": names }, "strict": false, "showCustomUi": true } } }));
-    reqs.push(protect(grid_range(sheet, 0, end, 0, 1), "コメントのID（アプリが管理します）"));
-    reqs.push(protect(grid_range(sheet, 0, end, 3, 4), "対象（アプリが表示します）"));
-    reqs.push(protect(grid_range(sheet, 0, end, 6, 11), "返信先のID と書き出したときの値（アプリが管理します）"));
+    reqs.push(protect(grid_range(sheet, 0, end, C_ID, C_ID + 1), "コメントのID（アプリが管理します）"));
+    reqs.push(protect(grid_range(sheet, 0, end, C_TARGET, C_TARGET + 1), "対象（アプリが表示します）"));
+    reqs.push(protect(grid_range(sheet, 0, end, C_REPLY_TO, n_cols), "返信先のID と書き出したときの値（アプリが管理します）"));
 }
 
 /// メンバーのタブ: 1行 = 1つの枠（名前とジョブ）
