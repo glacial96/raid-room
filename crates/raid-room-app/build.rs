@@ -1,6 +1,8 @@
-//! ログイン用のクライアントを、ビルドのときにアプリへ入れる。
+//! アイコンとログイン用のクライアントを、ビルドのときにアプリへ入れる。
 //!
-//! 置き場所は、リポジトリ直下の `secrets/`（中身は .gitignore に入っているので、コミットされない）:
+//! アイコンは `assets/icon.ico`（Windows だけ。絵は `assets/icon.svg`、作り直すのは `tools/make-icon.sh`）。
+//!
+//! ログイン用のクライアントの置き場所は、リポジトリ直下の `secrets/`（中身は .gitignore に入っているので、コミットされない）:
 //! - `client_secret_….json`（Google Cloud からダウンロードしたまま。`google_client.json` でもよい）
 //!
 //! 前からの置き場所（リポジトリ直下）にあるものも読む。
@@ -12,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 fn main() {
+    embed_icon();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dirs = [root.join("secrets"), root];
     println!("cargo:rerun-if-changed=build.rs");
@@ -39,6 +42,15 @@ fn main() {
     let get = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     println!("cargo:rustc-env=RAID_ROOM_GOOGLE_CLIENT_ID={}", get("client_id"));
     println!("cargo:rustc-env=RAID_ROOM_GOOGLE_CLIENT_SECRET={}", get("client_secret"));
+}
+
+/// 番号 1 のアイコンは、exe の絵になり、GPUI がウィンドウとタスクバーにも使う
+fn embed_icon() {
+    println!("cargo:rerun-if-changed=assets/app.rc");
+    println!("cargo:rerun-if-changed=assets/icon.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_resource::compile("assets/app.rc", embed_resource::NONE).manifest_required().unwrap();
+    }
 }
 
 fn find_client_file(root: &Path) -> Option<PathBuf> {
