@@ -1,7 +1,10 @@
-//! 軽減表で、攻撃の列だけを（スキルの列を含めずに）並べ替えたものを、元の組み合わせに戻す（docs/specs/sheet-sync.md の 5.7）。
+//! 一部の列だけを並べ替えたものを、元の組み合わせに戻す（docs/specs/sheet-sync.md の 5.7）。
 //!
-//! 攻撃の名前と時間は別の行へ動き、チェックと隠し列は元の場所に残る。そのまま読むと、どの行も攻撃が書き換わって見え、
-//! チェックがほかの攻撃のものになる。列ごとに「動いたか、残ったか」を中身で見分け、動いた列だけを元の行に戻してから読む。
+//! たとえば軽減表の攻撃の列だけを並べ替えると、攻撃の名前と時間は別の行へ動き、チェックと隠し列は元の場所に残る。
+//! そのまま読むと、どの行も攻撃が書き換わって見え、チェックがほかの攻撃のものになる。
+//! 列ごとに「動いたか、残ったか」を中身で見分け、動いた列だけを元の行に戻してから読む。
+//!
+//! 見分け方は、軽減表（ここの [`unsort`]）と、列の少ない日程・コメント（`unsort_blocks.rs`）で違う。戻し方（[`restore`]）は同じ。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -32,7 +35,7 @@ impl Unsorted {
 
 /// 元に戻した表
 #[derive(Debug)]
-pub(super) struct Restored {
+pub(crate) struct Restored {
     pub grid: Grid,
     pub unsorted: Unsorted,
     /// 動かなかった列で人が直したもの（行, 項目の番号）。
@@ -41,18 +44,39 @@ pub(super) struct Restored {
 }
 
 /// 見分けられなかったときの理由
-const UNCLEAR: &str = "一部の列だけの並べ替えで、チェックの相手が分かりません";
+const UNCLEAR: &str = "一部の列だけの並べ替えで、どれがどの行のものか分かりません";
+
+/// 並べ替えの見分けの結果
+pub(crate) struct Moves {
+    /// 並べ替えた列が、書き出したときと違う行
+    pub homes: Vec<usize>,
+    /// もとの行 → その中身が、今ある行（分かったもの）
+    pub from: HashMap<usize, usize>,
+    /// もとの行が分からない中身のある行
+    pub other: Vec<usize>,
+    /// 中身の行き先が分からない、もとの行
+    pub lost: Vec<usize>,
+    /// 並べ替えた列の中身は空だが、ほかの列に何か書いてある、人が足した行
+    pub bare: Vec<usize>,
+    /// `Line::now` の項目ごとに、並べ替えに含まれていたか
+    pub moved: Vec<bool>,
+}
+
+/// 表のセルと、`Line::now` の項目の対応
+pub(crate) struct Columns<'a> {
+    /// 項目ごとの列の番号
+    pub at: &'a [Option<usize>],
+    /// それ以外の、一緒に選ばれる列（アイコン・ダメージ・軽減）
+    pub free: &'a [usize],
+    /// 行と項目から、書き出したときのセルの値を作る
+    pub written: &'a dyn Fn(usize, usize) -> Value,
+    /// 読めない値か（元の行に残して知らせるので、ここでは触らない）
+    pub odd: &'a dyn Fn(usize, usize) -> bool,
+}
 
 /// 攻撃の列だけが並べ替えられていたら、元に戻した表。そうでなければ None、どれがどの行のものか決められなければ Err（理由）。
-/// `at` は `Line::now` の項目ごとの列の番号、`free` はそれ以外の、攻撃と一緒に選ばれる列（アイコン・ダメージ・軽減）。
-/// `written` は、行と項目から、書き出したときのセルの値を作る
-pub(super) fn unsort(
-    grid: &Grid,
-    lines: &[Line],
-    at: &[Option<usize>],
-    free: &[usize],
-    written: impl Fn(usize, usize) -> Value,
-) -> Result<Option<Restored>, String> {
+pub(super) fn unsort(grid: &Grid, lines: &[Line], columns: &Columns) -> Result<Option<Restored>, String> {
+    let at = columns.at;
     if at[..KEYS].contains(&None) {
         return Ok(None);
     }
@@ -143,10 +167,23 @@ pub(super) fn unsort(
             lost.retain(|x| *x != j);
         }
     }
+    restore(grid, lines, columns, Moves { homes, from, other, lost, bare: Vec::new(), moved }).map(Some)
+}
+
+/// 動いた列だけを、元の行に戻す
+pub(super) fn restore(grid: &Grid, lines: &[Line], columns: &Columns, moves: Moves) -> Result<Restored, String> {
+    let Moves { homes, mut from, mut other, mut lost, bare, moved } = moves;
+    let at = columns.at;
+    let has_id = |r: usize| !lines[r].id.is_empty();
+    let was = |r: usize, k: usize| lines[r].was.as_ref().map_or("", |w| &w[k]);
     // どの行のものでもない中身（人が足した行）: チェックは、人が足した行のどれかに残っている
     let mut slots: Vec<usize> = from.values().chain(&other).copied().filter(|r| !has_id(*r)).collect();
+    if other.len() > slots.len() {
+        slots.extend(bare);
+    }
     slots.sort_unstable();
-    let checked = |r: &usize| (KEYS..at.len()).any(|k| !moved[k] && !lines[*r].now[k].is_empty());
+    // 残った列の中身が同じ行どうしなら、どちらのものでも変わらない
+    let differ = |a: usize, b: usize| (0..at.len()).any(|k| !moved[k] && lines[a].now[k] != lines[b].now[k]);
     let typed_over = other.iter().any(|r| has_id(*r));
     match (other.as_slice(), lost.as_slice()) {
         ([r], [j]) if typed_over && slots.is_empty() => {
@@ -154,7 +191,7 @@ pub(super) fn unsort(
             lost.clear();
         }
         (_, [_, ..]) if typed_over => return Err(UNCLEAR.into()),
-        _ if other.len() > slots.len() || (!other.is_empty() && slots.len() > 1 && slots.iter().any(checked) && slots != other) => {
+        _ if other.len() > slots.len() || (!other.is_empty() && slots != other && slots.iter().any(|r| differ(slots[0], *r))) => {
             return Err(UNCLEAR.into());
         }
         _ if slots != other => {
@@ -178,7 +215,7 @@ pub(super) fn unsort(
     let rows: HashMap<usize, usize> = from.into_iter().filter(|(j, r)| j != r).collect();
 
     let span = |on: bool| (0..at.len()).filter(|k| moved[*k] == on).filter_map(|k| at[k]).collect::<HashSet<usize>>();
-    let (moving, staying) = (&span(true) | &free.iter().copied().collect(), span(false));
+    let (moving, staying) = (&span(true) | &columns.free.iter().copied().collect(), span(false));
     let ends = (moving.iter().min().copied().unwrap_or(0), moving.iter().max().copied().unwrap_or(0));
     // 並べ替えた列にはさまれた、人の足した列も動いている
     let cols: HashSet<usize> = (ends.0..=ends.1).filter(|c| !staying.contains(c)).collect();
@@ -200,17 +237,17 @@ pub(super) fn unsort(
                 // 読み取れなかった行の印は、アプリが書いたもの（フェーズの名前ではない）
                 let v = grid[*source].get(c).filter(|v| cell_str(v) != KEPT_ROW_LABEL).cloned().unwrap_or(Value::Null);
                 put(*r, c, v);
-            } else if has_id(*r) && lines[*r].now[k] != *value(*r, k) && !(k >= FIXED && is_odd(&lines[*r].now[k])) {
+            } else if has_id(*r) && lines[*r].now[k] != was(*r, k) && !(columns.odd)(*r, k) {
                 unclear.push((*r, k));
-                put(*r, c, written(*r, k));
+                put(*r, c, (columns.written)(*r, k));
             }
         }
     }
-    Ok(Some(Restored { grid: out, unsorted: Unsorted { rows, cols }, unclear }))
+    Ok(Restored { grid: out, unsorted: Unsorted { rows, cols }, unclear })
 }
 
-/// スキルの列の、読めない値か（元の行に残して知らせるので、ここでは触らない）。使っているセルは「on …」の形
-fn is_odd(now: &str) -> bool {
+/// スキルの列の、読めない値か。使っているセルは「on …」の形
+pub(super) fn is_odd(now: &str) -> bool {
     !now.is_empty() && !now.starts_with("on ")
 }
 

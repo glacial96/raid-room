@@ -130,7 +130,25 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         now: vec![get(row, c_body), time(row, c_time), get(row, c_member), get(row, c_author)],
         was: Some(vec![get(row, s_body), time(row, s_time), get(row, s_member), get(row, s_author)]),
     };
-    let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
+    let trace_all =
+        |grid: &Grid| -> Vec<Line> { grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect() };
+    let restored = unsort_comments(
+        plan,
+        grid,
+        &trace_all(grid),
+        [c_body, c_time, c_member, c_author],
+        [s_body, s_time, s_member, s_author],
+        c_answer,
+    )?;
+    let grid = match &restored {
+        Some((x, notice)) => {
+            out.warnings.push(notice.clone());
+            out.unsorted.insert(IN_COMMENTS, x.unsorted.clone());
+            &x.grid
+        }
+        None => grid,
+    };
+    let lines = trace_all(grid);
     // 中身がどの行のものか（並べ替えとコピー）
     let owners = whose(&lines, 0);
     out.adopted.extend(rehomed(&lines, &owners).map(|(r, id)| (IN_COMMENTS, r, id)));
@@ -277,6 +295,57 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
     plan.fix_replies();
     add_answers(plan, answers, &head, grid, &mut out);
     Ok(out)
+}
+
+/// 一部の列だけが並べ替えられていたら、元に戻した表と、その知らせ。
+/// `now` と `was` は、`Line::now` の順（内容・時刻・メンバー・書いた人）の、今の値と書き出したときの値の列。`answer` は「返信」の列
+fn unsort_comments(
+    plan: &Plan,
+    grid: &Grid,
+    lines: &[Line],
+    now: [usize; 4],
+    was: [usize; 4],
+    answer: Option<usize>,
+) -> Result<Option<(Restored, Notice)>, String> {
+    let cell = |r: usize, c: usize| grid[r].get(c).cloned().unwrap_or_default();
+    // 「返信」の欄は、いつも空で書き出す
+    let with_answer = |(r, line): (usize, &Line)| {
+        let mut line = line.clone();
+        if r > 0 {
+            line.now.push(answer.map(|c| cell_str(&cell(r, c))).unwrap_or_default());
+            line.was.iter_mut().for_each(|w| w.push(String::new()));
+        }
+        line
+    };
+    let lines: Vec<Line> = lines.iter().enumerate().map(with_answer).collect();
+    let at: Vec<Option<usize>> = now.into_iter().map(Some).chain([answer]).collect();
+    let written = |r: usize, k: usize| was.get(k).map(|c| cell(r, *c)).unwrap_or_default();
+    let odd = |r: usize, k: usize| match k {
+        1 => lines[r].now[k].is_empty() && !cell_str(&cell(r, now[k])).is_empty(),
+        2 => !["", EVERYONE].contains(&lines[r].now[k].as_str()) && find_member(plan, &lines[r].now[k]).is_none(),
+        _ => false,
+    };
+    let columns = Columns { at: &at, free: &[], written: &written, odd: &odd };
+    let rule = Block { name: 0, alone: 2, lone: &[1, 3], shifted: &|_| false };
+    let Some(x) = unsort_blocks(grid, &lines, &columns, &rule)? else { return Ok(None) };
+    let short = |body: &str| {
+        let more = if body.chars().count() > 20 { "…" } else { "" };
+        format!("「{}{more}」", body.chars().take(20).collect::<String>())
+    };
+    // 時刻とメンバーは、並べ替えた表ではほかのコメントのもののことがある
+    let row = |r: usize| short(&lines[r].now[0]);
+    let item = |r: usize, k: usize| {
+        let text = if k == 1 { cell_time(&cell(r, now[1])) } else { lines[r].now[k].clone() };
+        format!("{}「{text}」", ["内容", "時刻", "メンバー", "書いた人", "返信"][k])
+    };
+    let dropped: Vec<String> = dropped_names(&x, &lines, &rule, now[0]).iter().map(|b| short(b)).collect();
+    let notice = block_notice(("コメント", "コメント"), "「時刻」から「返信」まで", &x.unclear, &dropped, row, item);
+    Ok(Some((x, notice)))
+}
+
+/// 時刻のセルの、人に見せる形
+fn cell_time(v: &serde_json::Value) -> String {
+    time_value(v).map_or_else(|| cell_str(v), |t| format_time(t.trunc()))
 }
 
 /// 「返信」の見出しが書き換えられていて、その列に何か書いてあれば、今の見出し（「返信」は「返信先」のすぐ左にある）。

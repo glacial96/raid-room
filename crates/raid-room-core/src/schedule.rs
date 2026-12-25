@@ -94,10 +94,7 @@ impl Session {
 
     /// 「1/8（金）21:00〜24:00」
     pub fn label(&self) -> String {
-        let day = match parse_date(&self.date) {
-            Some((y, m, d)) => format!("{m}/{d}（{}）", weekday(y, m, d)),
-            None => self.date.clone(),
-        };
+        let day = day_label(&self.date);
         match (self.start.is_empty(), self.end.is_empty()) {
             (true, _) => day,
             (false, true) => format!("{day} {}〜", self.start),
@@ -345,6 +342,14 @@ pub fn civil_from_days(z: i64) -> (i32, u32, u32) {
 pub fn weekday(y: i32, m: u32, d: u32) -> &'static str {
     // 1970-01-01 は木曜
     ["木", "金", "土", "日", "月", "火", "水"][days_from_civil(y, m, d).rem_euclid(7) as usize]
+}
+
+/// 画面に出す日付（「1/8（金）」）。読めなければそのまま
+pub fn day_label(date: &str) -> String {
+    match parse_date(date) {
+        Some((y, m, d)) => format!("{m}/{d}（{}）", weekday(y, m, d)),
+        None => date.to_string(),
+    }
 }
 
 /// その日から `days` 日後

@@ -49,7 +49,7 @@ fn counts(r: &SyncReport) -> (usize, usize, usize) {
 }
 
 fn told(r: &SyncReport) -> usize {
-    notice_texts(&r.sheet_edits.warnings).iter().filter(|n| n.contains("一部の列だけが並べ替えられていた")).count()
+    notice_texts(&r.sheet_edits.warnings).iter().filter(|n| n.contains("一部の列だけの並べ替えを、元に戻しました")).count()
 }
 
 /// どの範囲を選んで、どちら向きに並べ替えても、攻撃もスキルも変わらず、元の並びに戻り、知らせる
@@ -162,7 +162,7 @@ fn checks_changed_with_the_sort_are_reported() {
     });
     let r = a.sync(&s);
     let texts = notice_texts(&r.sheet_edits.warnings);
-    assert!(texts[0].ends_with("入れ直してください\n1:00 強攻撃: MT ランパート\n4:10 お: MT ランパート"), "{texts:?}");
+    assert!(texts[0].ends_with("入れ直してください）:\n1:00 強攻撃: MT ランパート\n4:10 お: MT ランパート"), "{texts:?}");
     assert_eq!(a.plan.to_json(), plan);
     row_of(&mut s.book(), "軽減表", "たぶん");
 }
