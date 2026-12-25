@@ -133,7 +133,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     hdr[0][COL_TYPE_ICON]["note"] = json!("物理 / 魔法。右のプルダウンで選び直せます。");
     hdr[0][COL_TAG]["note"] = json!("全体攻撃か、タンクへの強攻撃（T強）か。選び直せます。");
     hdr[0][COL_MITIGATION]["note"] = json!(
-        "その行の攻撃に効いている軽減（全体に効くもの）。T強の行は、タンク自身のスキルと、タンクを対象にしたスキル（インターベンションなど）も含めて、よく軽減できているほうのタンクの値。\nチェックを入れ替えると計算し直します。バリアは含みません。"
+        "全体に効く軽減を合わせた値。バリアは含みません。\nT強は、受けるタンク本人への軽減も含めた値（2人なら低いほう）。\n受ける人は、攻撃の名前のメモに出ます。なければ、軽減の厚いタンクの値です。"
     );
     hdr[0][COL_DAMAGE]["note"] = json!("ログで一番大きかったダメージ（軽減前ではありません）");
     let mut hidden: Vec<Vec<Value>> =
@@ -220,7 +220,16 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
             Some(e) => {
                 out[COL_NAME] = cell(&e.name, &Fmt { bold: strong, fg: if strong { None } else { Some(DIM_TEXT) }, ..base.clone() });
                 out[COL_TAG] = cell(tag_text(e.raidwide, e.tankbuster), &Fmt { center: true, size: Some(9), ..base.clone() });
-                let note: Vec<String> = [Some(e.memo.clone()).filter(|m| !m.is_empty()), e.log_summary()].into_iter().flatten().collect();
+                let takers = plan.takers(e).filter(|_| e.tankbuster && !e.raidwide);
+                let taker_names = takers.as_ref().map(|t| t.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("・"));
+                let note: Vec<String> = [
+                    Some(e.memo.clone()).filter(|m| !m.is_empty()),
+                    e.log_summary(),
+                    taker_names.filter(|_| tanks.len() > 1).map(|n| format!("受ける人: {n}")),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
                 if !note.is_empty() {
                     out[COL_NAME]["note"] = json!(note.join("\n"));
                 }
@@ -244,8 +253,15 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
                     let f = if tanks.is_empty() {
                         format!("={party}")
                     } else {
-                        let each: Vec<String> = tanks.iter().map(|tk| mitigation_formula(r, &first, &last, Some(*tk))).collect();
-                        format!("=IF(${}{r}=\"{TAG_TANKBUSTER}\",MAX({}),{party})", col_name(COL_TAG), each.join(","))
+                        // 受ける人が分かれば、その中でいちばん低い値。分からなければ、いちばん高いタンク（アプリの event_coverage と同じ）
+                        let known = plan.takers(e);
+                        let each: Vec<String> = tanks
+                            .iter()
+                            .filter(|(id, _)| known.as_ref().is_none_or(|k| k.iter().any(|m| m.id == *id)))
+                            .map(|tk| mitigation_formula(r, &first, &last, Some(*tk)))
+                            .collect();
+                        let pick = if known.is_some() { "MIN" } else { "MAX" };
+                        format!("=IF(${}{r}=\"{TAG_TANKBUSTER}\",{pick}({}),{party})", col_name(COL_TAG), each.join(","))
                     };
                     let mut mfmt = json!({ "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE", "numberFormat": { "type": "PERCENT", "pattern": "0%" } });
                     if !strong {
@@ -492,8 +508,7 @@ pub(super) fn comments_in_order<'a>(plan: &'a Plan, book: &SkillBook) -> Vec<&'a
     let mut roots: Vec<_> = plan.comments.iter().filter(|c| c.reply_to.is_none()).collect();
     let sort_time = |c: &&raid_room_core::Comment| crate::layout::parse_time(&comment_row(plan, book, c)[C_TIME]).unwrap_or(-1.0);
     roots.sort_by(|a, b| sort_time(a).total_cmp(&sort_time(b)));
-    let replies = |id: &str| plan.comments.iter().filter(|c| c.reply_to.as_deref() == Some(id)).collect::<Vec<_>>();
-    roots.into_iter().flat_map(|r| std::iter::once(r).chain(replies(&r.id))).collect()
+    roots.into_iter().flat_map(|r| std::iter::once(r).chain(plan.replies_to(&r.id))).collect()
 }
 
 pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {

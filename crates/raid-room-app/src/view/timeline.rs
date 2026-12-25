@@ -124,7 +124,8 @@ impl PlannerView {
             let label = lead.name.clone();
             let others = names.iter().filter(|n| **n != lead.name).count();
             let selected = group.iter().any(|e| selected_event.as_deref() == Some(e.id.as_str()));
-            let n_comments: usize = group.iter().map(|e| self.plan.comments_for(&CommentTarget::Event(e.id.clone())).count()).sum();
+            let n_comments: usize =
+                group.iter().map(|e| self.plan.comments_for(&CommentTarget::Event(e.id.clone())).filter(|c| !c.is_removed()).count()).sum();
             let tag = |text: &'static str, c: Hsla| {
                 div().flex_none().px_1().rounded_sm().bg(c.opacity(0.16)).text_color(c).font_weight(FontWeight::SEMIBOLD).child(text)
             };
@@ -228,7 +229,7 @@ impl PlannerView {
                     .collect();
                 // 次の攻撃までの余白に入るだけの行数（1行 14px）
                 let lines = (((room - 12.0) / 14.0).floor() as usize).clamp(1, 3);
-                let text = all.iter().map(|c| c.body.clone()).collect::<Vec<_>>().join(" / ");
+                let text = all.iter().map(|c| self.plan.comment_preview(c)).collect::<Vec<_>>().join(" / ");
                 content = content.child(
                     div()
                         .absolute()
@@ -258,7 +259,7 @@ impl PlannerView {
                 && c.reply_to.is_none()
             {
                 let y = self.y_of(t);
-                let replies = self.plan.comments.iter().filter(|r| r.reply_to.as_deref() == Some(c.id.as_str())).count();
+                let replies = self.plan.replies_to(&c.id).count();
                 let mut tip = format!("{}  {}", format_time(t), c.body);
                 if !c.author.is_empty() {
                     tip = format!("{tip}\n— {}", c.author);
@@ -282,7 +283,7 @@ impl PlannerView {
                     .child(svg().path("icons/message-circle.svg").flex_none().size(px(12.0)).text_color(warn()))
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
                 if free && self.ui.show_notes {
-                    mark = mark.w(px(EVENT_W + COV_W)).child(div().min_w_0().pl(px(4.0)).truncate().child(c.body.clone()));
+                    mark = mark.w(px(EVENT_W + COV_W)).child(div().min_w_0().pl(px(4.0)).truncate().child(self.plan.comment_preview(c)));
                 }
                 content = content.child(mark);
             }

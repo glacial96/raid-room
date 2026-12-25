@@ -85,6 +85,7 @@ fn field_label(field: &str) -> &str {
         "damage_type" => "種類",
         "raidwide" => "全体",
         "tankbuster" => "T強",
+        "takers" => "受ける人",
         "memo" => "メモ",
         "title" => "タイトル",
         "reply_to" => "返信先",
@@ -105,8 +106,11 @@ fn items(plan: &Plan, kind: &str) -> Vec<(String, Map<String, Value>)> {
 }
 
 /// 人に見せる値
-fn show(field: &str, v: Option<&Value>) -> String {
+fn show(field: &str, v: Option<&Value>, names: &HashMap<String, String>) -> String {
     match v {
+        Some(Value::Array(ids)) if field == "takers" => {
+            ids.iter().filter_map(Value::as_str).map(|id| names.get(id).map_or(id, String::as_str)).collect::<Vec<_>>().join("・")
+        }
         None | Some(Value::Null) => "（なし）".into(),
         Some(Value::Number(n)) if field == "time" || field == "start" => n.as_f64().map(|t| format_time(t as f32)).unwrap_or_default(),
         Some(v) if field == "answer" => {
@@ -137,6 +141,8 @@ fn describe(kind: &str, item: &Map<String, Value>, plan: &Plan, book: &SkillBook
 }
 
 struct Ctx<'a> {
+    /// メンバーの ID → 名前（ぶつかりの説明で、ID のまま見せないように）
+    names: HashMap<String, String>,
     choices: &'a HashMap<String, Choice>,
     conflicts: Vec<Conflict>,
     notes: MergeNotes,
@@ -170,8 +176,8 @@ impl Ctx<'_> {
                         self.conflicts.push(Conflict {
                             key,
                             label: format!("{label}の{}", field_label(f)),
-                            local: show(f, lv),
-                            remote: show(f, rv),
+                            local: show(f, lv, &self.names),
+                            remote: show(f, rv, &self.names),
                         });
                         lv
                     }
@@ -193,7 +199,8 @@ pub fn merge3(
     book: &SkillBook,
     choices: &HashMap<String, Choice>,
 ) -> (Plan, Vec<Conflict>, MergeNotes) {
-    let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    let names = [base, remote, local].iter().flat_map(|p| &p.members).map(|m| (m.id.clone(), m.name.clone())).collect();
+    let mut cx = Ctx { names, choices, conflicts: Vec::new(), notes: MergeNotes::default() };
     let (mine, theirs) = (keep_contents(base, local, remote), keep_contents(base, remote, local));
     let mut out = serde_json::to_value(remote).unwrap_or(Value::Null);
     let empty = Map::new();
@@ -292,9 +299,40 @@ pub fn merge3(
     let mut plan: Plan = serde_json::from_value(out).unwrap_or_else(|_| remote.clone());
     plan.id_salt = local.id_salt.clone();
     drop_orphans(&mut plan, base, local, remote, book, &mut cx.notes);
+    keep_authors(&mut plan, local, remote);
     plan.fix_replies();
     plan.sort();
+    tell_moved_takers(&plan, local, &mut cx.notes);
     (plan, cx.conflicts, cx.notes)
+}
+
+/// 片方が消した（返信を残して本文を空けた）コメントで、もう片方の直した本文を選んだら、書いた人もそちらのものにする。
+/// 項目ごとに合わせると、書いた人だけが消えたほうになる
+fn keep_authors(plan: &mut Plan, local: &Plan, remote: &Plan) {
+    for (removed, other) in [(local, remote), (remote, local)] {
+        for c in plan.comments.iter_mut().filter(|c| c.author.is_empty() && !c.is_removed()) {
+            if removed.comments.iter().any(|x| x.id == c.id && x.is_removed())
+                && let Some(o) = other.comments.iter().find(|x| x.id == c.id)
+            {
+                c.author = o.author.clone();
+            }
+        }
+    }
+}
+
+/// 相手がタンクを足した・消したために、T強を受ける人が変わったことを知らせる（攻撃ごとに、前と後）
+fn tell_moved_takers(plan: &Plan, local: &Plan, notes: &mut MergeNotes) {
+    let names = |p: &Plan, e: &raid_room_core::BossEvent| {
+        p.takers(e).map_or("未定".to_string(), |t| t.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("・"))
+    };
+    let moved = plan.takers_moved(local);
+    let rows = moved.iter().filter_map(|e| {
+        let before = names(local, local.event(&e.id)?);
+        Some(format!("{}（{}）{before} → {}", e.name, format_time(e.time), names(plan, e)))
+    });
+    if !moved.is_empty() {
+        notes.tell(format!("タンクが変わったので、T強 {}件の受ける人が変わりました", moved.len()), rows);
+    }
 }
 
 /// 片方が消した枠・攻撃・スキルを、もう片方が直していたので残すとき、そこに付いていたスキルとメモも残す。
@@ -384,7 +422,8 @@ fn drop_orphans(plan: &mut Plan, base: &Plan, local: &Plan, remote: &Plan, book:
     }
 
     // 手元にあったのに、付いていたものごと消えたメモ（自分で消したものは手元にない）
-    let gone: Vec<&raid_room_core::Comment> = local.comments.iter().filter(|c| plan.comments.iter().all(|x| x.id != c.id)).collect();
+    let gone: Vec<&raid_room_core::Comment> =
+        local.comments.iter().filter(|c| !c.is_removed() && plan.comments.iter().all(|x| x.id != c.id)).collect();
     let memos = |on: &dyn Fn(&CommentTarget) -> bool| -> Vec<String> {
         gone.iter().filter(|c| on(&c.target)).map(|c| format!("「{}」", c.body)).collect()
     };
@@ -488,7 +527,7 @@ pub fn merge_schedule(
     choices: &HashMap<String, Choice>,
 ) -> (raid_room_core::Schedule, Vec<Conflict>, MergeNotes) {
     use raid_room_core::{Reply, Schedule, Session};
-    let mut cx = Ctx { choices, conflicts: Vec::new(), notes: MergeNotes::default() };
+    let mut cx = Ctx { names: HashMap::new(), choices, conflicts: Vec::new(), notes: MergeNotes::default() };
     // 片方が消した練習日を、もう片方で直していた・出欠に答えていたら、消さずに出欠ごと残す（出欠だけを別に見ると、消えてしまう）
     let mut keep = |gone: &Schedule, other: &Schedule, note: fn(String) -> Note| -> Schedule {
         let mut out = gone.clone();
@@ -781,6 +820,52 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_slot_does_not_count_as_editing_its_busters() {
+        let mut b = base();
+        b.events[0].takers = vec!["m1".into(), "m2".into()];
+        let (mut l, mut r) = (b.clone(), b.clone());
+        let id = l.events[0].id.clone();
+        l.remove_event(&id);
+        r.remove_member("m2");
+        let (p, c, _) = m(&b, &l, &r);
+        assert!(c.is_empty() && p.event(&id).is_none(), "消した攻撃は戻らない");
+        // 消された枠がアプリの直しで残るなら、受ける人も残る
+        let mut l = b.clone();
+        l.members[1].name = "新しい名前".into();
+        let (p, _, _) = m(&b, &l, &r);
+        assert!(p.member("m2").is_some());
+        assert_eq!(p.events[0].takers, vec!["m1", "m2"]);
+    }
+
+    #[test]
+    fn a_tank_change_on_the_other_side_tells_whose_busters_moved() {
+        let mut b = base();
+        b.members.push(Member::with_job("m9", "ST", "WAR"));
+        (b.events[0].raidwide, b.events[0].tankbuster) = (false, true);
+        b.events[0].takers = vec!["m9".into()];
+        let mut r = b.clone();
+        r.remove_member("m9");
+        let (_, _, notes) = m(&b, &b, &r);
+        let texts: Vec<String> = notes.texts("アプリ", "シート").collect();
+        assert!(texts.iter().any(|t| t.contains("T強 1件") && t.contains("ST → 未定")), "{texts:?}");
+        // 自分で消した側には、同期では言わない（アプリで消したときに知らせている）
+        assert_eq!(m(&b, &r, &b).2, MergeNotes::default());
+    }
+
+    #[test]
+    fn who_takes_a_buster_is_shown_by_name_in_conflicts() {
+        let b = base();
+        let (mut l, mut r) = (b.clone(), b.clone());
+        l.events[0].takers = vec!["m1".into(), "m2".into()];
+        r.events[0].takers = vec!["m2".into()];
+        let (_, c, _) = m(&b, &l, &r);
+        assert_eq!((c[0].local.as_str(), c[0].remote.as_str()), ("MT・H1", "H1"));
+        assert!(c[0].label.ends_with("受ける人"));
+        let (p, c, _) = m(&b, &l, &b);
+        assert!(c.is_empty() && p.events[0].takers.len() == 2);
+    }
+
+    #[test]
     fn deleted_on_one_side_and_edited_on_the_other_is_kept() {
         let b = base();
         let mut l = b.clone();
@@ -833,5 +918,22 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert!(c[0].key.starts_with(&format!("replies:{a}|MT:answer:")), "{}", c[0].key);
         assert!(c[0].label.contains("MT の出欠"), "{}", c[0].label);
+    }
+
+    /// 片方が返信の付いたコメントを消し、もう片方が本文を直した: 直したほうを選べば、書いた人も残る
+    #[test]
+    fn a_rewritten_comment_keeps_its_author_when_the_other_side_removed_it() {
+        let mut b = Plan::default();
+        let id = b.add_comment(CommentTarget::Plan, "A", "散開");
+        b.add_reply(&id, "B", "了解");
+        let (mut l, mut r) = (b.clone(), b.clone());
+        l.comments[0].body = "散開は北".into();
+        r.remove_comment(&id);
+        let (book, none) = (SkillBook::bundled(), HashMap::new());
+        let (p, conflicts, _) = merge3(&b, &l, &r, &book, &none);
+        assert_eq!((p.comments[0].body.as_str(), p.comments[0].author.as_str(), conflicts.len()), ("散開は北", "A", 1));
+        let choices = HashMap::from([(conflicts[0].key.clone(), Choice::Remote)]);
+        let (p, _, _) = merge3(&b, &l, &r, &book, &choices);
+        assert!(p.comments[0].is_removed());
     }
 }

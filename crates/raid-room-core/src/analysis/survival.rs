@@ -61,7 +61,7 @@ fn barrier_amount(plan: &Plan, s: &crate::skill::Skill, max_hp: u32) -> Option<u
     plan.barriers.get(&s.id).map(|&v| v as u64).or_else(|| s.barrier_pct.map(|pct| (max_hp as f32 * pct / 100.0).round() as u64))
 }
 
-/// 攻撃を受ける人ごとの見込み。全体攻撃はメンバー全員、T強（全体でない）はタンクごと。
+/// 攻撃を受ける人ごとの見込み。全体攻撃はメンバー全員、T強（全体でない）は受けるタンク（分からなければタンク全員）。
 /// ダメージが分からない攻撃（ログにない攻撃）と、最大 HP が分からない人は出さない。
 /// HP は攻撃ごとに満タンから計算する（直前のダメージは持ち越さない）
 pub fn survival(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Survival> {
@@ -71,8 +71,10 @@ pub fn survival(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Survival> 
         return Vec::new();
     }
     let tank_only = ev.tankbuster && !ev.raidwide;
+    let takers = plan.takers(ev);
+    let takes = |m: &Member| takers.as_ref().map_or(m.is_tank(), |t| t.iter().any(|x| x.id == m.id));
     let mut out = Vec::new();
-    for m in plan.members.iter().filter(|m| !tank_only || m.is_tank()) {
+    for m in plan.members.iter().filter(|m| !tank_only || takes(m)) {
         let Some(base_hp) = member_max_hp(plan, m) else { continue };
         // タンクとそれ以外で受けるダメージが違う攻撃があるので分けて見る（ログの値がなければ一番大きい値）
         let raw = if m.is_tank() { ev.tank_damage.or(ev.party_damage) } else { ev.party_damage.or(ev.tank_damage) }.unwrap_or(top);
@@ -123,13 +125,13 @@ pub fn survival(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Survival> 
     out
 }
 
-/// 攻撃の判定に使う1人。全体攻撃はいちばん危ない人（残りの HP が最大 HP に対していちばん少ない人）。
-/// T強（全体でない）はだれが受けるかデータにないので、いちばん耐えられるタンク（無敵や軽減を入れた人が受ける前提）。
+/// 攻撃の判定に使う1人。受ける人のうち、いちばん危ない人（残りの HP が最大 HP に対していちばん少ない人）。
+/// だれが受けるか分からない T強（全体でない）は、いちばん耐えられるタンク（無敵や軽減を入れた人が受ける前提）。
 /// 判定できなければ None
 pub fn worst_survival(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Option<Survival> {
     let ratio = |s: &Survival| if s.invuln { f64::INFINITY } else { s.remaining as f64 / s.max_hp as f64 };
     let rows = survival(plan, book, ev).into_iter();
-    if ev.tankbuster && !ev.raidwide {
+    if ev.tankbuster && !ev.raidwide && plan.takers(ev).is_none() {
         rows.max_by(|a, b| ratio(a).total_cmp(&ratio(b)))
     } else {
         rows.min_by(|a, b| ratio(a).total_cmp(&ratio(b)))

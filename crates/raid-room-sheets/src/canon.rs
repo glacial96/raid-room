@@ -47,6 +47,7 @@ pub const TABS: [(&str, &[&str]); 10] = [
             "max_damage",
             "party_damage",
             "tank_damage",
+            "takers",
         ],
     ),
     (PLACEMENTS, &["plan", "id", "member", "skill", "time", "target"]),
@@ -225,6 +226,7 @@ impl Canon {
                 max_damage: u(&r, "max_damage"),
                 party_damage: u(&r, "party_damage"),
                 tank_damage: u(&r, "tank_damage"),
+                takers: g(&r, "takers").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
             });
         }
         for r in mine(PLACEMENTS) {
@@ -334,6 +336,7 @@ impl Canon {
                     ("max_damage", opt(e.max_damage)),
                     ("party_damage", opt(e.party_damage)),
                     ("tank_damage", opt(e.tank_damage)),
+                    ("takers", e.takers.join(",")),
                 ])
             })
             .collect();
@@ -552,6 +555,7 @@ mod tests {
         let e = p.add_event("全体攻撃", 20.5, DamageType::Magic);
         p.event_mut(&e).unwrap().raidwide = true;
         p.event_mut(&e).unwrap().party_damage = Some(90_000);
+        p.event_mut(&e).unwrap().takers = vec!["m1".into(), "m2".into()];
         let pl = p.add_placement("m1", "reprisal", 19.5);
         p.placement_mut(&pl).unwrap().target = None;
         p.add_comment(CommentTarget::Event(e.clone()), "A", "散開");

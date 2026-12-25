@@ -276,7 +276,6 @@ impl PlannerView {
             .flex()
             .flex_col()
             .gap_2()
-            .when(self.disk_changed, |d| d.child(self.render_disk_changed(cx)))
             .child(self.render_patch_row(cx))
             // はじめての人向け: 何も置いていないときだけ、最初の一歩を出す
             .when(empty, |d| {
@@ -295,37 +294,6 @@ impl PlannerView {
                 )
             })
             .child(list)
-    }
-}
-
-impl PlannerView {
-    /// ほかのウィンドウで同じプランが直されたときの知らせと、読み直すボタン
-    fn render_disk_changed(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("disk-changed")
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .p_2()
-            .rounded_md()
-            .bg(warn().opacity(0.14))
-            .text_xs()
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .child(Icon::new(Ic::TriangleAlert).size(px(14.0)).mt(px(1.0)).text_color(warn()))
-                    .child(div().flex_1().min_w_0().child(
-                        "ほかのウィンドウでこのプランが直されました。上書きしないよう、このウィンドウでの編集は保存していません。読み直すと、両方の編集を合わせます",
-                    )),
-            )
-            .child(
-                div().child(Button::new("reload-plan").xsmall().primary().icon(Ic::RefreshCw).label("読み直す").on_click(cx.listener(
-                    |this, _, window, cx| this.reload_plan(window, cx),
-                ))),
-            )
     }
 }
 
