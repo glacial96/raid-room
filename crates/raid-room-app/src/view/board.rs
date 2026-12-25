@@ -3,7 +3,7 @@
 //! 編集する軽減表も、ログを映した読むだけの表（「振り返り」「ログから軽減を見る」）も、同じ `Table` が描く。
 //! 表に足した表示は、どちらにも出る。編集できるかは `Table::editable` だけで決める。
 
-use raid_room_core::{Member, PullView};
+use raid_room_core::{BossEvent, Member, PullView, Survival};
 
 use super::*;
 
@@ -60,7 +60,11 @@ impl Board {
             Some(_) => HashMap::new(),
             None => conflicts(plan, book).into_iter().map(|c| (c.placement_id, c.available_at)).collect(),
         };
-        self.hp = plan.events.iter().filter_map(|e| raid_room_core::worst_survival(plan, book, e).map(|s| (e.id.clone(), s))).collect();
+        self.hp = plan
+            .events
+            .iter()
+            .filter_map(|e| raid_room_core::worst_of(plan, e, survival(plan, book, log, e)).map(|s| (e.id.clone(), s)))
+            .collect();
         // HP の判定を出さないときは、倒れる見込みの攻撃も「軽減が足りない攻撃」に数える
         self.lethal = if ui.show_hp {
             plan.events.iter().filter(|e| self.hp.get(&e.id).is_some_and(|s| s.lethal())).map(|e| e.id.clone()).collect()
@@ -161,10 +165,20 @@ impl Board {
         }
     }
 
+    /// 終わりまで動かす（行きすぎは描くときに収まる）。`scroll_to_bottom` は描く範囲を決めたあとに効くので、最初の1枚が空になる
+    pub(super) fn scroll_to_end(&mut self, end: f32) {
+        self.scroll.set_offset(point(px(0.0), px(-self.y_of(end))));
+    }
+
     pub(super) fn scroll_to_time(&mut self, t: f32) {
         let y = (self.y_of(t) - 200.0).max(0.0);
         self.scroll.set_offset(point(px(0.0), px(-y)));
     }
+}
+
+/// 攻撃を受ける人ごとの HP の判定（ログなら、そのとき倒れていた人を除く）
+fn survival(plan: &Plan, book: &SkillBook, log: Option<&PullView>, ev: &BossEvent) -> Vec<Survival> {
+    log.map_or_else(|| raid_room_core::survival(plan, book, ev), |l| l.survival(book, ev))
 }
 
 /// `Board::packed` での、使わなかった軽減（`PullView::slips` の番号）の名前
@@ -218,6 +232,10 @@ impl<'a> Table<'a> {
     /// 配置を選んだことにする値
     pub(super) fn placement_selection(&self) -> fn(String) -> Selection {
         if self.editable() { Selection::Placement } else { Selection::LogUse }
+    }
+
+    pub(super) fn survival(&self, ev: &BossEvent) -> Vec<Survival> {
+        survival(self.plan, self.book, self.log, ev)
     }
 
     pub(super) fn is_me(&self, m: &Member) -> bool {

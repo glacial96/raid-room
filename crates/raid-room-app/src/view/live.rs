@@ -144,7 +144,7 @@ impl PlannerView {
             if live.shown == Some(id) {
                 live.msg = Some("もう表示しています".into());
             } else {
-                self.show_live(against_plan, id);
+                self.show_live(against_plan, id, true);
             }
             return;
         }
@@ -199,28 +199,43 @@ impl PlannerView {
             live.pulls.clear();
             live.shown = None;
         }
+        let chosen = report.0.fight == Some(id);
         live.report = Some(report);
         live.fights = fights;
         live.pulls.extend(log.map(|pull| (id, pull)));
         if live.shown == Some(id) {
             live.msg = Some("これが最新の回です".into());
         } else {
-            self.show_live(against_plan, id);
+            self.show_live(against_plan, id, chosen);
         }
     }
 
-    /// 読んだ回を表に出す
-    fn show_live(&mut self, against_plan: bool, id: u64) {
-        self.live_mut(against_plan).shown = Some(id);
+    /// 読んだ回を表に出す。`chosen`（人が回を選んだ）なら、選んでいた攻撃を見比べられるように、同じ攻撃を同じ高さに出す
+    fn show_live(&mut self, against_plan: bool, id: u64, chosen: bool) {
+        let live = self.live_mut(against_plan);
+        live.shown = Some(id);
+        let before = std::mem::take(&mut live.view.plan);
+        let old_y = |board: &Board, e: &str| before.event(e).map(|e| board.y_of(e.time));
         // 前の回で選んでいたものは、同じ ID でも別のもの
-        if matches!(self.selection, Selection::LogEvent(_) | Selection::LogUse(_)) {
-            self.selection = Selection::None;
-        }
+        let picked = match std::mem::replace(&mut self.selection, Selection::None) {
+            Selection::LogEvent(e) if chosen && self.mode.shows_log() => old_y(&self.live_of(against_plan).board, &e).map(|y| (e, y)),
+            Selection::LogEvent(_) | Selection::LogUse(_) => None,
+            other => {
+                self.selection = other;
+                None
+            }
+        };
         self.refresh_log(against_plan);
         let live = self.live_mut(against_plan);
-        if against_plan {
+        let same = picked.and_then(|(e, y)| raid_room_core::same_attack(&before, &e, &live.view.plan).map(|e| (e.id.clone(), e.time, y)));
+        if let Some((event, t, y)) = same {
+            let top = f32::from(live.board.scroll.offset().y) + y - live.board.y_of(t);
+            live.board.scroll.set_offset(point(px(0.0), px(top.min(0.0))));
+            self.selection = Selection::LogEvent(event);
+        } else if against_plan {
             // 倒れたあたり（終わり）から見る
-            live.board.scroll.scroll_to_bottom();
+            let end = live.view.plan.end_time() + 40.0;
+            live.board.scroll_to_end(end);
         } else {
             live.board.scroll.set_offset(point(px(0.0), px(0.0)));
         }
@@ -382,7 +397,8 @@ impl PlannerView {
                                 .id("live-other-boss")
                                 .test_support()
                                 .text_color(warn())
-                                .child("この軽減表と違うボスのログなので、予定とは比べていません"),
+                                .child("予定とは比べていません")
+                                .tooltip(|window, cx| Tooltip::new("ボスか人が違うログか、比べられる攻撃がありません").build(window, cx)),
                         )
                     }),
             )

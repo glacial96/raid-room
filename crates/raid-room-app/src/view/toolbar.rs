@@ -142,6 +142,11 @@ impl PlannerView {
     pub(super) fn attack_alerts(&self, cx: &mut Context<Self>) -> Vec<Button> {
         let board = self.shown_board();
         let (lethal, short) = (board.lethal.len(), board.shortfalls.len());
+        // ログでは、もう起きたこと（実際に倒れた人は、列の印で分かる）
+        let lethal_tip = match self.shown_log() {
+            Some(_) => format!("効いていた軽減では耐えられない計算の攻撃 {lethal}件（押すと順に移動）"),
+            None => format!("だれかが倒れる見込みの攻撃 {lethal}件（FF Logs のダメージと最大 HP から計算。押すと順に移動）"),
+        };
         let mut out = Vec::new();
         if lethal > 0 {
             out.push(
@@ -150,7 +155,7 @@ impl PlannerView {
                     .danger()
                     .icon(Ic::Skull)
                     .label(lethal.to_string())
-                    .tooltip(format!("だれかが倒れる見込みの攻撃 {lethal}件（FF Logs のダメージと最大 HP から計算。押すと順に移動）"))
+                    .tooltip(lethal_tip)
                     .on_click(cx.listener(|this, _, _, cx| this.jump_to_next_event(true, cx))),
             );
         }
@@ -324,8 +329,8 @@ impl PlannerView {
     pub(super) fn render_view_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let ui = self.ui.clone();
-        // 部屋や軽減表と関係のないログでは、軽減表のメンバーは出さない
-        let of_plan = self.mode.has_plan();
+        // 軽減表と結び付いていないログでは、軽減表のメンバーは出さない（押しても表が変わらない）
+        let of_plan = self.mode.has_plan() && self.shown_log().is_none_or(|l| l.view.compared);
         let editing = self.mode == Mode::Plan;
         // メンバーの表示・非表示（名前のボタン。押すと切り替え）
         let member_buttons: Vec<(String, String, bool)> =

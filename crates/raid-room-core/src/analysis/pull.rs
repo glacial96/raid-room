@@ -45,6 +45,20 @@ pub struct Slip {
     pub kind: DeviationKind,
 }
 
+impl PullView {
+    /// 攻撃を受けた人ごとの HP の判定。そのとき倒れていた人は受けていないので除く
+    pub fn survival(&self, book: &SkillBook, ev: &BossEvent) -> Vec<Survival> {
+        let mut rows = survival(&self.plan, book, ev);
+        rows.retain(|s| !self.downs.iter().any(|d| d.member_id == s.member_id && down_at(d, ev.time)));
+        rows
+    }
+}
+
+/// その時刻に来た攻撃を受けられないか（倒れた時刻ちょうどは、その攻撃で倒れたもの）
+fn down_at(d: &Down, t: f32) -> bool {
+    d.from < t && d.to.is_none_or(|to| t < to)
+}
+
 /// 効果が切れたあとの使用などを、予定の使用と結ぶ幅（秒）
 const NEAR_SEC: f32 = 10.0;
 
@@ -86,12 +100,18 @@ pub fn same_boss(plan: &Plan, log: &Plan) -> Option<bool> {
     (fewer > 0).then_some(matched * 2 >= fewer)
 }
 
+/// `from` の攻撃 `id` と同じ、`to`（同じボスのほかの回）の攻撃。そこまで進んでいなければ None
+pub fn same_attack<'a>(from: &Plan, id: &str, to: &'a Plan) -> Option<&'a BossEvent> {
+    let i = from.events.iter().position(|e| e.id == id)?;
+    match_events(from, to).into_iter().find(|p| p.1 == i).map(|p| &to.events[p.0])
+}
+
 /// 倒れた人が多いと、受けた人数だけでは全体攻撃と分からない（取り込みは8人なら6人以上で決める）。ログだけで読み取れる分を補う:
 /// 倒れている人がいるあいだに、起きている全員（4人以上）が受けたものと、ほかの場面で全体攻撃だった同じ名前の攻撃で、起きている人の多く（2人まで漏れてよい）が受けたもの
 fn with_late_raidwides(log: &Plan, downs: &[Down]) -> Plan {
     let mut out = log.clone();
     for e in out.events.iter_mut().filter(|e| !strong(e)) {
-        let down = |m: &&Member| downs.iter().any(|d| d.member_id == m.id && d.from < e.time && d.to.is_none_or(|to| e.time < to));
+        let down = |m: &&Member| downs.iter().any(|d| d.member_id == m.id && down_at(d, e.time));
         let up = log.members.len() - log.members.iter().filter(down).count();
         // 全員が起きていれば、取り込みの判断のとおり
         if up == log.members.len() {
@@ -277,6 +297,35 @@ mod tests {
             log.members.push(Member::with_job(format!("l{i}"), format!("別{i}"), "DRG"));
         }
         assert!(!ok(&plan, &log), "5人のうち2人しか合わないのは、ほかのパーティのプラン");
+    }
+
+    #[test]
+    fn the_same_attack_is_found_in_another_pull() {
+        let (mut a, mut b) = (party("a", "A"), party("b", "B"));
+        for t in [20.0, 60.0, 100.0] {
+            attack(&mut a, "全体攻撃", t, true);
+        }
+        for t in [21.0, 62.0] {
+            attack(&mut b, "全体攻撃", t, true);
+        }
+        let time = |i: usize| same_attack(&a, &a.events[i].id, &b).map(|e| e.time);
+        assert_eq!((time(0), time(1), time(2)), (Some(21.0), Some(62.0), None), "3つ目は、そこまで進んでいない");
+    }
+
+    #[test]
+    fn people_already_down_do_not_take_the_attack() {
+        let book = SkillBook::bundled();
+        let mut log = party("x", "キャラ");
+        log.members.iter_mut().for_each(|m| m.max_hp = Some(100_000));
+        let id = attack(&mut log, "一", 60.0, true);
+        log.event_mut(&id).expect("足した攻撃").max_damage = Some(150_000);
+        let rows = |from: f32, to: Option<f32>| {
+            let v = PullView { plan: log.clone(), downs: vec![Down { member_id: "x1".into(), from, to }], ..Default::default() };
+            v.survival(&book, &log.events[0]).len()
+        };
+        assert_eq!(rows(50.0, None), 1);
+        assert_eq!(rows(50.0, Some(55.0)), 2, "起きてから受けた");
+        assert_eq!(rows(60.0, None), 2, "この攻撃で倒れた");
     }
 
     fn party(id: &str, name: &str) -> Plan {

@@ -97,6 +97,20 @@ impl Meta {
         self.fights().iter().find(|f| f["id"].as_u64().is_some() && f["id"].as_u64() == r.fight)
     }
 
+    /// 選べる戦闘（新しい順）と、出す戦闘。`r.fight` か、なければいちばん新しいもの。
+    /// 戦っている最中のものは、途中までしか読めないので選ばない
+    fn listed(&self, r: &ReportRef) -> (Vec<Fight>, Option<u64>) {
+        let mut fights = finished_fights(&self.0);
+        let chosen = self.chosen(r).filter(|f| f["inProgress"].as_bool() != Some(true)).and_then(|f| fight_of(&self.0, f));
+        let id = chosen.as_ref().or(fights.first()).map(|f| f.id);
+        // 一覧に出さない戦闘（ボスでない敵など）でも、URL が指していれば出す
+        if let Some(f) = chosen.filter(|f| !fights.iter().any(|o| o.id == f.id)) {
+            fights.push(f);
+            fights.sort_by_key(|f| std::cmp::Reverse(f.id));
+        }
+        (fights, id)
+    }
+
     /// どの戦闘のことかを選んでもらうための一覧
     fn choices(&self, r: &ReportRef) -> Result<Choices, Error> {
         // 同じボスをまとめる（最後に挑んだボスから。中は新しい順）
@@ -521,18 +535,7 @@ impl Client {
             }
         }
         let meta = self.fetch_meta(r).await?;
-        let mut fights = finished_fights(&meta.0);
-        let id = match meta.chosen(r).and_then(|f| fight_of(&meta.0, f)) {
-            // 一覧に出さない戦闘（ボスでない敵など）でも、URL が指していれば出す
-            Some(f) if !fights.iter().any(|o| o.id == f.id) => {
-                let id = f.id;
-                fights.push(f);
-                fights.sort_by_key(|f| std::cmp::Reverse(f.id));
-                Some(id)
-            }
-            Some(f) => Some(f.id),
-            None => fights.first().map(|f| f.id),
-        };
+        let (fights, id) = meta.listed(r);
         let Some(fight) = meta.fights().iter().find(|f| f["id"].as_u64().is_some() && f["id"].as_u64() == id) else {
             return Ok(Listed { fights, picked: None, log: None });
         };
@@ -598,6 +601,10 @@ mod tests {
         assert_eq!(listed.first(), Some(&latest));
         assert_eq!(listed.iter().map(|f| f.id).collect::<Vec<_>>(), vec![3, 2, 1], "新しい順。すぐやり直したもの・ボスでない敵は出さない");
         assert!(finished_fights(&json!({ "fights": fights[5..] })).is_empty(), "戦っている最中のものしかない");
+        let picked =
+            |fight| Meta(json!({ "fights": fights })).listed(&ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight }).1;
+        assert_eq!((picked(Some(1)), picked(Some(4)), picked(None)), (Some(1), Some(4), Some(3)));
+        assert_eq!(picked(Some(6)), Some(3), "URL が指していても、戦っている最中のものは途中までなので読まない");
     }
 
     #[test]

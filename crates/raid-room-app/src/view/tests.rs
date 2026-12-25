@@ -2238,6 +2238,32 @@ fn older_pulls_can_be_picked(cx: &mut TestAppContext) {
     view.update(cx, |v, _| v.selection = Selection::LogEvent("e1".into()));
     click(cx, window, "live-older");
     assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::None);
+    // 同じ攻撃のある回を選ぶと、その攻撃を出したまま見比べられる。最新の回を取ったときは、選び直す
+    let mut log = log_pull(["全体攻撃", "強攻撃"]);
+    log.plan.events[0].id = "x1".into();
+    show_log(cx, &view, true, &[9, 8, 7], Some(log.clone()));
+    view.update(cx, |v, _| v.selection = Selection::LogEvent("x1".into()));
+    click(cx, window, "live-older");
+    click(cx, window, "live-newer");
+    view.update(cx, |v, _| v.selection = Selection::LogEvent("x1".into()));
+    click(cx, window, "live-fights-btn");
+    click(cx, window, "live-fight-7");
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::LogEvent("e1".into()));
+    show_log(cx, &view, true, &[9, 8, 7], None);
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::None);
+}
+
+/// 長い回でも、出した最初の1枚から終わりのあたりが描かれる
+#[gpui_kit::test]
+fn the_end_of_a_long_pull_is_drawn_at_once(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "tab-review");
+    frame(cx, window);
+    let mut log = log_pull(["全体攻撃", "強攻撃"]);
+    log.plan.events[1].time = 900.0;
+    show_log(cx, &view, true, &[7], Some(log));
+    let (lo, hi) = cx.update_window(window.into(), |_, window, cx| view.read(cx).table().visible_range(window)).unwrap();
+    assert!(lo < 900.0 && 900.0 < hi, "{lo}〜{hi}");
 }
 
 /// 部屋や軽減表と関係なく、ログに入っていた軽減を見られる。軽減表と同じボスでも比べない。振り返りのログとは混ざらない

@@ -129,8 +129,13 @@ pub fn survival(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Survival> 
 /// だれが受けるか分からない T強（全体でない）は、いちばん耐えられるタンク（無敵や軽減を入れた人が受ける前提）。
 /// 判定できなければ None
 pub fn worst_survival(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Option<Survival> {
+    worst_of(plan, ev, survival(plan, book, ev))
+}
+
+/// `worst_survival` で選ぶ1人を、受けた人が分かっている `rows` から選ぶ
+pub fn worst_of(plan: &Plan, ev: &BossEvent, rows: Vec<Survival>) -> Option<Survival> {
     let ratio = |s: &Survival| if s.invuln { f64::INFINITY } else { s.remaining as f64 / s.max_hp as f64 };
-    let rows = survival(plan, book, ev).into_iter();
+    let rows = rows.into_iter();
     if ev.tankbuster && !ev.raidwide && plan.takers(ev).is_none() {
         rows.max_by(|a, b| ratio(a).total_cmp(&ratio(b)))
     } else {

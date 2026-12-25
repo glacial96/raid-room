@@ -180,7 +180,7 @@ impl Table<'_> {
                 .when(!cov.mitigations.is_empty() || !cov.barriers.is_empty(), |d| d.child(chips(&cov.mitigations, &cov.barriers)));
         }
         // HP の判定（ログのダメージと最大 HP が分かる攻撃だけ）。危ない人から順に
-        let mut rows = raid_room_core::survival(self.plan, self.book, ev);
+        let mut rows = self.survival(ev);
         if self.ui.show_hp && !rows.is_empty() {
             let ratio = |s: &raid_room_core::Survival| if s.invuln { f64::INFINITY } else { s.remaining as f64 / s.max_hp as f64 };
             rows.sort_by(|a, b| ratio(a).total_cmp(&ratio(b)));
