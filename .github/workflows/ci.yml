@@ -41,6 +41,16 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # 手元の確認と同じもの（構成の決まり・書式・clippy・すべてのテスト・Web 向けのコンパイル）
       - run: cargo xtask check
+      # 版と CHANGELOG.md の見出しが合わなければ、PR のうちに止まる。タグのときは、タグと版が違っても止まる（リリースは作られない）
+      - name: リリースのページの文
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) set -- "$GITHUB_REF_NAME" ;; esac
+          tools/release-notes.sh "$@" > release-notes.md
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: release-notes
+          path: release-notes.md
 
   windows:
     name: Windows の exe
@@ -56,6 +66,18 @@ jobs:
           git -c "http.extraheader=$auth" clone --no-checkout --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" .
           git -c "http.extraheader=$auth" fetch --depth=1 origin "$GITHUB_REF"
           git checkout --detach FETCH_HEAD
+      # 登録がないと、Google のログインが使えない exe を配ってしまう
+      - name: Google のクライアントが登録されているか（v のタグのときだけ）
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          if [ -z "$ID" ] || [ -z "$SECRET" ]; then
+            echo "::error::Secrets に RAID_ROOM_GOOGLE_CLIENT_ID と RAID_ROOM_GOOGLE_CLIENT_SECRET がありません（docs/runbooks/release.md）"
+            exit 1
+          fi
+        env:
+          ID: ${{ secrets.RAID_ROOM_GOOGLE_CLIENT_ID }}
+          SECRET: ${{ secrets.RAID_ROOM_GOOGLE_CLIENT_SECRET }}
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -82,7 +104,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: raid-room-windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
       - name: Releases に exe を置く
-        run: gh release create "$GITHUB_REF_NAME" raid-room.exe --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" raid-room.exe --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
