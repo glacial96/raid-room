@@ -3,34 +3,58 @@
 //! 操作のあとの同期で、ほかの人の変更が入ることがある。前のプランでまるごと置き換えると、次の同期でその変更を消すので、
 //! 操作で変えたところだけを、同期のあとのプランに当てる。ほかの人が変えたところは、そのままにする。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use raid_room_core::{Comment, CommentTarget, Member, Plan, SkillBook, SkillLibrary, change_version};
+use raid_room_core::{Comment, CommentTarget, Member, Placement, Plan, SkillBook, SkillLibrary, change_version};
 use serde_json::{Map, Value};
 
 use crate::Error;
 use crate::merge::{KINDS, items, merge3};
 use crate::sync::{align_versions, book_for};
 
-/// 同期で入った、ほかの人の変更（取り込む前と、あと）
-#[derive(Clone, Copy)]
-pub struct Theirs<'a> {
-    pub before: &'a Plan,
-    pub after: &'a Plan,
+/// 同期で入った、ほかの人の変更。1回の同期で1つ作り、すべての操作に使い回す
+pub struct Theirs {
+    before: Plan,
+    after: Plan,
+    touched: Touched,
+}
+
+impl Theirs {
+    /// 取り込む前と、あと
+    pub fn new(before: &Plan, after: &Plan) -> Self {
+        Self { before: before.clone(), after: after.clone(), touched: Touched::new(before, after) }
+    }
+
+    /// パッチを `version` にそろえて比べた、ほかの人が変えた項目
+    fn touched(&self, skills: &SkillLibrary, version: &str) -> Result<Cow<'_, Touched>, Error> {
+        if self.before.game_version == version && self.after.game_version == version {
+            return Ok(Cow::Borrowed(&self.touched));
+        }
+        let (mut before, mut after) = (self.before.clone(), self.after.clone());
+        for p in [&mut before, &mut after] {
+            if p.game_version != version {
+                change_version(p, skills, version).map_err(Error::Format)?;
+            }
+        }
+        Ok(Cow::Owned(Touched::new(&before, &after)))
+    }
 }
 
 /// `from` を `to` にした変更だけを、`now`（`from` に、ほかの人の変更が入ったもの）に当てる。戻すときは、操作のあとが `from`、前が `to`。
 /// ほかの人が変えていて、当てられなかったところがあれば true。
 /// 値が同じかどうかだけでは、ほかの人が書いた値か分からない（自分の前の値に直してくれた）ので、`theirs` で見分ける
-pub fn apply_step(skills: &SkillLibrary, from: &Plan, to: &Plan, now: &Plan, theirs: Theirs) -> Result<(Plan, bool), Error> {
+pub fn apply_step(skills: &SkillLibrary, from: &Plan, to: &Plan, now: &Plan, theirs: &Theirs) -> Result<(Plan, bool), Error> {
     let (mut from, mut to, mut mine) = (from.clone(), to.clone(), now.clone());
     let mut notes = Vec::new();
     align_versions(skills, &mut from, &mut mine, &mut to, &mut notes)?;
     // 前のパッチに戻すと、ほかの人が置いた、前のパッチにないスキルが外れる: 戻さない
-    if now.placements.iter().any(|p| mine.placement(&p.id).is_none() && from.placement(&p.id).is_none()) {
+    let ids = |p: &Plan| -> HashSet<String> { p.placements.iter().map(|x| x.id.clone()).collect() };
+    let (old, kept) = (ids(&from), ids(&mine));
+    if now.placements.iter().any(|p| !kept.contains(&p.id) && !old.contains(&p.id)) {
         return Ok((now.clone(), true));
     }
-    let touched = Touched::new(skills, theirs, &mine.game_version)?;
+    let touched = theirs.touched(skills, &mine.game_version)?;
     let book = book_for(skills, &mine)?;
     let mut blocked = !notes.is_empty();
     blocked |= skip_gone(&mut from, &mut to, &mine);
@@ -40,30 +64,25 @@ pub fn apply_step(skills: &SkillLibrary, from: &Plan, to: &Plan, now: &Plan, the
     // ぶつかったところは、今の値になる
     let (plan, conflicts, notes) = merge3(&from, &mine, &to, book, &HashMap::new());
     // 戻そうとしたスキルの枠がなくなった・使えないジョブになっていた
-    let lost = to.placements.iter().any(|p| from.placement(&p.id).is_none() && plan.placement(&p.id).is_none());
+    let (old, kept) = (ids(&from), ids(&plan));
+    let lost = to.placements.iter().any(|p| !old.contains(&p.id) && !kept.contains(&p.id));
     Ok((plan, blocked || lost || !conflicts.is_empty() || notes.kept()))
 }
 
 /// ほかの人が変えた項目（種類と ID ごと）。タイトルとバリアの量も、1件ずつの種類とみなす
+#[derive(Clone)]
 struct Touched(HashMap<(String, String), HashSet<String>>);
 
 impl Touched {
-    fn new(skills: &SkillLibrary, theirs: Theirs, version: &str) -> Result<Self, Error> {
-        let form = |p: &Plan| -> Result<_, Error> {
-            let mut p = p.clone();
-            if p.game_version != version {
-                change_version(&mut p, skills, version).map_err(Error::Format)?;
-            }
-            Ok(all_items(&p))
-        };
-        let (before, after) = (form(theirs.before)?, form(theirs.after)?);
+    fn new(before: &Plan, after: &Plan) -> Self {
+        let (before, after) = (all_items(before), all_items(after));
         let none = Map::new();
         let changed = after.iter().filter_map(|(key, new)| {
             let old = before.get(key).unwrap_or(&none);
             let fields: HashSet<String> = old.keys().chain(new.keys()).filter(|f| old.get(*f) != new.get(*f)).cloned().collect();
             (!fields.is_empty()).then(|| (key.clone(), fields))
         });
-        Ok(Self(changed.collect()))
+        Self(changed.collect())
     }
 
     fn get(&self, kind: &str, id: &str) -> Option<&HashSet<String>> {
@@ -72,19 +91,26 @@ impl Touched {
 
     /// ほかの人が変えた項目は、この操作では変えない（`to` を `from` と同じにする）。あれば true
     fn hold_fields(&self, to: &mut Plan, from: &Plan) -> bool {
-        let old = all_items(from);
+        let from = serde_json::to_value(from).unwrap_or(Value::Null);
         let mut out = serde_json::to_value(&*to).unwrap_or(Value::Null);
-        let mut held = false;
+        let (mut held, none) = (false, Map::new());
         for ((kind, id), fields) in &self.0 {
-            let Some(old) = old.get(&(kind.clone(), id.clone())) else { continue };
+            if kind == "barriers"
+                && let Some(o) = out.as_object_mut()
+            {
+                o.entry("barriers").or_insert_with(|| Value::Object(Map::new()));
+            }
+            let old = match kind.as_str() {
+                "plan" => from.as_object(),
+                "barriers" => from["barriers"].as_object().or(Some(&none)),
+                _ => from[kind.as_str()].as_array().and_then(|v| v.iter().find(|x| x["id"] == id.as_str())?.as_object()),
+            };
             let item = match kind.as_str() {
                 "plan" => out.as_object_mut(),
-                "barriers" => {
-                    out.as_object_mut().and_then(|o| o.entry("barriers").or_insert_with(|| Value::Object(Map::new())).as_object_mut())
-                }
+                "barriers" => out["barriers"].as_object_mut(),
                 _ => out[kind.as_str()].as_array_mut().and_then(|v| v.iter_mut().find(|x| x["id"] == id.as_str())?.as_object_mut()),
             };
-            let Some(item) = item else { continue };
+            let (Some(old), Some(item)) = (old, item) else { continue };
             for f in fields.iter().filter(|f| old.get(*f) != item.get(*f)).collect::<Vec<_>>() {
                 held = true;
                 match old.get(f) {
@@ -101,8 +127,9 @@ impl Touched {
 }
 
 fn all_items(p: &Plan) -> HashMap<(String, String), Map<String, Value>> {
+    let json = serde_json::to_value(p).unwrap_or(Value::Null);
     let mut out: HashMap<_, _> =
-        KINDS.iter().flat_map(|kind| items(p, kind).into_iter().map(|(id, v)| ((kind.to_string(), id), v))).collect();
+        KINDS.iter().flat_map(|kind| items(&json, kind).into_iter().map(|(id, v)| ((kind.to_string(), id), v))).collect();
     out.insert(("plan".into(), String::new()), Map::from_iter([("title".to_string(), Value::from(p.title.as_str()))]));
     out.insert(("barriers".into(), String::new()), p.barriers.iter().map(|(k, v)| (k.clone(), Value::from(*v))).collect());
     out
@@ -112,13 +139,13 @@ fn all_items(p: &Plan) -> HashMap<(String, String), Map<String, Value>> {
 /// 戻せないものがあれば true
 fn skip_gone(from: &mut Plan, to: &mut Plan, now: &Plan) -> bool {
     fn skip<T: PartialEq + Clone>(from: &mut Vec<T>, to: &mut Vec<T>, now: &[T], id: fn(&T) -> &str) -> bool {
-        let has = |v: &[T], x: &T| v.iter().any(|y| id(y) == id(x));
-        let before = from.clone();
-        let gone = |x: &T| has(&before, x) && !has(now, x);
-        let lost = to.iter().any(|x| gone(x) && !before.contains(x));
+        let had: HashMap<String, T> = from.iter().map(|x| (id(x).to_string(), x.clone())).collect();
+        let left: HashSet<&str> = now.iter().map(id).collect();
+        let gone = |x: &T| had.contains_key(id(x)) && !left.contains(id(x));
+        let lost = to.iter().any(|x| gone(x) && had.get(id(x)) != Some(x));
         // `to` にないものは、消す操作だったので、消えたままでよい
         from.retain(|x| !gone(x));
-        to.retain(|x| !gone(x) && (has(&before, x) || !has(now, x)));
+        to.retain(|x| !gone(x) && (had.contains_key(id(x)) || !left.contains(id(x))));
         lost
     }
     // どれも必ず見る（`||` で途中で止めない）
@@ -136,7 +163,8 @@ fn skip_gone(from: &mut Plan, to: &mut Plan, now: &Plan) -> bool {
 /// 枠のジョブも、ほかの人がそのジョブのスキルを置いていたら、変えない。どれかがあれば true
 fn hold_used(to: &mut Plan, from: &Plan, now: &Plan, book: &SkillBook, touched: &Touched) -> bool {
     let news: Vec<&Comment> = now.comments.iter().filter(|c| !from.comments.contains(c)).collect();
-    let placed: Vec<_> = now.placements.iter().filter(|p| from.placement(&p.id) != Some(*p)).collect();
+    let old: HashMap<&str, &Placement> = from.placements.iter().map(|p| (p.id.as_str(), p)).collect();
+    let placed: Vec<_> = now.placements.iter().filter(|p| old.get(p.id.as_str()) != Some(p)).collect();
     // 受ける人を、ほかの人が選び直した攻撃
     let picked: Vec<_> = now.events.iter().filter(|e| from.event(&e.id).is_none_or(|x| x.takers != e.takers)).collect();
     let taker = |id: &str| picked.iter().any(|e| e.takers.iter().any(|t| t == id));
@@ -180,8 +208,9 @@ fn hold_used(to: &mut Plan, from: &Plan, now: &Plan, book: &SkillBook, touched: 
             hold_contents(to, from, &e.id);
         }
     }
+    let left: HashSet<String> = to.placements.iter().map(|p| p.id.clone()).collect();
     for p in &from.placements {
-        if to.placement(&p.id).is_none() && used("placements", &p.id) {
+        if !left.contains(&p.id) && used("placements", &p.id) {
             held = true;
             to.placements.push(p.clone());
             hold_contents(to, from, &p.id);
@@ -235,7 +264,7 @@ mod tests {
     }
 
     fn undo(after: &Plan, before: &Plan, now: &Plan) -> (Plan, bool) {
-        apply_step(&SkillLibrary::bundled(), after, before, now, Theirs { before: after, after: now }).unwrap()
+        apply_step(&SkillLibrary::bundled(), after, before, now, &Theirs::new(after, now)).unwrap()
     }
 
     #[test]
@@ -338,8 +367,8 @@ mod tests {
         };
         let (one, two) = (named("1"), named("2"));
         // 1つ前の操作（元 → 1）を、2 から 1 に直してもらったあとで戻す
-        let theirs = Theirs { before: &two, after: &one };
-        let (p, blocked) = apply_step(&SkillLibrary::bundled(), &one, &first, &one, theirs).unwrap();
+        let theirs = Theirs::new(&two, &one);
+        let (p, blocked) = apply_step(&SkillLibrary::bundled(), &one, &first, &one, &theirs).unwrap();
         assert!(blocked && p.event(&e).unwrap().name == "1" && p.title == "1");
     }
 

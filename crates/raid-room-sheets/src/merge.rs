@@ -105,10 +105,9 @@ fn field_label(field: &str) -> &str {
     }
 }
 
-/// 種類ごとの、ID → 項目
-pub(crate) fn items(plan: &Plan, kind: &str) -> Vec<(String, Map<String, Value>)> {
-    let v = serde_json::to_value(plan).unwrap_or(Value::Null);
-    v[kind].as_array().into_iter().flatten().filter_map(|x| Some((x["id"].as_str()?.to_string(), x.as_object()?.clone()))).collect()
+/// 種類ごとの、ID → 項目（`plan` は JSON にしたプラン）
+pub(crate) fn items(plan: &Value, kind: &str) -> Vec<(String, Map<String, Value>)> {
+    plan[kind].as_array().into_iter().flatten().filter_map(|x| Some((x["id"].as_str()?.to_string(), x.as_object()?.clone()))).collect()
 }
 
 /// 人に見せる値
@@ -219,8 +218,10 @@ pub fn merge3(
             member.is_some_and(|m| can_use(&m, s("skill_id"), base, book))
         }
     };
+    let json = |p: &Plan| serde_json::to_value(p).unwrap_or(Value::Null);
+    let (base_json, mine_json, theirs_json) = (json(base), json(&mine), json(&theirs));
     for kind in KINDS {
-        let (b, l, r) = (items(base, kind), items(&mine, kind), items(&theirs, kind));
+        let (b, l, r) = (items(&base_json, kind), items(&mine_json, kind), items(&theirs_json, kind));
         let bm: HashMap<&str, &Map<String, Value>> = b.iter().map(|(k, v)| (k.as_str(), v)).collect();
         let lm: HashMap<&str, &Map<String, Value>> = l.iter().map(|(k, v)| (k.as_str(), v)).collect();
         let rm: HashMap<&str, &Map<String, Value>> = r.iter().map(|(k, v)| (k.as_str(), v)).collect();

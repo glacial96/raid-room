@@ -151,7 +151,7 @@ impl History {
     pub(super) fn synced(&mut self, skills: &SkillLibrary, now: &Plan) {
         let now = Rc::new(now.clone());
         let before = std::mem::replace(&mut self.committed, now.clone());
-        let theirs = Theirs { before: &before, after: &now };
+        let theirs = Theirs::new(&before, &now);
         let link = self.links.now;
         // 新しい操作から順に。`near` は今に近い側、`far` は遠い側
         let shift = |steps: &mut Vec<Step>, sides: fn(&mut Step) -> (&mut At, &mut At)| {
@@ -162,7 +162,7 @@ impl History {
                     break;
                 }
                 // 当て直せなければ、何も変えない操作にする
-                let (plan, lost) = apply_step(skills, &near.plan, &far.plan, &at, theirs).unwrap_or_else(|_| (Plan::clone(&at), true));
+                let (plan, lost) = apply_step(skills, &near.plan, &far.plan, &at, &theirs).unwrap_or_else(|_| (Plan::clone(&at), true));
                 near.plan = std::mem::replace(&mut at, Rc::new(plan));
                 far.plan = at.clone();
                 step.blocked |= lost;
