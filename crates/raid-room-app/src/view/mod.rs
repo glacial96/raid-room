@@ -29,6 +29,7 @@ mod bound;
 mod disk;
 mod edit;
 mod fflogs_login;
+mod google_login;
 mod header;
 mod history;
 mod import;
