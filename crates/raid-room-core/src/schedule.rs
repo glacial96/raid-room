@@ -110,7 +110,15 @@ pub struct Schedule {
     pub sessions: Vec<Session>,
 }
 
+/// 過ぎた練習日を、畳まずに出す数
+const RECENT_PAST: usize = 2;
+
 impl Schedule {
+    /// 畳む練習日の数（先頭から。過ぎた日のうち、近いものは残す）。アプリの一覧とシートの「日程」で同じにする
+    pub fn folded(&self, today: &str) -> usize {
+        self.sessions.iter().take_while(|s| s.date.as_str() < today).count().saturating_sub(RECENT_PAST)
+    }
+
     /// 日付・開始の順に並べる
     pub fn sort(&mut self) {
         self.sessions.sort_by(|a, b| (a.date.as_str(), a.start.as_str()).cmp(&(b.date.as_str(), b.start.as_str())));
@@ -469,6 +477,15 @@ mod tests {
         assert!(s.sessions.is_sorted_by(|a, b| a.date < b.date));
         assert!(s.add_all(&days, "21:00", "", "z").is_empty());
         assert_eq!(s.add_all(&days[..1], "14:00", "", "z").len(), 1, "同じ日でも時刻が違えば足す");
+    }
+
+    #[test]
+    fn old_days_are_folded() {
+        let mut s = Schedule::default();
+        s.add_all(&month_days(2027, 1).1, "21:00", "", "x");
+        assert_eq!(s.folded("2027-01-10"), 7, "9日過ぎて、近い2日は残す");
+        assert_eq!((s.folded("2027-01-03"), s.folded("2026-12-31")), (0, 0));
+        assert_eq!(s.folded("2027-03-01"), 29);
     }
 
     #[test]
