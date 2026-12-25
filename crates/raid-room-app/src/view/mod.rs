@@ -578,7 +578,7 @@ impl Render for PlannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drop_stale_selection();
         self.sync_name_inputs(window, cx);
-        self.sheet_unread &= self.selection != Selection::Sheets;
+        self.mark_sheet_read();
         // 練習日のパネルが閉じて、書いていた欄がなくなったあとも、Ctrl+Z が届くように
         if self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_)) {
             self.focus.focus(window, cx);

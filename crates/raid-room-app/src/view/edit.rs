@@ -525,7 +525,7 @@ impl PlannerView {
         self.lanes.clear();
         self.changed(cx);
         let gone = (n > 0).then(|| format!("割り当て {n} 件も消えました"));
-        let turned = (aimed > 0).then(|| format!("ほかの人がこの枠に向けていたスキル {aimed} 件は、使う人自身に向けました"));
+        let turned = (aimed > 0).then(|| format!("この枠に向けたスキル {aimed} 件は対象が外れました"));
         let more: Vec<String> = gone.into_iter().chain(turned).collect();
         if !more.is_empty() {
             self.status = format!("枠を消しました（{}。元に戻すで戻せます）", more.join("。")).into();

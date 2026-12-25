@@ -228,25 +228,33 @@ impl PlannerView {
 
     /// 同期の結果に気づけるようにする。シートのパネルを閉じていたら、下の帯とツールバーの印で知らせる（うまくいっただけなら何も出さない）
     pub(super) fn tell_sheet_result(&mut self, done: bool) {
-        if self.selection == Selection::Sheets {
+        if self.selection == Selection::Sheets || (done && self.sheet_warnings.is_empty()) {
             return;
         }
-        let first = if self.sheet_confirm.is_some() {
-            "同期の前に、選ぶものがあります".to_string()
-        } else if let Some(w) = self.sheet_warnings.first() {
-            match self.sheet_warnings.len() - 1 {
-                0 => format!("同期: {w}"),
-                n => format!("同期: {w}（ほか {n}件）"),
-            }
-        } else if let Some(m) = self.sheet_msg.as_ref().filter(|_| !done) {
-            m.clone()
-        } else {
-            return;
-        };
+        let Some(notice) = self.sheet_notice() else { return };
         self.sheet_unread = true;
         // 「保存に失敗」などが出ていたら、そちらを残す（同期の知らせはパネルで見られる）
         if !done || self.status.is_empty() {
-            self.status = first.into();
+            self.status = notice;
+        }
+    }
+
+    /// 下の帯に出す、同期の知らせ。中身はパネルで読むので、長さの変わらない文にする
+    fn sheet_notice(&self) -> Option<SharedString> {
+        match self.sheet_warnings.len() {
+            _ if self.sheet_confirm.is_some() => Some("同期の前に、選ぶものがあります".into()),
+            0 => self.sheet_msg.clone().map(Into::into),
+            n => Some(format!("同期の知らせが {n}件あります").into()),
+        }
+    }
+
+    /// パネルを開いたら、赤い点と下の帯の知らせを消す（描画の最初に呼ぶ）
+    pub(super) fn mark_sheet_read(&mut self) {
+        if self.selection == Selection::Sheets
+            && std::mem::take(&mut self.sheet_unread)
+            && self.sheet_notice().as_ref() == Some(&self.status)
+        {
+            self.status = SharedString::default();
         }
     }
 
@@ -358,7 +366,7 @@ impl PlannerView {
         self.sheet_msg = Some(msg.join(""));
         let moved = self.rehome_drafts(cx);
         if moved > 0 {
-            notes.push(format!("書きかけのコメント {moved}件は、付ける先がなくなったので、プラン全体のコメントの欄に移しました"));
+            notes.push(format!("付ける先が消えた書きかけ {moved}件を、プラン全体のコメントの欄に移しました"));
         }
         self.sheet_warnings = Vec::new();
         for w in r.sheet_edits.warnings.into_iter().chain(r.notes).chain(notes) {
@@ -566,7 +574,18 @@ impl PlannerView {
             panel = panel.child(div().text_xs().child(m));
         }
         for w in self.sheet_warnings.clone() {
-            panel = panel.child(div().text_xs().text_color(warn()).child(w));
+            // 1行目は起きたこと、2行目からはなくなったメモなどの中身
+            let mut lines = w.lines().map(str::to_string);
+            let text = div().flex_1().min_w_0().flex().flex_col().gap_0p5().child(lines.next().unwrap_or_default());
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_1p5()
+                    .text_xs()
+                    .child(Icon::new(Ic::TriangleAlert).size(px(13.0)).mt_0p5().flex_none().text_color(warn()))
+                    .child(text.children(lines.map(|l| div().text_color(text_dim()).child(l)))),
+            );
         }
         panel
     }

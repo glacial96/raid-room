@@ -1324,13 +1324,13 @@ fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppConte
         let mut synced = plan.clone();
         synced.remove_member(&member.id);
         finish_sync(v, &plan, Some(&plan), &synced, &Default::default(), cx);
-        assert!(v.sheet_unread && v.status.contains("書きかけのコメント 1件"), "{}", v.status);
+        assert!(v.sheet_unread && v.status.as_ref() == "同期の知らせが 1件あります", "{}", v.status);
         assert_eq!(v.sheet_warnings.len(), 1, "{:?}", v.sheet_warnings);
     });
     frame(cx, window);
     click(cx, window, "open-sheets");
     frame(cx, window);
-    view.read_with(cx, |v, _| assert!(!v.sheet_unread));
+    view.read_with(cx, |v, _| assert!(!v.sheet_unread && v.status.is_empty()));
     click(cx, window, "open-notes");
     frame(cx, window);
     view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "書きかけ"));
