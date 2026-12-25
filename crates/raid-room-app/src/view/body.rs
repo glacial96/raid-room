@@ -156,15 +156,14 @@ impl PlannerView {
             .whitespace_nowrap()
             .overflow_hidden();
         let mut tip = Vec::new();
-        let (best, barrier) = if tank_only {
-            // タンクごとに自己軽減・単体軽減も含めて表示
-            let mut best = 0.0f32;
+        let (value, barrier) = if tank_only {
+            // 受けるタンクごと（分からなければタンク全員）に、自己軽減・単体軽減も含めて表示
+            let takers = self.plan.takers(ev).unwrap_or_else(|| self.plan.members.iter().filter(|m| m.is_tank()).collect());
             let mut barrier = false;
-            for (i, (id, name)) in self.tanks().iter().enumerate() {
+            for (i, raid_room_core::Member { id, name, .. }) in takers.into_iter().enumerate() {
                 let c = member_coverage_at(&self.plan, &self.book, id, ev.time);
                 barrier |= !c.barriers.is_empty();
                 let v = if c.invuln { 1.0 } else { c.for_type(ev.damage_type) };
-                best = best.max(v);
                 let value = if c.invuln { "無敵".to_string() } else { pct(v) };
                 tip.push(format!("{name}: {value}"));
                 if i > 0 {
@@ -174,7 +173,7 @@ impl PlannerView {
                     .child(div().text_color(text_dim()).font_weight(FontWeight::NORMAL).child(name.clone()))
                     .child(div().text_color(coverage_color(v)).child(value));
             }
-            (best, barrier)
+            (raid_room_core::event_coverage(&self.plan, &self.book, ev).0, barrier)
         } else {
             let cov = coverage_at(&self.plan, &self.book, ev.time);
             let types: &[DamageType] = match ev.damage_type {
@@ -198,7 +197,7 @@ impl PlannerView {
             pill = pill.child(Icon::new(Ic::ShieldPlus).size(px(11.0)).text_color(accent()));
         }
         // HP の判定: 倒れる見込みならドクロ、余裕がなければハート（どちらでもなければ何も足さない）
-        let mut bg = coverage_color(best);
+        let mut bg = coverage_color(value);
         if let Some(s) = self.hp.get(&ev.id).filter(|s| self.ui.show_hp && (s.lethal() || s.risky())) {
             let name = self.plan.member(&s.member_id).map(|m| m.name.clone()).unwrap_or_default();
             let color = if s.lethal() { danger() } else { warn() };

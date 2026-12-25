@@ -54,6 +54,7 @@ fn candidates_offer_usable_skills_not_already_active() {
         max_damage: None,
         party_damage: None,
         tank_damage: None,
+        takers: Vec::new(),
     });
     let ev = p.events[0].clone();
     let ids = |p: &Plan| candidates(p, &book, &ev).into_iter().map(|c| c.skill_id).collect::<Vec<_>>();
@@ -87,6 +88,7 @@ fn replacing_events_moves_assignments_with_their_attack() {
         max_damage: None,
         party_damage: None,
         tank_damage: None,
+        takers: Vec::new(),
     };
     let mut p = Plan::default();
     p.members.push(Member::with_job("m1", "MT", "PLD"));
@@ -247,6 +249,7 @@ fn replacing_events_anchors_to_the_attack_the_skill_was_placed_for() {
         max_damage: None,
         party_damage: None,
         tank_damage: None,
+        takers: Vec::new(),
     };
     let mut p = Plan::default();
     p.members.push(Member::with_job("m1", "MT", "PLD"));
@@ -279,6 +282,7 @@ fn shortfalls_find_weak_raidwides_and_busters() {
         max_damage: None,
         party_damage: None,
         tank_damage: None,
+        takers: Vec::new(),
     };
     p.events.push(ev("rw", 20.0, true, false));
     p.events.push(ev("tb", 60.0, false, true));
@@ -317,6 +321,7 @@ fn survival_counts_mitigation_barriers_and_invulns() {
         max_damage: dmg,
         party_damage: None,
         tank_damage: None,
+        takers: Vec::new(),
     };
     p.events.push(ev("rw", 20.0, true, false, Some(120_000)));
     p.events.push(ev("tb", 60.0, false, true, Some(300_000)));
@@ -665,6 +670,7 @@ fn attack(id: &str, time: f32, raidwide: bool, damage: Option<u64>) -> BossEvent
         max_damage: damage,
         party_damage: damage,
         tank_damage: damage,
+        takers: Vec::new(),
     }
 }
 
@@ -710,4 +716,141 @@ fn replacing_attacks_from_another_party_takes_hp_by_role() {
     replace_events(&mut p, &book, log);
     let hp: Vec<_> = p.members.iter().map(|m| m.max_hp).collect();
     assert_eq!(hp, vec![Some(300_000), Some(290_000), None], "同じジョブ、同じロール、手がかりなし");
+}
+
+/// MT（ナイト）と ST（戦士）に、60秒の T強が1つ
+fn buster_plan(hits: Option<u32>) -> Plan {
+    let mut p = Plan::default();
+    p.members.push(Member::with_job("m1", "MT", "PLD"));
+    p.members.push(Member::with_job("m2", "ST", "WAR"));
+    p.events.push(BossEvent { hits, ..attack("tb", 60.0, false, None) });
+    p
+}
+
+#[test]
+fn a_buster_on_both_tanks_is_short_when_one_of_them_has_nothing() {
+    let book = SkillBook::bundled();
+    let mut p = buster_plan(Some(2));
+    p.add_placement("m1", "rampart", 58.0);
+    assert_eq!(shortfalls(&p, &book).len(), 1);
+    p.add_placement("m2", "rampart", 58.0);
+    assert!(shortfalls(&p, &book).is_empty());
+}
+
+#[test]
+fn a_buster_is_judged_by_the_tanks_who_take_it() {
+    let book = SkillBook::bundled();
+    let short = |p: &Plan| !shortfalls(p, &book).is_empty();
+    // 分からなければ、軽減を入れた人が受ける前提
+    let mut p = buster_plan(Some(1));
+    p.add_placement("m1", "rampart", 58.0);
+    assert!(p.takers(&p.events[0]).is_none() && !short(&p));
+    let id = p.events[0].id.clone();
+    // ST が受けるなら、MT のランパートでは足りない
+    p.toggle_taker(&id, "m2");
+    assert!(short(&p));
+    assert_eq!(event_coverage(&p, &book, &p.events[0]).0, 0.0);
+    // ST もランパートを使えば足りる。2人とも受けても足りている
+    p.add_placement("m2", "rampart", 58.0);
+    p.toggle_taker(&id, "m1");
+    assert_eq!(p.takers(&p.events[0]).unwrap().len(), 2);
+    assert!(!short(&p));
+    // 全員外すと、決めていないのと同じ
+    p.toggle_taker(&id, "m1");
+    p.toggle_taker(&id, "m2");
+    assert!(p.events[0].takers.is_empty() && p.takers(&p.events[0]).is_none());
+    // 受ける人の枠を消す・タンクでなくすと、決めていないことに戻る
+    p.toggle_taker(&id, "m2");
+    let mut dps = p.clone();
+    dps.set_member_job(&book, "m2", "SAM");
+    assert!(dps.takers(&dps.events[0]).is_none());
+    assert_eq!(dps.takers_moved(&p).len(), 1);
+    let before = p.clone();
+    p.remove_member("m2");
+    assert!(p.takers(&p.events[0]).is_none());
+    assert_eq!(p.takers_moved(&before).len(), 1);
+    // ログで2人とも受けていた攻撃は、タンクが3人になると分からなくなる
+    let before = buster_plan(Some(2));
+    let mut p = before.clone();
+    p.members.push(Member::with_job("m3", "D1", "DRK"));
+    assert_eq!(p.takers_moved(&before).len(), 1);
+    // 選び直したものは、知らせない
+    p.events[0].takers = vec!["m3".into()];
+    assert!(p.takers_moved(&before).is_empty());
+}
+
+/// 受ける2人のうち1人の枠が入れ替わっても、残った1人だけで「足りている」と言わない
+#[test]
+fn a_buster_on_both_tanks_stays_short_after_replacing_one_of_them() {
+    let book = SkillBook::bundled();
+    let mut p = buster_plan(Some(2));
+    p.events[0].takers = vec!["m1".into(), "m2".into()];
+    p.add_placement("m1", "rampart", 58.0);
+    assert_eq!(shortfalls(&p, &book).len(), 1);
+    p.remove_member("m2");
+    p.members.push(Member::with_job("m3", "ST", "DRK"));
+    assert_eq!(shortfalls(&p, &book).len(), 1);
+}
+
+#[test]
+fn usable_skills_for_a_buster_leave_out_the_tank_who_does_not_take_it() {
+    let book = SkillBook::bundled();
+    let mut p = buster_plan(Some(1));
+    let of = |p: &Plan, m: &str| -> Vec<String> {
+        candidates(p, &book, &p.events[0]).into_iter().filter(|c| c.member_id == m).map(|c| c.skill_id).collect()
+    };
+    assert!(of(&p, "m1").contains(&"rampart".to_string()) && of(&p, "m2").contains(&"rampart".to_string()));
+    let id = p.events[0].id.clone();
+    p.toggle_taker(&id, "m1");
+    assert!(of(&p, "m1").contains(&"rampart".to_string()));
+    let st = of(&p, "m2");
+    assert!(!st.contains(&"rampart".to_string()) && st.contains(&"reprisal".to_string()), "全体に効くものだけ: {st:?}");
+}
+
+#[test]
+fn hp_check_of_a_buster_looks_at_the_tanks_who_take_it() {
+    let book = SkillBook::bundled();
+    let mut p = buster_plan(Some(2));
+    p.events[0].max_damage = Some(250_000);
+    for m in &mut p.members {
+        m.max_hp = Some(200_000);
+    }
+    p.add_placement("m1", "pld_hallowed", 58.0);
+    assert_eq!(worst_survival(&p, &book, &p.events[0]).unwrap().member_id, "m2");
+    assert_eq!(lethal_events(&p, &book).len(), 1, "無敵のない ST が倒れる");
+    p.events[0].hits = Some(1);
+    assert!(lethal_events(&p, &book).is_empty(), "だれが受けるか分からなければ、無敵を入れた人が受ける前提");
+    let id = p.events[0].id.clone();
+    p.toggle_taker(&id, "m2");
+    assert_eq!(survival(&p, &book, &p.events[0]).len(), 1);
+    assert_eq!(lethal_events(&p, &book).len(), 1);
+}
+
+#[test]
+fn replacing_events_keeps_or_maps_who_takes_a_buster() {
+    let book = SkillBook::bundled();
+    // ログのメンバーの ID は、プランとは別の並び
+    let mut log = Plan::default();
+    log.members.push(Member::with_job("m1", "キャラ1", "WAR"));
+    log.members.push(Member::with_job("m2", "キャラ2", "PLD"));
+    let id = log.add_event("強攻撃", 61.0, DamageType::Magic);
+    log.event_mut(&id).unwrap().tankbuster = true;
+    log.toggle_taker(&id, "m1");
+    let mut p = buster_plan(None);
+    replace_events(&mut p, &book, log.clone());
+    assert_eq!(p.events[0].takers, vec!["m2"], "ログの戦士は、プランの ST");
+    // 人が決めてあれば、そのまま
+    p.events[0].takers = vec!["m1".into()];
+    replace_events(&mut p, &book, log.clone());
+    assert_eq!(p.events[0].takers, vec!["m1"]);
+    // 決めてあった人がタンクでなくなっていれば、ログの値に直す
+    p.members.push(Member::with_job("m3", "D1", "SAM"));
+    p.events[0].takers = vec!["m3".into()];
+    replace_events(&mut p, &book, log.clone());
+    assert_eq!(p.events[0].takers, vec!["m2"]);
+    // 結べない人がいれば、決めていないことにする
+    log.members[0].job = "GNB".into();
+    let mut p = buster_plan(None);
+    replace_events(&mut p, &book, log);
+    assert!(p.events[0].takers.is_empty());
 }

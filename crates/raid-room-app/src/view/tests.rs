@@ -28,6 +28,7 @@ fn small_plan() -> Plan {
         max_damage: None,
         party_damage: None,
         tank_damage: None,
+        takers: Vec::new(),
     });
     p.events.push(BossEvent {
         id: "e2".into(),
@@ -41,6 +42,7 @@ fn small_plan() -> Plan {
         max_damage: None,
         party_damage: None,
         tank_damage: None,
+        takers: Vec::new(),
     });
     p.add_placement("m1", "rampart", 58.0);
     p
@@ -2048,6 +2050,34 @@ fn entering_the_fflogs_secret_starts_connecting(cx: &mut TestAppContext) {
     .unwrap();
     cx.simulate_keystrokes(window.into(), "enter");
     assert!(view.read_with(cx, |v, _| !v.ff_checking && v.ff_msg.as_deref().is_some_and(|m| m.contains("両方"))));
+}
+
+/// T強を受ける人を選ぶと、その人の軽減で「不足」を数え、使える軽減もその人のものになる
+#[gpui_kit::test]
+fn choosing_who_takes_a_buster_changes_the_shortfall(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members.push(Member::with_job("m3", "ST", "WAR"));
+    let (window, view) = open(cx, plan);
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e2".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    let short = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.shortfalls.contains(&"e2".to_string()));
+    assert!(!short(cx), "決めていなければ、ランパートを入れた MT が受ける前提");
+    click(cx, window, "taker-m3");
+    frame(cx, window);
+    assert!(short(cx), "ST は 0%");
+    assert!(has(cx, window, ElementId::Name("cand-m3-rampart".into())));
+    click(cx, window, ElementId::Name("cand-m3-rampart".into()));
+    assert!(!short(cx));
+    click(cx, window, "undo");
+    click(cx, window, "undo");
+    assert!(view.read_with(cx, |v, _| v.plan.event("e2").unwrap().takers.is_empty()));
+    // 受ける人の枠を消したら、受ける人が分からなくなったことを知らせる
+    click(cx, window, "taker-m3");
+    view.update(cx, |v, cx| v.remove_member("m3", cx));
+    assert!(view.read_with(cx, |v, _| v.status.contains("T強 1 件の受ける人が変わりました")));
 }
 
 /// 「この攻撃に使える軽減」を素早く2回押しても、置くのは押した1つだけ（置くと一覧が詰まり、別の人のスキルが同じ場所に来る）
