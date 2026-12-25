@@ -3,11 +3,11 @@
 
 use super::*;
 
-impl PlannerView {
+impl Table<'_> {
     /// 時間の目盛りと、フェーズの区切り
     pub(super) fn paint_grid(&self, mut content: Div, (vis_lo, vis_hi): (f32, f32), end: f32) -> Div {
         // 10秒ごとの目盛り（線は薄く、1分ごとに少し濃く）
-        let mut t = (self.t0 / 10.0).ceil() * 10.0;
+        let mut t = (self.board.t0 / 10.0).ceil() * 10.0;
         t = t.max((vis_lo / 10.0).floor() * 10.0);
         while t <= (end + 40.0).min(vis_hi) {
             let major = (t as i32) % 60 == 0;
@@ -18,8 +18,8 @@ impl PlannerView {
             }));
             // フェーズの印は時刻の右に出すので、時刻は常に出す（上端で切れるものと、マウス位置の吹き出しに重なるものは除く）
             let y = self.y_of(t);
-            let under_bubble = self.hover_t.is_some_and(|h| (y - (self.y_of(h) - 11.0)).abs() < 16.0);
-            if (self.pps * 10.0 >= 24.0 || major) && y >= 8.0 && !under_bubble {
+            let under_bubble = self.board.hover_t.is_some_and(|h| (y - (self.y_of(h) - 11.0)).abs() < 16.0);
+            if (self.board.pps * 10.0 >= 24.0 || major) && y >= 8.0 && !under_bubble {
                 content = content.child(
                     div()
                         .absolute()
@@ -42,7 +42,7 @@ impl PlannerView {
 
         // フェーズの区切り（細い線＋ラベル）
         for ph in &self.plan.phases {
-            if ph.start <= self.t0 {
+            if ph.start <= self.board.t0 {
                 continue;
             }
             let y = self.y_of(ph.start);
@@ -67,13 +67,11 @@ impl PlannerView {
     }
 
     /// ボスの攻撃の行（左の攻撃の列と軽減率の列。近い攻撃はまとめる）
-    pub(super) fn paint_events(&self, mut content: Div, (vis_lo, vis_hi): (f32, f32), cx: &mut Context<Self>) -> Div {
+    pub(super) fn paint_events(&self, mut content: Div, (vis_lo, vis_hi): (f32, f32), cx: &mut Context<PlannerView>) -> Div {
         let visible = |t: f32| t >= vis_lo && t <= vis_hi;
         // ボスの攻撃: 全体攻撃とタンク強攻撃だけ横線を引く
-        let selected_event = match &self.selection {
-            Selection::Event(id) => Some(id.clone()),
-            _ => None,
-        };
+        let selected_event = self.app.selection.event_id();
+        let select = self.event_selection();
         for ev in self.plan.events.iter().filter(|e| (e.raidwide || e.tankbuster) && visible(e.time)) {
             content = content.child(
                 div()
@@ -85,14 +83,14 @@ impl PlannerView {
                     .bg(type_color(ev.damage_type).opacity(0.22)),
             );
         }
-        let gap_sec = 16.0 / self.pps;
+        let gap_sec = 16.0 / self.board.pps;
         let mut groups: Vec<Vec<&BossEvent>> = Vec::new();
         // 同じ名前の大技（全体・T強）の直後に来る、小さな同名の攻撃はその行にまとめる（同じ名前の行を繰り返さない）
         const FOLD_SEC: f32 = 8.0;
         for ev in &self.plan.events {
             let strong = ev.raidwide || ev.tankbuster;
             // ギミックなどの小さな行どうしは、間隔を広めにとってまとめる（詰まって読めなくならないように）
-            let weak_gap = 30.0 / self.pps;
+            let weak_gap = 30.0 / self.board.pps;
             match groups.last_mut() {
                 Some(g) if ev.time - g[0].time < gap_sec => g.push(ev),
                 Some(g) if !strong && ev.time - g[0].time < weak_gap && g.iter().all(|e| !(e.raidwide || e.tankbuster)) => g.push(ev),
@@ -123,7 +121,7 @@ impl PlannerView {
             // 行には代表の名前だけを出し、ほかは「+N」に（名前を途中で切らない）
             let label = lead.name.clone();
             let others = names.iter().filter(|n| **n != lead.name).count();
-            let selected = group.iter().any(|e| selected_event.as_deref() == Some(e.id.as_str()));
+            let selected = group.iter().any(|e| selected_event == Some(e.id.as_str()));
             let n_comments: usize =
                 group.iter().map(|e| self.plan.comments_for(&CommentTarget::Event(e.id.clone())).filter(|c| !c.is_removed()).count()).sum();
             let tag = |text: &'static str, c: Hsla| {
@@ -197,15 +195,15 @@ impl PlannerView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
-                            let next = match &this.selection {
-                                Selection::Event(cur) => ids
+                            let next = match this.selection.event_id() {
+                                Some(cur) => ids
                                     .iter()
                                     .position(|i| i == cur)
                                     .map(|p| ids[(p + 1) % ids.len()].clone())
                                     .unwrap_or_else(|| ids[0].clone()),
                                 _ => ids[0].clone(),
                             };
-                            this.selection = Selection::Event(next);
+                            this.selection = select(next);
                             this.focus.focus(window, cx);
                             cx.stop_propagation();
                             cx.notify();
@@ -249,7 +247,7 @@ impl PlannerView {
     }
 
     /// 時刻へのコメントの印と、攻撃がまだないプランの最初の一歩
-    pub(super) fn paint_markers(&self, mut content: Div, (vis_lo, vis_hi): (f32, f32), cx: &mut Context<Self>) -> Div {
+    pub(super) fn paint_markers(&self, mut content: Div, (vis_lo, vis_hi): (f32, f32), cx: &mut Context<PlannerView>) -> Div {
         let visible = |t: f32| t >= vis_lo && t <= vis_hi;
         // 時刻コメント（シートで足したものなど）: 時間の欄に印。攻撃の行と重ならなければ、攻撃の列に本文を1行（F5）
         let event_ys: Vec<f32> = self.plan.events.iter().map(|e| self.y_of(e.time)).collect();
@@ -290,7 +288,7 @@ impl PlannerView {
         }
 
         // 攻撃がまだ1つもないプラン（目盛りより上に描く）: 攻撃の列に最初の一歩を出す（取り込むか、ダブルクリックで足すか）
-        if self.plan.events.is_empty() {
+        if self.plan.events.is_empty() && self.editable() {
             content = content.child(
                 div()
                     .absolute()
@@ -328,10 +326,10 @@ impl PlannerView {
     /// マウス位置のガイド（時刻の吹き出しと、その時点の全体軽減）
     pub(super) fn paint_hover_guide(&self, mut content: Div) -> Div {
         // マウス位置のガイド
-        if let Some(t) = self.hover_t {
+        if let Some(t) = self.board.hover_t {
             let y = self.y_of(t);
             let (abs, rel) = self.time_label(t);
-            let cov = coverage_at(&self.plan, &self.book, t);
+            let cov = coverage_at(self.plan, self.book, t);
             let bubble_box = || {
                 div()
                     .absolute()

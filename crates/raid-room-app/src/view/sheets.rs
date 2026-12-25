@@ -413,7 +413,7 @@ impl PlannerView {
             }
             self.plan = plan;
             self.names_stale();
-            self.lanes.clear();
+            self.board.lanes.clear();
         }
         let saved = if changed && !sent.had_base { self.changed(cx) } else { self.persist(cx) };
         // 控えは、プランを保存できたときだけ進める。控えだけが新しいと、ファイルの古いプランを読み直したときに、

@@ -272,7 +272,7 @@ impl PlannerView {
             let Some(skill) = self.book.get(&p.skill_id) else { continue };
             let attack = raid_room_core::attack_for(&self.plan, &self.book, p).map(|e| e.name.clone()).unwrap_or_default();
             let (pid, t) = (p.id.clone(), p.time);
-            let conflict = self.conflicts.contains_key(&p.id);
+            let conflict = self.board.conflicts.contains_key(&p.id);
             list = list.child(
                 div()
                     .id(ElementId::Name(format!("duty-{}", p.id).into()))
@@ -309,7 +309,7 @@ impl PlannerView {
                         if !keep {
                             this.selection = Selection::Placement(pid.clone());
                         }
-                        this.scroll_to_time(t);
+                        this.board.scroll_to_time(t);
                         cx.notify();
                     })),
             );

@@ -1,76 +1,64 @@
-//! 練習の1回ぶんのログを、攻撃ごとの「だれの何が効いていたか」の表にする（docs/specs/live-review.md）。
+//! 練習の1回ぶんのログを、軽減表と同じ形で見られるようにする（docs/specs/live-review.md）。
 
 use super::review::match_events;
 use super::*;
 
-/// 1回ぶんの表
+/// 1回ぶんのログを、軽減表の形にしたもの
 #[derive(Debug, Clone, Default)]
-pub struct PullTable {
-    pub columns: Vec<PullColumn>,
-    /// 時刻順
-    pub rows: Vec<PullRow>,
+pub struct PullView {
+    /// ログの攻撃と、実際の使用。比べたときは、メンバーの名前と並び、攻撃の区分（全体・T強）を予定に合わせてある
+    pub plan: Plan,
+    /// 倒れていた間
+    pub downs: Vec<Down>,
+    /// 戦闘の終わり（秒）。分からなければ、最後の攻撃か使用の時刻
+    pub end: f32,
     /// 予定と比べたか
     pub compared: bool,
-    /// 比べたとき、ログに同じジョブの人がいなかったメンバー（プランの ID）
+    /// 結び付いたメンバー（ログの ID, 予定の ID）。比べたときだけ
+    pub members: Vec<(String, String)>,
+    /// 比べたとき、ログに同じジョブの人がいなかったメンバー（予定の ID）
     pub unmatched_members: Vec<String>,
+    /// 結び付いた予定の攻撃（ログの全体攻撃・T強の ID から）。比べたときだけ
+    pub planned: HashMap<String, PlannedAttack>,
+    /// 予定とのずれ（時刻順）
+    pub slips: Vec<Slip>,
 }
 
-/// 表の列（ログにいた人）
+/// 予定の同じ攻撃
 #[derive(Debug, Clone, PartialEq)]
-pub struct PullColumn {
-    pub log_member: String,
-    /// 結び付いたプランのメンバー（比べたときだけ）
-    pub plan_member: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct PullRow {
-    /// ログの時刻
-    pub time: f32,
-    /// 受けた攻撃。None なら、どの全体攻撃・T強にも効かなかった使用の行
-    pub attack: Option<PullAttack>,
-    /// `PullTable::columns` と同じ並び
-    pub cells: Vec<PullCell>,
-}
-
-#[derive(Debug, Clone)]
-pub struct PullAttack {
-    /// ログの攻撃。全体・T強の区分は、プランの攻撃と結べたらプランのもの（倒れた人が多いと、ログだけでは全体攻撃と分からない）
-    pub event: BossEvent,
-    /// 結び付いたプランの攻撃の ID
-    pub plan_event: Option<String>,
-    /// 効いていた軽減率と、バリアがあったか（`event_coverage`）
+pub struct PlannedAttack {
+    /// 予定の攻撃の ID
+    pub event: String,
+    /// 予定の軽減率（`event_coverage`）
     pub coverage: f32,
-    pub barrier: bool,
-    /// 予定の軽減率
-    pub planned: Option<f32>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PullCell {
-    pub marks: Vec<PullMark>,
-    /// この攻撃のあと、次の攻撃までに倒れた時刻
-    pub died: Option<f32>,
-    /// この攻撃のときに倒れていた
-    pub down: bool,
-}
-
+/// 予定では効くはずだった攻撃に、効いていなかった軽減
 #[derive(Debug, Clone, PartialEq)]
-pub struct PullMark {
+pub struct Slip {
+    /// ログのメンバーと攻撃の ID
+    pub member_id: String,
+    pub event_id: String,
     pub skill_id: String,
-    /// 使った時刻（ログ）。使わなかったものは None
-    pub time: Option<f32>,
-    pub state: MarkState,
+    /// ログの時刻。使っていれば使った時刻、使っていなければ使うはずだった時刻
+    pub time: f32,
+    /// 早い・遅いなどで効かなかった使用（ログの配置の ID）。使っていなければ None
+    pub used: Option<String>,
+    pub kind: DeviationKind,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum MarkState {
-    /// 使って、最初に効いた攻撃（攻撃のない行では、使っただけ）
-    Used,
-    /// 前の攻撃から効果が続いている
-    Active,
-    /// 予定では効くはずだったが、効いていなかった（理由）
-    Missed(DeviationKind),
+impl PullView {
+    /// 攻撃を受けた人ごとの HP の判定。そのとき倒れていた人は受けていないので除く
+    pub fn survival(&self, book: &SkillBook, ev: &BossEvent) -> Vec<Survival> {
+        let mut rows = survival(&self.plan, book, ev);
+        rows.retain(|s| !self.downs.iter().any(|d| d.member_id == s.member_id && down_at(d, ev.time)));
+        rows
+    }
+}
+
+/// その時刻に来た攻撃を受けられないか（倒れた時刻ちょうどは、その攻撃で倒れたもの）
+fn down_at(d: &Down, t: f32) -> bool {
+    d.from < t && d.to.is_none_or(|to| t < to)
 }
 
 /// 効果が切れたあとの使用などを、予定の使用と結ぶ幅（秒）
@@ -80,8 +68,8 @@ fn strong(e: &BossEvent) -> bool {
     e.raidwide || e.tankbuster
 }
 
-/// 軽減として表に出すもの（回復・バフは出さない）
-fn shown(s: &crate::skill::Skill) -> bool {
+/// 予定と比べるもの（回復・バフは比べない）
+fn mitigates(s: &crate::skill::Skill) -> bool {
     matches!(s.kind, Kind::Mit | Kind::Barrier | Kind::Invuln) && s.duration > 0.0
 }
 
@@ -89,33 +77,35 @@ fn covers(from: f32, s: &crate::skill::Skill, t: f32) -> bool {
     from <= t + EPS && t < from + s.duration + APPLY_DELAY
 }
 
-/// ログの全体攻撃・T強と、名前と時刻で結べたプランの攻撃（ログの時刻順）。
-/// 倒れた人が多い回は、ログだけでは全体攻撃と分からないので、結べた攻撃の区分はプランに合わせる
-fn strong_attacks<'a>(plan: &'a Plan, log: &Plan) -> Vec<(BossEvent, Option<&'a BossEvent>)> {
+/// ログの攻撃と、名前と時刻で結べた予定の攻撃（ログの並び順）。
+/// 倒れた人が多い回は、ログだけでは全体攻撃と分からないので、結べた攻撃の区分は予定に合わせる
+fn linked_events<'a>(plan: &'a Plan, log: &Plan) -> Vec<(BossEvent, Option<&'a BossEvent>)> {
     let pairs = match_events(plan, log);
-    let mut attacks: Vec<(BossEvent, Option<&BossEvent>)> = Vec::new();
-    for (i, e) in log.events.iter().enumerate() {
+    let link = |(i, e): (usize, &BossEvent)| {
         let mut e = e.clone();
         let planned = pairs.iter().find(|p| p.0 == i).map(|p| &plan.events[p.1]);
         if let Some(p) = planned.filter(|p| strong(p)) {
             (e.raidwide, e.tankbuster) = (p.raidwide, p.tankbuster);
         }
-        if strong(&e) {
-            attacks.push((e, planned));
-        }
-    }
-    attacks.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
-    attacks
+        (e, planned)
+    };
+    log.events.iter().enumerate().map(link).collect()
 }
 
 /// ログがプランと同じボスのものか。全体攻撃・T強の少ない方の半分以上が、名前と時刻で結べるか
 /// （どちらかが途中までのことがある。途中で終わったログ、前半だけ組んだプラン）。
 /// 全体攻撃・T強が来る前に終わったログや、攻撃を並べていないプランでは分からないので None
 pub fn same_boss(plan: &Plan, log: &Plan) -> Option<bool> {
-    let attacks = strong_attacks(plan, log);
+    let attacks: Vec<_> = linked_events(plan, log).into_iter().filter(|(e, _)| strong(e)).collect();
     let matched = attacks.iter().filter(|(_, p)| p.is_some()).count();
     let fewer = attacks.len().min(plan.events.iter().filter(|e| strong(e)).count());
     (fewer > 0).then_some(matched * 2 >= fewer)
+}
+
+/// `from` の攻撃 `id` と同じ、`to`（同じボスのほかの回）の攻撃。そこまで進んでいなければ None
+pub fn same_attack<'a>(from: &Plan, id: &str, to: &'a Plan) -> Option<&'a BossEvent> {
+    let i = from.events.iter().position(|e| e.id == id)?;
+    match_events(from, to).into_iter().find(|p| p.1 == i).map(|p| &to.events[p.0])
 }
 
 /// 倒れた人が多いと、受けた人数だけでは全体攻撃と分からない（取り込みは8人なら6人以上で決める）。ログだけで読み取れる分を補う:
@@ -123,7 +113,7 @@ pub fn same_boss(plan: &Plan, log: &Plan) -> Option<bool> {
 fn with_late_raidwides(log: &Plan, downs: &[Down]) -> Plan {
     let mut out = log.clone();
     for e in out.events.iter_mut().filter(|e| !strong(e)) {
-        let down = |m: &&Member| downs.iter().any(|d| d.member_id == m.id && d.from < e.time && d.to.is_none_or(|to| e.time < to));
+        let down = |m: &&Member| downs.iter().any(|d| d.member_id == m.id && down_at(d, e.time));
         let up = log.members.len() - log.members.iter().filter(down).count();
         // 全員が起きていれば、取り込みの判断のとおり
         if up == log.members.len() {
@@ -145,142 +135,99 @@ pub fn comparable(plan: &Plan, pull: &Pull) -> bool {
     same_boss(plan, &log) == Some(true) && matched > 0 && matched * 2 >= seats
 }
 
-/// ログ（`log_book` はログのパッチの定義）を攻撃ごとの表にする。表はログだけで作れる。
-/// `planned`（プランとその定義）を渡すと、予定との違いを足す。比べられるかは先に `comparable` で確かめる
-pub fn pull_table(planned: Option<(&Plan, &SkillBook)>, pull: &Pull, log_book: &SkillBook) -> PullTable {
-    let log = &with_late_raidwides(&pull.plan, &pull.downs);
-    let none = Plan::default();
-    let plan = planned.map_or(&none, |(p, _)| p);
-    let attacks = strong_attacks(plan, log);
-    let members = match_members(plan, log);
-
-    let columns: Vec<PullColumn> = log
-        .members
+/// ログ（`log_book` はログのパッチの定義）を軽減表の形にする。ログだけで作れる。
+/// `planned`（予定とその定義）を渡すと、予定との違いを足す。比べられるかは先に `comparable` で確かめる
+pub fn pull_view(planned: Option<(&Plan, &SkillBook)>, pull: &Pull, log_book: &SkillBook) -> PullView {
+    let mut log = with_late_raidwides(&pull.plan, &pull.downs);
+    let end = pull.end.max(log.end_time());
+    let Some((plan, book)) = planned else {
+        return PullView { plan: log, downs: pull.downs.clone(), end, ..Default::default() };
+    };
+    let pairs = match_members(plan, &log);
+    let links = linked_events(plan, &log);
+    log.events = links.iter().map(|(e, _)| e.clone()).collect();
+    let planned = links
         .iter()
-        .map(|m| PullColumn { log_member: m.id.clone(), plan_member: members.iter().find(|(_, l)| *l == m.id).map(|(p, _)| p.clone()) })
-        .collect();
-    let mut rows: Vec<PullRow> = attacks
-        .into_iter()
-        .map(|(event, target)| {
-            let (coverage, barrier) = event_coverage(log, log_book, &event);
-            PullRow {
-                time: event.time,
-                attack: Some(PullAttack {
-                    plan_event: target.map(|p| p.id.clone()),
-                    planned: target.zip(planned).map(|(p, (plan, book))| {
-                        // だれが受けるか決めていない予定は、ログで受けた人の値で比べる（別のタンクの値と比べないように）
-                        let mut p = p.clone();
-                        if plan.takers(&p).is_none() {
-                            p.takers = replace::to_plan_members(&members, &event.takers);
-                        }
-                        event_coverage(plan, book, &p).0
-                    }),
-                    event,
-                    coverage,
-                    barrier,
-                }),
-                cells: vec![PullCell::default(); columns.len()],
+        .filter(|(e, _)| strong(e))
+        .filter_map(|(e, p)| {
+            // だれが受けるか決めていない予定は、ログで受けた人の値で比べる（別のタンクの値と比べないように）
+            let mut p = (*p)?.clone();
+            if plan.takers(&p).is_none() {
+                p.takers = replace::to_plan_members(&pairs, &e.takers);
             }
+            Some((e.id.clone(), PlannedAttack { coverage: event_coverage(plan, book, &p).0, event: p.id }))
         })
         .collect();
+    let slips = slips((plan, book), pull, &log, log_book, &links, &pairs);
 
-    mark_uses(&mut rows, &columns, log, log_book);
-    if let Some((plan, book)) = planned {
-        mark_missed(&mut rows, &columns, plan, book, pull);
-    }
-    mark_downs(&mut rows, &columns, &pull.downs);
-    let unmatched_members = plan.members.iter().filter(|m| !members.iter().any(|(p, _)| *p == m.id)).map(|m| m.id.clone()).collect();
-    PullTable { columns, rows, compared: planned.is_some(), unmatched_members }
-}
-
-/// 使ったスキルを、効いた攻撃の行に入れる。どの攻撃にも効かなかったものは、攻撃のない行にまとめる
-fn mark_uses(rows: &mut Vec<PullRow>, columns: &[PullColumn], log: &Plan, book: &SkillBook) {
-    let mut uses: Vec<_> = log.placements.iter().filter_map(|p| book.get(&p.skill_id).filter(|s| shown(s)).map(|s| (p, s))).collect();
-    uses.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
-    let mut idle: Vec<PullRow> = Vec::new();
-    for (p, s) in uses {
-        let Some(c) = columns.iter().position(|c| c.log_member == p.member_id) else { continue };
-        let mut state = MarkState::Used;
-        for row in rows.iter_mut().filter(|r| covers(p.time, s, r.time)) {
-            let marks = &mut row.cells[c].marks;
-            // 効果中にもう一度使ったら、新しい方だけを出す
-            marks.retain(|m| m.skill_id != s.id);
-            marks.push(PullMark { skill_id: s.id.clone(), time: Some(p.time), state });
-            state = MarkState::Active;
-        }
-        // GCD のバリアは回復のために使うことが多いので、攻撃に効かなくても知らせない
-        if state == MarkState::Active || s.gcd {
-            continue;
-        }
-        // 同じ攻撃と攻撃のあいだの使用は1行に
-        let gap = |t: f32| rows.iter().filter(|r| r.time < t).count();
-        if idle.last().is_none_or(|r| gap(r.time) != gap(p.time)) {
-            idle.push(PullRow { time: p.time, attack: None, cells: vec![PullCell::default(); columns.len()] });
-        }
-        if let Some(row) = idle.last_mut() {
-            row.cells[c].marks.push(PullMark { skill_id: s.id.clone(), time: Some(p.time), state: MarkState::Used });
+    // 軽減表と見比べられるように、名前と並びは予定のものにする。予定にいない人は後ろ
+    let seat = |id: &str| pairs.iter().find(|(_, l)| l == id).and_then(|(p, _)| plan.members.iter().position(|m| m.id == *p));
+    for m in &mut log.members {
+        if let Some(i) = seat(&m.id) {
+            m.name = plan.members[i].name.clone();
         }
     }
-    rows.extend(idle);
-    rows.sort_by(|a, b| a.time.total_cmp(&b.time));
+    log.members.sort_by_key(|m| seat(&m.id).unwrap_or(usize::MAX));
+    let unmatched_members = plan.members.iter().filter(|m| !pairs.iter().any(|(p, _)| *p == m.id)).map(|m| m.id.clone()).collect();
+    PullView {
+        plan: log,
+        downs: pull.downs.clone(),
+        end,
+        compared: true,
+        members: pairs.into_iter().map(|(p, l)| (l, p)).collect(),
+        unmatched_members,
+        planned,
+        slips,
+    }
 }
 
-/// 予定の使用が、予定で最初に受ける攻撃に効いていなければ、その行に理由つきで入れる
-fn mark_missed(rows: &mut [PullRow], columns: &[PullColumn], plan: &Plan, book: &SkillBook, pull: &Pull) {
+/// 予定の使用のうち、予定で最初に受ける攻撃に効いていなかったもの
+fn slips(
+    (plan, book): (&Plan, &SkillBook),
+    pull: &Pull,
+    log: &Plan,
+    log_book: &SkillBook,
+    links: &[(BossEvent, Option<&BossEvent>)],
+    pairs: &[(String, String)],
+) -> Vec<Slip> {
     let review = compare_pull(plan, pull);
+    let mut out = Vec::new();
     for p in &plan.placements {
-        let Some(s) = book.get(&p.skill_id).filter(|s| shown(s)) else { continue };
-        let Some(c) = columns.iter().position(|c| c.plan_member.as_ref() == Some(&p.member_id)) else { continue };
+        let Some(s) = book.get(&p.skill_id).filter(|s| mitigates(s)) else { continue };
+        let Some((_, member)) = pairs.iter().find(|(m, _)| *m == p.member_id) else { continue };
         // 予定で最初に受ける全体攻撃・T強。ログがそこまで進んでいなければ、分からないので何も出さない
         let first = plan.events.iter().filter(|e| strong(e) && covers(p.time, s, e.time)).min_by(|a, b| a.time.total_cmp(&b.time));
-        let Some(row) =
-            first.and_then(|e| rows.iter_mut().find(|r| r.attack.as_ref().is_some_and(|a| a.plan_event.as_ref() == Some(&e.id))))
-        else {
-            continue;
-        };
-        if row.cells[c].marks.iter().any(|m| m.skill_id == s.id) {
+        let Some(first) = first else { continue };
+        let Some((hit, _)) = links.iter().find(|(e, l)| strong(e) && l.is_some_and(|l| l.id == first.id)) else { continue };
+        let uses = || log.placements.iter().filter(|a| a.member_id == *member && a.skill_id == s.id);
+        if uses().any(|a| covers(a.time, log_book.get(&s.id).unwrap_or(s), hit.time)) {
             continue;
         }
-        let attack = first.map_or(p.time, |e| e.time);
-        let found = review.deviations.iter().find(|d| d.placement_id.as_ref() == Some(&p.id));
-        let (time, kind) = match found {
-            Some(d) => (d.actual, d.kind.clone()),
-            // ずれは小さくても、攻撃に間に合わなかったもの。使った時刻は攻撃との前後で決める
-            None => {
-                let near = pull
-                    .plan
-                    .placements
-                    .iter()
-                    .filter(|a| a.member_id == columns[c].log_member && a.skill_id == s.id)
-                    .map(|a| a.time - row.time + attack)
-                    .min_by(|a, b| (a - p.time).abs().total_cmp(&(b - p.time).abs()))
-                    .filter(|t| (t - p.time).abs() <= NEAR_SEC);
-                match near {
-                    Some(t) if t > p.time => (Some(t), DeviationKind::Late(t - p.time)),
-                    Some(t) => (Some(t), DeviationKind::Early(p.time - t)),
-                    None => (None, DeviationKind::Missing),
-                }
-            }
+        // 予定の時間軸の時刻を、この攻撃でのずれを足してログの時刻に直す
+        let to_log = |t: f32| t - first.time + hit.time;
+        let near =
+            |t: f32| uses().min_by(|a, b| (a.time - t).abs().total_cmp(&(b.time - t).abs())).filter(|a| (a.time - t).abs() <= NEAR_SEC);
+        let due = to_log(p.time);
+        let (used, kind) = match review.deviations.iter().find(|d| d.placement_id.as_ref() == Some(&p.id)) {
+            Some(d) => (d.actual.and_then(|t| near(to_log(t))), d.kind.clone()),
+            // ずれは小さくても、攻撃に間に合わなかったもの
+            None => match near(due) {
+                Some(a) if a.time > due => (Some(a), DeviationKind::Late(a.time - due)),
+                Some(a) => (Some(a), DeviationKind::Early(due - a.time)),
+                None => (None, DeviationKind::Missing),
+            },
         };
-        // 比べた時刻はプランの時間軸なので、この攻撃でのずれを足してログの時刻に戻す
-        let time = time.map(|t| t - attack + row.time);
-        row.cells[c].marks.push(PullMark { skill_id: s.id.clone(), time, state: MarkState::Missed(kind) });
+        out.push(Slip {
+            member_id: member.clone(),
+            event_id: hit.id.clone(),
+            skill_id: s.id.clone(),
+            time: used.map_or(due, |a| a.time),
+            used: used.map(|a| a.id.clone()),
+            kind,
+        });
     }
-}
-
-/// 倒れた人を、直前の攻撃の行に入れる
-fn mark_downs(rows: &mut [PullRow], columns: &[PullColumn], downs: &[Down]) {
-    let times: Vec<Option<f32>> = rows.iter().map(|r| r.attack.as_ref().map(|_| r.time)).collect();
-    for d in downs {
-        let Some(c) = columns.iter().position(|c| c.log_member == d.member_id) else { continue };
-        // 時刻の丸めで、攻撃と同時に倒れたものが前の行に入らないように、少し幅を持たせる
-        let at = times.iter().rposition(|t| t.is_some_and(|t| t <= d.from + 0.2)).or_else(|| times.iter().position(Option::is_some));
-        let Some(at) = at else { continue };
-        rows[at].cells[c].died.get_or_insert(d.from);
-        for row in rows.iter_mut().skip(at + 1).filter(|r| r.time > d.from && d.to.is_none_or(|to| r.time < to)) {
-            row.cells[c].down = true;
-        }
-    }
+    out.sort_by(|a, b| a.time.total_cmp(&b.time));
+    out
 }
 
 #[cfg(test)]
@@ -327,12 +274,12 @@ mod tests {
         plan.add_placement("m1", "rampart", 58.0);
         log.events[0].takers = vec!["x2".into()];
         let planned = |plan: &Plan| {
-            let t = pull_table(Some((plan, &book)), &Pull { plan: log.clone(), downs: vec![] }, &book);
-            t.rows[0].attack.as_ref().expect("攻撃の行").planned
+            let v = pull_view(Some((plan, &book)), &Pull { plan: log.clone(), ..Default::default() }, &book);
+            v.planned[&v.plan.events[0].id].coverage
         };
-        assert_eq!(planned(&plan), Some(0.0), "MT のランパートとは比べない");
+        assert_eq!(planned(&plan), 0.0, "MT のランパートとは比べない");
         plan.events[0].takers = vec!["m1".into()];
-        assert!(planned(&plan) > Some(0.1), "予定で決めてあれば、その人の値");
+        assert!(planned(&plan) > 0.1, "予定で決めてあれば、その人の値");
     }
 
     #[test]
@@ -343,7 +290,7 @@ mod tests {
         for (n, t) in [("一", 20.0), ("二", 60.0), ("三", 100.0), ("四", 140.0)] {
             attack(&mut log, n, t, true);
         }
-        let ok = |plan: &Plan, log: &Plan| comparable(plan, &Pull { plan: log.clone(), downs: vec![] });
+        let ok = |plan: &Plan, log: &Plan| comparable(plan, &Pull { plan: log.clone(), ..Default::default() });
         assert!(ok(&plan, &log), "前半だけ組んだプランでも比べる");
         plan.members.push(Member::default());
         plan.members.push(Member::default());
@@ -356,6 +303,35 @@ mod tests {
         assert!(!ok(&plan, &log), "5人のうち2人しか合わないのは、ほかのパーティのプラン");
     }
 
+    #[test]
+    fn the_same_attack_is_found_in_another_pull() {
+        let (mut a, mut b) = (party("a", "A"), party("b", "B"));
+        for t in [20.0, 60.0, 100.0] {
+            attack(&mut a, "全体攻撃", t, true);
+        }
+        for t in [21.0, 62.0] {
+            attack(&mut b, "全体攻撃", t, true);
+        }
+        let time = |i: usize| same_attack(&a, &a.events[i].id, &b).map(|e| e.time);
+        assert_eq!((time(0), time(1), time(2)), (Some(21.0), Some(62.0), None), "3つ目は、そこまで進んでいない");
+    }
+
+    #[test]
+    fn people_already_down_do_not_take_the_attack() {
+        let book = SkillBook::bundled();
+        let mut log = party("x", "キャラ");
+        log.members.iter_mut().for_each(|m| m.max_hp = Some(100_000));
+        let id = attack(&mut log, "一", 60.0, true);
+        log.event_mut(&id).expect("足した攻撃").max_damage = Some(150_000);
+        let rows = |from: f32, to: Option<f32>| {
+            let v = PullView { plan: log.clone(), downs: vec![Down { member_id: "x1".into(), from, to }], ..Default::default() };
+            v.survival(&book, &log.events[0]).len()
+        };
+        assert_eq!(rows(50.0, None), 1);
+        assert_eq!(rows(50.0, Some(55.0)), 2, "起きてから受けた");
+        assert_eq!(rows(60.0, None), 2, "この攻撃で倒れた");
+    }
+
     fn party(id: &str, name: &str) -> Plan {
         let mut p = Plan::default();
         p.members.push(Member::with_job(format!("{id}1"), name, "PLD"));
@@ -363,35 +339,23 @@ mod tests {
         p
     }
 
-    fn table(plan: &Plan, log: Plan, downs: Vec<Down>) -> PullTable {
+    fn view(plan: &Plan, log: Plan, downs: Vec<Down>) -> PullView {
         let book = SkillBook::bundled();
-        let pull = Pull { plan: log, downs };
-        pull_table(comparable(plan, &pull).then_some((plan, &book)), &pull, &book)
-    }
-
-    fn marks(t: &PullTable, row: usize, col: usize) -> Vec<(&str, MarkState)> {
-        t.rows[row].cells[col].marks.iter().map(|m| (m.skill_id.as_str(), m.state.clone())).collect()
+        let pull = Pull { plan: log, downs, end: 0.0 };
+        pull_view(comparable(plan, &pull).then_some((plan, &book)), &pull, &book)
     }
 
     #[test]
-    fn uses_are_shown_on_the_attacks_they_covered() {
+    fn a_log_of_another_boss_is_shown_as_it_is() {
         let mut log = party("x", "キャラ");
-        for (n, t) in [("一", 20.0), ("二", 24.0), ("三", 90.0)] {
+        for (n, t) in [("一", 20.0), ("二", 24.0)] {
             attack(&mut log, n, t, true);
         }
-        attack(&mut log, "小さい攻撃", 50.0, false);
         log.add_placement("x1", "reprisal", 18.0);
-        log.add_placement("x1", "rampart", 40.0);
-        // プランに攻撃がない（違うボス）ので、予定とは比べない
-        let t = table(&party("m", "MT"), log, vec![]);
-        assert!(!t.compared);
-        assert_eq!(t.rows.iter().map(|r| r.time).collect::<Vec<_>>(), vec![20.0, 24.0, 40.0, 90.0]);
-        assert_eq!(marks(&t, 0, 0), vec![("reprisal", MarkState::Used)]);
-        assert_eq!(marks(&t, 1, 0), vec![("reprisal", MarkState::Active)]);
-        assert!(t.rows[2].attack.is_none(), "どの攻撃にも効かなかった使用");
-        assert_eq!(marks(&t, 2, 0), vec![("rampart", MarkState::Used)]);
-        assert!(t.rows[0].attack.as_ref().unwrap().coverage > 0.09);
-        assert_eq!(t.rows[3].attack.as_ref().unwrap().coverage, 0.0);
+        // 予定に攻撃がない（違うボス）ので、比べない
+        let v = view(&party("m", "MT"), log.clone(), vec![]);
+        assert!(!v.compared && v.slips.is_empty() && v.planned.is_empty() && v.members.is_empty() && v.unmatched_members.is_empty());
+        assert_eq!(v.plan.placements, log.placements, "使ったものはそのまま");
     }
 
     #[test]
@@ -407,15 +371,13 @@ mod tests {
             log.event_mut(&id).expect("足した攻撃").hits = Some(hits);
         }
         let downs = (1..=3).map(|i| Down { member_id: format!("x{i}"), from: 50.0, to: None }).collect();
-        let book = SkillBook::bundled();
-        let t = pull_table(None, &Pull { plan: log, downs }, &book);
-        let names: Vec<&str> = t.rows.iter().filter_map(|r| r.attack.as_ref()).map(|a| a.event.name.as_str()).collect();
+        let v = pull_view(None, &Pull { plan: log, downs, end: 0.0 }, &SkillBook::bundled());
+        let names: Vec<&str> = v.plan.events.iter().filter(|e| e.raidwide).map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["一", "一", "二"], "起きている5人のうち: 名前を知っている攻撃は3人、知らない攻撃は全員");
-        assert!(!t.compared && t.columns.iter().all(|c| c.plan_member.is_none()) && t.unmatched_members.is_empty());
     }
 
     #[test]
-    fn planned_uses_that_did_not_cover_their_attack_are_marked() {
+    fn planned_uses_that_did_not_cover_their_attack_are_slips() {
         let mut plan = party("m", "MT");
         for (n, t) in [("一", 20.0), ("二", 100.0), ("三", 200.0), ("四", 300.0)] {
             attack(&mut plan, n, t, true);
@@ -425,25 +387,48 @@ mod tests {
         // 1つ目は予定どおり、2つ目は 1.5 秒遅れて間に合わず、3つ目は使わず、4つ目までは進んでいない。
         // 3つ目は倒れた人が多く、ログだけでは全体攻撃と分からない
         attack(&mut log, "一", 20.0, true);
-        attack(&mut log, "二", 103.0, true);
-        attack(&mut log, "三", 203.0, false);
+        let second = attack(&mut log, "二", 103.0, true);
+        let third = attack(&mut log, "三", 203.0, false);
         log.add_placement("x1", "reprisal", 19.0);
-        log.add_placement("x1", "reprisal", 103.5);
-        let t = table(&plan, log, vec![]);
-        assert!(t.compared && t.unmatched_members.is_empty());
-        assert_eq!(t.columns[0].plan_member.as_deref(), Some("m1"));
-        let attacks: Vec<usize> = (0..t.rows.len()).filter(|i| t.rows[*i].attack.is_some()).collect();
-        assert_eq!(attacks.len(), 3);
-        assert_eq!(marks(&t, attacks[0], 0), vec![("reprisal", MarkState::Used)]);
-        assert_eq!(marks(&t, attacks[1], 0), vec![("reprisal", MarkState::Missed(DeviationKind::Late(1.5)))]);
-        assert_eq!(t.rows[attacks[1]].cells[0].marks[0].time, Some(103.5), "時刻はログのもの");
-        assert_eq!(marks(&t, attacks[2], 0), vec![("reprisal", MarkState::Missed(DeviationKind::Missing))]);
-        let second = t.rows[attacks[1]].attack.as_ref().unwrap();
-        assert!(second.coverage < second.planned.unwrap());
+        let late = log.add_placement("x1", "reprisal", 103.5);
+        let v = view(&plan, log, vec![]);
+        assert!(v.compared && v.unmatched_members.is_empty());
+        let slip = |event: &str, time: f32, used: Option<String>, kind| Slip {
+            member_id: "x1".into(),
+            event_id: event.into(),
+            skill_id: "reprisal".into(),
+            time,
+            used,
+            kind,
+        };
+        assert_eq!(
+            v.slips,
+            vec![
+                slip(&second, 103.5, Some(late), DeviationKind::Late(1.5)),
+                slip(&third, 202.0, None, DeviationKind::Missing), // 時刻はログのもの
+            ]
+        );
+        assert!(v.plan.event(&third).expect("三").raidwide, "区分は予定のもの");
+        assert!(v.planned[&second].coverage > 0.09);
+    }
+
+    /// 名前と並びは予定のもの。予定にいない人は後ろに、ログの名前のまま
+    #[test]
+    fn people_are_named_and_ordered_like_the_plan() {
+        let mut plan = party("m", "MT");
+        plan.members.reverse();
+        let mut log = party("x", "キャラ");
+        log.members.insert(0, Member::with_job("x3", "知らない人", "DRG"));
+        attack(&mut plan, "一", 20.0, true);
+        attack(&mut log, "一", 20.0, true);
+        let v = view(&plan, log, vec![]);
+        let people: Vec<(&str, &str)> = v.plan.members.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+        assert_eq!(people, vec![("x2", "MT2"), ("x1", "MT"), ("x3", "知らない人")]);
+        assert!(v.members.contains(&("x1".into(), "m1".into())));
     }
 
     #[test]
-    fn deaths_are_shown_after_the_attack() {
+    fn a_use_missed_while_down_says_so() {
         let mut plan = party("m", "MT");
         let mut log = party("x", "キャラ");
         for (n, t) in [("一", 20.0), ("二", 60.0), ("三", 100.0)] {
@@ -451,9 +436,8 @@ mod tests {
             attack(&mut log, n, t, true);
         }
         plan.add_placement("m1", "reprisal", 59.0);
-        let t = table(&plan, log, vec![Down { member_id: "x1".into(), from: 21.0, to: Some(80.0) }]);
-        let col = |i: usize| (t.rows[i].cells[0].died, t.rows[i].cells[0].down);
-        assert_eq!((col(0), col(1), col(2)), ((Some(21.0), false), (None, true), (None, false)));
-        assert_eq!(marks(&t, 1, 0), vec![("reprisal", MarkState::Missed(DeviationKind::Down))]);
+        let v = view(&plan, log, vec![Down { member_id: "x1".into(), from: 21.0, to: Some(80.0) }]);
+        assert_eq!(v.slips.iter().map(|s| (s.time, s.kind.clone())).collect::<Vec<_>>(), vec![(59.0, DeviationKind::Down)]);
+        assert_eq!(v.downs.len(), 1);
     }
 }

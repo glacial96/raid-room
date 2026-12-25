@@ -3,20 +3,9 @@
 use super::side::stat;
 use super::*;
 
-impl PlannerView {
-    pub(super) fn render_event_detail(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+impl Table<'_> {
+    pub(super) fn render_event_detail(&self, id: &str, cx: &mut Context<PlannerView>) -> Option<impl IntoElement> {
         let ev = self.plan.event(id)?;
-        let cov = coverage_at(&self.plan, &self.book, ev.time);
-        let chips = |mits: &[String], bars: &[String]| {
-            let mut row = div().flex().flex_wrap().gap_1();
-            for s in mits.iter().filter_map(|i| self.book.get(i)) {
-                row = row.child(self.skill_chip(s, false));
-            }
-            for s in bars.iter().filter_map(|i| self.book.get(i)) {
-                row = row.child(self.skill_chip(s, true));
-            }
-            row
-        };
         // 攻撃の種類（物理・魔法・特殊）はアイコンの切り替え
         let types = [(DamageType::Physical, "物理"), (DamageType::Magic, "魔法"), (DamageType::Unique, "特殊")];
         let mut type_group = ButtonGroup::new("ev-type").small();
@@ -46,24 +35,28 @@ impl PlannerView {
             this.changed(cx);
         }));
         // 「全体」「T強」は文字の切り替え（アイコンでは伝わりにくい）
-        let flag =
-            |key: &'static str, label: &'static str, tip: &'static str, on: bool, set: fn(&mut BossEvent, bool), cx: &mut Context<Self>| {
-                let eid = id.to_string();
-                Button::new(key).small().label(label).tooltip(tip).when(on, |b| b.primary()).when(!on, |b| b.ghost()).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if let Some(e) = this.plan.event_mut(&eid) {
-                            set(e, !on);
-                        }
-                        this.changed(cx);
-                    },
-                ))
-            };
-        let mut d = div()
+        let flag = |key: &'static str,
+                    label: &'static str,
+                    tip: &'static str,
+                    on: bool,
+                    set: fn(&mut BossEvent, bool),
+                    cx: &mut Context<PlannerView>| {
+            let eid = id.to_string();
+            Button::new(key).small().label(label).tooltip(tip).when(on, |b| b.primary()).when(!on, |b| b.ghost()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(e) = this.plan.event_mut(&eid) {
+                        set(e, !on);
+                    }
+                    this.changed(cx);
+                },
+            ))
+        };
+        let d = div()
             .flex()
             .flex_col()
             .gap_3()
             .child(
-                div().flex().items_center().gap_1().child(self.bound_field(&self.event_name, cx).flex_1()).child(
+                div().flex().items_center().gap_1().child(self.app.bound_field(&self.app.event_name, cx).flex_1()).child(
                     icon_btn("delete", Ic::Trash, "この攻撃を削除（Delete）")
                         .danger()
                         .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
@@ -79,7 +72,29 @@ impl PlannerView {
                     .child(flag("ev-rw", "全体", "全体攻撃（パーティ全体の軽減を見る）", ev.raidwide, |e, v| e.raidwide = v, cx))
                     .child(flag("ev-tb", "T強", "タンク強攻撃（タンクごとの軽減を見る）", ev.tankbuster, |e, v| e.tankbuster = v, cx)),
             )
-            .child(self.time_row(ev.time, cx))
+            .child(self.app.time_row(ev.time, cx));
+        let d = self.event_facts(d, ev, cx);
+        // この攻撃に使える軽減を、人ごとに並べる（押すと攻撃の1秒前に置く。続けて足せる）。足りているかは見出しの色だけで分ける
+        let short = self.board.shortfalls.iter().chain(self.board.lethal.iter()).any(|s| s == id);
+        let usable = (ev.raidwide || ev.tankbuster).then(|| self.usable_skills(ev, short, cx)).flatten();
+        Some(d.when_some(usable, |d, list| d.child(list)))
+    }
+
+    /// 攻撃について分かっていること（ログの値、軽減の効き具合、HP の判定）。編集する表なら、T強を受ける人も選べる
+    pub(super) fn event_facts(&self, d: Div, ev: &BossEvent, cx: &mut Context<PlannerView>) -> Div {
+        let id = &ev.id;
+        let cov = coverage_at(self.plan, self.book, ev.time);
+        let chips = |mits: &[String], bars: &[String]| {
+            let mut row = div().flex().flex_wrap().gap_1();
+            for s in mits.iter().filter_map(|i| self.book.get(i)) {
+                row = row.child(self.app.skill_chip(s, false));
+            }
+            for s in bars.iter().filter_map(|i| self.book.get(i)) {
+                row = row.child(self.app.skill_chip(s, true));
+            }
+            row
+        };
+        let mut d = d
             // ログから分かったこと（命中人数・最大ダメージ）はアイコンと数字で
             .when(ev.hits.is_some() || ev.max_damage.is_some(), |d| {
                 let mut row = div().id("ev-log").flex().items_center().gap_3();
@@ -98,8 +113,9 @@ impl PlannerView {
 
         if ev.tankbuster {
             // タンクごと（自己・単体の軽減を含む）。T強だけの攻撃でタンクが2人以上なら、名前を押して受ける人を選べる
-            let tanks = self.tanks();
-            let choosable = !ev.raidwide && tanks.len() > 1;
+            let tanks: Vec<(String, (String, f32))> =
+                self.plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.clone(), self.row_name(m))).collect();
+            let choosable = self.editable() && !ev.raidwide && tanks.len() > 1;
             let takers: Option<Vec<String>> = self.plan.takers(ev).map(|t| t.iter().map(|m| m.id.clone()).collect());
             if choosable {
                 d = d.child(div().text_xs().text_color(text_dim()).child(if takers.is_some() {
@@ -108,12 +124,12 @@ impl PlannerView {
                     "受ける人は未定（軽減の厚い方で判定）"
                 }));
             }
-            for (mid, name) in tanks {
+            for (mid, (name, name_w)) in tanks {
                 let takes = takers.as_ref().is_some_and(|t| t.contains(&mid));
-                let c = member_coverage_at(&self.plan, &self.book, &mid, ev.time);
+                let c = member_coverage_at(self.plan, self.book, &mid, ev.time);
                 let mut icons = div().flex().flex_wrap().gap_0p5();
                 for s in c.mitigations.iter().chain(c.barriers.iter()).filter_map(|i| self.book.get(i)) {
-                    icons = icons.child(self.skill_icon_tip(format!("tc-{mid}-{}", s.id), s, 20.0));
+                    icons = icons.child(self.app.skill_icon_tip(format!("tc-{mid}-{}", s.id), s, 20.0));
                 }
                 d = d.child(
                     div()
@@ -121,7 +137,7 @@ impl PlannerView {
                         .items_center()
                         .gap_2()
                         .child(if choosable {
-                            let (eid, tank) = (id.to_string(), mid.clone());
+                            let (eid, tank) = (id.clone(), mid.clone());
                             Button::new(SharedString::from(format!("taker-{mid}")))
                                 .small()
                                 .label(name)
@@ -133,7 +149,7 @@ impl PlannerView {
                                 }))
                                 .into_any_element()
                         } else {
-                            div().w(px(28.0)).font_weight(FontWeight::SEMIBOLD).child(name).into_any_element()
+                            div().w(px(name_w)).font_weight(FontWeight::SEMIBOLD).child(name).into_any_element()
                         })
                         .child(
                             // 受けない人の値は薄く（ボタンは押せるので薄くしない）
@@ -164,7 +180,7 @@ impl PlannerView {
                 .when(!cov.mitigations.is_empty() || !cov.barriers.is_empty(), |d| d.child(chips(&cov.mitigations, &cov.barriers)));
         }
         // HP の判定（ログのダメージと最大 HP が分かる攻撃だけ）。危ない人から順に
-        let mut rows = raid_room_core::survival(&self.plan, &self.book, ev);
+        let mut rows = self.survival(ev);
         if self.ui.show_hp && !rows.is_empty() {
             let ratio = |s: &raid_room_core::Survival| if s.invuln { f64::INFINITY } else { s.remaining as f64 / s.max_hp as f64 };
             rows.sort_by(|a, b| ratio(a).total_cmp(&ratio(b)));
@@ -181,7 +197,8 @@ impl PlannerView {
                     good()
                 };
                 let fill = if s.invuln { 1.0 } else { (s.remaining.max(0) as f32 / s.max_hp as f32).clamp(0.0, 1.0) };
-                let tip: SharedString = hp_breakdown(&self.book, s).into();
+                let (name, name_w) = self.row_name(m);
+                let tip: SharedString = hp_breakdown(self.book, s).into();
                 list = list.child(
                     div()
                         .id(ElementId::Name(format!("hp-{}", s.member_id).into()))
@@ -190,7 +207,7 @@ impl PlannerView {
                         .items_center()
                         .gap_2()
                         .text_xs()
-                        .child(div().w(px(28.0)).font_weight(FontWeight::SEMIBOLD).text_color(member_color(m)).child(m.name.clone()))
+                        .child(div().w(px(name_w)).font_weight(FontWeight::SEMIBOLD).text_color(member_color(m)).child(name))
                         .child(
                             div()
                                 .flex_1()
@@ -235,19 +252,12 @@ impl PlannerView {
                     .child(list),
             );
         }
-        // この攻撃に使える軽減を、人ごとに並べる（押すと攻撃の1秒前に置く。続けて足せる）。足りているかは見出しの色だけで分ける
-        let short = self.shortfalls.iter().chain(self.lethal.iter()).any(|s| s == id);
-        if (ev.raidwide || ev.tankbuster)
-            && let Some(list) = self.usable_skills(ev, short, cx)
-        {
-            d = d.child(list);
-        }
-        Some(d)
+        d
     }
 
     /// 攻撃に使える軽減の一覧（docs/specs/usable-skills.md）。使えるものがなければ None
-    fn usable_skills(&self, ev: &BossEvent, short: bool, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let cands = raid_room_core::candidates(&self.plan, &self.book, ev);
+    fn usable_skills(&self, ev: &BossEvent, short: bool, cx: &mut Context<PlannerView>) -> Option<impl IntoElement + use<>> {
+        let cands = raid_room_core::candidates(self.plan, self.book, ev);
         if cands.is_empty() {
             return None;
         }
@@ -269,7 +279,8 @@ impl PlannerView {
                 let tip: SharedString = format!("押すと {} に置く（効果 {:.0}秒{gcd}）{note}", format_time(c.time), skill.duration).into();
                 let (mid, sid, t) = (c.member_id.clone(), c.skill_id.clone(), c.time);
                 chips = chips.child(
-                    self.skill_chip(skill, skill.kind == Kind::Barrier)
+                    self.app
+                        .skill_chip(skill, skill.kind == Kind::Barrier)
                         .id(ElementId::Name(format!("cand-{}-{}", c.member_id, c.skill_id).into()))
                         .test_support()
                         .cursor_pointer()

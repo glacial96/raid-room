@@ -45,6 +45,10 @@ pub fn surface() -> Hsla {
 pub fn surface_hover() -> Hsla {
     pick(0x262b35, 0xcbd0d8)
 }
+/// 倒れていた間の帯（ログを映した表）
+pub fn down_band() -> Hsla {
+    text_faint().opacity(0.22)
+}
 /// 部屋の枠・カードの地。まわりの `bg` から浮いて見えるように
 pub fn frame() -> Hsla {
     pick(0x1c2028, 0xeceef1)
@@ -119,6 +123,11 @@ pub fn bubble() -> Hsla {
 }
 pub fn on_bubble() -> Hsla {
     rgb(0xffffff).into()
+}
+
+/// `warn` の地に載せる字の色（ダークの地は明るいので、暗い字にする）
+pub fn on_warn() -> Hsla {
+    pick(0x1a1400, 0xffffff)
 }
 
 /// 枠の色。ジョブ・ロールの色で、「DPS（どれでも）」の枠は DPS の色、空き枠は灰色

@@ -54,8 +54,8 @@ impl PlannerView {
         // 前のプランについての知らせを残さない
         self.import_msg = None;
         self.status = SharedString::default();
-        self.lanes.clear();
-        self.h_off = 0.0;
+        self.board.lanes.clear();
+        self.board.h_off = 0.0;
         self.refresh();
         self.ui.current_plan = self.plan_id.clone();
         self.disk_changed = false;

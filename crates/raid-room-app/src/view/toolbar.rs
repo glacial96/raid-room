@@ -6,7 +6,7 @@ impl PlannerView {
     // ─── 描画: ツールバー ───
 
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let n_conf = self.conflicts.len();
+        let n_conf = self.board.conflicts.len();
         let sel = self.selection.clone();
         let sep = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(line());
         let bar = || div().flex().flex_none().items_center().gap_1().px_4().h(px(46.0)).bg(panel());
@@ -20,10 +20,17 @@ impl PlannerView {
                 return bar()
                     .child(self.render_plan_tabs(cx))
                     .child(self.render_live_bar(cx))
+                    .children(self.log_view_buttons(cx))
                     .child(self.render_help(cx))
                     .into_any_element();
             }
-            Mode::Log => return bar().child(self.render_live_bar(cx)).child(self.render_help(cx)).into_any_element(),
+            Mode::Log => {
+                return bar()
+                    .child(self.render_live_bar(cx))
+                    .children(self.log_view_buttons(cx))
+                    .child(self.render_help(cx))
+                    .into_any_element();
+            }
             Mode::Schedule => {
                 return bar()
                     .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
@@ -52,32 +59,7 @@ impl PlannerView {
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_first_conflict(cx))),
                 )
             })
-            // 死ぬ見込みの攻撃（HP の判定）も、1件以上のときだけ。押すと次の攻撃へ（順に巡る）
-            .when(!self.lethal.is_empty(), |d| {
-                let n = self.lethal.len();
-                d.child(
-                    Button::new("lethal")
-                        .small()
-                        .danger()
-                        .icon(Ic::Skull)
-                        .label(n.to_string())
-                        .tooltip(format!("だれかが倒れる見込みの攻撃 {n}件（FF Logs のダメージと最大 HP から計算。押すと順に移動）"))
-                        .on_click(cx.listener(|this, _, _, cx| this.jump_to_next_event(true, cx))),
-                )
-            })
-            // 軽減が足りない攻撃も、1件以上のときだけ。押すと次の攻撃へ（順に巡る）
-            .when(!self.shortfalls.is_empty(), |d| {
-                let n = self.shortfalls.len();
-                d.child(
-                    Button::new("shortfalls")
-                        .small()
-                        .warning()
-                        .icon(Ic::ShieldAlert)
-                        .label(n.to_string())
-                        .tooltip(format!("軽減が足りない攻撃 {n}件（押すと順に移動）"))
-                        .on_click(cx.listener(|this, _, _, cx| this.jump_to_next_event(false, cx))),
-                )
-            })
+            .children(self.attack_alerts(cx))
             .child(div().flex_1())
             .children(self.render_update(cx))
             .child(
@@ -92,41 +74,8 @@ impl PlannerView {
             )
             .child(sep())
             .child(self.mine_button(cx))
-            .child(
-                icon_btn(
-                    "fit-all",
-                    Ic::Users,
-                    if self.ui.fit_all {
-                        "全員を1画面に（オン）: 押すと元の表示に戻す"
-                    } else {
-                        "全員を1画面に（圧縮表示・アイコンのみ）"
-                    },
-                )
-                .selected(self.ui.fit_all)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.ui.fit_all = !this.ui.fit_all;
-                    this.save_ui(cx);
-                })),
-            )
-            // HP の判定の表示の切り替え。ログのダメージと最大 HP が分かる攻撃があるときだけ出す
-            .when(!self.hp.is_empty(), |d| {
-                d.child(
-                    icon_btn(
-                        "show-hp",
-                        Ic::Heart,
-                        if self.ui.show_hp {
-                            "HP の判定（倒れる見込み）を隠す"
-                        } else {
-                            "HP の判定を出す（FF Logs のダメージと最大 HP から、攻撃のあとに残る HP と倒れる見込みを計算します）"
-                        },
-                    )
-                    .selected(self.ui.show_hp)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.ui.show_hp = !this.ui.show_hp;
-                        this.save_ui(cx);
-                    })),
-                )
-            })
+            .child(self.fit_all_button(cx))
+            .children(self.show_hp_button(cx))
             .child(
                 icon_btn(
                     "show-notes",
@@ -176,6 +125,76 @@ impl PlannerView {
             .child(sep())
             .child(self.render_help(cx))
             .into_any_element()
+    }
+
+    /// ログの表の、見え方を変えるボタン（表がまだなければ出さない）
+    fn log_view_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.shown_log().is_none() {
+            return Vec::new();
+        }
+        let mut out = vec![self.fit_all_button(cx).into_any_element()];
+        out.extend(self.show_hp_button(cx).map(IntoElement::into_any_element));
+        out.push(self.render_view_menu(cx).into_any_element());
+        out
+    }
+
+    /// 倒れる見込みの攻撃と、軽減が足りない攻撃の数。1件以上のときだけ出し、押すと次の攻撃へ（順に巡る）
+    pub(super) fn attack_alerts(&self, cx: &mut Context<Self>) -> Vec<Button> {
+        let board = self.shown_board();
+        let (lethal, short) = (board.lethal.len(), board.shortfalls.len());
+        // ログでは、もう起きたこと（実際に倒れた人は、列の印で分かる）
+        let lethal_tip = match self.shown_log() {
+            Some(_) => format!("効いていた軽減では耐えられない計算の攻撃 {lethal}件（押すと順に移動）"),
+            None => format!("だれかが倒れる見込みの攻撃 {lethal}件（FF Logs のダメージと最大 HP から計算。押すと順に移動）"),
+        };
+        let mut out = Vec::new();
+        if lethal > 0 {
+            out.push(
+                Button::new("lethal")
+                    .small()
+                    .danger()
+                    .icon(Ic::Skull)
+                    .label(lethal.to_string())
+                    .tooltip(lethal_tip)
+                    .on_click(cx.listener(|this, _, _, cx| this.jump_to_next_event(true, cx))),
+            );
+        }
+        if short > 0 {
+            out.push(
+                Button::new("shortfalls")
+                    .small()
+                    .warning()
+                    .icon(Ic::ShieldAlert)
+                    .label(short.to_string())
+                    .tooltip(format!("軽減が足りない攻撃 {short}件（押すと順に移動）"))
+                    .on_click(cx.listener(|this, _, _, cx| this.jump_to_next_event(false, cx))),
+            );
+        }
+        out
+    }
+
+    fn fit_all_button(&self, cx: &mut Context<Self>) -> Button {
+        let tip = match self.ui.fit_all {
+            true => "全員を1画面に（オン）: 押すと元の表示に戻す",
+            false => "全員を1画面に（圧縮表示・アイコンのみ）",
+        };
+        icon_btn("fit-all", Ic::Users, tip).selected(self.ui.fit_all).on_click(cx.listener(|this, _, _, cx| {
+            this.ui.fit_all = !this.ui.fit_all;
+            this.save_ui(cx);
+        }))
+    }
+
+    /// HP の判定の表示の切り替え。ログのダメージと最大 HP が分かる攻撃があるときだけ出す
+    fn show_hp_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let tip = match self.ui.show_hp {
+            true => "HP の判定（倒れる見込み）を隠す",
+            false => "HP の判定を出す（FF Logs のダメージと最大 HP から、攻撃のあとに残る HP と倒れる見込みを計算します）",
+        };
+        let button = icon_btn("show-hp", Ic::Heart, tip).selected(self.ui.show_hp).on_click(cx.listener(|this, _, _, cx| {
+            this.ui.show_hp = !this.ui.show_hp;
+            this.save_ui(cx);
+        }));
+        (!self.shown_board().hp.is_empty()).then_some(button)
     }
 
     /// 新しい版があるときだけ出す。押すとダウンロードのページを開く
@@ -236,6 +255,7 @@ impl PlannerView {
     /// 最初（時刻がいちばん早い）のリキャスト競合を選んで、そこまでスクロールする。
     fn jump_to_first_conflict(&mut self, cx: &mut Context<Self>) {
         let first = self
+            .board
             .conflicts
             .keys()
             .filter_map(|id| self.plan.placement(id))
@@ -243,7 +263,7 @@ impl PlannerView {
             .map(|p| (p.id.clone(), p.time));
         if let Some((id, t)) = first {
             self.selection = Selection::Placement(id);
-            self.scroll_to_time(t);
+            self.board.scroll_to_time(t);
             cx.notify();
         }
     }
@@ -251,24 +271,21 @@ impl PlannerView {
     /// 軽減が足りない攻撃（`lethal` なら倒れる見込みの攻撃）を選んで、そこまでスクロールする。
     /// いま選んでいる攻撃の次へ（最後まで行ったら最初へ）。選んでいる攻撃が、足して一覧から外れていても、その続きから
     fn jump_to_next_event(&mut self, lethal: bool, cx: &mut Context<Self>) {
-        let list = if lethal { &self.lethal } else { &self.shortfalls };
-        let next = match &self.selection {
-            Selection::Event(cur) => match list.iter().position(|id| id == cur) {
+        let table = self.table();
+        let list = if lethal { &table.board.lethal } else { &table.board.shortfalls };
+        let time = |id: &str| table.plan.event(id).map(|e| e.time);
+        let next = match self.selection.event_id() {
+            Some(cur) => match list.iter().position(|id| id == cur) {
                 Some(i) => Some((i + 1) % list.len()),
-                None => {
-                    let time = |id: &str| self.plan.event(id).map(|e| e.time);
-                    list.iter().position(|id| time(id) >= time(cur))
-                }
+                None => list.iter().position(|id| time(id) >= time(cur)),
             },
-            _ => None,
+            None => None,
         }
         .unwrap_or(0);
-        if let Some(id) = list.get(next).cloned() {
-            let t = self.plan.event(&id).map(|e| e.time).unwrap_or(0.0);
-            self.selection = Selection::Event(id);
-            self.scroll_to_time(t);
-            cx.notify();
-        }
+        let Some((id, t)) = list.get(next).map(|id| (id.clone(), time(id).unwrap_or(0.0))) else { return };
+        self.selection = table.event_selection()(id);
+        self.shown_board_mut().scroll_to_time(t);
+        cx.notify();
     }
 
     /// 操作説明（「?」ボタンから開く）
@@ -312,6 +329,9 @@ impl PlannerView {
     pub(super) fn render_view_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let ui = self.ui.clone();
+        // 軽減表と結び付いていないログでは、軽減表のメンバーは出さない（押しても表が変わらない）
+        let of_plan = self.mode.has_plan() && self.shown_log().is_none_or(|l| l.view.compared);
+        let editing = self.mode == Mode::Plan;
         // メンバーの表示・非表示（名前のボタン。押すと切り替え）
         let member_buttons: Vec<(String, String, bool)> =
             self.plan.members.iter().map(|m| (m.id.clone(), m.name.clone(), !self.meta.hidden_members.contains(&m.id))).collect();
@@ -392,8 +412,7 @@ impl PlannerView {
                     .child(Button::new("zoom-out").small().ghost().icon(Ic::ZoomOut).tooltip("縮小（Ctrl+ホイール）").on_click(
                         move |_, _, cx| {
                             v1.update(cx, |this, cx| {
-                                this.pps = (this.pps / 1.25).max(2.0);
-                                this.refresh();
+                                this.set_pps(this.shown_board().pps / 1.25);
                                 cx.notify();
                             })
                         },
@@ -401,8 +420,7 @@ impl PlannerView {
                     .child(Button::new("zoom-in").small().ghost().icon(Ic::ZoomIn).tooltip("拡大（Ctrl+ホイール）").on_click(
                         move |_, _, cx| {
                             v2.update(cx, |this, cx| {
-                                this.pps = (this.pps * 1.25).min(40.0);
-                                this.refresh();
+                                this.set_pps(this.shown_board().pps * 1.25);
                                 cx.notify();
                             })
                         },
@@ -422,27 +440,28 @@ impl PlannerView {
                     .gap_2p5()
                     .p_1()
                     .min_w(px(300.0))
-                    .child(row("メンバー", members.into_any_element()))
+                    .when(of_plan, |d| d.child(row("メンバー", members.into_any_element())))
                     .child(row(if ui.fit_all { "列の並べ方（全員表示中）" } else { "列の並べ方" }, layout.into_any_element()))
                     .child(row(if ui.fit_all { "スキル（全員表示中）" } else { "スキル" }, disp.into_any_element()))
                     .child(row("表示するスキル", filter.into_any_element()))
                     .child(row("拡大", zoom.into_any_element()))
                     .child(row("テーマ", theme.into_any_element()))
-                    .child(div().h(px(1.0)).bg(line()))
-                    .child(
-                        div().flex().justify_end().child(
-                            Button::new("open-sample")
-                                .xsmall()
-                                .ghost()
-                                .icon(Ic::FilePlus)
-                                .label("見本の軽減表を開く")
-                                .tooltip("見本の軽減表を、この PC だけに足します")
-                                .on_click({
-                                    let v = view.clone();
-                                    move |_, _, cx| v.update(cx, |this, cx| this.open_sample(cx))
-                                }),
-                        ),
-                    )
+                    .when(editing, |d| {
+                        d.child(div().h(px(1.0)).bg(line())).child(
+                            div().flex().justify_end().child(
+                                Button::new("open-sample")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(Ic::FilePlus)
+                                    .label("見本の軽減表を開く")
+                                    .tooltip("見本の軽減表を、この PC だけに足します")
+                                    .on_click({
+                                        let v = view.clone();
+                                        move |_, _, cx| v.update(cx, |this, cx| this.open_sample(cx))
+                                    }),
+                            ),
+                        )
+                    })
             })
     }
 }

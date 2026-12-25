@@ -79,7 +79,7 @@ impl PlannerView {
             Some(new) if (new - old).abs() >= 0.05 => {
                 self.move_by(&of, new - old, cx);
                 if self.selection == of {
-                    self.show_time(new);
+                    self.board.show_time(new);
                 }
                 true
             }

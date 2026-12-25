@@ -56,6 +56,8 @@ pub struct Down {
 pub struct Pull {
     pub plan: Plan,
     pub downs: Vec<Down>,
+    /// 戦闘の終わり（秒）。分からなければ 0
+    pub end: f32,
 }
 
 /// 何回かの練習を通した、1つの配置のずれ方
