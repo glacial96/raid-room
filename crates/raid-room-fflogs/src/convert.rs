@@ -204,6 +204,13 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
                 // T強は受けたタンクの最大、全体攻撃は小さい側（片方だけギミックで大きく受けたときに引っぱられないように）
                 if tankbuster { tank_hits.filter(|d| *d > 0.0).reduce(f64::max).map(|d| d.round() as u64) } else { lower_median(tank_hits) }
             },
+            // T強を受けた人（枠の並び順）
+            takers: plan
+                .members
+                .iter()
+                .filter(|m| tankbuster && c.targets.iter().any(|t| member_of.get(t) == Some(&m.id)))
+                .map(|m| m.id.clone())
+                .collect(),
         });
     }
 
@@ -242,6 +249,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
                 max_damage: None,
                 party_damage: None,
                 tank_damage: None,
+                takers: Vec::new(),
             });
         }
     }
@@ -473,6 +481,8 @@ mod tests {
         assert!(rw.raidwide && rw.damage_type == DamageType::Magic);
         let tb = p.events.iter().find(|e| e.name == "強攻撃").unwrap();
         assert!(tb.tankbuster && !tb.raidwide);
+        assert_eq!(p.takers(tb).unwrap().len(), tb.takers.len(), "受けたタンクが分かる");
+        assert!(!tb.takers.is_empty() && rw.takers.is_empty());
         // HP の判定に使うダメージ: 1人だけ大きく受けた値（ギミックの失敗など）には引っぱられない
         assert_eq!(rw.max_damage, Some(500_000));
         assert_eq!(rw.party_damage, Some(90_000));

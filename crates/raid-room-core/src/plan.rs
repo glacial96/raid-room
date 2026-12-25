@@ -2,6 +2,8 @@
 //!
 //! 時刻はすべて「戦闘開始からの通し秒数」。フェーズは見出しとしてだけ持つ。
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +171,10 @@ pub struct BossEvent {
     /// タンクが受けたダメージ（ログから取り込んだとき。軽減前。T強は最大、全体攻撃は小さい側の中央値）。HP の判定に使う
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tank_damage: Option<u64>,
+    /// T強（全体でない）を受けるタンク（メンバーの ID）。空なら決めていない。
+    /// 判定には、いないメンバーなどを除く [`Plan::takers`] を使う（docs/specs/tankbuster-takers.md）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takers: Vec<String>,
 }
 
 impl BossEvent {
@@ -354,6 +360,48 @@ impl Plan {
         self.events.iter().find(|e| e.id == id)
     }
 
+    /// T強を受けるタンク（枠の並び順）。分からなければ None。
+    /// 人が決めたもの・ログで受けていた人 → なければ、ログでタンク全員が受けた攻撃（命中した人数で分かる）は全員
+    pub fn takers(&self, ev: &BossEvent) -> Option<Vec<&Member>> {
+        if let Some(chosen) = self.chosen_takers(ev) {
+            return Some(chosen);
+        }
+        let tanks = || self.members.iter().filter(|m| m.is_tank());
+        let n = tanks().count();
+        (n > 0 && ev.hits.is_some_and(|h| h as usize >= n.max(2))).then(|| tanks().collect())
+    }
+
+    /// 攻撃の `takers` のうち、判定に使えるもの（枠の並び順）。決めていないか、1人でもいない・タンクでない人が
+    /// いれば None（残った人だけで判定すると、足りないのを見落とす）
+    pub fn chosen_takers(&self, ev: &BossEvent) -> Option<Vec<&Member>> {
+        let chosen: Vec<&Member> = self.members.iter().filter(|m| m.is_tank() && ev.takers.contains(&m.id)).collect();
+        (!chosen.is_empty() && chosen.len() == ev.takers.len()).then_some(chosen)
+    }
+
+    /// `before` から枠やジョブが変わったために、受ける人が変わった・分からなくなった T強（全体でない）。
+    /// 受ける人を選び直したものと、分からなかったものが分かるようになったものは除く
+    pub fn takers_moved(&self, before: &Plan) -> Vec<&BossEvent> {
+        let ids = |p: &Plan, e: &BossEvent| p.takers(e).map(|t| t.iter().map(|m| m.id.clone()).collect::<HashSet<_>>());
+        let moved = |e: &&BossEvent| {
+            let Some(old) = before.event(&e.id).filter(|o| o.takers == e.takers) else { return false };
+            let had = ids(before, old);
+            e.tankbuster && !e.raidwide && had.is_some() && ids(self, e) != had
+        };
+        self.events.iter().filter(moved).collect()
+    }
+
+    /// 攻撃を受ける人に、そのタンクを足す・外す。全員外すと、決めていないのと同じになる
+    pub fn toggle_taker(&mut self, event_id: &str, member_id: &str) {
+        let Some(e) = self.event(event_id) else { return };
+        let now = self.takers(e).unwrap_or_default();
+        // 枠の並び順に持つ（選んだ順の違いだけで、同期でぶつからないように）
+        let takes = |m: &&Member| m.is_tank() && now.iter().any(|t| t.id == m.id) != (m.id == member_id);
+        let ids = self.members.iter().filter(takes).map(|m| m.id.clone()).collect();
+        if let Some(e) = self.event_mut(event_id) {
+            e.takers = ids;
+        }
+    }
+
     pub fn event_mut(&mut self, id: &str) -> Option<&mut BossEvent> {
         self.events.iter_mut().find(|e| e.id == id)
     }
@@ -441,6 +489,7 @@ impl Plan {
             max_damage: None,
             party_damage: None,
             tank_damage: None,
+            takers: Vec::new(),
         });
         self.sort();
         id

@@ -627,7 +627,8 @@ fn answers_become_replies_under_their_comment() {
 #[test]
 fn replies_stay_under_a_removed_comment() {
     use crate::layout::C_BODY;
-    let how: [(&str, fn(&FakeSheets, &mut App, &str)); 3] = [
+    type Remove = fn(&FakeSheets, &mut App, &str);
+    let how: [(&str, Remove); 3] = [
         ("アプリ", |_, a, id| a.plan.remove_comment(id)),
         ("内容", |s, _, _| {
             s.edit(|b| {
