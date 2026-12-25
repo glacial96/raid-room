@@ -145,9 +145,13 @@ fn unsorted_notice(plan: &Plan, grid: &Grid, lines: &[Line], cols: &[ReadCol], u
     if !unclear.is_empty() {
         text.push_str("\n並べ替えた表で直したものは、取り込んでいません。入れ直してください");
     }
-    for row in unclear.chunk_by(|a, b| a.0 == b.0) {
+    let time = |r: usize| lines[r].now[0].parse::<f32>();
+    let mut rows: Vec<&[(usize, usize)]> = unclear.chunk_by(|a, b| a.0 == b.0).collect();
+    rows.sort_by(|a, b| time(a[0].0).unwrap_or(f32::MAX).total_cmp(&time(b[0].0).unwrap_or(f32::MAX)));
+    for row in rows {
         let now = &lines[row[0].0].now;
-        let time = now[0].parse().map_or(now[0].clone(), format_time);
+        // シートの表示と同じく、秒まで
+        let time = time(row[0].0).map_or(now[0].clone(), |t| format_time(t.trunc()));
         let item = |(r, k): &(usize, usize)| match k.checked_sub(FIXED).map(|k| &cols[k]) {
             Some(c) => {
                 let skill = grid.get(VISIBLE_HEADER_ROWS - 1).and_then(|x| x.get(c.index)).map(cell_str).unwrap_or_default();
