@@ -167,8 +167,8 @@ pub(super) struct Typed {
 /// 行・列をそろえたときに、場所の変わった・なくなった、人の書いたもの（番号はどれも、もとの行と列）
 #[derive(Debug, Default, Clone)]
 pub(super) struct Leftover {
-    /// 行がなくなったので、表の下に移した行
-    pub(super) rows: Vec<usize>,
+    /// 行がなくなったので、表の下に移したセル（行, 列）
+    pub(super) cells: Vec<(usize, usize)>,
     /// 表の途中にあったので、右端に移した列
     pub(super) cols: Vec<usize>,
     /// なくなった列のセルに付いていたメモ（行, 列, 中身）
@@ -318,7 +318,7 @@ impl Shape<'_> {
         let note = |r: usize, c: usize| paints.get(r).and_then(|x| x.get(c)).map(Paint::peoples_note).unwrap_or_default();
         let dropped = (0..table).filter(|c| cols[*c] == Now::Drop).flat_map(|c| (0..height).map(move |r| (r, c, note(r, c))));
         let mut leftover = Leftover {
-            rows: Vec::new(),
+            cells: Vec::new(),
             cols: (0..table).filter(|c| cols[*c] == Now::Foreign).collect(),
             notes: dropped.filter(|n| !n.2.is_empty()).collect(),
         };
@@ -364,17 +364,18 @@ impl Shape<'_> {
             let gone = !self.kept.contains(r) && rows.lines.iter().all(|l| l.source() != Some(*r));
             gone && !peoples(*r).is_empty()
         };
-        leftover.rows = (self.head..table).filter(left).collect();
+        let gone: Vec<usize> = (self.head..table).filter(left).collect();
+        leftover.cells = gone.iter().flat_map(|r| peoples(*r).into_iter().map(|c| (*r, c))).collect();
         // 表の下では何のことか分からなくなるので、元の行をセルのメモに書いておく
         let mut hints: HashMap<(usize, usize), String> = HashMap::new();
-        for r in &leftover.rows {
+        for r in &gone {
             let label = (self.label)(*r);
             if !label.is_empty() {
                 let from = |c: usize| self.unsorted.as_ref().map_or(*r, |u| u.source(*r, c));
                 hints.extend(peoples(*r).into_iter().map(|c| ((from(c), c), format!("元の行: {label}"))));
             }
         }
-        let kept: Vec<usize> = self.kept.iter().chain(&leftover.rows).copied().collect();
+        let kept: Vec<usize> = self.kept.iter().chain(&gone).copied().collect();
 
         for (dim, steps) in [("ROWS", &rows), ("COLUMNS", &cols)] {
             let range = |a: usize, b: usize| json!({ "sheetId": id, "dimension": dim, "startIndex": a, "endIndex": b });

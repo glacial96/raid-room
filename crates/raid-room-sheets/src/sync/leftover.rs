@@ -10,8 +10,8 @@ use super::ViewKind;
 use super::align::{Shape, Tab, Typed};
 use crate::canon::Canon;
 use crate::layout::{
-    COL_DAMAGE, COL_MITIGATION, COL_TAG, COL_TYPE, COL_TYPE_ICON, FIXED_KEYS, Grid, HEADER_ROWS, IN_MITIGATION, IN_SCHEDULE, KEY_ROW, Kept,
-    Notice, VISIBLE_HEADER_ROWS, a1_col, cell_str, memo_owner,
+    COL_DAMAGE, COL_MITIGATION, COL_TAG, COL_TYPE, COL_TYPE_ICON, FIXED_KEYS, Grid, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE,
+    KEY_ROW, Kept, Notice, VISIBLE_HEADER_ROWS, a1_col, cell_str, memo_owner,
 };
 use crate::schedule_view::{S_COUNT, S_MEMO, S_WEEKDAY, SCHEDULE_HEADERS, reply_text};
 
@@ -36,13 +36,13 @@ impl<'a> Names<'a> {
         Self { plan, days: canon.read_schedule(&mut Vec::new()), people: canon.read_people(), grid, renames }
     }
 
-    /// 行（「1:05「全体攻撃」」「1/8（金）」）
+    /// 行（「1:05「全体攻撃」」「1/8（金）」）。時間はシートの見え方と同じに、秒まで
     pub(super) fn row(&self, id: &str) -> String {
         if let Some(e) = self.plan.and_then(|p| p.event(id)) {
-            return format!("{}「{}」", format_time(e.time), e.name);
+            return format!("{}「{}」", format_time(e.time.trunc()), e.name);
         }
-        if let Some(t) = id.strip_prefix("t:").and_then(|t| t.parse().ok()) {
-            return format_time(t);
+        if let Some(t) = id.strip_prefix("t:").and_then(|t| t.parse::<f32>().ok()) {
+            return format_time(t.trunc());
         }
         if let Some(s) = self.days.get(id) {
             return day_label(&s.date);
@@ -153,17 +153,13 @@ pub(super) fn tell_moved(tab: &'static str, shape: &Shape, now: &Tab, grid: &Gri
             out.push(Notice::cell(tab, t.row, t.col, "アプリが書く欄なので、書かれていたものはセルのメモに移しました"));
         }
     }
-    for r in &now.leftover.rows {
-        let label = (shape.label)(*r);
-        let of = if label.is_empty() { "途中に足した行".to_string() } else { format!("なくなった行（{label}）") };
-        out.push(Notice::row(tab, *r, format!("{of}に書かれていたものを、ここに移しました")));
-    }
+    // 何の行のものだったかは、セルのメモに書いてある
+    out.extend(now.leftover.cells.iter().map(|(r, c)| Notice::cell(tab, *r, *c, "消えた行から移しました")));
     for c in &now.leftover.cols {
         let head = grid.iter().take(shape.head).filter_map(|r| r.get(*c)).map(cell_str).find(|t| !t.is_empty());
         let head = head.map(|t| format!("「{t}」")).unwrap_or_default();
         let to = now.col_now(*c).map(a1_col).unwrap_or_default();
-        let name = if tab == IN_MITIGATION { "軽減表" } else { "シート" };
-        out.push(format!("{name}の途中に足した列{head}は、表の右の {to}列 に移しました。計算式があれば、範囲を見直してください").into());
+        out.push(about(tab, format!("途中に足した列{head}を、右の {to}列 に移しました。合計などの式は直してください")));
     }
     let key = |c: usize| grid.get(shape.key_row).and_then(|r| r.get(c)).map(cell_str).unwrap_or_default();
     let lost = |(r, c, text): &(usize, usize, String)| {
@@ -172,14 +168,23 @@ pub(super) fn tell_moved(tab: &'static str, shape: &Shape, now: &Tab, grid: &Gri
     now.leftover.notes.iter().map(lost).collect()
 }
 
-/// 列がなくなって残せないものの知らせ
-pub(super) fn lost_note(lost: &[String]) -> Option<String> {
-    (!lost.is_empty()).then(|| format!("列がなくなったので、次のものはシートから消えました: {}", lost.join("、")))
+/// タブのことの知らせ。軽減表のことは、アプリが軽減表の名前を付けて出す
+fn about(tab: &'static str, text: String) -> Notice {
+    if tab == IN_MITIGATION { text.into() } else { Notice::tab(tab, text) }
+}
+
+/// 列がなくなって残せないものの知らせ（タブごと）
+pub(super) fn lost_notes(lost: &[(&'static str, Vec<String>)]) -> Vec<Notice> {
+    let of = |tab: &'static str| {
+        let all: Vec<&str> = lost.iter().filter(|l| l.0 == tab).flat_map(|l| &l.1).map(String::as_str).collect();
+        (!all.is_empty()).then(|| about(tab, format!("消えた列に書かれていたもの\n{}", all.join("、"))))
+    };
+    [IN_MITIGATION, IN_SCHEDULE, IN_MEMBERS].into_iter().filter_map(of).collect()
 }
 
 /// この PC で消していないのになくなった練習日と、そこに書かれていたもの。`was` はアプリの日程、`now` は合わせた日程。
 /// `sheet` は「日程」の今の中身と行ごとの ID（一部の列だけが並べ替えられていて、行と中身が合わなければ None）
-pub(super) fn gone_days(was: &Schedule, now: &Schedule, sheet: Option<(&Grid, &[String])>) -> Option<String> {
+pub(super) fn gone_days(was: &Schedule, now: &Schedule, sheet: Option<(&Grid, &[String])>) -> Option<Notice> {
     let (grid, ids) = sheet.map_or((&[][..], &[][..]), |(g, ids)| (g.as_slice(), ids));
     let head = grid.first().map(Vec::as_slice).unwrap_or_default();
     let line = |s: &Session| {
@@ -200,5 +205,5 @@ pub(super) fn gone_days(was: &Schedule, now: &Schedule, sheet: Option<(&Grid, &[
         (!items.is_empty()).then(|| format!("{}: {}", s.label(), items.join("、")))
     };
     let days: Vec<String> = was.sessions.iter().filter(|s| now.get(&s.id).is_none()).filter_map(line).collect();
-    (!days.is_empty()).then(|| format!("シートかほかの人が消した練習日に、書かれていたもの\n{}", days.join("\n")))
+    (!days.is_empty()).then(|| Notice::tab(IN_SCHEDULE, format!("消された練習日に書かれていたもの\n{}", days.join("\n"))))
 }

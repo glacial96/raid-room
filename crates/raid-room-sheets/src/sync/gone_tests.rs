@@ -125,7 +125,8 @@ fn what_was_on_a_deleted_attack_says_where_it_was() {
             s.edit(|b| rename_attack(b, "強攻撃", ""));
         }
         let all = told(&a.sync(&s));
-        assert!(all.contains("1:00「強攻撃」"), "{in_app} {all}");
+        assert!(all.contains("消えた行から移しました"), "{in_app} {all}");
+        assert!(all.contains("F12・AM12: "), "1つにまとめる: {all}");
         for t in [90.0, 5.0] {
             let mut b = s.book();
             for text in ["要確認", "ここは無敵"] {
@@ -322,7 +323,7 @@ fn own_columns_of_the_schedule_stay_as_they_are() {
     });
     for i in 0..3 {
         let all = told(&a.sync(&s));
-        assert!(!all.contains("移しました") && !all.contains("消えました"), "{i} {all}");
+        assert!(!all.contains("移しました") && !all.contains("消えた列"), "{i} {all}");
         let mut b = s.book();
         let t = b.tab("日程");
         for (n, (head, v)) in own.iter().enumerate() {
@@ -423,7 +424,7 @@ fn a_day_deleted_after_a_sort_is_told_with_its_own_contents() {
             a.sync(&s);
         }
         let all = told(&b.sync(&s));
-        assert!(all.contains("1/22（金）") && all.contains("メモ「メモ三」"), "{whole} {all}");
+        assert!(all.contains("日程: 消された練習日") && all.contains("1/22（金）") && all.contains("メモ「メモ三」"), "{whole} {all}");
         assert!(!all.contains("メモ一") && !all.contains("メモ二"), "{whole} {all}");
     }
 }
