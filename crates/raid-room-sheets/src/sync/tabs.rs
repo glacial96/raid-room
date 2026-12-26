@@ -369,7 +369,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
         }
         // 読み取れなかった値は、消さずに書き戻す（理由はセルのメモに）
         for k in kept {
-            if let Kept::Cell { row_id, key, value, reason } = k
+            if let Kept::Cell { row_id, key, value, reason, .. } = k
                 && *row_id == row.id
                 && let Some(ci) = col_of(key)
             {
@@ -578,7 +578,7 @@ fn put_row(rows: &mut Vec<Vec<Value>>, at: usize, row: Vec<Value>) {
 /// 読み取れなかった値を、行（ID）の書かれていた欄に書き戻す（1行目が見出しのタブ）
 fn put_kept_cells(row: &mut [Value], kept: &[Kept], id: &str, headers: &[&str]) {
     for k in kept {
-        if let Kept::Cell { row_id, key, value, reason } = k
+        if let Kept::Cell { row_id, key, value, reason, .. } = k
             && row_id == id
             && let Some(c) = headers.iter().position(|h| h == key)
         {

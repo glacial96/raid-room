@@ -52,8 +52,9 @@ impl SheetEdits {
 /// 書き戻したものは次の同期でも読み取れないので、人が直すか消すまで残る
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kept {
-    /// 行（ID）のセル（列キー。固定列は `FIXED_KEYS` の印）に書かれていた、読めない値
-    Cell { row_id: String, key: String, value: String, reason: String },
+    /// 行（ID）のセル（列キー。固定列は `FIXED_KEYS` の印。1行目が見出しのタブなら見出し）に書かれていた、読めない値。
+    /// `tab` はどのタブか（`IN_…`）、`row` は書かれていた行（0始まり。タブにない人のものなら None）
+    Cell { tab: &'static str, row: Option<usize>, row_id: String, key: String, value: String, reason: String },
     /// 行の写し。表の下に足す。時間の欄は `time_text`（読めない値か空。読める時刻は入れない。
     /// 入れると次の同期で、写しのチェックが足されてしまう）。`name` は「ボスの攻撃」の欄、`phase` はフェーズの欄。
     /// `cells` は列キーと値（チェックは "TRUE"、対象を選ぶ列はメンバーの名前）。`row` は書かれていた行（0始まり）
@@ -468,12 +469,19 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                 }
                 None => {
                     out.warnings.push(warn(c_time, "時間が読めないので、時間は変えませんでした"));
-                    out.kept.push(unreadable_time(&id, &time_text));
+                    out.kept.push(unreadable_time(ri, &id, &time_text));
                 }
             }
         }
         for (key, value) in &odd {
-            out.kept.push(Kept::Cell { row_id: written.clone(), key: key.clone(), value: value.clone(), reason: ODD.into() });
+            out.kept.push(Kept::Cell {
+                tab: IN_MITIGATION,
+                row: Some(ri),
+                row_id: written.clone(),
+                key: key.clone(),
+                value: value.clone(),
+                reason: ODD.into(),
+            });
         }
         // 攻撃の項目
         let mut row_time = plan.event(&id).map(|e| e.time);
@@ -490,7 +498,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                     .push(warn(c_time, "攻撃の時間が空なので、時間は変えませんでした（攻撃を消すときは、名前を消してください）")),
                 None => {
                     out.warnings.push(warn(c_time, "時間が読めないので、時間は変えませんでした"));
-                    out.kept.push(unreadable_time(&id, &time_text));
+                    out.kept.push(unreadable_time(ri, &id, &time_text));
                 }
             }
             if let Some(c) = c_tag {
@@ -501,6 +509,8 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         None => {
                             out.warnings.push(warn(c, "区分が読めないので、区分は変えませんでした"));
                             out.kept.push(Kept::Cell {
+                                tab: IN_MITIGATION,
+                                row: Some(ri),
                                 row_id: id.clone(),
                                 key: FIXED_KEYS[COL_TAG].into(),
                                 value: tag,
@@ -518,6 +528,8 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         None => {
                             out.warnings.push(warn(c, "種類が読めないので、種類は変えませんでした"));
                             out.kept.push(Kept::Cell {
+                                tab: IN_MITIGATION,
+                                row: Some(ri),
                                 row_id: id.clone(),
                                 key: FIXED_KEYS[COL_TYPE].into(),
                                 value: ty,
@@ -726,8 +738,10 @@ fn only_time(row: usize, t: f32, cells: Vec<(String, String)>) -> Kept {
 }
 
 /// 読めない時間は、変えずに、セルに残す
-fn unreadable_time(id: &str, value: &str) -> Kept {
+fn unreadable_time(row: usize, id: &str, value: &str) -> Kept {
     Kept::Cell {
+        tab: IN_MITIGATION,
+        row: Some(row),
         row_id: id.to_string(),
         key: FIXED_KEYS[COL_TIME].into(),
         value: value.to_string(),

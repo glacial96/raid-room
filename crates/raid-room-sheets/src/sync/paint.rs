@@ -72,6 +72,17 @@ impl Paint {
         Self { bg: self.bg.or(app.bg), fg: self.fg.or(app.fg), lines: self.lines, note: join_notes(&self.note, &app.note) }
     }
 
+    /// 人の書いたメモの続きに書き足す（アプリの書いた部分の外なので、次の同期でも残る）
+    pub(super) fn add_note(&mut self, text: &str) {
+        let line = if self.note.is_empty() { "" } else { "\n" };
+        self.note.push_str(&format!("{line}{text}"));
+    }
+
+    /// 人の書いたメモ
+    pub(super) fn peoples_note(&self) -> String {
+        peoples_note(&self.note)
+    }
+
     /// アプリのメモを付けるとき、前に付けたもの（`was`）があれば、それのままにする
     pub(super) fn keep_note(&mut self, was: &Self) {
         if let Some((note, _)) = was.note.split_once(NOTE_START).and_then(|x| x.1.split_once(NOTE_END))

@@ -148,6 +148,31 @@ pub(super) struct Shape<'a> {
     pub(super) spare: usize,
     /// 書いたあとに確かめる列（ID と、書き出したときの値）
     pub(super) marks: Vec<usize>,
+    /// 名前の変わった列（今の見出し, 新しい見出し）。同じ列として残し、人が付けた色とメモを落とさない
+    pub(super) renamed: Vec<(String, String)>,
+    /// アプリが書く欄に、人が書いたもの（[`super::leftover::typed_over`]）
+    pub(super) typed: Vec<Typed>,
+    /// 今の行が何の行か（人に見せる文字。分からなければ空）
+    pub(super) label: &'a dyn Fn(usize) -> String,
+}
+
+/// アプリが書く欄に、人が書いたもの
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Typed {
+    pub(super) row: usize,
+    pub(super) col: usize,
+    pub(super) text: String,
+}
+
+/// 行・列をそろえたときに、場所の変わった・なくなった、人の書いたもの（番号はどれも、もとの行と列）
+#[derive(Debug, Default, Clone)]
+pub(super) struct Leftover {
+    /// 行がなくなったので、表の下に移した行
+    pub(super) rows: Vec<usize>,
+    /// 表の途中にあったので、右端に移した列
+    pub(super) cols: Vec<usize>,
+    /// なくなった列のセルに付いていたメモ（行, 列, 中身）
+    pub(super) notes: Vec<(usize, usize, String)>,
 }
 
 /// 表示用のタブの行と列の行き先
@@ -167,6 +192,13 @@ pub(super) struct Tab {
     places: HashMap<usize, usize>,
     /// 行の数（空行も含む）
     pub(super) end: usize,
+    /// 表の行の終わり（この下は、人が書く空行と、読み取れなかった行）
+    bottom: usize,
+    /// アプリが書く欄に、人が書いたもの（もとの行と列 → 中身）
+    typed: HashMap<(usize, usize), String>,
+    /// セルのメモに書き足すもの（もとの行と列 → 文）
+    hints: HashMap<(usize, usize), String>,
+    pub(super) leftover: Leftover,
     /// 書いたあとに確かめるセル（行, 列）と、書いた中身
     marks: Vec<(usize, usize)>,
     expect: Vec<(usize, usize, Value)>,
@@ -252,6 +284,10 @@ impl Shape<'_> {
             n_cols: self.cols.len(),
             places,
             end,
+            bottom: self.head + self.rows.len(),
+            typed: HashMap::new(),
+            hints: HashMap::new(),
+            leftover: Leftover::default(),
             marks: self.cells_to_check(),
             expect: Vec::new(),
             values: 0..0,
@@ -265,7 +301,11 @@ impl Shape<'_> {
         let width = now.iter().map(Vec::len).max().unwrap_or(0);
         let height = now.len();
         // 列
-        let keys: Vec<String> = (0..width).map(|c| cell_str(at(now, self.key_row, c))).collect();
+        let key = |c: usize| {
+            let k = cell_str(at(now, self.key_row, c));
+            self.renamed.iter().find(|r| r.0 == k).map_or(k, |r| r.1.clone())
+        };
+        let keys: Vec<String> = (0..width).map(key).collect();
         let col = |c: usize| match self.cols.iter().position(|k| *k == keys[c]) {
             Some(j) if keys[..c].iter().all(|k| *k != keys[c]) => Now::Item(j),
             _ if !keys[c].is_empty() && (self.ours)(&keys[c]) => Now::Drop,
@@ -275,6 +315,13 @@ impl Shape<'_> {
         let mut cols: Vec<Now> = (0..width).map(col).collect();
         let table = keys.iter().rposition(|k| !k.is_empty() && (self.cols.contains(k) || (self.ours)(k))).map_or(0, |i| i + 1);
         cols.truncate(table);
+        let note = |r: usize, c: usize| paints.get(r).and_then(|x| x.get(c)).map(Paint::peoples_note).unwrap_or_default();
+        let dropped = (0..table).filter(|c| cols[*c] == Now::Drop).flat_map(|c| (self.head..height).map(move |r| (r, c, note(r, c))));
+        let mut leftover = Leftover {
+            rows: Vec::new(),
+            cols: (0..table).filter(|c| cols[*c] == Now::Foreign).collect(),
+            notes: dropped.filter(|n| !n.2.is_empty()).collect(),
+        };
         let cols = arrange(0, &cols, self.cols.len(), size.1.max(width) - table);
         // 行
         let c_id = keys.iter().position(|k| *k == self.cols[0]).unwrap_or(0);
@@ -301,13 +348,32 @@ impl Shape<'_> {
                 line.from = self.adopted.iter().rev().find(|a| a.1 == *id).map(|a| a.0);
             }
         }
-        // なくなる行の、人の列に書いてあるもの（途中に足した行、アプリで消した攻撃の行など）: 読み取れなかった行と同じく、表の下に残す
+        // 人の書いたもののあるセル: 人の列に書いたもの、アプリが書く欄に書いたもの、残る列のセルのメモ
+        let stays = |c: usize| cols.lines.iter().any(|l| l.source() == Some(c));
+        let peoples = |r: usize| -> Vec<usize> {
+            let own = |c: &usize| {
+                let from = self.unsorted.as_ref().map_or(r, |u| u.source(r, *c));
+                (theirs.contains(c) && !blank(at(now, from, *c), false))
+                    || self.typed.iter().any(|t| (t.row, t.col) == (from, *c))
+                    || (stays(*c) && !note(from, *c).is_empty())
+            };
+            (0..width).filter(own).collect()
+        };
+        // なくなる行の、人の書いたもの（途中に足した行、アプリで消した攻撃の行など）: 読み取れなかった行と同じく、表の下に残す
         let left = |r: &usize| {
             let gone = !self.kept.contains(r) && rows.lines.iter().all(|l| l.source() != Some(*r));
-            let from = |c: usize| self.unsorted.as_ref().map_or(*r, |u| u.source(*r, c));
-            gone && theirs.iter().any(|c| !blank(at(now, from(*c), *c), false))
+            gone && !peoples(*r).is_empty()
         };
-        let kept: Vec<usize> = self.kept.iter().copied().chain((self.head..table).filter(left)).collect();
+        leftover.rows = (self.head..table).filter(left).collect();
+        // 表の下では何のことか分からなくなるので、元の行をセルのメモに書いておく
+        let mut hints: HashMap<(usize, usize), String> = HashMap::new();
+        for r in &leftover.rows {
+            let label = (self.label)(*r);
+            if !label.is_empty() {
+                hints.extend(peoples(*r).into_iter().map(|c| ((*r, c), format!("元の行: {label}"))));
+            }
+        }
+        let kept: Vec<usize> = self.kept.iter().chain(&leftover.rows).copied().collect();
 
         for (dim, steps) in [("ROWS", &rows), ("COLUMNS", &cols)] {
             let range = |a: usize, b: usize| json!({ "sheetId": id, "dimension": dim, "startIndex": a, "endIndex": b });
@@ -364,6 +430,10 @@ impl Shape<'_> {
             n_cols: self.cols.len(),
             places,
             end,
+            bottom,
+            typed: self.typed.iter().map(|t| ((t.row, t.col), t.text.clone())).collect(),
+            hints,
+            leftover,
             marks: self.cells_to_check(),
             expect: Vec::new(),
             values: 0..0,
@@ -493,7 +563,16 @@ impl Tab {
                 (Some(r), Some(c)) => Some(at(now, r, c)),
                 _ => None,
             };
-            let want = if c < self.n_cols {
+            // 表の下の、アプリが書く欄。攻撃や練習日の行ではないので、人が書いたもの（自分用の表など）はそのまま
+            let theirs = || {
+                let from = row.source().zip(col.source()).filter(|k| r >= self.bottom && !left && self.typed.contains_key(k))?;
+                Some(as_written(at(now, from.0, from.1)))
+            };
+            let want = if c < self.n_cols
+                && let Some(v) = theirs()
+            {
+                Some(v)
+            } else if c < self.n_cols {
                 rows.get(r).and_then(|x| x.get(c)).and_then(|x| x.get("userEnteredValue")).cloned()
             } else {
                 // 人が足した列: その行の中身を、行と一緒に移す
@@ -533,13 +612,20 @@ impl Tab {
                 let from = row.source().zip(col.source()).map(|(r, c)| self.origin(r, c));
                 get(&self.paints, from, col.source())
             };
+            let from = row.source().zip(col.source()).filter(|_| !left).map(|(r, c)| (self.origin(r, c), c));
+            let typed = from.filter(|_| r < self.bottom).and_then(|k| self.typed.get(&k)).map(|t| super::leftover::was_here(t));
+            let more: Vec<String> = from.and_then(|k| self.hints.get(&k)).cloned().into_iter().chain(typed).collect();
             let want = if c < self.n_cols {
                 let mut app = get(app, Some(r), Some(c));
                 if stays(r, row) {
                     app.keep_note(&was);
                 }
-                was.by_people().over(&app)
+                let mut mine = was.by_people();
+                more.iter().for_each(|m| mine.add_note(m));
+                mine.over(&app)
             } else {
+                let mut was = was;
+                more.iter().for_each(|m| was.add_note(m));
                 was
             };
             // 挿入した行・列は、隣の行・列の色を引き継いでいるので、いつも書く
