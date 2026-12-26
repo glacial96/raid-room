@@ -282,6 +282,7 @@ impl PlannerView {
                     .outline()
                     .icon(Ic::ArrowRightLeft)
                     .label(p.name.clone())
+                    .child(div().text_color(role_color(p.seat().role())).child(p.job.clone()))
                     .tooltip(format!("{}（{}）と交代", p.name, p.job))
                     .on_click(cx.listener(move |this, _, _, cx| this.replace_member(&mid, &person, cx))),
             );

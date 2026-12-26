@@ -23,7 +23,8 @@ pub(super) const SPARE_ROWS: usize = 40;
 /// メンバーのタブの空行（枠を足す用）
 pub(super) const MEMBER_SPARE_ROWS: usize = 8;
 /// メンバー名の見出しに付ける、書き方の案内
-pub(super) const HOW_TO_FILL: &str = "対象を選ぶスキル（インターベンションなど）は、チェックの代わりに対象のメンバーを選んでください。\n\nこの軽減表に入る人とジョブは、ここで選び直せます（この軽減表だけ変わります）。空にすると外れ、右端の「＋ 参加者」で増やせます。人やジョブを替えると、新しい人が使えないスキルのチェックは外れます。元の人に戻しても、チェックは戻りません。名前とふだんのジョブを直すのは「メンバー」のシートです。\n\n攻撃と関係ない時刻に入れたいときは、表の下の空いている行の「時間」に 1:23 のように書いて、チェックを入れてください。\n\n細かい時刻（何秒前か）はアプリで直せます。チェックの行を変えなければ、アプリで決めた時刻のまま残ります。\n\n同期すると、行は時刻順に並べ直されます（足した行も、その時刻の場所に移ります）。同期の直後は、行番号ではなく攻撃の名前と時間で探してください。";
+pub(super) const HOW_TO_FILL: &str =
+    "選び直すと、この軽減表の参加者が替わります。空にすると外れます。\n使えないスキルのチェックは外れ、元の人に戻しても戻りません。";
 /// スキルのアイコン（FF Logs の画像配信）と、物理 / 魔法のアイコン
 pub(super) const ICON_BASE: &str = "https://assets.rpglogs.com/img/ff/abilities/";
 pub(super) const PHYSICAL_ICON: &str = "https://xivapi.com/i/060000/060011.png";
@@ -211,6 +212,9 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
                 ..Default::default()
             },
         ));
+        if c.targeted() {
+            hdr[2].last_mut().expect("今足した")["note"] = json!("チェックの代わりに、対象のメンバーを選んでください。");
+        }
         hidden[0].push(cell(&c.key, &plain));
         hidden[1].push(number(c.duration as f64, json!({})));
         hidden[2].push(number(c.physical as f64, json!({})));
@@ -479,8 +483,12 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
     }
     let people: Vec<Value> = people.iter().map(|p| json!({ "userEnteredValue": p })).collect();
     if !people.is_empty() {
-        reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 0, 1, FIXED_COLS, n_cols),
-            "rule": { "condition": { "type": "ONE_OF_LIST", "values": people }, "strict": false, "showCustomUi": true } } }));
+        // 右端は、初めから書いてある文字も候補に入れる（入れないと、何もしていないのに「無効」の赤い三角が付く）
+        let add = [vec![json!({ "userEnteredValue": ADD_LABEL })], people.clone()].concat();
+        for (from, to, values) in [(FIXED_COLS, n_cols - 1, people), (n_cols - 1, n_cols, add)] {
+            reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 0, 1, from, to),
+                "rule": { "condition": { "type": "ONE_OF_LIST", "values": values }, "strict": false, "showCustomUi": true } } }));
+        }
     }
     // 「2:15」とだけ書いたメモも、時刻の数に変えられず、書いたとおりに読めるように
     reqs.push(text_format(grid_range(sheet, HEADER_ROWS, end, COL_MEMO, COL_MEMO + 1)));
@@ -603,9 +611,9 @@ pub(super) fn roster_tab_requests(roster: &Roster, tab: &mut Tab, edits: &SheetE
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = ROSTER_HEADERS.iter().map(|h| cell(h, &head)).collect();
-    header[R_NAME]["note"] = json!("空いている行に書くと増えます。\n消すと、すべての軽減表から外れます（スキルとメモも消えます）。");
+    // メモは左上の見出しに付けると、開いたときに勝手に出て、上の人たちに重なる
     header[R_JOB]["note"] = json!(
-        "選び直すと、使えなくなったスキルは、次の同期で軽減表から外れます。\n1つの軽減表だけ違うジョブにするときは、その軽減表の見出しで選びます。"
+        "空いている行に書くと増えます。名前を消すと、すべての軽減表から外れ、スキルとメモも消えます。\nジョブを変えると、使えないスキルは外れます。"
     );
     let mut rows = vec![header];
     let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };

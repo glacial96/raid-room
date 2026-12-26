@@ -269,6 +269,10 @@ impl PlannerView {
                 self.rename_me(&old, &name);
             }
             self.changed(cx);
+            // この軽減表だけの代わりの人のつもりで書くと、本人の名前と出欠が変わったことに気づけない
+            if self.plan_is_in_room() && !swap && self.room.people.iter().any(|p| p.name == old) {
+                self.status = format!("部屋のメンバー「{old}」の名前を「{name}」に変えました（元に戻すで戻せます）").into();
+            }
         }
     }
 

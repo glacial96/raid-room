@@ -381,6 +381,7 @@ fn typing_a_name_is_a_swap_only_for_a_known_member(cx: &mut TestAppContext) {
         set_text(cx, window, input, name);
         view.update(cx, |v, cx| {
             v.commit_member_name(cx);
+            assert_eq!(v.status.contains("部屋のメンバー「MT」の名前を"), name == "ST", "{}", v.status);
             let replies = &v.room.schedule.sessions[0].replies;
             (replies.keys().cloned().collect::<Vec<_>>(), v.schedule_members())
         })

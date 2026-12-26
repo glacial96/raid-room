@@ -332,6 +332,46 @@ fn a_rename_in_another_plan_keeps_one_reply() {
     assert_quiet(&s, [&mut a, &mut b]);
 }
 
+/// 部屋から外した人の出欠の列は、答えがなければ「日程」からも消える
+#[test]
+fn a_member_who_left_has_no_column_in_the_schedule() {
+    let head = |s: &FakeSheets| s.book().tab("日程").cells[0].iter().map(crate::layout::cell_str).collect::<Vec<_>>();
+    let (s, mut a, mut b) = two_groups();
+    // シートで足し、2つの軽減表に入れてから、名前を消す
+    s.edit(|b| {
+        let r = b.tab("メンバー").below();
+        b.tab("メンバー").put(r, R_NAME, json!("追加T"));
+        b.tab("メンバー").put(r, R_JOB, json!("戦士"));
+    });
+    a.ok(&s);
+    pick(&s, "1組", "", "追加T");
+    pick(&s, "2組", "", "追加T");
+    a.ok(&s);
+    assert!(head(&s).contains(&"追加T".to_string()));
+    set_member(&s, "追加T", R_NAME, "");
+    a.ok(&s);
+    b.ok(&s);
+    assert!(!head(&s).contains(&"追加T".to_string()), "{:?}", head(&s));
+    // アプリで足して、同期してから消す
+    let id = a.plan("p1").add_member("新ST", None);
+    a.ok(&s);
+    assert!(head(&s).contains(&"新ST".to_string()));
+    a.plan("p1").remove_member(&id);
+    a.ok(&s);
+    b.ok(&s);
+    assert!(!head(&s).contains(&"新ST".to_string()), "{:?}", head(&s));
+    // シートの見出しで外し、「メンバー」で名前を直してから消す
+    set_member(&s, "D4", R_NAME, "D9");
+    a.ok(&s);
+    pick(&s, "2組", "m3", "");
+    set_member(&s, "D9", R_NAME, "");
+    a.ok(&s);
+    b.ok(&s);
+    let left = head(&s);
+    assert!(!left.iter().any(|n| n == "D4" || n == "D9"), "{left:?}");
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
 /// 軽減表を部屋から消しても、そこだけに参加していた人は部屋に残る。最後の1つを消したら、新しい軽減表にその人たちが入る
 #[test]
 fn removing_a_plan_keeps_its_people() {
