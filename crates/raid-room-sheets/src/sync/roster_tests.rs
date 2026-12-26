@@ -547,6 +547,8 @@ fn a_sheet_from_the_previous_version_is_brought_up_to_date() {
     let (s, mut a, mut b) = two_groups();
     let id = a.plan("p1").add_comment(CommentTarget::Member { member: "m0".into(), time: 60.0 }, "MT", "無敵");
     a.plan("p1").add_reply(&id, "ST", "了解");
+    // 攻撃のない時刻の、1人のメモ
+    a.plan("p1").add_comment(CommentTarget::Member { member: "m0".into(), time: 33.5 }, "MT", "移動");
     a.ok(&s);
     b.ok(&s);
     let plans: Vec<Plan> = ["p1", "p2"].iter().map(|id| a.plan(id).clone()).collect();
@@ -587,10 +589,11 @@ fn a_sheet_from_the_previous_version_is_brought_up_to_date() {
     });
     let r = a.ok(&s);
     assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()), "{r:?}");
+    assert!(!r.plans.iter().flat_map(|p| &p.report.notes).any(|n| n.contains("行を戻しました")), "{r:?}");
     b.ok(&s);
     for pc in [&mut a, &mut b] {
         let bodies: Vec<&str> = pc.plan("p1").comments.iter().map(|c| c.body.as_str()).collect();
-        assert_eq!(bodies, ["無敵は次に", "了解"]);
+        assert_eq!(bodies, ["無敵は次に", "了解", "移動"]);
         assert_eq!(names(pc.plan("p1")), ["MT", "H1", "D1", "D3"]);
         assert_eq!(names(pc.plan("p2")), ["サブ", "H2", "D2", "D4"]);
     }

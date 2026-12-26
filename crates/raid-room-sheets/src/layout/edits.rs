@@ -746,13 +746,15 @@ pub fn deleted_rows(plan: &Plan, book: &SkillBook, grid: &Grid) -> Vec<(&'static
     let placed = |snap: &str| parse_snapshot(snap).into_iter().flat_map(|s| s.cells.into_values()).map(|c| c.placement).collect::<Vec<_>>();
     let shown: HashSet<String> = column(c_snap).flat_map(|s| placed(&s)).collect();
     let table = build_table(plan, book);
+    // メモの列のない、前の版の表には、メモだけの行はもともとない
+    let has_memos = find(FIXED_KEYS[COL_MEMO]).is_some();
     let gone = |(row, snap): &(&Row, &String)| {
         let skills = placed(snap);
         !ids.contains(&row.id)
             && match row.kind {
                 RowKind::Event(_) => true,
                 RowKind::Free => {
-                    let memos = parse_snapshot(snap).is_some_and(|s| !s.memos.is_empty());
+                    let memos = has_memos && parse_snapshot(snap).is_some_and(|s| !s.memos.is_empty());
                     (memos || !skills.is_empty()) && skills.iter().all(|p| !shown.contains(p))
                 }
             }
