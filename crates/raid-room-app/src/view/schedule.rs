@@ -208,6 +208,15 @@ impl PlannerView {
         out
     }
 
+    /// 枠に入れ替えられる部屋の人。まだ同期していない名前（足した人・直した名前）は、同期で改名と区別できないので、同期してから
+    pub(super) fn swap_choices(&self) -> Vec<Person> {
+        let mut out = self.room_roster();
+        if !self.room.people.is_empty() {
+            out.retain(|p| self.room.people.iter().any(|x| x.name == p.name));
+        }
+        out
+    }
+
     /// 出欠の列に出すメンバー: 部屋のメンバーと、答えにだけ出てくる名前（助っ人）
     pub(super) fn schedule_members(&self) -> Vec<String> {
         let filled = |p: &Person| !p.seat().job_label().starts_with("空き");

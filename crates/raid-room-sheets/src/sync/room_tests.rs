@@ -12,7 +12,7 @@ pub(super) struct Pc {
     name: &'static str,
     /// (ファイルの ID, 今, 控え, シートの中の ID)
     pub(super) plans: Vec<(String, Plan, Option<Plan>, String)>,
-    removed: Vec<(String, Plan)>,
+    pub(super) removed: Vec<(String, Plan)>,
     title: Option<String>,
     order: Option<Vec<String>>,
     pub(super) schedule: Schedule,

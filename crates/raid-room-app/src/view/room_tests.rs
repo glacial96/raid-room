@@ -390,6 +390,70 @@ fn typing_a_name_is_a_swap_only_for_a_known_member(cx: &mut TestAppContext) {
     assert_eq!(rename(cx, "ST"), (vec!["ST".to_string()], vec!["ST".to_string(), "H1".into(), "D1".into()]));
 }
 
+/// 名前の欄で交代しても、交代のボタンと同じ（ジョブはその人のもの、前の人の最大 HP は消す）。
+/// まだ同期していない名前の人は、同期で改名と区別できないので、交代の一覧に出さない
+#[gpui_kit::test]
+fn typing_a_known_name_is_the_same_as_the_swap_button(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| {
+        room_of_three(v);
+        v.plan.members[0].max_hp = Some(200_000);
+        v.room_people.push(person("", "助っ人", "賢者"));
+        v.selection = Selection::Member("m1".into());
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "swap-D1") && !has(cx, window, "swap-助っ人"));
+    let input = view.read_with(cx, |v, _| v.member_name.input.clone());
+    set_text(cx, window, input, "D1");
+    view.update(cx, |v, cx| {
+        v.commit_member_name(cx);
+        let m = &v.plan.members[0];
+        assert_eq!((m.name.as_str(), m.job.as_str(), m.max_hp), ("D1", "NIN", None));
+    });
+}
+
+/// ログで置き換えた軽減表には、部屋の人の名前が入る。枠は前のものの改名にならない
+#[gpui_kit::test]
+fn a_log_that_replaces_the_plan_keeps_the_people(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        let mut log = small_plan();
+        for (m, (name, job)) in log.members.iter_mut().zip([("ログの人", "NIN"), ("ログの人2", "WHM")]) {
+            (m.name, m.job) = (name.into(), job.into());
+        }
+        let old = v.plan.clone();
+        v.apply_import(log, super::ImportMode::Replace, cx);
+        assert_eq!((v.plan.members[0].name.as_str(), v.plan.members[1].name.as_str()), ("D1", "H1"));
+        assert!(old.renames_to(&v.plan).is_empty());
+        assert!(v.plan.placements.iter().all(|p| v.plan.member(&p.member_id).is_some()));
+    });
+}
+
+/// 同期が途中で止まったら、まだ書いていない軽減表で直した「自分」の名前は、直したまま
+#[gpui_kit::test]
+fn a_stopped_sync_keeps_my_new_name(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        v.ui.me.insert("sheet".into(), "まあ".into());
+        v.room.schedule.rename_members(&[("MT".into(), "まあ".into())]);
+        let mut there = v.room.schedule.clone();
+        there.rename_members(&[("まあ".into(), "MT".into())]);
+        let sent = SentPlan { id: "other".into(), plan: v.plan.clone(), had_base: true, renames: vec![("MT".into(), "まあ".into())] };
+        let report = RoomReport {
+            title: "固定A".into(),
+            schedule: Some(there),
+            people: Some(v.room.people.clone()),
+            stop: Some(raid_room_sheets::RoomStop::Busy("H1".into())),
+            ..Default::default()
+        };
+        synced(v, "sheet", vec![sent], report, cx);
+        assert_eq!(v.my_name(), Some("まあ"));
+        assert_eq!(v.room.schedule.sessions[0].replies.keys().collect::<Vec<_>>(), ["まあ"]);
+    });
+}
+
 /// シートでメンバーの名前が変わったら、出欠と「自分」も変わる。どの軽減表にも入っていない人でも
 #[gpui_kit::test]
 fn a_member_renamed_in_the_sheet_keeps_the_replies(cx: &mut TestAppContext) {

@@ -361,10 +361,15 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         });
                         new_events.push((ri, name.clone(), t, tag, ty, marks().collect(), on(&checks)));
                     }
-                    // 元の行から写っただけのメモは、足さない
+                    // コピーした行の名前か時間を直したなら、別の攻撃。写ったメモも、その攻撃のものとして足す
+                    // （どちらも同じ行は、上で足さずに知らせている）。ただし1人のメモは時刻に付くので、同じ時刻なら写っただけのものは足さない
                     let copied = snap.as_ref().filter(|_| owner.copy);
+                    let new_attack = !name.is_empty();
+                    let moved = copied.is_some_and(|s| !same_time(&lines[ri].id, s, row));
                     let place = MemoPlace { event: None, name: name.clone(), time: t, top: false };
-                    let typed = |(c, v): &(&MemoCol, String)| copied.and_then(|s| s.memos.get(&c.key)).is_none_or(|m| m.text != *v);
+                    let typed = |(c, v): &(&MemoCol, String)| {
+                        moved || (new_attack && c.member.is_none()) || copied.and_then(|s| s.memos.get(&c.key)).is_none_or(|m| m.text != *v)
+                    };
                     memo_edits.extend(memos.iter().filter(|m| typed(m)).map(|(c, now)| MemoEdit {
                         was: None,
                         now: now.clone(),

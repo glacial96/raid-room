@@ -49,7 +49,9 @@ fn old_practices_are_hidden_not_removed() {
         t.put(r, S_DATE, json!(date));
     });
     let r = a.sync(&s);
-    assert!(r.notes.iter().any(|n| n.contains("2026/12/10 は過ぎた日なので")), "{:?}", r.notes);
+    let told = crate::notice_texts(&r.sheet_edits.notes);
+    assert!(told.iter().any(|n| n.contains("2026/12/10 は過ぎた日なので")), "{told:?}");
+    assert!(r.notes.is_empty(), "同じ知らせを、軽減表の知らせにも重ねない: {:?}", r.notes);
     assert_eq!(a.schedule.sessions.len(), 9);
     assert_eq!(folded_days(&mut s.book()), ["2026-12-10", "2026-12-18", "2026-12-20"], "読めない値のある行は出しておく");
 }

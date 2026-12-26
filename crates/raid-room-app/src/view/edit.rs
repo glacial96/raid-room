@@ -253,8 +253,13 @@ impl PlannerView {
     pub(super) fn commit_member_name(&mut self, cx: &mut Context<Self>) {
         let Some((id, name)) = self.member_name.edit(cx) else { return };
         self.member_name.committed(name.clone());
-        // 部屋にいる人の名前にしたのは、その人との交代。前の人の出欠はそのまま
-        let swap = self.room_roster().iter().any(|p| p.name == name);
+        // 部屋にいる人の名前にしたのは、その人との交代（交代のボタンと同じ）。前の人の出欠はそのまま
+        let person = self.swap_choices().into_iter().find(|p| p.name == name);
+        let swap = person.is_some();
+        if let Some(p) = person.filter(|_| self.plan_is_in_room() && self.plan.members.iter().all(|m| m.name != name)) {
+            self.replace_member(&id, &p, cx);
+            return;
+        }
         if let Some(m) = self.plan.members.iter_mut().find(|m| m.id == id) {
             // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）。
             // 部屋にいるあいだに「自分だけ」の軽減表を直しても、部屋のことは変えない
@@ -281,10 +286,7 @@ impl PlannerView {
     pub(super) fn replace_member(&mut self, member_id: &str, person: &raid_room_core::Person, cx: &mut Context<Self>) {
         self.commit_inputs(cx);
         let seat = person.seat();
-        let Some(m) = self.plan.members.iter_mut().find(|m| m.id == member_id) else { return };
-        m.name = seat.name;
-        // 前の人の HP で、倒れるかを見ない
-        m.max_hp = None;
+        self.plan.change_person(member_id, &seat.name);
         self.names_stale();
         if seat.job.is_empty() {
             self.set_member_slot_role(member_id, seat.slot_role, cx);

@@ -573,18 +573,13 @@ impl Canon {
         out
     }
 
-    /// プランを正本から消す。その軽減表だけに参加していた人も、部屋から外す
+    /// プランを正本から消す。そこに参加していた人は、部屋に残る
     pub fn remove_plan(&mut self, plan_id: &str) {
-        let before = self.seats();
         for (tab, cols) in TABS {
             if tab == PLANS || cols.first() == Some(&"plan") {
                 self.put(tab, (tab != PLANS).then_some("plan"), plan_id, &[], Vec::new());
             }
         }
-        let after = self.seats();
-        let left = |p: &Person| after.iter().any(|s| s.person == p.id) || before.iter().all(|s| s.person != p.id);
-        let people: Vec<Person> = self.read_people().into_iter().filter(left).collect();
-        self.write_people(&people);
     }
 
     fn put(&mut self, tab: &str, plan_col: Option<&str>, plan_id: &str, keys: &[&str], new: Vec<Record>) {

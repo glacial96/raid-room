@@ -3,7 +3,7 @@
 use raid_room_core::{Attend, CommentTarget, DamageType, Member};
 
 use super::fake::{Book, FakeSheets};
-use super::people_tests::row_of;
+use super::people_tests::{copy_row, row_of};
 use super::room_tests::Pc;
 use super::unsort_blocks_tests::old_comments;
 use super::*;
@@ -229,6 +229,184 @@ fn names_changed_in_the_app_reach_the_room() {
     let has = |n: &str| room.iter().filter(|p| p.0 == n).count();
     assert_eq!((has("サブ"), has("ST"), has("D4"), has("MT")), (1, 0, 1, 1), "{room:?}");
     assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// アプリで MT の枠を ST と交代する（同期はまだ）
+fn swap_in_app(pc: &mut Pc) {
+    pc.plan("p1").change_person("m0", "ST");
+    pc.plan("p1").members[0].job = "WAR".into();
+}
+
+/// 交代した相手の名前が、その間に（シートか、ほかの PC で）直されていても、改名した本人と交代する。前からの人は部屋に残る
+#[test]
+fn a_swap_in_the_app_follows_a_rename_by_others() {
+    for by_sheet in [true, false] {
+        let (s, mut a, mut b) = two_groups();
+        let day = a.schedule.sessions[0].id.clone();
+        a.schedule.set_reply(&day, "MT", Some(Attend::Yes));
+        a.schedule.set_reply(&day, "ST", Some(Attend::No));
+        a.ok(&s);
+        b.ok(&s);
+        if by_sheet {
+            set_member(&s, "ST", R_NAME, "サブ");
+        } else {
+            a.plan("p2").members[0].name = "サブ".into();
+            a.schedule.rename_members(&[("ST".into(), "サブ".into())]);
+            a.ok(&s);
+        }
+        swap_in_app(&mut b);
+        // 前の名簿で作った、新しい軽減表
+        b.plans.push(("p3".into(), plan("3組", &[("ST", "WAR"), ("H1", "WHM")]), None, "p3".into()));
+        b.ok(&s);
+        a.ok(&s);
+        for pc in [&mut a, &mut b] {
+            assert_eq!(names(pc.plan("p1")), ["サブ", "H1", "D1", "D3"], "{by_sheet}");
+            for id in ["p2", "p3"] {
+                assert_eq!(seat(pc.plan(id), 0).0, "サブ");
+            }
+            let r = &pc.schedule.sessions[0].replies;
+            assert_eq!((r["MT"].status, r["サブ"].status, r.len()), (Attend::Yes, Attend::No, 2));
+        }
+        let all: Vec<String> = people(&s).into_iter().map(|p| p.0).collect();
+        assert_eq!(all, ["MT", "H1", "D1", "D3", "サブ", "H2", "D2", "D4"]);
+        assert_quiet(&s, [&mut a, &mut b]);
+    }
+}
+
+/// 交代で外れた人の名前が直されていても、ぶつからない。交代した相手が部屋から外されていたら、また足す
+#[test]
+fn a_swap_in_the_app_meets_other_edits_of_the_members() {
+    let (s, mut a, mut b) = two_groups();
+    set_member(&s, "MT", R_NAME, "メイン");
+    swap_in_app(&mut b);
+    b.ok(&s);
+    a.ok(&s);
+    assert_eq!(names(a.plan("p1")), ["ST", "H1", "D1", "D3"]);
+    let has = |s: &FakeSheets, n: &str| people(s).iter().filter(|p| p.0 == n).count();
+    assert_eq!((has(&s, "メイン"), has(&s, "MT"), has(&s, "ST")), (1, 0, 1));
+
+    let (s, mut a, mut b) = two_groups();
+    set_member(&s, "ST", R_NAME, "");
+    swap_in_app(&mut b);
+    b.ok(&s);
+    a.ok(&s);
+    assert_eq!(names(a.plan("p1")), ["ST", "H1", "D1", "D3"]);
+    assert_eq!(names(a.plan("p2")), ["H2", "D2", "D4"]);
+    assert_eq!((has(&s, "MT"), has(&s, "ST")), (1, 1));
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 交代した相手が、シートでもう同じ軽減表のほかの枠に入っていたら、交代をやめて知らせる
+#[test]
+fn a_swap_with_someone_already_seated_is_taken_back() {
+    let (s, mut a, mut b) = two_groups();
+    pick(&s, "1組", "", "ST 戦士");
+    swap_in_app(&mut b);
+    let r = b.ok(&s);
+    a.ok(&s);
+    assert_eq!(names(a.plan("p1")), ["MT", "H1", "D1", "D3", "ST"]);
+    assert_eq!(seat(a.plan("p1"), 0), ("MT", "PLD"));
+    assert!(r.plans.iter().flat_map(|p| &p.report.notes).any(|n| n.contains("交代をやめました")), "{r:?}");
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 開いていない軽減表で名前を直し、その間にほかの人がその人の出欠を変えても、答えは1つのまま
+#[test]
+fn a_rename_in_another_plan_keeps_one_reply() {
+    let (s, mut a, mut b) = two_groups();
+    let day = a.schedule.sessions[0].id.clone();
+    a.schedule.set_reply(&day, "ST", Some(Attend::Yes));
+    a.ok(&s);
+    b.ok(&s);
+    a.schedule.set_reply(&day, "ST", Some(Attend::No));
+    a.ok(&s);
+    // 先に同期するのは p1。名前を直したのは p2
+    b.plan("p2").members[0].name = "サブ".into();
+    b.schedule.rename_members(&[("ST".into(), "サブ".into())]);
+    b.ok(&s);
+    a.ok(&s);
+    for pc in [&a, &b] {
+        let r = &pc.schedule.sessions[0].replies;
+        assert_eq!((r.len(), r["サブ"].status), (1, Attend::No), "{r:?}");
+    }
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 軽減表を部屋から消しても、そこだけに参加していた人は部屋に残る。最後の1つを消したら、新しい軽減表にその人たちが入る
+#[test]
+fn removing_a_plan_keeps_its_people() {
+    let (s, mut a, _) = two_groups();
+    for id in ["p2", "p1"] {
+        let at = a.plans.iter().position(|p| p.3 == id).unwrap();
+        let gone = a.plans.remove(at);
+        a.removed.push((gone.3, gone.1));
+        a.ok(&s);
+        assert_eq!(people(&s).len(), 8, "{:?}", people(&s));
+    }
+    assert_eq!(a.plans.len(), 1);
+    let mut in_plan = names(&a.plans[0].1);
+    in_plan.sort();
+    assert_eq!(in_plan, ["D1", "D2", "D3", "D4", "H1", "H2", "MT", "ST"]);
+}
+
+/// 全部の枠を入れ替えても（ログでの置き換え）、前にいた人は部屋に残り、名前も変わらない
+#[test]
+fn replacing_every_seat_keeps_the_people() {
+    let (s, mut a, mut b) = two_groups();
+    let old = a.plan("p1").clone();
+    *a.plan("p1") = plan("1組", &[("MT", "PLD"), ("助っ人", "SGE")]);
+    a.plan("p1").game_version = old.game_version.clone();
+    a.plan("p1").renew_members(&old);
+    a.ok(&s);
+    b.ok(&s);
+    assert_eq!(names(b.plan("p1")), ["MT", "助っ人"]);
+    let all: Vec<String> = people(&s).into_iter().map(|p| p.0).collect();
+    assert_eq!(all.len(), 9, "{all:?}");
+    assert_eq!(all.iter().filter(|n| *n == "MT").count(), 1);
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 見出しで人が替わったら、前の人の最大 HP は消す。外れたスキルは、だれからだれに替わったかで知らせる
+#[test]
+fn the_hp_of_the_previous_member_is_dropped() {
+    let (s, mut a, _) = two_groups();
+    a.plan("p1").members[0].max_hp = Some(200_000);
+    a.plan("p1").add_placement("m0", "pld_divine_veil", 19.0);
+    a.ok(&s);
+    pick(&s, "1組", "m0", "ST 戦士");
+    let r = a.ok(&s);
+    assert_eq!(a.plan("p1").members[0].max_hp, None);
+    let said = format!("{r:?}");
+    assert!(said.contains("「MT」") && said.contains("「ST（戦士）」に替") && !said.contains("「ST」のジョブが"), "{said}");
+}
+
+/// メモのある行をコピーして時間か名前を直すと、メモも新しい攻撃のものになる。元のメモは残る。
+/// 1人のメモは時刻に付くので、名前だけを直したときは二重にしない
+#[test]
+fn memos_of_a_copied_row_are_kept() {
+    for time in [None, Some(90.0)] {
+        let (s, mut a, mut b) = two_groups();
+        let at = |b: &mut Book, v: &str| b.tab("1組").cells.iter().position(|r| r.iter().any(|x| x == v)).unwrap();
+        s.edit(|b| {
+            let r = at(b, "全体攻撃");
+            memo_in(b, "1組", r, None, "北へ");
+            memo_in(b, "1組", r, Some("m1"), "ここで使う");
+        });
+        a.ok(&s);
+        s.edit(|b| {
+            let r = at(b, "全体攻撃");
+            copy_row(b, "1組", r, r + 1);
+            b.tab("1組").put(r + 1, crate::layout::COL_NAME, json!("連続攻撃"));
+            if let Some(t) = time {
+                b.tab("1組").put(r + 1, crate::layout::COL_TIME, json!(t / 1440.0));
+            }
+        });
+        a.ok(&s);
+        b.ok(&s);
+        let count = |t: &str| b.plans[0].1.comments.iter().filter(|c| c.body == t).count();
+        assert_eq!((count("北へ"), count("ここで使う")), (2, if time.is_some() { 2 } else { 1 }));
+        assert_quiet(&s, [&mut a, &mut b]);
+    }
 }
 
 /// 1人が見出しで交代させ、もう1人がアプリで同じ軽減表を直しても、両方残る

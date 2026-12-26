@@ -37,6 +37,12 @@ impl Notice {
 
 impl SheetEdits {
     /// `tab` の知らせだけを取り出す（ここには残さない）
+    /// 軽減表についての知らせ（部屋のタブのものは [`Self::take_notices`] で別に出すので、二重にしない）
+    pub(crate) fn plan_notes(&self) -> Vec<Notice> {
+        let room = |n: &&Notice| n.spot.as_ref().is_some_and(|s| [IN_SCHEDULE, IN_MEMBERS].contains(&s.tab));
+        self.notes.iter().filter(|n| !room(n)).cloned().collect()
+    }
+
     pub(crate) fn take_notices(&mut self, tab: &str) -> Vec<Notice> {
         let of = |n: &mut Notice| n.spot.as_ref().is_some_and(|s| s.tab == tab);
         self.warnings.extract_if(.., of).chain(self.notes.extract_if(.., of)).collect()

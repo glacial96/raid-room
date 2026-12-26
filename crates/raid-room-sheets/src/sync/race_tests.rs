@@ -34,6 +34,8 @@ impl App {
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
             people: &self.people,
+            known: &self.people,
+            renames: &[],
         };
         run(sync(&s.sheets(), &SkillLibrary::bundled(), &req))
     }

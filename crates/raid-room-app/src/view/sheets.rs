@@ -91,13 +91,14 @@ pub(super) struct SentPlan {
     pub(super) plan: Plan,
     /// 前回の同期の控えがあったか
     pub(super) had_base: bool,
-    /// 前回の同期のあとに、アプリで変えたメンバーの名前（前の名前, 新しい名前）
+    /// 前回の同期のあとに、アプリで直したメンバーの名前（前の名前, 新しい名前。交代は入れない）
     pub(super) renames: Vec<(String, String)>,
 }
 
 impl SentPlan {
-    fn of(p: &raid_room_sheets::RoomPlan) -> Self {
-        let renames = p.base.as_ref().map(|b| b.renames_to(&p.plan)).unwrap_or_default();
+    /// `people` は、前回の同期の部屋のメンバー
+    fn of(p: &raid_room_sheets::RoomPlan, people: &[raid_room_core::Person]) -> Self {
+        let renames = p.base.as_ref().map(|b| raid_room_sheets::app_renames(people, b, &p.plan)).unwrap_or_default();
         Self { id: p.key.clone(), plan: p.plan.clone(), had_base: p.base.is_some(), renames }
     }
 }
@@ -194,7 +195,7 @@ impl PlannerView {
             sheet: id.clone(),
             schedule: room.schedule.clone(),
             order: room.order.clone(),
-            plans: plans.iter().map(SentPlan::of).collect(),
+            plans: plans.iter().map(|p| SentPlan::of(p, &room.people)).collect(),
         };
         // 選んでもらった結果は、そのぶつかりにだけ使う
         let choices = match &self.sheets.confirm {
@@ -325,6 +326,11 @@ impl PlannerView {
         let several = sent.plans.len().max(r.plans.len()) > 1;
         let (mut ok, joined) = (true, sent.plans.is_empty());
         let got_plans = !r.plans.is_empty();
+        // アプリで直した名前。途中で止まったら、書けた軽減表の分だけがシートに入っている
+        let wrote = |p: &&SentPlan| r.stop.is_none() || r.plans.iter().any(|t| t.key.as_ref() == Some(&p.id));
+        let of = |p: &SentPlan| p.renames.clone();
+        let mine: Vec<(String, String)> = sent.plans.iter().filter(wrote).flat_map(of).collect();
+        let waiting: Vec<(String, String)> = sent.plans.iter().filter(|p| !wrote(p)).flat_map(of).collect();
         for t in r.plans {
             let before = t.key.as_ref().and_then(|k| sent.plans.iter().find(|p| &p.id == k));
             ok &= match before {
@@ -351,7 +357,6 @@ impl PlannerView {
         room.title = r.title;
         if let Some(now) = r.people {
             // 枠の人が交代したのは、名前が変わったのとは違う。前回のメンバーが分かれば、同じ人の名前だけを比べる
-            let mine: Vec<(String, String)> = sent.plans.iter().flat_map(|p| p.renames.clone()).collect();
             if !room.people.is_empty() {
                 taken.renames = raid_room_sheets::people_renames(&room.people, &mine, &now);
             }
@@ -374,6 +379,7 @@ impl PlannerView {
             let (schedule, notes) = raid_room_sheets::rebase_schedule(&base, &room.schedule, &there);
             taken.warn("", notes);
             (room.schedule, room.synced_schedule) = (schedule, Some(there));
+            room.schedule.rename_members(&waiting);
         }
         if here {
             self.room = room;

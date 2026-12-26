@@ -248,6 +248,12 @@ impl PlannerView {
         }
         match mode {
             ImportMode::Replace => {
+                let mut imported = imported;
+                if self.room_sheet().is_some() && self.plan_is_in_room() {
+                    // ログの人は、部屋の人の改名でも、部屋から外した人の代わりでもない
+                    raid_room_core::name_after_people(&mut imported, &self.room_roster());
+                    imported.renew_members(&self.plan);
+                }
                 self.review_log = None;
                 self.plan = imported;
                 self.selection = Selection::Import;

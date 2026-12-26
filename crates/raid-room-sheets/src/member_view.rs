@@ -76,12 +76,12 @@ pub fn job_text(s: &str) -> Option<String> {
     parse_slot(s).map(slot_label)
 }
 
-/// ジョブの欄の文字の、ロール（色を付けるため）
 /// ジョブまで決まっているか
 pub fn has_job(s: &str) -> bool {
     matches!(parse_slot(s), Some(Slot::Job(_)))
 }
 
+/// ジョブの欄の文字の、ロール（色を付けるため）
 pub fn role_of_label(s: &str) -> Option<Role> {
     match parse_slot(s)? {
         Slot::Job(j) => role_of(j),
@@ -105,6 +105,8 @@ pub struct SlotRow {
     pub id: String,
     /// 書き出したときの名前とジョブ
     pub was: Option<(String, String)>,
+    /// 名前が変わったのは、ほかの人に替わったから（改名ではない）
+    pub swapped: bool,
     pub name: String,
     /// ジョブの欄の文字。この軽減表に参加しないなら None
     pub job: Option<String>,
@@ -151,7 +153,9 @@ pub fn apply_slots(plan: &mut Plan, book: &SkillBook, rows: &[SlotRow], out: &mu
             }
             out.warnings.push(say("最後の枠は消せません".into()));
         } else if name != was_name && *name != old_name {
-            if let Some(m) = plan.members.iter_mut().find(|m| m.id == row.id) {
+            if row.swapped {
+                plan.change_person(&row.id, name);
+            } else if let Some(m) = plan.members.iter_mut().find(|m| m.id == row.id) {
                 m.name = name.clone();
             }
             out.changed += 1;
@@ -162,7 +166,13 @@ pub fn apply_slots(plan: &mut Plan, book: &SkillBook, rows: &[SlotRow], out: &mu
                 let dropped = set_slot(plan, book, &row.id, slot);
                 out.changed += 1;
                 if dropped > 0 {
-                    out.dropped.push(format!("「{old_name}」を{}にしたので、使えないスキル {dropped}件が外れました", slot_label(slot)));
+                    let job = slot_label(slot);
+                    let what = if row.swapped {
+                        format!("「{old_name}」を「{name}（{job}）」に替えた")
+                    } else {
+                        format!("「{old_name}」を{job}にした")
+                    };
+                    out.dropped.push(format!("{what}ので、使えないスキル {dropped}件が外れました"));
                 }
             }
             None if job.is_empty() => {
@@ -217,7 +227,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
             continue;
         }
         let Some(from) = from else {
-            rows.push(SlotRow { at: None, id: String::new(), was: None, name, job: Some(job) });
+            rows.push(SlotRow { at: None, id: String::new(), was: None, swapped: false, name, job: Some(job) });
             places.push(None);
             continue;
         };
@@ -226,7 +236,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
             continue;
         };
         places.push(Some(snap.index));
-        rows.push(SlotRow { at: None, id: lines[from].id.clone(), was: Some((snap.name, snap.job)), name, job: Some(job) });
+        rows.push(SlotRow { at: None, id: lines[from].id.clone(), was: Some((snap.name, snap.job)), swapped: false, name, job: Some(job) });
     }
     for (i, id) in apply_slots(plan, book, &rows, &mut out) {
         rows[i].id = id;

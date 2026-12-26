@@ -469,7 +469,13 @@ fn drop_orphans(plan: &mut Plan, base: &Plan, local: &Plan, remote: &Plan, book:
             local.placements.iter().filter(|p| p.member_id == m.id && unusable(p)).map(|p| p.id.as_str()).collect();
         let memos = memos(&|t| matches!(t, CommentTarget::Placement(id) if theirs.contains(id.as_str())));
         if let Some(n) = count(theirs.len(), memos.len()) {
-            notes.tell(format!("「{}」のジョブが{}に変わり、使えない{n}が外れました", m.name, m.job_label()), memos);
+            // 名前もジョブも変わっていたら、枠の人が替わった
+            let was = base.member(&m.id).filter(|b| b.name != m.name && b.job_label() != m.job_label());
+            let what = match was {
+                Some(b) => format!("「{}」が「{}（{}）」に替わり", b.name, m.name, m.job_label()),
+                None => format!("「{}」のジョブが{}に変わり", m.name, m.job_label()),
+            };
+            notes.tell(format!("{what}、使えない{n}が外れました"), memos);
         }
     }
     for e in local.events.iter().filter(|e| plan.event(&e.id).is_none()) {

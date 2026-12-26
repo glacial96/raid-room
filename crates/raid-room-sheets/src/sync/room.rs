@@ -138,7 +138,8 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
     }
     work.extend(new_here.map(|p| (None, &empty, None, p.id.as_str())));
     // 部屋にはいつも軽減表が1つある（日程も一緒に同期するため）。全部なくなっていたら、空のものを足す
-    let blank = raid_room_core::blank_plan(8, &skills.latest().game_version).with_id_salt(req.id_salt);
+    let mut blank = raid_room_core::blank_plan(8, &skills.latest().game_version).with_id_salt(req.id_salt);
+    raid_room_core::seat_people(&mut blank, &read_roster(&f, req.id_salt).0.people());
     let blank_id = format!("b{}{}", f.canon.revision() + 1, req.id_salt);
     if work.is_empty() {
         work.push((None, &blank, None, &blank_id));
@@ -220,6 +221,11 @@ impl Round<'_> {
             self.f = fetch(self.sheets).await.map_err(RoomStop::Failed)?;
         }
         let no_choices = HashMap::new();
+        // この同期で増えた人も
+        let mut known = self.req.people.to_vec();
+        known.extend(self.people.iter().filter(|p| !self.req.people.iter().any(|k| k.name == p.name)).cloned());
+        let renamed = |p: &RoomPlan| p.base.as_ref().map(|b| app_renames(self.req.people, b, &p.plan)).unwrap_or_default();
+        let renames: Vec<(String, String)> = self.req.plans.iter().flat_map(renamed).collect();
         let one = SyncRequest {
             local,
             base,
@@ -231,6 +237,8 @@ impl Round<'_> {
             schedule: &self.schedule,
             schedule_base: self.base.as_ref(),
             people: &self.people,
+            known: &known,
+            renames: &renames,
         };
         let take = |e: &mut SheetEdits| [IN_SCHEDULE, IN_MEMBERS].map(|t| e.take_notices(t)).concat();
         // 書くものがなければ、シートには触らない（待つ時間と、API の回数の上限のため）

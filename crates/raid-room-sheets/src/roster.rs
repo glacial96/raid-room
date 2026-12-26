@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use raid_room_core::{Plan, SkillBook};
+use raid_room_core::{Member, Plan, SkillBook, is_slot_name};
 use serde::{Deserialize, Serialize};
 
 use crate::canon::{Canon, Person, Seat};
@@ -48,15 +48,31 @@ impl Row {
     }
 }
 
+/// アプリで名前を直した人（前の名前, 新しい名前）。前回の同期で部屋にいた人（`before`）の名前にした枠は、交代なので入れない
+pub fn app_renames(before: &[Person], base: &Plan, plan: &Plan) -> Vec<(String, String)> {
+    let mut out = base.renames_to(plan);
+    out.retain(|(_, new)| !before.iter().any(|p| p.name == *new));
+    out
+}
+
 /// 手元の日程の名前が、今のだれの名前になったか（手元の名前, 今の名前）。`before` と `now` は、前回と今回の同期の部屋のメンバー。
-/// `mine` は、そのあいだにアプリで変えた枠の名前で、手元の日程ではもう新しい名前になっている（部屋にいる人の名前にしたのは、交代）
+/// `mine` は、そのあいだにアプリで直した名前（[`app_renames`]）。手元の日程には、前の名前と新しい名前のどちらもありうる
+/// （途中で止まった同期のあとは、まだ書いていない軽減表で直した名前が、前のままになっている）
 pub fn people_renames(before: &[Person], mine: &[(String, String)], now: &[Person]) -> Vec<(String, String)> {
-    let renamed = |p: &Person| mine.iter().find(|(old, new)| *old == p.name && !before.iter().any(|b| b.name == *new));
-    let pair = |p: &Person| {
-        let n = now.iter().find(|n| n.id == p.id && !n.name.is_empty())?;
-        Some((renamed(p).map_or(&p.name, |x| &x.1).clone(), n.name.clone()))
-    };
-    before.iter().filter_map(pair).filter(|(old, new)| old != new).collect()
+    let mut out = Vec::new();
+    for p in before {
+        let Some(n) = now.iter().find(|n| n.id == p.id && !n.name.is_empty()) else { continue };
+        let new = mine.iter().filter(|(old, _)| *old == p.name).map(|x| &x.1);
+        out.extend(new.chain([&p.name]).filter(|old| **old != n.name).map(|old| (old.clone(), n.name.clone())));
+    }
+    out
+}
+
+/// アプリで部屋の人を入れた枠の、入った人。ID は、もう部屋にいない人なら空
+#[derive(Debug, Clone, PartialEq)]
+struct Swap {
+    person: String,
+    name: String,
 }
 
 /// 部屋のメンバーと、軽減表の枠
@@ -72,6 +88,8 @@ pub struct Roster {
     before: Vec<Person>,
     /// 足す人の ID の末尾
     salt: String,
+    /// アプリで部屋の人を入れた枠（枠の ID → 人）
+    swaps: HashMap<String, Swap>,
 }
 
 impl Roster {
@@ -266,6 +284,7 @@ impl Roster {
                 at: row.at,
                 id: seat.member.clone(),
                 was: Some((seat.name.clone(), seat.job.clone())),
+                swapped: person != &seat.person,
                 name: row.name.clone(),
                 job: (!off).then(|| job.clone().or(usual).unwrap_or_else(|| seat.job.clone())),
             });
@@ -279,7 +298,7 @@ impl Roster {
             }
             let Some(row) = self.row(&person) else { continue };
             let job = job.or_else(|| job_text(&row.job)).unwrap_or_else(|| EMPTY_SLOT.into());
-            slots.push(SlotRow { at: None, id: String::new(), was: None, name: row.name.clone(), job: Some(job) });
+            slots.push(SlotRow { at: None, id: String::new(), was: None, swapped: false, name: row.name.clone(), job: Some(job) });
             joined.push(person);
         }
         let added = apply_slots(plan, book, &slots, &mut out);
@@ -294,6 +313,40 @@ impl Roster {
         out
     }
 
+    /// アプリで部屋の人を入れた枠を覚え、名前をその人の今の名前にそろえる（ほかの人がその間に直していることがある。
+    /// そのままだと、前からの人の名前を直したように見える）。軽減表を合わせる前に呼ぶ。`before` は前回の同期の部屋の人、`remote` はシートの今
+    pub fn follow_swaps(&mut self, before: &[Person], base: Option<&mut Plan>, local: &mut Plan, remote: Option<&Plan>) -> Vec<String> {
+        let mut told = Vec::new();
+        let now = |rows: &[Row], name: &str| {
+            let p = before.iter().find(|p| p.name == name)?;
+            let row = rows.iter().find(|r| r.id == p.id && !r.name.is_empty());
+            Some(Swap { person: row.map(|r| r.id.clone()).unwrap_or_default(), name: row.map_or(name, |r| &r.name).to_string() })
+        };
+        let was: HashMap<String, Member> = base.iter().flat_map(|b| &b.members).map(|m| (m.id.clone(), m.clone())).collect();
+        let moved: HashSet<String> =
+            local.members.iter().filter(|m| was.get(&m.id).is_none_or(|w| w.name != m.name)).map(|m| m.id.clone()).collect();
+        let left: HashSet<String> = was.keys().filter(|id| local.member(id).is_none()).cloned().collect();
+        for m in local.members.iter_mut().filter(|m| moved.contains(&m.id)) {
+            let Some(swap) = now(&self.rows, &m.name) else { continue };
+            // その間に、シートでほかの枠に入っていた
+            let there = remote.is_some_and(|r| {
+                r.members.iter().any(|x| x.name == swap.name && x.id != m.id && !moved.contains(&x.id) && !left.contains(&x.id))
+            });
+            if let Some(w) = was.get(&m.id).filter(|_| there) {
+                told.push(format!("「{}」は、シートでもうこの軽減表に参加していたので、「{}」との交代をやめました", swap.name, w.name));
+                *m = w.clone();
+                continue;
+            }
+            m.name = swap.name.clone();
+            self.swaps.insert(m.id.clone(), swap);
+        }
+        // 前からの人の名前もシートで直されていたら、その改名とはぶつからない
+        for m in base.into_iter().flat_map(|b| &mut b.members).filter(|m| self.swaps.contains_key(&m.id)) {
+            m.name = now(&self.rows, &m.name).map_or(std::mem::take(&mut m.name), |s| s.name);
+        }
+        told
+    }
+
     /// アプリの変更と合わせたあとの軽減表（`merged`）を、部屋のメンバーに書き込む。
     /// `remote` は合わせる前のシートの今（[`Self::apply`] のあと。新しい軽減表なら None）
     pub fn settle(&mut self, plan_id: &str, remote: Option<&Plan>, merged: &Plan) {
@@ -302,12 +355,28 @@ impl Roster {
         // アプリで名前を変えた枠・足した枠
         let renamed = |id: &str, name: &str| remote.and_then(|r| r.member(id)).is_none_or(|m| m.name != name);
         let mut who: HashMap<&str, String> = HashMap::new();
+        // アプリで部屋の人を入れた枠。相手が部屋から外していた人は、また足す
+        let mut back: HashSet<&str> = HashSet::new();
         for m in &merged.members {
-            who.extend(was(&m.id).filter(|_| !renamed(&m.id, &m.name)).map(|p| (m.id.as_str(), p)));
+            let Some(s) = self.swaps.get(&m.id).filter(|s| s.name == m.name) else { continue };
+            let row = self.row(&s.person).or_else(|| self.rows.iter().find(|r| r.name == s.name));
+            match row.filter(|r| !who.values().any(|p| *p == r.id)) {
+                Some(r) => drop(who.insert(&m.id, r.id.clone())),
+                None => drop(back.insert(&m.id)),
+            }
+        }
+        for m in &merged.members {
+            if !who.contains_key(m.id.as_str())
+                && !back.contains(m.id.as_str())
+                && let Some(p) = was(&m.id).filter(|p| !renamed(&m.id, &m.name) && !who.values().any(|x| x == p))
+            {
+                who.insert(&m.id, p);
+            }
         }
         // 部屋にいる人の名前にしたなら、その人と交代した
         for m in &merged.members {
             if !who.contains_key(m.id.as_str())
+                && !back.contains(m.id.as_str())
                 && let Some(r) = self.rows.iter().find(|r| !m.name.is_empty() && r.name == m.name && !who.values().any(|p| *p == r.id))
             {
                 who.insert(&m.id, r.id.clone());
@@ -316,6 +385,7 @@ impl Roster {
         // そうでなければ、その人の名前を直した
         for m in &merged.members {
             if !who.contains_key(m.id.as_str())
+                && !back.contains(m.id.as_str())
                 && let Some(p) = was(&m.id).filter(|p| !who.values().any(|x| x == p))
             {
                 who.insert(&m.id, p);
@@ -339,8 +409,10 @@ impl Roster {
         let by_app = |s: &&Seat| merged.member(&s.member).is_none() && remote.is_some_and(|r| r.member(&s.member).is_some());
         let gone: Vec<&String> = old.iter().filter(by_app).map(|s| &s.person).collect();
         let seated: HashSet<&String> = self.seats.iter().map(|s| &s.person).collect();
+        // 取り込みで全部の枠が入れ替わったときは、外したのではない
+        let gone = if old.iter().any(|s| merged.member(&s.member).is_some()) { gone } else { Vec::new() };
         // ジョブも決まっていない枠の名前（「枠9」など）を、アプリで部屋の人に変えたときも
-        let open = |r: &Row| old.iter().any(|s| s.person == r.id) && !has_job(&r.job);
+        let open = |r: &Row| old.iter().any(|s| s.person == r.id) && !has_job(&r.job) && is_slot_name(&r.name);
         self.rows.retain(|r| seated.contains(&r.id) || !(gone.contains(&&r.id) || r.name.is_empty() || open(r)));
         self.usual_jobs(plan_id);
     }

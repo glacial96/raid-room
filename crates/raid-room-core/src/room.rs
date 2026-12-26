@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::job::{all_jobs, role_of};
-use crate::plan::{Member, Plan, SlotRole};
+use crate::plan::{CommentTarget, Member, Plan, SlotRole, party_template};
 
 /// 部屋のメンバー1人
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -29,6 +29,45 @@ impl Person {
         let seat = all.find(|m| m.job_label() == self.job).unwrap_or_else(|| open(None));
         Member { name: self.name.clone(), ..seat }
     }
+}
+
+impl Plan {
+    /// 枠に入る人を、部屋のほかの人に替える（ジョブは [`Plan::set_member_job`] などで変える）。
+    /// 前の人の最大 HP は消す（残すと、違う人の HP で倒れるかを見る）
+    pub fn change_person(&mut self, member_id: &str, name: &str) {
+        if let Some(m) = self.members.iter_mut().find(|m| m.id == member_id) {
+            (m.name, m.max_hp) = (name.to_string(), None);
+        }
+    }
+
+    /// 枠の ID を全部付け直す（`old` にない ID に）。別のログで置き換えた枠を、前の枠の名前を直したものと取り違えないように
+    pub fn renew_members(&mut self, old: &Plan) {
+        self.next_id = self.next_id.max(old.next_id);
+        for i in 0..self.members.len() {
+            let id = loop {
+                let id = self.new_id("m");
+                if old.member(&id).is_none() {
+                    break id;
+                }
+            };
+            let was = std::mem::replace(&mut self.members[i].id, id.clone());
+            let refs = (self.placements.iter_mut().flat_map(|p| std::iter::once(&mut p.member_id).chain(&mut p.target)))
+                .chain(self.events.iter_mut().flat_map(|e| &mut e.takers))
+                .chain(self.comments.iter_mut().filter_map(|c| match &mut c.target {
+                    CommentTarget::Member { member, .. } => Some(member),
+                    _ => None,
+                }));
+            for r in refs.filter(|r| **r == was) {
+                r.clone_from(&id);
+            }
+        }
+    }
+}
+
+/// アプリが自動で付けた枠の名前か（ひな形の MT・H1 など、「枠9」）
+pub fn is_slot_name(name: &str) -> bool {
+    let number = name.strip_prefix("枠").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    number || [4, 8].iter().any(|n| party_template(*n).iter().any(|t| t.0 == name))
 }
 
 fn put(m: &mut Member, seat: Member) {

@@ -49,7 +49,7 @@ use crate::layout::{
 };
 use crate::member_view::apply_member_edits;
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
-use crate::roster::{R_ID, R_SNAP, ROSTER_HEADERS, Roster, people_renames};
+use crate::roster::{R_ID, R_SNAP, ROSTER_HEADERS, Roster, app_renames, people_renames};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
 use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs, sort_plan_tabs};
@@ -149,6 +149,10 @@ pub struct SyncRequest<'a> {
     pub schedule_base: Option<&'a Schedule>,
     /// 前回の同期の、部屋のメンバー（日程の控えの出欠は、この名前で書かれている）。分からなければ空
     pub people: &'a [Person],
+    /// 前回の同期の、部屋のメンバー。軽減表の枠の名前は、これで書かれている（部屋の2つ目からの軽減表では、`people` はもう新しい）
+    pub known: &'a [Person],
+    /// アプリで直した名前（前の名前, 新しい名前）のうち、この軽減表の外のもの（部屋のほかの軽減表で直した分）
+    pub renames: &'a [(String, String)],
 }
 
 #[derive(Debug)]
@@ -663,21 +667,23 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     let edited = remote.clone();
     // ぶつかり（プランと日程の両方。どちらかにあれば何も書かずに選んでもらう）
     let mut conflicts_all: Vec<Conflict> = Vec::new();
+    // アプリで入れた人の名前を、その人の今の名前に
+    let (mut base, mut local) = (req.base.cloned(), req.local.clone());
+    notes.extend(roster.follow_swaps(req.known, base.as_mut(), &mut local, edited.as_ref()));
     let merged = if is_new {
-        book_for(skills, req.local)?;
-        let mut p = req.local.clone();
+        book_for(skills, &local)?;
+        let mut p = local;
         p.sort();
         p
     } else {
         let mut remote = remote.unwrap_or_default();
-        match req.base {
+        match base {
             None => {
                 book_for(skills, &remote)?;
                 notes.append(&mut edits.dropped);
                 remote
             }
-            Some(base) => {
-                let (mut base, mut local) = (base.clone(), req.local.clone());
+            Some(mut base) => {
                 align_versions(skills, &mut base, &mut local, &mut remote, &mut notes)?;
                 let (p, conflicts, mnotes) = merge3(&base, &local, &remote, book_for(skills, &local)?, req.choices);
                 conflicts_all.extend(conflicts);
@@ -885,7 +891,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     } else {
         reqs.extend(place_new_tabs(&order, sheets_of(&f.info).map(sheet_id_of).collect()));
     }
-    notes.splice(0..0, notice_texts(&edits.notes));
+    notes.splice(0..0, notice_texts(&edits.plan_notes()));
     let mut plan = merged;
     plan.id_salt = req.local.id_salt.clone();
     Ok(Planned::Write(Write {
@@ -978,7 +984,8 @@ fn sync_schedule(
             s.rename_members(&names);
             return;
         }
-        let mine = req.base.zip(from).map(|(b, p)| b.renames_to(p)).unwrap_or_default();
+        let mut mine = req.base.zip(from).map(|(b, p)| app_renames(req.known, b, p)).unwrap_or_default();
+        mine.extend(req.renames.iter().filter(|_| from.is_some_and(|p| std::ptr::eq(p, req.local))).cloned());
         s.rename_members(&people_renames(req.people, &mine, &roster.people()));
     };
     remote.rename_members(renames);
@@ -1051,6 +1058,8 @@ mod tests {
             schedule: Box::leak(Box::default()),
             schedule_base: None,
             people: &[],
+            known: &[],
+            renames: &[],
         }
     }
 
