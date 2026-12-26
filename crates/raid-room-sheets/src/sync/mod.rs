@@ -50,7 +50,7 @@ use crate::member_view::{M_ID, M_SNAP, MEMBER_HEADERS, apply_member_edits};
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
-use guide::{ARRANGED_SINCE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, arrange_tabs, duty_col, frame_duties, place_new_tabs};
+use guide::{ARRANGED_SINCE, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, arrange_tabs, duty_col, frame_duties, place_new_tabs, sort_plan_tabs};
 use paint::{DutyPaints, Paint, Paints};
 use request::*;
 pub use room::{RoomPlan, RoomReport, RoomRequest, RoomStop, TakenPlan, sync_room};

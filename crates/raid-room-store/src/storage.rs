@@ -86,7 +86,8 @@ impl Storage {
                 };
                 let meta = self.load_meta(&id);
                 let unsynced = meta.unsynced(&text);
-                Some(PlanEntry { id, title, modified_ms: e.modified_ms, room: meta.room_id().to_string(), unsynced })
+                let room = meta.room_id().to_string();
+                Some(PlanEntry { id, title, modified_ms: e.modified_ms, room, sheet_plan: meta.sheet_plan, unsynced })
             })
             .collect();
         out.sort_by_key(|p| std::cmp::Reverse(p.modified_ms));
@@ -244,6 +245,8 @@ pub struct PlanEntry {
     pub modified_ms: u64,
     /// 部屋の ID（つないだスプレッドシートの ID。つないでいなければ `LOCAL_ROOM`）
     pub room: String,
+    /// シートの中のプランの ID（部屋に出したことがなければ None）
+    pub sheet_plan: Option<String>,
     /// 部屋のプランで、まだ同期していない変更がある
     pub unsynced: bool,
 }
@@ -256,10 +259,11 @@ impl PlanEntry {
     }
 }
 
-/// 一覧のうち、部屋 `room` のプラン。作った順（開いた順にすると、押すたびに並びが変わる）
-pub fn plans_in<'a>(list: &'a [PlanEntry], room: &str) -> Vec<&'a PlanEntry> {
+/// 一覧のうち、部屋 `room` のプラン。並べ替えた順（`order`。プランの ID）で、そこにないものは後ろに作った順で
+/// （開いた順にすると、押すたびに並びが変わる）
+pub fn plans_in<'a>(list: &'a [PlanEntry], room: &str, order: &[String]) -> Vec<&'a PlanEntry> {
     let mut out: Vec<&PlanEntry> = list.iter().filter(|p| p.room == room).collect();
-    out.sort_by_key(|p| p.created());
+    out.sort_by_key(|p| (order.iter().position(|id| *id == p.id).unwrap_or(usize::MAX), p.created()));
     out
 }
 
@@ -330,6 +334,8 @@ pub struct UiSettings {
     pub current_room: String,
     /// 入ったことのある部屋の ID（新しい順）。None なら、まだ記録していない（前の形）
     pub rooms: Option<Vec<String>>,
+    /// 「自分だけ」の軽減表の順（プランの ID）。部屋の軽減表の順は [`Room::order`]
+    pub private_order: Vec<String>,
     /// 左の列を細く畳む
     pub narrow_room: bool,
     /// 全員を1画面に（圧縮表示＋アイコンのみ）
@@ -356,6 +362,7 @@ impl Default for UiSettings {
             current_plan: String::new(),
             current_room: String::new(),
             rooms: None,
+            private_order: Vec::new(),
             narrow_room: false,
             fit_all: false,
             show_notes: true,
@@ -395,6 +402,12 @@ pub struct Room {
     /// アプリで部屋から消した軽減表。次の同期で、スプレッドシートからも消す
     #[serde(default)]
     pub removed: Vec<RemovedPlan>,
+    /// 部屋の軽減表の順（プランの ID）。同期すると、シートの順にそろう
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// アプリで並べ替えた。次の同期で、シートの順もこれに変える
+    #[serde(default)]
+    pub order_changed: bool,
     /// 部屋に入る前に、この PC だけで出していた練習日。この部屋にも足すかを、答えるまで聞く
     #[serde(default)]
     pub left_behind: raid_room_core::Schedule,
@@ -421,7 +434,8 @@ impl Room {
     /// プランのほかに、まだ同期していないものがある
     pub fn unsynced(&self) -> bool {
         let base = self.synced_schedule.as_ref();
-        self.new_title.is_some() || !self.removed.is_empty() || base.map_or(!self.schedule.sessions.is_empty(), |b| *b != self.schedule)
+        let days = base.map_or(!self.schedule.sessions.is_empty(), |b| *b != self.schedule);
+        self.new_title.is_some() || self.order_changed || !self.removed.is_empty() || days
     }
 }
 
@@ -509,11 +523,19 @@ mod tests {
     }
 
     #[test]
-    fn plans_of_a_room_are_in_the_order_they_were_made() {
-        let e = |id: &str, room: &str| PlanEntry { id: id.into(), title: id.into(), modified_ms: 0, room: room.into(), unsynced: false };
+    fn plans_of_a_room_are_in_the_chosen_order_then_as_made() {
+        let e = |id: &str, room: &str| PlanEntry {
+            id: id.into(),
+            title: id.into(),
+            modified_ms: 0,
+            room: room.into(),
+            sheet_plan: None,
+            unsynced: false,
+        };
         let list = [e("plan-20-10", "x"), e("plan-9", "x"), e("plan-1", "local"), e("plan-20-2", "x")];
-        let ids: Vec<&str> = plans_in(&list, "x").iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["plan-9", "plan-20-2", "plan-20-10"]);
+        let ids = |order: &[String]| plans_in(&list, "x", order).iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&[]), ["plan-9", "plan-20-2", "plan-20-10"]);
+        assert_eq!(ids(&["plan-20-10".into(), "plan-gone".into()]), ["plan-20-10", "plan-9", "plan-20-2"]);
     }
 
     /// 同じ部屋に入り直したら、いちばん上に1つだけ。部屋を出ても忘れない
