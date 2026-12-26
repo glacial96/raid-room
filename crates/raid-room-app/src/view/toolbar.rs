@@ -454,7 +454,7 @@ impl PlannerView {
                                     .ghost()
                                     .icon(Ic::FilePlus)
                                     .label("見本の軽減表を開く")
-                                    .tooltip("見本の軽減表を、この PC だけに足します")
+                                    .tooltip("見本の軽減表を、この PC だけに追加します")
                                     .on_click({
                                         let v = view.clone();
                                         move |_, _, cx| v.update(cx, |this, cx| this.open_sample(cx))

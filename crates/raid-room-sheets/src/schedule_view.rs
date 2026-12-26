@@ -242,13 +242,13 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                 out.warnings.push(Notice::row(
                     IN_SCHEDULE,
                     ri,
-                    "同じ練習日が2行あります。日付も開始も元の行と同じなので、足しませんでした",
+                    "同じ練習日が2行あります。日付も開始も元の行と同じなので、追加しませんでした",
                 ));
                 let was = date.clone().unwrap_or(date_text);
                 out.kept.extend(keep_undated(
                     ri,
                     row,
-                    &format!("元の行と同じなので、足していません（元の日付 {was}）。別の練習日なら、日付を書いてください"),
+                    &format!("元の行と同じなので、追加していません（元の日付 {was}）。別の練習日なら、日付を書いてください"),
                 ));
                 continue;
             }
@@ -258,7 +258,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
         if id.is_empty() {
             if date_text.is_empty() {
                 // 書きかけの行（日付がまだない）。消さずに残す
-                out.kept.extend(keep(ri, row, "日付がないので、足していません。2027/1/8 のように書いてください"));
+                out.kept.extend(keep(ri, row, "日付がないので、追加していません。2027/1/8 のように書いてください"));
                 continue;
             }
             match date {
@@ -267,9 +267,9 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                     out.warnings.push(Notice::row(
                         IN_SCHEDULE,
                         ri,
-                        "日付が読めないので、足しませんでした（2027/1/8 のように書いてください）",
+                        "日付が読めないので、追加しませんでした（2027/1/8 のように書いてください）",
                     ));
-                    out.kept.extend(keep(ri, row, "日付が読めないので、足していません。2027/1/8 のように書いてください"));
+                    out.kept.extend(keep(ri, row, "日付が読めないので、追加していません。2027/1/8 のように書いてください"));
                 }
             }
             continue;
@@ -382,12 +382,12 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
             out.warnings.push(Notice::row(
                 IN_SCHEDULE,
                 ri,
-                format!("{date} の練習日は、同じ日付・開始の練習日がもうあるので、足しませんでした"),
+                format!("{date} の練習日は、同じ日付・開始の練習日がもうあるので、追加しませんでした"),
             ));
             out.kept.extend(keep_undated(
                 ri,
                 &row,
-                &format!("{date} の同じ時刻の練習日がもうあるので、足していません。出欠はその行に書いてください"),
+                &format!("{date} の同じ時刻の練習日がもうあるので、追加していません。出欠はその行に書いてください"),
             ));
             continue;
         }

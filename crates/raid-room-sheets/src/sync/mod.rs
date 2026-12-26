@@ -52,7 +52,7 @@ use crate::merge::{Choice, Conflict, merge_schedule, merge3};
 use crate::roster::{R_ID, R_JOB, R_SNAP, ROSTER_HEADERS, Roster, people_renames};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
-use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs};
+use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs, sort_plan_tabs};
 use paint::{Paint, Paints};
 use request::*;
 pub use room::{RoomPlan, RoomReport, RoomRequest, RoomStop, TakenPlan, sync_room};

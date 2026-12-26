@@ -318,7 +318,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                 out.warnings.push(Notice::row(
                     IN_MITIGATION,
                     ri,
-                    format!("「{name}」の行がコピーされています。名前も時間も元の行と同じなので、足しませんでした"),
+                    format!("「{name}」の行がコピーされています。名前も時間も元の行と同じなので、追加しませんでした"),
                 ));
                 out.kept.push(Kept::Row {
                     row: ri,
@@ -327,7 +327,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                     phase,
                     cells: copy(&checks, &odd).into_iter().chain(marks()).collect(),
                     reason: format!(
-                        "元の行と同じなので、足していません（元の時間 {}）。別の攻撃なら、時間を書いてください",
+                        "元の行と同じなので、追加していません（元の時間 {}）。別の攻撃なら、時間を書いてください",
                         time_cell.map_or(time_text, format_time)
                     ),
                 });
@@ -652,7 +652,11 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     for (ri, name, t, (rw, tb), ty, marks, checked) in new_events {
         if plan.events.iter().any(|e| e.name == name && (e.time - t).abs() < 0.05) {
             let time = format_time(t);
-            out.warnings.push(Notice::row(IN_MITIGATION, ri, format!("{time} に同じ名前の攻撃「{name}」がもうあるので、足しませんでした")));
+            out.warnings.push(Notice::row(
+                IN_MITIGATION,
+                ri,
+                format!("{time} に同じ名前の攻撃「{name}」がもうあるので、追加しませんでした"),
+            ));
             out.kept.push(Kept::Row {
                 row: ri,
                 time_text: String::new(),

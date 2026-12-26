@@ -80,6 +80,8 @@ pub(super) struct Sent {
     /// スプレッドシートの ID
     pub(super) sheet: String,
     pub(super) schedule: raid_room_core::Schedule,
+    /// 軽減表の順（`Room::order`）
+    pub(super) order: Vec<String>,
     pub(super) plans: Vec<SentPlan>,
 }
 
@@ -187,13 +189,23 @@ impl PlannerView {
             self.save_room();
         }
         let room = if here { self.room.clone() } else { self.storage.load_room(&id) };
-        let plans = self.plans_to_sync(&id);
-        let sent = Sent { sheet: id.clone(), schedule: room.schedule.clone(), plans: plans.iter().map(SentPlan::of).collect() };
+        let plans = self.plans_to_sync(&id, &room.order);
+        let sent = Sent {
+            sheet: id.clone(),
+            schedule: room.schedule.clone(),
+            order: room.order.clone(),
+            plans: plans.iter().map(SentPlan::of).collect(),
+        };
         // 選んでもらった結果は、そのぶつかりにだけ使う
         let choices = match &self.sheets.confirm {
             Some(SheetConfirm::Conflicts { key, .. }) => Some((key.clone(), self.sheets.choices.clone())),
             _ => None,
         };
+        // 並べ替えていれば、左の列に出ている順で
+        let order = room.order_changed.then(|| {
+            let shown = raid_room_store::plans_in(&self.plan_list, &id, &room.order);
+            shown.iter().filter_map(|p| plans.iter().find(|x| x.key == p.id)).map(|p| p.id.clone()).collect()
+        });
         let removed = room.removed.iter().filter_map(|r| Some((r.id.clone(), Plan::from_json(&r.plan_json).ok()?))).collect();
         let sheets = raid_room_sheets::Sheets::new(id.clone(), auth, platform::http());
         let (book, client) = (self.skills.clone(), self.id_salt.clone());
@@ -208,6 +220,7 @@ impl PlannerView {
                         plans,
                         removed,
                         title: room.new_title.clone(),
+                        order,
                         choices,
                         schedule: &room.schedule,
                         schedule_base: room.synced_schedule.as_ref(),
@@ -237,11 +250,12 @@ impl PlannerView {
         .detach();
     }
 
-    /// 部屋 `room` の手元の軽減表。開いているものを先に（見ているものから済むように）
-    fn plans_to_sync(&mut self, room: &str) -> Vec<raid_room_sheets::RoomPlan> {
+    /// 部屋 `room` の手元の軽減表。開いているものを先に（見ているものから済むように）。
+    /// ただし、追加したばかりのものは、左の列（`order`）の順のまま。シートには送った順に並ぶため
+    pub(super) fn plans_to_sync(&mut self, room: &str, order: &[String]) -> Vec<raid_room_sheets::RoomPlan> {
         self.refresh_plan_list();
-        let mut ids: Vec<String> = raid_room_store::plans_in(&self.plan_list, room).iter().map(|p| p.id.clone()).collect();
-        ids.sort_by_key(|id| *id != self.plan_id);
+        let mut ids: Vec<String> = raid_room_store::plans_in(&self.plan_list, room, order).iter().map(|p| p.id.clone()).collect();
+        ids.sort_by_key(|id| *id != self.plan_id || self.meta.synced.is_none());
         let mut plans = Vec::new();
         for id in ids {
             let open = id == self.plan_id;
@@ -345,6 +359,12 @@ impl PlannerView {
         }
         taken.renames.sort();
         taken.renames.dedup();
+        // 待つあいだに並べ替えていたら、その順のまま（次の同期で書く）
+        if let Some(order) = r.order.filter(|_| room.order == sent.order) {
+            let list = self.storage.list_plans();
+            let file = |id: &String| list.iter().find(|p| p.room == sent.sheet && p.sheet_plan.as_ref() == Some(id)).map(|p| p.id.clone());
+            (room.order, room.order_changed) = (order.iter().filter_map(file).collect(), false);
+        }
         if let Some(there) = r.schedule {
             // シートで名前が変わった人は、同期を待つあいだに答えた出欠と「自分」も、新しい名前にする
             let mut base = sent.schedule;
@@ -376,7 +396,7 @@ impl PlannerView {
             return false;
         }
 
-        let parts: Vec<String> = [(taken.added, "足された"), (taken.changed, "直された"), (taken.removed, "消された")]
+        let parts: Vec<String> = [(taken.added, "追加された"), (taken.changed, "直された"), (taken.removed, "消された")]
             .iter()
             .filter(|(n, _)| *n > 0 && !joined)
             .map(|(n, w)| format!("{w}もの {n}件"))

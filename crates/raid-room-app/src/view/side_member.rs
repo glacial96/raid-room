@@ -240,7 +240,7 @@ impl PlannerView {
                         .child(div().flex_1())
                         .child({
                             let mid = id.to_string();
-                            icon_btn("mem-add", Ic::Plus, "この右に枠を足す")
+                            icon_btn("mem-add", Ic::Plus, "この右に枠を追加する")
                                 .on_click(cx.listener(move |this, _, _, cx| this.add_member_after(&mid, cx)))
                         })
                         .child({

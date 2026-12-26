@@ -14,6 +14,7 @@ pub(super) struct Pc {
     pub(super) plans: Vec<(String, Plan, Option<Plan>, String)>,
     removed: Vec<(String, Plan)>,
     title: Option<String>,
+    order: Option<Vec<String>>,
     pub(super) schedule: Schedule,
     schedule_base: Option<Schedule>,
     people: Vec<Person>,
@@ -35,6 +36,7 @@ impl Pc {
             plans: plans.collect(),
             removed: self.removed.clone(),
             title: self.title.take(),
+            order: self.order.take(),
             choices: None,
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
@@ -327,4 +329,39 @@ fn a_kept_plan_is_told_when_it_is_back() {
     a.removed.push((gone.3, gone.2.unwrap()));
     let r = a.sync(&s);
     assert!(matches!(r.stop, Some(RoomStop::Conflicts { .. })) && r.kept.is_empty() && r.removed.is_empty(), "{r:?}");
+}
+
+/// 並べ替えると、部屋のみんなの順が変わり、軽減表のタブも同じ順に並ぶ。ほかのタブと、同じ軽減表のタブの並びは変わらない
+#[test]
+fn sorting_reaches_everyone_and_the_tabs() {
+    let (s, mut a, mut b) = start();
+    a.ok(&s);
+    let titles = |s: &FakeSheets| s.book().tabs.into_iter().filter(|t| !t.hidden).map(|t| t.title).collect::<Vec<_>>();
+    let before = titles(&s);
+    a.order = Some(vec!["p2".into(), "p1".into()]);
+    assert_eq!(a.ok(&s).order.unwrap(), ["p2", "p1"]);
+    assert_eq!(b.ok(&s).order.unwrap(), ["p2", "p1"], "並べ替えていない人にも届く");
+    let swap = |t: &String| match (t.strip_prefix("1層"), t.strip_prefix("2層")) {
+        (Some(x), _) => (0, x.to_string()),
+        (_, Some(x)) => (1, x.to_string()),
+        _ => (2, t.clone()),
+    };
+    let of = |v: &[String], n: usize| v.iter().map(swap).filter(|t| t.0 == n).map(|t| t.1).collect::<Vec<_>>();
+    let after = titles(&s);
+    assert_ne!(before, after);
+    let plans = |v: &[String]| v.iter().map(swap).map(|t| t.0).filter(|n| *n < 2).collect::<Vec<_>>();
+    assert!(plans(&after).is_sorted_by(|a, b| a >= b), "{after:?}");
+    assert!((0..3).all(|n| of(&before, n) == of(&after, n)), "{before:?} → {after:?}");
+    let day = |v: &[String]| v.iter().position(|t| t == "日程");
+    assert_eq!(day(&before), day(&after));
+    // 同じ順なら、書かない。順を変えない同期でも、あとから足したものは後ろに入る
+    let n = s.batches().len();
+    b.order = Some(vec!["p2".into(), "p1".into()]);
+    b.ok(&s);
+    assert_eq!(s.batches().len(), n);
+    b.plans.push(("p3".into(), plan("3層"), None, "p3".into()));
+    assert_eq!(b.ok(&s).order.unwrap(), ["p2", "p1", "p3"]);
+    // 知らないうちに増えていたものは、消えずに後ろに残る
+    a.order = Some(vec!["p1".into(), "p2".into()]);
+    assert_eq!(a.ok(&s).order.unwrap(), ["p1", "p2", "p3"]);
 }

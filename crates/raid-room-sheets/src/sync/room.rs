@@ -23,6 +23,8 @@ pub struct RoomRequest<'a> {
     pub removed: Vec<(String, Plan)>,
     /// 付け直した部屋の名前
     pub title: Option<String>,
+    /// 並べ替えた軽減表の順（シートの中の ID）。並べ替えていなければ None
+    pub order: Option<Vec<String>>,
     /// ぶつかりを選んだ軽減表（`RoomPlan::key`）と、選んだ結果
     pub choices: Option<(String, HashMap<String, Choice>)>,
     pub schedule: &'a Schedule,
@@ -72,6 +74,8 @@ pub struct RoomReport {
     pub removed: Vec<String>,
     /// 消したあとにほかの人が直していたので、消さずに戻した軽減表（シートの中の ID と名前。中身は `plans` にある）
     pub kept: Vec<(String, String)>,
+    /// 軽減表の順（シートの中の ID）。途中で止まったら None
+    pub order: Option<Vec<String>>,
     /// 部屋の日程（同期していれば）
     pub schedule: Option<Schedule>,
     /// 部屋のメンバー（同期していれば。「メンバー」タブの順に）
@@ -151,10 +155,14 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
         people: req.people.to_vec(),
     };
     let mut pending: Vec<String> = Vec::new();
+    let mut order: Vec<String> = there.iter().map(|p| p.id.clone()).collect();
     for (key, local, base, id) in &work {
         let plan = if there.iter().any(|p| p.id == *id) { PlanChoice::Existing(id.to_string()) } else { PlanChoice::New(id.to_string()) };
         let (report, wrote) = round.sync(*key, local, *base, plan, out).await?;
         pending = report.pending.clone();
+        if !order.contains(&report.plan_id) {
+            order.push(report.plan_id.clone());
+        }
         if wrote || base.is_none() {
             out.plans.push(TakenPlan { key: key.map(str::to_string), report });
         }
@@ -178,6 +186,10 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
             None => out.plans.push(TakenPlan { key: key.map(str::to_string), report }),
         }
     }
+    out.order = Some(match &req.order {
+        Some(ids) => sort_plans(sheets, req, ids).await?,
+        None => order,
+    });
     Ok(())
 }
 
@@ -258,6 +270,41 @@ impl Round<'_> {
     }
 }
 
+/// 部屋の軽減表を `ids` の順に並べ替える（正本と、軽減表のタブ）。並べ替えた後の順を返す
+async fn sort_plans(sheets: &Sheets, req: &RoomRequest<'_>, ids: &[String]) -> Result<Vec<String>, RoomStop> {
+    let plan = |f: &Fetched| {
+        let mut canon = f.canon.clone();
+        canon.sort_plans(ids);
+        let order: Vec<String> = canon.plans().into_iter().map(|p| p.id).collect();
+        let mut requests = Vec::new();
+        if order != f.canon.plans().into_iter().map(|p| p.id).collect::<Vec<_>>() {
+            requests = canon_requests(f, canon);
+            let rank = |s: &Value| view_mark(s).and_then(|m| order.iter().position(|id| *id == m.0));
+            requests.extend(sort_plan_tabs(&sheets_of(&f.info).map(|s| (sheet_id_of(s), rank(s))).collect::<Vec<_>>()));
+        }
+        Ok(Planned::Write(Write { requests, report: order, tabs: Vec::new() }))
+    };
+    match write_locked(sheets, (req.client, (req.now)()), None, plan).await.map_err(RoomStop::Failed)? {
+        Step::Written(order, _) => Ok(order),
+        Step::Outcome(SyncOutcome::Busy(who)) => Err(RoomStop::Busy(who)),
+        Step::Outcome(_) => Ok(ids.to_vec()),
+    }
+}
+
+/// 正本だけを `canon` に書き換える要求（変わったタブだけ）
+fn canon_requests(f: &Fetched, mut canon: Canon) -> Vec<Value> {
+    canon.set_meta("revision", &(f.canon.revision() + 1).to_string());
+    canon.clear_locks();
+    let (mut requests, mut next_id) = (Vec::new(), sheets_of(&f.info).map(sheet_id_of).max().unwrap_or(0).max(1000));
+    for (name, _) in canon::TABS {
+        let there = sheets_of(&f.info).find(|s| sheet_title(s) == name);
+        if there.is_some() && !canon.tab(name).same_as(&f.canon.tab(name)) {
+            canon_tab_requests(there, name, &canon.tab(name), &mut next_id, &mut requests);
+        }
+    }
+    requests
+}
+
 /// 同期しても、シートも手元も変わらないか（初めて取り込むだけのときも、書くものはない）
 fn nothing_to_write(f: &Fetched, w: &Write<Box<SyncReport>>, req: &SyncRequest<'_>) -> bool {
     let PlanChoice::Existing(id) = &req.plan else { return false };
@@ -291,15 +338,7 @@ async fn remove(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, i
         }
         let mut canon = f.canon.clone();
         canon.remove_plan(id);
-        canon.set_meta("revision", &(f.canon.revision() + 1).to_string());
-        canon.clear_locks();
-        let (mut requests, mut next_id) = (Vec::new(), sheets_of(&f.info).map(sheet_id_of).max().unwrap_or(0).max(1000));
-        for (name, _) in canon::TABS {
-            let there = sheets_of(&f.info).find(|s| sheet_title(s) == name);
-            if there.is_some() && !canon.tab(name).same_as(&f.canon.tab(name)) {
-                canon_tab_requests(there, name, &canon.tab(name), &mut next_id, &mut requests);
-            }
-        }
+        let mut requests = canon_requests(f, canon);
         let mut taken: Vec<String> = sheets_of(&f.info).map(|s| sheet_title(s).to_string()).collect();
         for s in sheets_of(&f.info).filter(|s| view_mark(s).is_some_and(|m| m.0 == id)) {
             let aside = unique_title(&format!("{}（消した軽減表）", sheet_title(s)), &taken);

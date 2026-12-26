@@ -90,6 +90,36 @@ impl PlannerView {
         }
     }
 
+    /// 左の列に並べる順の軽減表（`private` なら「自分だけ」、そうでなければ今いる部屋のもの）
+    pub(super) fn plans_shown(&self, private: bool) -> Vec<&raid_room_store::PlanEntry> {
+        let local = raid_room_store::LOCAL_ROOM;
+        if private || self.room_id == local {
+            raid_room_store::plans_in(&self.plan_list, local, &self.ui.private_order)
+        } else {
+            raid_room_store::plans_in(&self.plan_list, &self.room_id, &self.room.order)
+        }
+    }
+
+    /// 軽減表 `id` を、左の列の `to` 番目（0 から。多すぎれば最後）に動かす。部屋の順は、次の同期でみんなに届く
+    pub(super) fn move_plan(&mut self, id: &str, private: bool, to: usize, cx: &mut Context<Self>) {
+        let mut ids: Vec<String> = self.plans_shown(private).iter().map(|p| p.id.clone()).collect();
+        let Some(from) = ids.iter().position(|x| x == id) else { return };
+        let to = to.min(ids.len() - 1);
+        if from == to {
+            return;
+        }
+        let id = ids.remove(from);
+        ids.insert(to, id);
+        if private || self.room_sheet().is_none() {
+            self.ui.private_order = ids;
+            self.save_ui(cx);
+        } else {
+            (self.room.order, self.room.order_changed) = (ids, true);
+            self.save_room();
+        }
+        cx.notify();
+    }
+
     /// 開いているプランが、今いる部屋のものか（部屋に入っていないときは、「自分だけ」のもの）
     pub(super) fn plan_is_in_room(&self) -> bool {
         self.meta.room_id() == self.room_id

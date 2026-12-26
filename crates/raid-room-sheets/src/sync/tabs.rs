@@ -219,7 +219,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
         hidden[5].push(cell(&c.member_id, &plain));
     }
     hdr[0].push(cell(ADD_LABEL, &Fmt { fg: Some(DIM_TEXT), center: true, ..Default::default() }));
-    hdr[0][add]["note"] = json!("選ぶと、この軽減表に入ります。部屋にいない人は、先に「メンバー」のシートに足してください。");
+    hdr[0][add]["note"] = json!("選ぶと、この軽減表に入ります。部屋にいない人は、先に「メンバー」のシートに追加してください。");
     hdr[1..].iter_mut().for_each(|r| r.push(cell("", &plain)));
     hidden[0].push(cell(ADD_KEY, &plain));
     hidden[1..].iter_mut().for_each(|r| r.push(cell("", &plain)));

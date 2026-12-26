@@ -140,7 +140,7 @@ impl Roster {
             let mut warn = |why: String| self.edits.warnings.push(Notice::row(IN_MEMBERS, r, why));
             if owner.copy && same {
                 warn(format!(
-                    "「{name}」の行がコピーされています。元の行と同じなので、足しませんでした（人を足すときは、名前を変えてください）"
+                    "「{name}」の行がコピーされています。元の行と同じなので、追加しませんでした（人を追加するときは、名前を変えてください）"
                 ));
                 continue;
             }
@@ -150,14 +150,14 @@ impl Roster {
             };
             if name.is_empty() {
                 if !owner.copy && !job.is_empty() {
-                    warn("名前がないので、足しませんでした".into());
-                    keep("名前がないので、足していません。名前を書いてください");
+                    warn("名前がないので、追加しませんでした".into());
+                    keep("名前がないので、追加していません。名前を書いてください");
                 }
                 continue;
             }
             if (1..grid.len()).any(|x| x != r && get(x, R_NAME) == name && (owners[x].from.is_some() || x < r)) {
-                warn(format!("「{name}」はもういるので、足しませんでした"));
-                keep("同じ名前の人がもういるので、足していません。別の人なら、名前を変えてください");
+                warn(format!("「{name}」はもういるので、追加しませんでした"));
+                keep("同じ名前の人がもういるので、追加していません。別の人なら、名前を変えてください");
                 continue;
             }
             let job = if job.is_empty() { EMPTY_SLOT.into() } else { job };
@@ -215,7 +215,7 @@ impl Roster {
         let found =
             names.filter(|(id, n)| !n.is_empty() && self.row(id).is_some()).filter_map(|(id, n)| Some((n.len(), id, fits(n)?.trim())));
         let Some((_, id, job)) = found.max_by_key(|x| x.0) else {
-            return Err(format!("「{text}」は部屋のメンバーにいないので、変えませんでした。先に「メンバー」のシートに足してください"));
+            return Err(format!("「{text}」は部屋のメンバーにいないので、変えませんでした。先に「メンバー」のシートに追加してください"));
         };
         match (job, job_text(job)) {
             ("", _) => Ok((id.clone(), None)),

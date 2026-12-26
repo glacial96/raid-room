@@ -41,7 +41,7 @@ fn set_text(
 
 /// 開いている軽減表（変わっていない）だけを出した同期が、`report` で終わった
 fn synced(v: &mut PlannerView, sheet: &str, plans: Vec<SentPlan>, report: RoomReport, cx: &mut Context<PlannerView>) {
-    let sent = Sent { sheet: sheet.into(), schedule: v.room.schedule.clone(), plans };
+    let sent = Sent { sheet: sheet.into(), schedule: v.room.schedule.clone(), order: v.room.order.clone(), plans };
     let done = v.room_synced(report, sent, cx);
     v.tell_sheet_result(done);
 }
@@ -136,7 +136,7 @@ fn joining_brings_every_plan_of_the_room(cx: &mut TestAppContext) {
         synced(v, "r1", Vec::new(), report, cx);
         assert_eq!((v.room_id.as_str(), v.room_title()), ("r1", "火曜固定"));
         assert!(v.plan_is_in_room() && !v.room_dirty(), "シートと同じ内容で始まる");
-        let list = |room: &str| raid_room_store::plans_in(&v.plan_list, room).iter().map(|p| p.title.clone()).collect::<Vec<_>>();
+        let list = |room: &str| raid_room_store::plans_in(&v.plan_list, room, &[]).iter().map(|p| p.title.clone()).collect::<Vec<_>>();
         assert_eq!((list("r1"), list(LOCAL_ROOM)), (vec!["1層".to_string(), "2層".into()], vec!["テスト".into()]));
         assert_eq!(v.sheets.msg.as_deref(), Some("同期しました。"));
     });
@@ -245,7 +245,7 @@ fn a_private_plan_does_not_touch_the_room(cx: &mut TestAppContext) {
         v.duplicate_plan(cx);
         assert!(!v.plan_is_in_room(), "「自分だけ」のコピーも「自分だけ」");
         v.new_plan(8, cx);
-        assert!(v.plan_is_in_room(), "左の列の「足す」は、部屋に足す");
+        assert!(v.plan_is_in_room(), "左の列の「追加する」は、部屋に足す");
     });
     frame(cx, window);
 }
@@ -424,5 +424,125 @@ fn a_new_plan_starts_with_the_members_of_the_room(cx: &mut TestAppContext) {
         v.new_plan(4, cx);
         let seats: Vec<_> = v.plan.members.iter().map(|m| (m.name.as_str(), m.job.as_str())).collect();
         assert_eq!(seats, [("MT", "DRK"), ("H1", "WHM"), ("D1", "NIN"), ("D2", "")]);
+    });
+}
+
+/// `from` を引っぱって `to` に落とす
+fn drag(cx: &mut TestAppContext, window: WindowHandle<gpui_kit::base::Root>, from: &'static str, to: &'static str) {
+    cx.update_window(window.into(), |_, w, cx| gpui_kit::test::TestWindowExt::drag_to(w, from, to, cx)).unwrap();
+}
+
+/// 左の列の軽減表は、引っぱって並べ替えられる。部屋の順は次の同期で送り、同期の結果の順にそろう。「自分だけ」はこの PC だけ
+#[gpui_kit::test]
+fn plans_are_sorted_by_dragging(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |s| {
+        for (id, title) in [("plan-1", "4層"), ("plan-2", "1層"), ("plan-3", "2層")] {
+            put_synced(s, id, "r1", title);
+        }
+        for id in ["plan-8", "plan-9"] {
+            s.save_plan_file(id, &titled(id)).unwrap();
+            s.save_meta(id, &super::plans::private_meta());
+        }
+        s.save_ui_settings(&UiSettings { current_plan: "plan-1".into(), ..Default::default() });
+    });
+    let shown = |cx: &mut TestAppContext, private: bool| {
+        view.read_with(cx, |v, _| v.plans_shown(private).iter().map(|p| p.id.clone()).collect::<Vec<_>>())
+    };
+    assert!(view.read_with(cx, |v, _| !v.room_dirty()));
+    drag(cx, window, "plan-plan-1", "plan-plan-3");
+    assert_eq!(shown(cx, false), ["plan-2", "plan-3", "plan-1"]);
+    assert!(view.read_with(cx, |v, _| v.plan_id == "plan-1" && v.room_dirty() && v.storage.load_room("r1").order_changed));
+    drag(cx, window, "plan-plan-1", "plan-plan-2");
+    assert_eq!(shown(cx, false), ["plan-1", "plan-2", "plan-3"]);
+    drag(cx, window, "plan-plan-1", "plans-private");
+    assert_eq!(shown(cx, false), ["plan-2", "plan-3", "plan-1"], "一覧の下に落とすと、いちばん後ろ");
+    // 部屋と「自分だけ」のあいだは動かない
+    drag(cx, window, "plan-plan-8", "plan-plan-2");
+    assert_eq!(shown(cx, false).len() + shown(cx, true).len(), 5);
+    drag(cx, window, "plan-plan-8", "plan-plan-9");
+    assert_eq!(shown(cx, true), ["plan-9", "plan-8"]);
+    drag(cx, window, "plan-plan-8", "plans-private");
+    assert_eq!(shown(cx, true), ["plan-8", "plan-9"], "見出しに落とすと、そのすぐ下");
+    drag(cx, window, "plan-plan-8", "plans-end");
+    drag(cx, window, "plan-plan-2", "plans-end");
+    assert_eq!((shown(cx, false)[0].as_str(), shown(cx, true)[1].as_str()), ("plan-2", "plan-8"), "下の空きは、すぐ上の「自分だけ」のもの");
+    view.update(cx, |v, cx| {
+        assert_eq!(v.storage.load_ui_settings().private_order, ["plan-9", "plan-8"]);
+        let order = |ids: [&str; 3]| Some(ids.map(|n| format!("s-plan-{n}")).to_vec());
+        // 待つあいだに並べ替えたら、その順のまま、まだ同期していないものとして残る
+        let sent = Sent { sheet: "r1".into(), schedule: Default::default(), order: Vec::new(), plans: Vec::new() };
+        v.room_synced(RoomReport { order: order(["1", "2", "3"]), ..Default::default() }, sent, cx);
+        assert!(v.room.order == ["plan-2", "plan-3", "plan-1"] && v.room_dirty());
+        synced(v, "r1", Vec::new(), RoomReport { order: order(["3", "1", "2"]), ..Default::default() }, cx);
+        assert!(v.room.order == ["plan-3", "plan-1", "plan-2"] && !v.room_dirty());
+    });
+}
+
+/// 部屋のリンクは見えていて、コピーできる
+#[gpui_kit::test]
+fn the_invite_link_can_be_copied(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    frame(cx, window);
+    assert!(!has(cx, window, "room-invite"), "部屋に入っていなければ出さない");
+    view.update(cx, |v, _| in_room(v));
+    frame(cx, window);
+    assert!(has(cx, window, "invite-open"));
+    click(cx, window, "invite-copy");
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("https://docs.google.com/spreadsheets/d/sheet/edit"));
+}
+
+/// 続けて追加した軽減表は、どれを開いていても、左の列の順にシートへ送る。同期したことのあるものは、開いているものが先
+#[gpui_kit::test]
+fn new_plans_are_sent_in_the_order_shown(cx: &mut TestAppContext) {
+    let (_, view) = start(cx, |s| {
+        for id in ["plan-1", "plan-2"] {
+            put_synced(s, id, "r1", id);
+        }
+        for id in ["plan-3", "plan-4"] {
+            s.save_plan_file(id, &titled(id)).unwrap();
+            s.save_meta(id, &PlanMeta { room: Some("r1".into()), ..Default::default() });
+        }
+        s.save_ui_settings(&UiSettings { current_plan: "plan-4".into(), ..Default::default() });
+    });
+    view.update(cx, |v, cx| {
+        let sent = |v: &mut PlannerView, order: &[String]| v.plans_to_sync("r1", order).into_iter().map(|p| p.key).collect::<Vec<_>>();
+        assert_eq!(sent(v, &[]), ["plan-1", "plan-2", "plan-3", "plan-4"]);
+        assert_eq!(sent(v, &["plan-4".into(), "plan-1".into()]), ["plan-4", "plan-1", "plan-2", "plan-3"]);
+        assert!(v.open_plan("plan-2".into(), titled("plan-2"), cx));
+        assert_eq!(sent(v, &[]), ["plan-2", "plan-1", "plan-3", "plan-4"]);
+    });
+}
+
+/// ウィンドウを2つ開いていても、並べ替えたほうの順が残り、同期したほうの順にそろう
+#[gpui_kit::test]
+fn the_order_is_shared_between_windows(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, _| {
+        in_room(v);
+        let set = |r: &mut Room, id: &str, changed: bool| (r.order, r.order_changed) = (vec![id.into()], changed);
+        let is = |v: &PlannerView, id: &str, changed: bool| {
+            let file = v.storage.load_room("sheet");
+            v.room.order == [id] && v.room.order_changed == changed && file.order == v.room.order && file.order_changed == changed
+        };
+        let write = |v: &PlannerView, id: &str, changed: bool| {
+            let mut other = v.storage.load_room("sheet");
+            set(&mut other, id, changed);
+            v.storage.save_room("sheet", &other);
+        };
+        write(v, "a", true);
+        v.save_room();
+        assert!(is(v, "a", true), "ほかのウィンドウで並べ替えた");
+        write(v, "a", false);
+        v.save_room();
+        assert!(is(v, "a", false), "ほかのウィンドウで同期した");
+        write(v, "b", true);
+        set(&mut v.room, "c", false);
+        v.save_room();
+        assert!(is(v, "b", true), "同期を待つあいだに、ほかのウィンドウで並べ替えた");
+        write(v, "a", false);
+        set(&mut v.room, "d", true);
+        v.save_room();
+        assert!(is(v, "d", true), "このウィンドウで並べ替えたばかり");
     });
 }

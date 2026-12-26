@@ -2,7 +2,6 @@
 
 use super::room::KnownRoom;
 use super::*;
-use raid_room_store::LOCAL_ROOM;
 
 const WIDE: f32 = 230.0;
 const NARROW: f32 = 48.0;
@@ -62,6 +61,36 @@ fn dot(color: Hsla) -> Div {
 /// 答えていない人の数
 fn badge(n: usize) -> Div {
     div().flex_none().px(px(5.0)).rounded_full().bg(warn()).text_size(px(10.0)).text_color(on_bubble()).child(n.to_string())
+}
+
+/// 並べ替えるためにつかんでいる軽減表
+#[derive(Clone)]
+struct DraggedPlan {
+    id: String,
+    title: SharedString,
+    private: bool,
+    /// 今の順番
+    at: usize,
+}
+
+/// つかんでいるあいだ、マウスに付いてくる札
+impl Render for DraggedPlan {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let card = div()
+            .max_w(px(180.0))
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(accent())
+            .bg(frame())
+            .text_sm()
+            .text_color(text_main())
+            .truncate()
+            .child(self.title.clone());
+        // 入る先の名前に重ならないように、少し右下に出す
+        div().pl_4().pt_5().child(card)
+    }
 }
 
 impl PlannerView {
@@ -137,7 +166,7 @@ impl PlannerView {
             })
             .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Schedule, window, cx)))
             .test_support();
-        let private = raid_room_store::plans_in(&self.plan_list, LOCAL_ROOM);
+        let private = self.plans_shown(true);
         let mut plans = div().id("room-plans").flex_1().min_h_0().flex().flex_col().gap_0p5().overflow_y_scroll();
         plans = plans.child(
             div()
@@ -149,16 +178,17 @@ impl PlannerView {
                 .child(heading(if in_room { "軽減表" } else { "軽減表（自分だけ）" }))
                 .child(self.render_add_plan(cx)),
         );
-        for p in raid_room_store::plans_in(&self.plan_list, &self.room_id) {
-            plans = plans.child(self.render_plan_row(p, Ic::Table2, cx));
+        for (at, p) in self.plans_shown(!in_room).into_iter().enumerate() {
+            plans = plans.child(self.render_plan_row(p, at, !in_room, cx));
         }
+        let below_private = !in_room || !private.is_empty();
         if in_room && !private.is_empty() {
-            plans = plans.child(div().flex().flex_none().items_center().pl_2().mt_2().h(px(28.0)).child(heading("自分だけ")));
-            for p in private {
-                plans = plans.child(self.render_plan_row(p, Ic::Lock, cx));
+            plans = plans.child(self.private_heading(cx));
+            for (at, p) in private.into_iter().enumerate() {
+                plans = plans.child(self.render_plan_row(p, at, true, cx));
             }
         }
-        let copied = self.invite_copied;
+        plans = plans.child(self.below_plans(below_private, cx));
         let frame = div()
             .id("room")
             .test_support()
@@ -175,14 +205,7 @@ impl PlannerView {
             .child(header)
             .child(schedule)
             .child(plans)
-            .when(in_room, |d| {
-                d.child(
-                    row("room-invite", if copied { Ic::Check } else { Ic::Link }, false)
-                        .child(if copied { "リンクをコピーしました" } else { "メンバーを招く" })
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx)))
-                        .test_support(),
-                )
-            });
+            .children(self.room_url().map(|url| self.render_invite(url, cx)));
         let log = row("mode-log", Ic::Timer, self.mode == Mode::Log)
             .flex_1()
             .min_w_0()
@@ -247,24 +270,112 @@ impl PlannerView {
             .child(item("mode-log", Ic::Timer, "ログから軽減を見る".into(), Mode::Log, cx))
     }
 
-    fn render_plan_row(&self, p: &raid_room_store::PlanEntry, icon: Ic, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// 部屋のリンク（スプレッドシートの URL）と、コピー・開くボタン
+    fn render_invite(&self, url: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let copied = self.invite_copied;
+        let (icon, tip) = if copied { (Ic::Check, "コピーしました") } else { (Ic::Copy, "リンクをコピー") };
+        let (shown, open) = (url.clone(), url);
+        div().id("room-invite").test_support().flex().flex_none().flex_col().gap_1().px_2().pb_1().child(heading("メンバーを招く")).child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(30.0))
+                .pl_2()
+                .pr_1()
+                .rounded_md()
+                .border_1()
+                .border_color(line())
+                .bg(bg())
+                .child(
+                    div()
+                        .id("invite-url")
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(text_dim())
+                        .child(shown.clone())
+                        .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx)),
+                )
+                .child(icon_btn("invite-copy", icon, tip).xsmall().on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx))))
+                .child(
+                    icon_btn("invite-open", Ic::ExternalLink, "スプレッドシートを開く")
+                        .xsmall()
+                        .on_click(move |_, _, cx| cx.open_url(&open)),
+                ),
+        )
+    }
+
+    /// 「自分だけ」の見出し: 部屋の一覧のすぐ下なので、部屋のものを落とすといちばん後ろへ、「自分だけ」のものは先頭へ入る（線の出る側）
+    fn private_heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let head = div().id("plans-private").flex().flex_none().items_center().pl_2().mt_2().h(px(28.0)).child(heading("自分だけ"));
+        head.test_support()
+            .drag_over::<DraggedPlan>(|s, d, _, _| if d.private { s.border_b_2() } else { s.border_t_2() }.border_color(accent()))
+            .on_drop(cx.listener(|this, d: &DraggedPlan, _, cx| {
+                this.move_plan(&d.id, d.private, if d.private { 0 } else { usize::MAX }, cx);
+            }))
+    }
+
+    /// 一覧の下の空き: すぐ上の一覧（`private`）のものだけ、いちばん後ろへ入る
+    fn below_plans(&self, private: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let empty = div().id("plans-end").flex_1().min_h(px(8.0));
+        empty
+            .test_support()
+            .drag_over::<DraggedPlan>(move |s, d, _, _| if d.private == private { s.border_t_2().border_color(accent()) } else { s })
+            .on_drop(cx.listener(move |this, d: &DraggedPlan, _, cx| {
+                if d.private == private {
+                    this.move_plan(&d.id, private, usize::MAX, cx);
+                }
+            }))
+    }
+
+    /// 軽減表の1行。上下に引っぱると並べ替えられる。`at` は一覧の中の順番
+    fn render_plan_row(
+        &self,
+        p: &raid_room_store::PlanEntry,
+        at: usize,
+        private: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        // 部屋の中では、部屋に出していないものに鍵を付ける
+        let icon = if private && self.room_sheet().is_some() { Ic::Lock } else { Ic::Table2 };
         let open = p.id == self.plan_id;
         // 名前は、打ち替えたらすぐに（一覧の読み直しを待たずに）変わるように
         let title = if open { self.plan.title.clone() } else { p.title.clone() };
         let id = p.id.clone();
+        let drag = DraggedPlan { id: id.clone(), title: title.clone().into(), private, at };
         row(SharedString::from(format!("plan-{}", p.id)), icon, open && self.mode.has_plan())
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+            .drag_over::<DraggedPlan>(move |s, d, _, _| match d.at.cmp(&at) {
+                // 線の出る側に入る
+                _ if d.private != private => s,
+                std::cmp::Ordering::Less => s.border_b_2().border_color(accent()),
+                std::cmp::Ordering::Greater => s.border_t_2().border_color(accent()),
+                std::cmp::Ordering::Equal => s,
+            })
+            .on_drop(cx.listener(move |this, d: &DraggedPlan, _, cx| {
+                if d.private == private {
+                    this.move_plan(&d.id, private, at, cx);
+                }
+            }))
+            .group("plan-row")
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+            // 引っぱれることが分かるように、マウスを乗せると出す
+            .when(self.plans_shown(private).len() > 1, |d| {
+                let grip = Icon::new(Ic::GripVertical).size(px(12.0)).text_color(text_faint());
+                d.child(div().flex_none().invisible().group_hover("plan-row", |s| s.visible()).child(grip))
+            })
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.switch_plan(id.clone(), window, cx)))
             .test_support()
     }
 
-    /// 軽減表を足す
+    /// 軽減表を追加する
     fn render_add_plan(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         Popover::new("plan-add")
             .anchor(Anchor::TopLeft)
-            .trigger(Button::new("plan-add-btn").xsmall().ghost().icon(Ic::Plus).tooltip("軽減表を足す"))
+            .trigger(Button::new("plan-add-btn").xsmall().ghost().icon(Ic::Plus).tooltip("軽減表を追加する"))
             .content(move |_, _, cx| {
                 let menu = Menu { view: view.clone(), popover: cx.entity() };
                 let size = |id: &'static str, label: &'static str, n: usize| {
@@ -289,7 +400,7 @@ impl PlannerView {
             })
     }
 
-    /// 部屋の名前。押すと、名前の変更・招待・ほかの部屋への移動が開く
+    /// 部屋の名前。押すと、名前の変更・同期の知らせ・ほかの部屋への移動が開く
     fn render_room_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         let input = self.room_name.input.clone();
@@ -324,12 +435,6 @@ impl PlannerView {
                         view.clone(),
                         Input::new(&input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())),
                     ))
-                    .child(menu_item("room-copy", Ic::Link, "招待リンクをコピー").on_click(menu.act(|this, _, cx| this.copy_invite(cx))))
-                    .child(menu_item("room-open", Ic::ExternalLink, "スプレッドシートを開く").on_click(menu.act(|this, _, cx| {
-                        if let Some(url) = this.room_url() {
-                            cx.open_url(&url);
-                        }
-                    })))
                     .child(menu_item("room-panel", Ic::RefreshCw, panel_label).on_click(menu.act(|this, _, cx| {
                         this.selection = Selection::Sheets;
                         cx.notify();

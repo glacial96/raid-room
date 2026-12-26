@@ -172,7 +172,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             answers.push(Answer { row: ri, to: id.clone(), body: answer.clone() });
         }
         if same_copy {
-            out.warnings.push(Notice::row(IN_COMMENTS, ri, "同じコメントが2行あります。元の行と同じなので、足しませんでした"));
+            out.warnings.push(Notice::row(IN_COMMENTS, ri, "同じコメントが2行あります。元の行と同じなので、追加しませんでした"));
             continue;
         }
         // 新しいコメントと返信を1つの行に書いたら、そのコメントへの返信にする（黙って捨てない）

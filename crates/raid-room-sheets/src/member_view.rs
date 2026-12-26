@@ -122,7 +122,7 @@ pub fn apply_slots(plan: &mut Plan, book: &SkillBook, rows: &[SlotRow], out: &mu
         let name = &row.name;
         let Some((was_name, was_job)) = &row.was else {
             if plan.members.iter().any(|m| m.name == *name) {
-                out.warnings.push(say(format!("「{name}」はもういるので、足しませんでした")));
+                out.warnings.push(say(format!("「{name}」はもういるので、追加しませんでした")));
                 continue;
             }
             let new = plan.add_member(name, None);
