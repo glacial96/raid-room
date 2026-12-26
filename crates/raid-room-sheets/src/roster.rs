@@ -131,7 +131,7 @@ impl Roster {
                         let why = format!("「{}」という名前の人がもういるので、変えませんでした", row.name);
                         self.edits.warnings.push(Notice::row(IN_MEMBERS, r, &why));
                         let (key, value) = (ROSTER_HEADERS[R_NAME].into(), std::mem::replace(&mut row.name, was.name.clone()));
-                        self.edits.kept.push(Kept::Cell { row_id: row.id.clone(), key, value, reason: why });
+                        self.edits.kept.push(Kept::Cell { tab: IN_MEMBERS, row: row.at, row_id: row.id.clone(), key, value, reason: why });
                     }
                     self.rows.push(row);
                     continue;
@@ -536,6 +536,14 @@ impl Roster {
         let odd = self.rows.iter().filter(|r| !r.job.is_empty() && job_text(&r.job).is_none());
         let reason = "ジョブが読めないので、変えませんでした。一覧から選んでください";
         let key = ROSTER_HEADERS[R_JOB];
-        odd.map(|r| Kept::Cell { row_id: r.id.clone(), key: key.into(), value: r.job.clone(), reason: reason.into() }).collect()
+        odd.map(|r| Kept::Cell {
+            tab: IN_MEMBERS,
+            row: r.at,
+            row_id: r.id.clone(),
+            key: key.into(),
+            value: r.job.clone(),
+            reason: reason.into(),
+        })
+        .collect()
     }
 }

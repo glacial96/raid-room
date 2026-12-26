@@ -10,7 +10,10 @@ mod align;
 mod fake;
 #[cfg(test)]
 mod fold_tests;
+#[cfg(test)]
+mod gone_tests;
 mod guide;
+mod leftover;
 #[cfg(test)]
 mod lost_tests;
 #[cfg(test)]
@@ -46,8 +49,8 @@ use crate::api::{Sheets, quote_sheet};
 use crate::canon::{self, Canon, Person, PlanSummary, RawTab};
 use crate::layout::{
     COL_ID, COL_MITIGATION, COL_NAME, COL_SNAP, COL_TYPE_ICON, FIXED_KEYS, Grid, HEADER_ROWS, HeadEdit, IN_MEMBERS, IN_MITIGATION,
-    IN_SCHEDULE, KEY_ROW, Kept, SheetEdits, VISIBLE_HEADER_ROWS, apply_comment_edits, apply_grid_edits, build_table, deleted_rows,
-    head_edits, notice_texts, rescue_cells,
+    IN_SCHEDULE, KEY_ROW, Kept, Notice, SheetEdits, VISIBLE_HEADER_ROWS, Written, apply_comment_edits, apply_grid_edits, build_table,
+    deleted_rows, head_edits, notice_texts, rescue_cells,
 };
 use crate::member_view::apply_member_edits;
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
@@ -55,6 +58,7 @@ use crate::roster::{R_ID, R_SNAP, ROSTER_HEADERS, Roster};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
 use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs, sort_plan_tabs};
+use leftover::{Names, tell_moved, typed_over, unread_columns};
 use paint::{Paint, Paints};
 use request::*;
 pub use room::{RoomPlan, RoomReport, RoomRequest, RoomStop, TakenPlan, sync_room};
@@ -402,7 +406,7 @@ pub async fn sync(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>)
         reqs.push(rename(v.tab.id, &v.aside));
         reqs.extend(v.mark.map(delete_mark));
         report.notes.push(format!(
-            "同期の最中に「{}」の行か列が挿入・削除されたので、「{}」として残し、新しく作り直しました。そこで直したものがあれば、新しいタブに移してください",
+            "同期の最中に「{}」の行か列が挿入・削除されたので、「{}」として残し、新しく作り直しました。直したものと、自分で足した列・色・メモは、新しいタブに移してください",
             v.title, v.aside
         ));
     }
@@ -707,7 +711,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     edits.kept.extend(roster.unread());
     // 出欠は名前で結んでいる。名前の変わった人は、部屋で1度だけ直す（軽減表ごとに直すと、入れ替えた名前が元に戻る）
     let renames = roster.renames().unwrap_or_else(|| before.as_ref().map(|p| p.renames_to(&merged)).unwrap_or_default());
-    let schedule = sync_schedule(remote_schedule, &renames, (&merged, &roster), req, &mut conflicts_all, &mut notes);
+    let schedule = sync_schedule(remote_schedule, &renames, (&merged, &roster), req, &mut conflicts_all, &mut edits.notes);
     if !conflicts_all.is_empty() {
         return Ok(Planned::Outcome(SyncOutcome::Conflicts(conflicts_all)));
     }
@@ -753,9 +757,37 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
 
     // 表示用のタブ
     let table = build_table(&merged, book);
-    if let Some(grid) = find_view(&f.info, &plan_id, ViewKind::Mitigation).and_then(|s| f.views.get(&sheet_id_of(s))) {
-        rescue_cells(&mut edits, grid, &table.rows.iter().map(|r| r.id.as_str()).collect());
+    let no_grid = Grid::new();
+    let view = |s: Option<&Value>| s.map(sheet_id_of).and_then(|id| f.raw.get(&id).or(f.views.get(&id))).unwrap_or(&no_grid);
+    let labels = Names::new(before.as_ref(), &f.canon, view(find_view(&f.info, &plan_id, ViewKind::Mitigation)), &renames);
+    let (row_label, col_label) = (|id: &str| labels.row(id), |key: &str| labels.col(key));
+    let to = |tab, rows, cols| Written { tab, rows, cols, row_label: &row_label, col_label: &col_label };
+    let keys = table.keys();
+    let mut lost =
+        vec![(IN_MITIGATION, rescue_cells(&mut edits, &to(IN_MITIGATION, table.rows.iter().map(|r| r.id.as_str()).collect(), &keys)))];
+    // 読めない出欠のある人の列は、その人が部屋から外れても、直されるまで残す
+    labels.rename_columns(&mut edits.kept);
+    let mut day_cols = columns(&schedule, &roster.names());
+    // 前に書いたメンバーの列（名前を変えた・枠を消したなど、もういらなければ消す）
+    let names: Vec<String> = f.canon.read_people().into_iter().map(|p| p.name).chain(f.canon.member_names()).collect();
+    let old_cols = columns(&f.canon.read_schedule(&mut Vec::new()), &names);
+    let apps = |key: &str| old_cols.iter().chain(&day_cols).any(|c| c == key) || renames.iter().any(|r| r.1 == key);
+    for c in unread_columns(&mut edits.kept, apps) {
+        if !day_cols.contains(&c) {
+            day_cols.push(c);
+        }
     }
+    let day_heads: Vec<String> = SCHEDULE_HEADERS.iter().map(|h| h.to_string()).chain(day_cols.iter().cloned()).collect();
+    lost.push((
+        IN_SCHEDULE,
+        rescue_cells(&mut edits, &to(IN_SCHEDULE, schedule.sessions.iter().map(|s| s.id.as_str()).collect(), &day_heads)),
+    ));
+    let member_heads = ROSTER_HEADERS.map(String::from);
+    lost.push((IN_MEMBERS, rescue_cells(&mut edits, &to(IN_MEMBERS, roster.shown().map(|r| r.id.as_str()).collect(), &member_heads))));
+    let days_grid = view(find_view(&f.info, ROOM, ViewKind::Schedule));
+    let day_ids = leftover::row_ids(days_grid, 0, SCHEDULE_HEADERS[S_ID], &edits.adopted, IN_SCHEDULE);
+    let days_sheet = (!edits.unsorted.contains_key(IN_SCHEDULE)).then_some((days_grid, day_ids.as_slice()));
+    edits.notes.extend(leftover::gone_days(req.schedule, &schedule, days_sheet));
     let kept = |edits: &SheetEdits, tab: &str| -> Vec<usize> {
         let row = |k: &Kept| match k {
             Kept::Row { row, .. } if tab == IN_MITIGATION => Some(*row),
@@ -789,6 +821,9 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     let existing = find_view(&f.info, &plan_id, ViewKind::Mitigation).filter(|s| !is_broken(s));
     make_room(&title, existing, &mut reqs, &mut taken);
     let start = reqs.len();
+    let grid = view(existing);
+    let ids = leftover::row_ids(grid, KEY_ROW, FIXED_KEYS[COL_ID], &edits.adopted, IN_MITIGATION);
+    let typed = typed_over(ViewKind::Mitigation, grid, &ids, before.as_ref(), edits.unsorted.contains_key(IN_MITIGATION));
     let shape = Shape {
         head: HEADER_ROWS,
         frozen: (VISIBLE_HEADER_ROWS, COL_NAME + 1),
@@ -801,10 +836,14 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         kept: kept(&edits, IN_MITIGATION),
         spare: SPARE_ROWS,
         marks: vec![COL_ID, COL_SNAP],
+        renamed: Vec::new(),
+        typed,
+        label: &|r| labels.row(&ids[r]),
     };
     let groups = Groups::of_notes(existing, now(existing).map(|n| n.0));
     groups.close(&mut reqs);
     let mut tab = open_tab(existing, now(existing), &title, &shape, &mut next_id, &mut reqs);
+    lost.push((IN_MITIGATION, tell_moved(IN_MITIGATION, &shape, &tab, grid, &labels, &mut edits.notes)));
     edits.follow(IN_MITIGATION, |r| tab.row_now(r), |c| tab.col_now(c));
     main_tab_requests(&merged, &roster.choices(), &mut tab, &table, &edits, &mut reqs);
     notes.extend(deleted_row_notes(&merged, &roster, &table, &edits));
@@ -836,7 +875,9 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         let existing = find_view(&f.info, ROOM, kind).filter(|s| !is_broken(s));
         make_room(title, existing, &mut reqs, &mut taken);
         let start = reqs.len();
+        let grid = view(existing);
         let tab = if kind == ViewKind::Members {
+            let ids = leftover::row_ids(grid, 0, ROSTER_HEADERS[R_ID], &edits.adopted, IN_MEMBERS);
             let shape = Shape {
                 head: 1,
                 frozen: (1, 0),
@@ -849,32 +890,37 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                 kept: kept(&edits, IN_MEMBERS),
                 spare: MEMBER_SPARE_ROWS,
                 marks: vec![R_ID, R_SNAP],
+                renamed: Vec::new(),
+                typed: Vec::new(),
+                label: &|r| labels.row(&ids[r]),
             };
             let mut tab = open_tab(existing, now(existing), title, &shape, &mut next_id, &mut reqs);
+            lost.push((IN_MEMBERS, tell_moved(IN_MEMBERS, &shape, &tab, grid, &labels, &mut edits.notes)));
             edits.follow(IN_MEMBERS, |r| tab.row_now(r), |c| tab.col_now(c));
             roster_tab_requests(&roster, &mut tab, &edits, &mut reqs);
             tab
         } else {
-            let members = columns(&schedule, &roster.names());
-            // 前に書いたメンバーの列（名前を変えた・枠を消したなど、もういらなければ消す）
-            let names: Vec<String> = f.canon.read_people().into_iter().map(|p| p.name).chain(f.canon.member_names()).collect();
-            let before = columns(&f.canon.read_schedule(&mut Vec::new()), &names);
+            let ids = leftover::row_ids(grid, 0, SCHEDULE_HEADERS[S_ID], &edits.adopted, IN_SCHEDULE);
             let shape = Shape {
                 head: 1,
                 frozen: (1, S_WEEKDAY + 1),
                 key_row: 0,
-                cols: SCHEDULE_HEADERS.iter().map(|h| h.to_string()).chain(members.iter().cloned()).collect(),
+                cols: day_heads.clone(),
                 rows: schedule.sessions.iter().map(|s| s.id.clone()).collect(),
-                ours: &|name| before.iter().any(|b| b == name),
+                ours: &|name| old_cols.iter().any(|b| b == name),
                 adopted: adopted(&edits, IN_SCHEDULE),
                 unsorted: edits.unsorted.get(IN_SCHEDULE).cloned(),
                 kept: kept(&edits, IN_SCHEDULE),
                 spare: SPARE_ROWS,
                 marks: vec![S_ID, S_SNAP],
+                renamed: renames.clone(),
+                typed: typed_over(kind, grid, &ids, None, false),
+                label: &|r| labels.row(&ids[r]),
             };
             let mut tab = open_tab(existing, now(existing), title, &shape, &mut next_id, &mut reqs);
+            lost.push((IN_SCHEDULE, tell_moved(IN_SCHEDULE, &shape, &tab, grid, &labels, &mut edits.notes)));
             edits.follow(IN_SCHEDULE, |r| tab.row_now(r), |c| tab.col_now(c));
-            schedule_tab_requests(&schedule, &members, &mut tab, &edits.kept, req.today, &mut reqs);
+            schedule_tab_requests(&schedule, &day_cols, &mut tab, &edits.kept, req.today, &mut reqs);
             tab
         };
         let id = tab.id;
@@ -896,6 +942,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     } else {
         reqs.extend(place_new_tabs(&order, sheets_of(&f.info).map(sheet_id_of).collect()));
     }
+    edits.notes.extend(leftover::lost_notes(&lost));
     notes.splice(0..0, notice_texts(&edits.plan_notes()));
     let mut plan = merged;
     plan.id_salt = req.local.id_salt.clone();
@@ -995,7 +1042,7 @@ fn sync_schedule(
     (merged, roster): (&Plan, &Roster),
     req: &SyncRequest<'_>,
     conflicts: &mut Vec<Conflict>,
-    notes: &mut Vec<String>,
+    notes: &mut Vec<Notice>,
 ) -> Schedule {
     // 控えと手元の名前が、今のだれの名前になったか。`from` は、その時点の軽減表
     let renamed = |s: &mut Schedule, from: Option<&Plan>| {
@@ -1020,7 +1067,7 @@ fn sync_schedule(
             renamed(&mut local, req.base.is_some().then_some(req.local));
             let (s, c, n) = merge_schedule(&base, &local, &remote, req.choices);
             conflicts.extend(c);
-            notes.extend(n.texts("アプリ", "シート"));
+            notes.extend(n.texts("アプリ", "シート").map(|t| Notice::tab(IN_SCHEDULE, t)));
             s
         }
         None => remote,
@@ -1305,6 +1352,9 @@ mod tests {
             kept: kept.to_vec(),
             spare: SPARE_ROWS,
             marks: Vec::new(),
+            renamed: Vec::new(),
+            typed: Vec::new(),
+            label: &|_| String::new(),
         };
         shape.fresh(id)
     }
@@ -1317,7 +1367,14 @@ mod tests {
         let table = build_table(&p, &book);
         let key = table.columns[0].key.clone();
         let kept = vec![
-            Kept::Cell { row_id: p.events[0].id.clone(), key: key.clone(), value: "-2".into(), reason: "理由".into() },
+            Kept::Cell {
+                tab: IN_MITIGATION,
+                row: None,
+                row_id: p.events[0].id.clone(),
+                key: key.clone(),
+                value: "-2".into(),
+                reason: "理由".into(),
+            },
             Kept::Row {
                 row: 0,
                 time_text: "あとで".into(),

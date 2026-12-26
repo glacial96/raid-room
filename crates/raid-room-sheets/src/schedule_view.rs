@@ -192,7 +192,9 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
         let skip: Vec<&str> = app_cols.into_iter().chain([SCHEDULE_HEADERS[S_DATE]]).collect();
         kept_line(IN_SCHEDULE, &head, ri, row, &skip, reason)
     };
-    let keep_cell = |id: &str, header: &str, value: String, reason: &str| Kept::Cell {
+    let keep_cell = |row: usize, id: &str, header: &str, value: String, reason: &str| Kept::Cell {
+        tab: IN_SCHEDULE,
+        row: Some(row),
         row_id: id.to_string(),
         key: header.to_string(),
         value,
@@ -301,6 +303,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
             None => {
                 out.warnings.push(Notice::row(IN_SCHEDULE, ri, "日付が読めないので、日付は変えませんでした"));
                 out.kept.push(keep_cell(
+                    ri,
                     &id,
                     SCHEDULE_HEADERS[S_DATE],
                     date_text,
@@ -322,6 +325,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                     out.warnings.push(Notice::row(IN_SCHEDULE, ri, "時刻が読めないので変えませんでした（21:00 のように書いてください）"));
                     let header = SCHEDULE_HEADERS[if field == 0 { S_START } else { S_END }];
                     out.kept.push(keep_cell(
+                        ri,
                         &id,
                         header,
                         get(row, col),
@@ -358,6 +362,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                         format!("{name} の出欠「{now}」が読めないので変えませんでした（○・△・× のどれかで始めてください）"),
                     ));
                     out.kept.push(keep_cell(
+                        ri,
                         &id,
                         name,
                         now,
@@ -403,6 +408,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                     format!("{date} の練習日は、時刻が読めないので、時刻なしで足しました（21:00 のように書いてください）"),
                 ));
                 out.kept.push(keep_cell(
+                    ri,
                     &id,
                     SCHEDULE_HEADERS[header],
                     get(&row, col),
@@ -426,6 +432,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                             format!("{date} の練習日は、{name} の出欠「{answer}」が読めませんでした（○・△・× のどれかで始めてください）"),
                         ));
                         out.kept.push(keep_cell(
+                            ri,
                             &id,
                             name,
                             answer,
