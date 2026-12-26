@@ -27,6 +27,8 @@ pub struct RoomRequest<'a> {
     pub choices: Option<(String, HashMap<String, Choice>)>,
     pub schedule: &'a Schedule,
     pub schedule_base: Option<&'a Schedule>,
+    /// 前回の同期の、部屋のメンバー（分からなければ空）
+    pub people: &'a [Person],
     /// 手元で足すものの ID に付ける文字列（`Plan::id_salt`）
     pub id_salt: &'a str,
     pub client: &'a str,
@@ -72,8 +74,10 @@ pub struct RoomReport {
     pub kept: Vec<(String, String)>,
     /// 部屋の日程（同期していれば）
     pub schedule: Option<Schedule>,
-    /// 「日程」タブの書き込みについての知らせ（軽減表がいくつあっても、1回だけ）
-    pub schedule_notices: Vec<Notice>,
+    /// 部屋のメンバー（同期していれば。「メンバー」タブの順に）
+    pub people: Option<Vec<Person>>,
+    /// 「日程」と「メンバー」の書き込みについての知らせ（軽減表がいくつあっても、1回だけ）
+    pub room_notices: Vec<Notice>,
     pub stop: Option<RoomStop>,
 }
 
@@ -136,41 +140,101 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
         work.push((None, &blank, None, &blank_id));
     }
 
-    let no_choices = HashMap::new();
-    let (mut schedule, mut schedule_base) = (req.schedule.clone(), req.schedule_base.cloned());
-    let mut stale = false;
-    for (key, local, base, id) in work {
-        if std::mem::take(&mut stale) {
-            f = fetch(sheets).await.map_err(RoomStop::Failed)?;
+    let mut round = Round {
+        sheets,
+        skills,
+        req,
+        f,
+        stale: false,
+        schedule: req.schedule.clone(),
+        base: req.schedule_base.cloned(),
+        people: req.people.to_vec(),
+    };
+    let mut pending: Vec<String> = Vec::new();
+    for (key, local, base, id) in &work {
+        let plan = if there.iter().any(|p| p.id == *id) { PlanChoice::Existing(id.to_string()) } else { PlanChoice::New(id.to_string()) };
+        let (report, wrote) = round.sync(*key, local, *base, plan, out).await?;
+        pending = report.pending.clone();
+        if wrote || base.is_none() {
+            out.plans.push(TakenPlan { key: key.map(str::to_string), report });
         }
+    }
+    // 「メンバー」の直しは、軽減表1つずつに当てる。先に済ませた軽減表に、あとの軽減表で変えた名前・ジョブが残っていれば、もう1度
+    for id in pending {
+        let done = out.plans.iter().position(|p| p.report.plan_id == id);
+        let Some((key, local, _, _)) = work.iter().find(|w| w.3 == id) else { continue };
+        let now = done.map_or_else(|| (*local).clone(), |i| out.plans[i].report.plan.clone());
+        let base = work.iter().find(|w| w.3 == id).and_then(|w| w.2).filter(|_| done.is_none()).unwrap_or(&now).clone();
+        let (mut report, _) = round.sync(*key, &now, Some(&base), PlanChoice::Existing(id), out).await?;
+        match done {
+            Some(i) => {
+                let first = &mut out.plans[i].report;
+                let mut edits = std::mem::take(&mut first.sheet_edits);
+                edits.merge(std::mem::take(&mut report.sheet_edits));
+                report.sheet_edits = edits;
+                report.notes.splice(0..0, std::mem::take(&mut first.notes));
+                *first = report;
+            }
+            None => out.plans.push(TakenPlan { key: key.map(str::to_string), report }),
+        }
+    }
+    Ok(())
+}
+
+/// 部屋の軽減表を1つずつ同期しているあいだの、読んだシートと、部屋の日程
+struct Round<'a> {
+    sheets: &'a Sheets,
+    skills: &'a SkillLibrary,
+    req: &'a RoomRequest<'a>,
+    f: Fetched,
+    /// 書いたので、`f` が古い
+    stale: bool,
+    schedule: Schedule,
+    base: Option<Schedule>,
+    people: Vec<Person>,
+}
+
+impl Round<'_> {
+    /// 軽減表を1つ同期する。結果と、シートに書いたか
+    async fn sync(
+        &mut self,
+        key: Option<&str>,
+        local: &Plan,
+        base: Option<&Plan>,
+        plan: PlanChoice,
+        out: &mut RoomReport,
+    ) -> Result<(SyncReport, bool), RoomStop> {
+        if std::mem::take(&mut self.stale) {
+            self.f = fetch(self.sheets).await.map_err(RoomStop::Failed)?;
+        }
+        let no_choices = HashMap::new();
         let one = SyncRequest {
             local,
             base,
-            plan: if there.iter().any(|p| p.id == id) { PlanChoice::Existing(id.into()) } else { PlanChoice::New(id.into()) },
-            choices: req.choices.as_ref().filter(|(k, _)| Some(k.as_str()) == key).map_or(&no_choices, |(_, c)| c),
-            client: req.client,
-            now: (req.now)(),
-            today: req.today,
-            schedule: &schedule,
-            schedule_base: schedule_base.as_ref(),
+            plan,
+            choices: self.req.choices.as_ref().filter(|(k, _)| Some(k.as_str()) == key).map_or(&no_choices, |(_, c)| c),
+            client: self.req.client,
+            now: (self.req.now)(),
+            today: self.req.today,
+            schedule: &self.schedule,
+            schedule_base: self.base.as_ref(),
+            people: &self.people,
         };
+        let take = |e: &mut SheetEdits| [IN_SCHEDULE, IN_MEMBERS].map(|t| e.take_notices(t)).concat();
         // 書くものがなければ、シートには触らない（待つ時間と、API の回数の上限のため）
-        let quiet = match plan_sync(&f, skills, &one).map_err(RoomStop::Failed)? {
+        let quiet = match plan_sync(&self.f, self.skills, &one).map_err(RoomStop::Failed)? {
             Planned::Write(mut w) => {
-                // 「日程」の読めない書き込みは、直されるまで毎回残る。この同期でもう知らせたなら、それだけのためには書かない
-                let days = w.report.sheet_edits.take_notices(IN_SCHEDULE);
-                let told = !out.schedule_notices.is_empty() || days.is_empty();
-                (told && nothing_to_write(&f, &w, &one)).then_some(w.report)
+                // 部屋のタブの読めない書き込みは、直されるまで毎回残る。この同期でもう知らせたなら、それだけのためには書かない
+                let told = take(&mut w.report.sheet_edits).iter().all(|n| out.room_notices.contains(n));
+                (told && nothing_to_write(&self.f, &w, &one)).then_some(w.report)
             }
             _ => None,
         };
+        let wrote = quiet.is_none();
         let mut report = match quiet {
             Some(r) => r,
-            None => match sync(sheets, skills, &one).await.map_err(RoomStop::Failed)? {
-                SyncOutcome::Done(r) => {
-                    stale = true;
-                    r
-                }
+            None => match sync(self.sheets, self.skills, &one).await.map_err(RoomStop::Failed)? {
+                SyncOutcome::Done(r) => r,
                 SyncOutcome::Conflicts(conflicts) => {
                     return Err(RoomStop::Conflicts { key: key.unwrap_or_default().to_string(), conflicts });
                 }
@@ -179,18 +243,19 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
                 SyncOutcome::ChoosePlan(_) => return Err(RoomStop::Busy("ほかの人".into())),
             },
         };
-        let days = report.sheet_edits.take_notices(IN_SCHEDULE);
-        if out.schedule_notices.is_empty() {
-            out.schedule_notices = days;
+        self.stale = wrote;
+        for n in take(&mut report.sheet_edits) {
+            if !out.room_notices.contains(&n) {
+                out.room_notices.push(n);
+            }
         }
-        schedule = report.schedule.clone();
-        schedule_base = Some(schedule.clone());
-        out.schedule = Some(schedule.clone());
-        if stale || base.is_none() {
-            out.plans.push(TakenPlan { key: key.map(str::to_string), report: *report });
-        }
+        self.schedule = report.schedule.clone();
+        self.base = Some(self.schedule.clone());
+        out.schedule = Some(self.schedule.clone());
+        self.people = report.people.clone();
+        out.people = Some(self.people.clone());
+        Ok((*report, wrote))
     }
-    Ok(())
 }
 
 /// 同期しても、シートも手元も変わらないか（初めて取り込むだけのときも、書くものはない）
@@ -199,7 +264,8 @@ fn nothing_to_write(f: &Fetched, w: &Write<Box<SyncReport>>, req: &SyncRequest<'
     let r = &w.report;
     let e = &r.sheet_edits;
     let current = |plan: &str, kind| find_view(&f.info, plan, kind).and_then(view_mark).is_some_and(|m| m.2 == VIEW_VERSION);
-    let views = ViewKind::ALL.iter().all(|k| current(id, *k)) && current(ROOM, ViewKind::Schedule);
+    let room = [ViewKind::Schedule, ViewKind::Members].iter().all(|k| current(ROOM, *k));
+    let views = current(id, ViewKind::Mitigation) && room && retired(&f.info, id).next().is_none();
     let quiet = w.tabs.is_empty() && r.notes.is_empty() && e.warnings.is_empty() && e.added + e.changed + e.removed == 0;
     let plan = req.base.is_none_or(|b| [req.local, &r.plan].iter().all(|p| p.to_json() == b.to_json()));
     // 日程は、手元に何もないか、控え・手元・シートのどれも同じ
@@ -237,8 +303,7 @@ async fn remove(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, i
         let mut taken: Vec<String> = sheets_of(&f.info).map(|s| sheet_title(s).to_string()).collect();
         for s in sheets_of(&f.info).filter(|s| view_mark(s).is_some_and(|m| m.0 == id)) {
             let aside = unique_title(&format!("{}（消した軽減表）", sheet_title(s)), &taken);
-            requests.push(json!({ "updateSheetProperties": {
-                "properties": { "sheetId": sheet_id_of(s), "title": aside, "hidden": true }, "fields": "title,hidden" } }));
+            requests.push(set_aside(sheet_id_of(s), &aside));
             requests.extend(view_mark(s).map(|m| delete_mark(m.3)));
             taken.push(aside);
         }

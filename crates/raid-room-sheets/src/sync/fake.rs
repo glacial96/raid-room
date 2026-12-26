@@ -30,6 +30,10 @@ pub(super) struct Tab {
     pub(super) rules: Vec<Value>,
     /// 隠れている行
     pub(super) hidden_rows: std::collections::BTreeSet<usize>,
+    /// 列のグループ（範囲, 閉じているか）
+    pub(super) groups: Vec<(usize, usize, bool)>,
+    /// 隠れている列
+    pub(super) hidden_cols: std::collections::BTreeSet<usize>,
     rows: usize,
     cols: usize,
     protections: Vec<i64>,
@@ -117,6 +121,13 @@ fn put<T: Clone + Default>(cells: &mut Vec<Vec<T>>, r: usize, c: usize, v: T) {
     cells[r][c] = v;
 }
 
+/// 列の範囲（sheetId, 始まり, 終わり）。端を書いていなければ、タブの端まで
+fn columns_of(range: &Value) -> (Value, usize, usize) {
+    assert_eq!(range["dimension"], "COLUMNS");
+    let at = |k: &str, open: usize| range[k].as_u64().map_or(open, |n| n as usize);
+    (range["sheetId"].clone(), at("startIndex", 0), at("endIndex", 200))
+}
+
 impl Tab {
     /// 行か列を挿入・削除する
     pub(super) fn resize(&mut self, insert: bool, rows: bool, a: usize, b: usize) -> Result<(), String> {
@@ -128,6 +139,14 @@ impl Tab {
         fn edit<T: Clone>(v: &mut Vec<T>, blank: T, insert: bool, a: usize, b: usize) {
             v.resize(v.len().max(if insert { a } else { b }), blank.clone());
             v.splice(if insert { a..a } else { a..b }, if insert { vec![blank; b - a] } else { Vec::new() });
+        }
+        if !rows {
+            let n = b - a;
+            let at = |c: usize| if insert { if c < a { c } else { c + n } } else { c - c.min(b).saturating_sub(a) };
+            self.hidden_cols = self.hidden_cols.iter().filter(|c| insert || !(a..b).contains(*c)).map(|c| at(*c)).collect();
+            // グループの中か端に挿入すると、グループが広がる
+            let start = |c: usize| if insert && c == a { c } else { at(c) };
+            self.groups = self.groups.iter().map(|g| (start(g.0), at(g.1), g.2)).filter(|g| g.0 < g.1).collect();
         }
         if rows {
             edit(&mut self.cells, Vec::new(), insert, a, b);
@@ -150,6 +169,10 @@ impl Tab {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn empty(id: i64, title: &str, rows: usize, cols: usize) -> Self {
+        Self { id, title: title.into(), rows, cols, ..Default::default() }
     }
 
     /// 人が書く
@@ -368,6 +391,35 @@ impl Book {
                     tab.hidden_rows.extend(a..b);
                 }
             }
+            "updateDimensionProperties"
+                if q["fields"].as_str().unwrap().contains("hiddenByUser") && q["range"]["dimension"] == "COLUMNS" =>
+            {
+                let (id, a, b) = columns_of(&q["range"]);
+                let tab = self.by_id(&id)?;
+                tab.hidden_cols.retain(|c| !(a..b).contains(c));
+                if q["properties"]["hiddenByUser"] == true {
+                    tab.hidden_cols.extend(a..b);
+                }
+            }
+            "addDimensionGroup" => {
+                let (id, a, b) = columns_of(&q["range"]);
+                let groups = &mut self.by_id(&id)?.groups;
+                // 隣り合うグループは、1つにつながる
+                let (joined, rest): (Vec<_>, Vec<_>) = groups.iter().partition(|g| g.0 == b || g.1 == a);
+                let wide = joined.iter().fold((a, b), |w: (usize, usize), g: &(usize, usize, bool)| (w.0.min(g.0), w.1.max(g.1)));
+                *groups = rest;
+                groups.push((wide.0, wide.1, false));
+            }
+            "updateDimensionGroup" | "deleteDimensionGroup" => {
+                let (id, a, b) = columns_of(if kind == "deleteDimensionGroup" { &q["range"] } else { &q["dimensionGroup"]["range"] });
+                let tab = self.by_id(&id)?;
+                let at = tab.groups.iter().position(|g| (g.0, g.1) == (a, b)).ok_or(format!("no dimension group: {a}..{b}"))?;
+                if kind == "deleteDimensionGroup" {
+                    tab.groups.remove(at);
+                } else {
+                    tab.groups[at].2 = q["dimensionGroup"]["collapsed"] == true;
+                }
+            }
             // 書式だけのもの
             _ => {}
         }
@@ -382,6 +434,9 @@ impl Book {
                 json!({
                     "properties": { "sheetId": t.id, "title": t.title, "hidden": t.hidden,
                         "gridProperties": { "rowCount": t.rows, "columnCount": t.cols } },
+                    "columnGroups": t.groups.iter().map(|(a, b, shut)| json!({
+                        "range": { "sheetId": t.id, "dimension": "COLUMNS", "startIndex": a, "endIndex": b },
+                        "depth": 1, "collapsed": shut })).collect::<Vec<_>>(),
                     "conditionalFormats": t.rules,
                     "protectedRanges": t.protections.iter().map(|p| json!({ "protectedRangeId": p })).collect::<Vec<_>>(),
                     "developerMetadata": t.metadata.iter().map(|(id, k, v)|

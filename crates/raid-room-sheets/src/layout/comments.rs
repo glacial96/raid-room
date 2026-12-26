@@ -64,7 +64,7 @@ fn comment_target(plan: &Plan, time_text: &str, time: Option<f32>, member: &str)
 }
 
 /// 名前のメンバーの ID。同じ名前がなければ、全角と半角・大文字と小文字の違いは無視して探す（1人に決まるときだけ）
-fn find_member(plan: &Plan, name: &str) -> Option<String> {
+pub(super) fn find_member(plan: &Plan, name: &str) -> Option<String> {
     if let Some(m) = plan.members.iter().find(|m| m.name == name) {
         return Some(m.id.clone());
     }

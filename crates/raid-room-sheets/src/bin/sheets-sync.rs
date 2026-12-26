@@ -113,6 +113,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     today: &today,
                     schedule: &schedule,
                     schedule_base: schedule_base.as_ref(),
+                    people: &[],
                 };
                 match sync(&sheets, &skills, &req).await? {
                     SyncOutcome::Done(r) => {

@@ -8,18 +8,19 @@ use crate::layout::COL_NAME;
 
 /// アプリ1つ分（1台の PC）の、部屋の状態
 #[derive(Default)]
-struct Pc {
+pub(super) struct Pc {
     name: &'static str,
     /// (ファイルの ID, 今, 控え, シートの中の ID)
-    plans: Vec<(String, Plan, Option<Plan>, String)>,
+    pub(super) plans: Vec<(String, Plan, Option<Plan>, String)>,
     removed: Vec<(String, Plan)>,
     title: Option<String>,
-    schedule: Schedule,
+    pub(super) schedule: Schedule,
     schedule_base: Option<Schedule>,
+    people: Vec<Person>,
 }
 
 impl Pc {
-    fn new(name: &'static str) -> Self {
+    pub(super) fn new(name: &'static str) -> Self {
         Self { name, ..Default::default() }
     }
 
@@ -37,6 +38,7 @@ impl Pc {
             choices: None,
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
+            people: &self.people,
             id_salt: self.name,
             client: self.name,
             now: || 1000.0,
@@ -55,16 +57,17 @@ impl Pc {
         if let Some(sc) = &r.schedule {
             (self.schedule, self.schedule_base) = (sc.clone(), Some(sc.clone()));
         }
+        self.people = r.people.clone().unwrap_or(std::mem::take(&mut self.people));
         r
     }
 
-    fn ok(&mut self, s: &FakeSheets) -> RoomReport {
+    pub(super) fn ok(&mut self, s: &FakeSheets) -> RoomReport {
         let r = self.sync(s);
         assert!(r.stop.is_none(), "{r:?}");
         r
     }
 
-    fn plan(&mut self, id: &str) -> &mut Plan {
+    pub(super) fn plan(&mut self, id: &str) -> &mut Plan {
         &mut self.plans.iter_mut().find(|p| p.3 == id).unwrap().1
     }
 
@@ -109,7 +112,7 @@ fn everything_in_the_room_arrives_at_once_and_then_stays_quiet() {
     let (s, mut a, mut b) = start();
     assert_eq!(b.titles(), ["1層", "2層"]);
     assert_eq!(b.schedule, a.schedule);
-    assert!(tabs(&s).contains(&"1層 軽減表".to_string()) && tabs(&s).contains(&"2層 軽減表".to_string()), "{:?}", tabs(&s));
+    assert!(tabs(&s).contains(&"1層".to_string()) && tabs(&s).contains(&"2層".to_string()), "{:?}", tabs(&s));
     // 2つ目を足したので、1つ目のタブに名前が付く分を書き終えてから
     a.ok(&s);
     b.ok(&s);
@@ -129,7 +132,7 @@ fn edits_to_any_plan_travel_in_one_sync() {
     a.plan("p2").add_placement("m1", "rampart", 30.0);
     a.schedule.add("2027-01-15", "21:00", "", "a");
     s.edit(|book| {
-        let t = book.tab("1層 軽減表");
+        let t = book.tab("1層");
         let r = t.cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == "全体攻撃")).unwrap();
         t.put(r, COL_NAME, json!("ブラウザで直した"));
     });
@@ -156,8 +159,8 @@ fn a_removed_plan_leaves_the_room() {
     a.removed.push((gone.3, gone.2.unwrap()));
     let r = a.ok(&s);
     assert_eq!((r.removed, r.kept.len()), (vec!["p2".to_string()], 0));
-    assert_eq!(tabs(&s), ["コメント", "メンバー", "担当", "日程", "軽減表"]);
-    assert!(s.book().tabs.iter().any(|t| t.hidden && t.title == "2層 軽減表（消した軽減表）"));
+    assert_eq!(tabs(&s), ["1層", "メンバー", "日程"]);
+    assert!(s.book().tabs.iter().any(|t| t.hidden && t.title == "2層（消した軽減表）"));
     let r = b.ok(&s);
     assert_eq!(r.gone, ["p2"]);
     assert_eq!(b.titles(), ["1層"]);
@@ -177,7 +180,7 @@ fn a_plan_edited_by_others_is_not_removed() {
     assert_eq!(a.plan("p2").placements.len(), 2);
     // シートで直しただけのときも
     s.edit(|book| {
-        let t = book.tab("1層 軽減表");
+        let t = book.tab("1層");
         let r = t.cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == "全体攻撃")).unwrap();
         t.put(r, COL_NAME, json!("ブラウザで直した"));
     });
@@ -217,7 +220,7 @@ fn plans_with_the_same_name_do_not_fight_over_tabs() {
     assert!(tabs(&s).iter().all(|t| !t.contains("前のもの")));
     a.plan("p2").title = "2層".into();
     a.ok(&s);
-    assert!(tabs(&s).contains(&"2層 軽減表".to_string()) && tabs(&s).contains(&"新しい軽減表 軽減表".to_string()), "{:?}", tabs(&s));
+    assert!(tabs(&s).contains(&"2層".to_string()) && tabs(&s).contains(&"新しい軽減表".to_string()), "{:?}", tabs(&s));
 }
 
 /// 固定する列の境目をまたいで結合されていても（前の版の表や、人が結合したもの）、同期できる
@@ -306,7 +309,7 @@ fn schedule_notices_are_told_once() {
     });
     for _ in 0..2 {
         let r = a.ok(&s);
-        assert_eq!(r.schedule_notices.len(), 1, "{r:?}");
+        assert_eq!(r.room_notices.len(), 1, "{r:?}");
         assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()));
         assert!(r.plans.len() <= 1, "ほかの軽減表は書き直さない");
     }

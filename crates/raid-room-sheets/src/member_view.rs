@@ -1,24 +1,23 @@
-//! 「メンバー」タブ（プランごと。名前とジョブの一覧）の形と、人の編集の当て方（docs/specs/sheet-sync.md の 4・5.2）。
-//!
-//! 1行 = 1つの枠。行の順が、軽減表のメンバーの並び順になる。
+//! 「メンバー」タブのジョブの欄と、枠への当て方（docs/specs/sheet-sync.md の 4・5.2）。タブの形は [`crate::roster`]。
+//! 前の版の、軽減表ごとの「メンバー」タブを読むのもここ。
 //! 通信には依存しないので、ここだけでテストできる。
 
 use std::collections::HashSet;
 
-use raid_room_core::job::{all_jobs, job_name};
+use raid_room_core::job::{Role, all_jobs, job_name, role_of};
 use raid_room_core::{Member, Plan, SkillBook, SlotRole};
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{Grid, IN_MEMBERS, Kept, Line, Notice, SheetEdits, cell_str, kept_line, rehomed, whose};
+use crate::layout::{Grid, IN_MEMBERS, Line, Notice, SheetEdits, cell_str, whose};
 
-/// 見出し。左の2列（枠の ID と書き出したときの値）は非表示
+/// 前の版のタブの見出し。左の2列（枠の ID と書き出したときの値）は非表示
 pub const MEMBER_HEADERS: [&str; 4] = ["ID", "書き出し", "名前", "ジョブ"];
 pub const M_ID: usize = 0;
 pub const M_SNAP: usize = 1;
 pub const M_NAME: usize = 2;
 pub const M_JOB: usize = 3;
 /// 空き枠のジョブの欄
-const EMPTY_SLOT: &str = "空き";
+pub(crate) const EMPTY_SLOT: &str = "空き";
 
 /// 書き出したときの値（隠し列に JSON で書く）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,6 +71,19 @@ fn parse_slot(s: &str) -> Option<Slot> {
     })
 }
 
+/// ジョブの欄の文字を、決まった書き方（`Member::job_label` と同じ）に。読めなければ None
+pub fn job_text(s: &str) -> Option<String> {
+    parse_slot(s).map(slot_label)
+}
+
+/// ジョブの欄の文字の、ロール（色を付けるため）
+pub fn role_of_label(s: &str) -> Option<Role> {
+    match parse_slot(s)? {
+        Slot::Job(j) => role_of(j),
+        Slot::Role(r) => r?.role(),
+    }
+}
+
 /// 枠のジョブを変え、置けなくなって外れたスキルの件数を返す
 fn set_slot(plan: &mut Plan, book: &SkillBook, id: &str, slot: Slot) -> usize {
     match slot {
@@ -80,12 +92,96 @@ fn set_slot(plan: &mut Plan, book: &SkillBook, id: &str, slot: Slot) -> usize {
     }
 }
 
-/// 「メンバー」タブの、人の編集を正本のプランに当てる。
+/// 枠1つぶんの行（軽減表1つについて、「メンバー」タブに今書かれているもの）
+pub struct SlotRow {
+    /// 書かれている行（知らせの場所）
+    pub at: Option<usize>,
+    /// 枠の ID。まだ枠がなければ空
+    pub id: String,
+    /// 書き出したときの名前とジョブ
+    pub was: Option<(String, String)>,
+    pub name: String,
+    /// ジョブの欄の文字。この軽減表に参加しないなら None
+    pub job: Option<String>,
+}
+
+/// 枠の行を軽減表に当てる。足した枠（`rows` の番号, 枠の ID）を返す。同じものを2回当てても結果は同じ
 ///
 /// - 名前・ジョブを直した: 枠を直す（新しいジョブで使えないスキルは外れる。アプリで変えたときと同じ）
-/// - 名前を消した: 枠を消す（その枠のスキルとメモも消える）。行ごと消したものは、攻撃の行と同じく戻して知らせる
-/// - 空いている行に名前を書いた・行ごとコピーして名前を直した: 枠を足す
-/// - 行を並べ替えた・間に足した: メンバーの並び順を変える
+/// - 名前を消した・参加をやめた: 枠を消す（その枠のスキルとメモも消える）
+/// - 枠のない行: 枠を足す
+pub fn apply_slots(plan: &mut Plan, book: &SkillBook, rows: &[SlotRow], out: &mut SheetEdits) -> Vec<(usize, String)> {
+    let mut added = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let say = |why: String| row.at.map_or_else(|| Notice::from(why.clone()), |at| Notice::row(IN_MEMBERS, at, why.clone()));
+        let name = &row.name;
+        let Some((was_name, was_job)) = &row.was else {
+            if plan.members.iter().any(|m| m.name == *name) {
+                out.warnings.push(say(format!("「{name}」はもういるので、足しませんでした")));
+                continue;
+            }
+            let new = plan.add_member(name, None);
+            let job = row.job.clone().unwrap_or_default();
+            match parse_slot(&job) {
+                Some(slot) => {
+                    set_slot(plan, book, &new, slot);
+                }
+                None if job.is_empty() => {}
+                None => out.warnings.push(say(unreadable_job(&job))),
+            }
+            added.push((i, new));
+            out.added += 1;
+            continue;
+        };
+        let Some(m) = plan.member(&row.id) else { continue }; // ほかで消された枠
+        let (old_name, old_job) = (m.name.clone(), m.job_label());
+        if (name.is_empty() && !was_name.is_empty()) || row.job.is_none() {
+            let skills = plan.placements.iter().filter(|p| p.member_id == row.id).count();
+            if plan.remove_member(&row.id) {
+                out.removed += 1;
+                if skills > 0 {
+                    out.dropped.push(format!("「{old_name}」の枠を消したので、スキル {skills}件も外れました"));
+                }
+                continue;
+            }
+            out.warnings.push(say("最後の枠は消せません".into()));
+        } else if name != was_name && *name != old_name {
+            if let Some(m) = plan.members.iter_mut().find(|m| m.id == row.id) {
+                m.name = name.clone();
+            }
+            out.changed += 1;
+        }
+        let Some(job) = row.job.as_ref().filter(|j| *j != was_job && **j != old_job) else { continue };
+        match parse_slot(job) {
+            Some(slot) => {
+                let dropped = set_slot(plan, book, &row.id, slot);
+                out.changed += 1;
+                if dropped > 0 {
+                    out.dropped.push(format!("「{old_name}」を{}にしたので、使えないスキル {dropped}件が外れました", slot_label(slot)));
+                }
+            }
+            None if job.is_empty() => {
+                out.warnings.push(say(format!("ジョブが空なので、変えませんでした（決まっていない枠は「{EMPTY_SLOT}」を選んでください）")))
+            }
+            None => out.warnings.push(say(unreadable_job(job))),
+        }
+    }
+    let mut names = HashSet::new();
+    if *out != SheetEdits::default() {
+        for m in plan.members.iter().filter(|m| !names.insert(m.name.as_str())) {
+            out.warnings.push(
+                format!("「{}」という名前の枠が2つあります。スキルの対象や出欠を取り違えないよう、名前を分けてください", m.name).into(),
+            );
+        }
+    }
+    added
+}
+
+fn unreadable_job(job: &str) -> String {
+    format!("ジョブ「{job}」が読めないので、変えませんでした")
+}
+
+/// 前の版の「メンバー」タブ（軽減表ごと）の、人の編集を正本のプランに当てる。1度だけ読み、そのあとは部屋の「メンバー」にまとめる。
 ///
 /// ほかのタブは書き出したときの名前でメンバーを指すので、軽減表とコメントを読んだあとに当てる。
 /// 見出しが見つからなければ Err（理由）
@@ -97,9 +193,6 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
         return Err("メンバーのタブの見出しが見つかりません".into());
     };
     let get = |row: &Vec<serde_json::Value>, i: usize| row.get(i).map(cell_str).unwrap_or_default();
-    let keep = |ri: usize, row: &Vec<serde_json::Value>, reason: &str| {
-        kept_line(IN_MEMBERS, &head, ri, row, &[MEMBER_HEADERS[M_ID], MEMBER_HEADERS[M_SNAP]], reason)
-    };
     let snap_of = |row: &Vec<serde_json::Value>| serde_json::from_str::<MemberSnap>(&get(row, c[M_SNAP])).ok();
     let trace = |row: &Vec<serde_json::Value>| Line {
         id: get(row, c[M_ID]),
@@ -109,128 +202,37 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
     let lines: Vec<Line> = grid.iter().enumerate().map(|(r, x)| if r == 0 { Line::default() } else { trace(x) }).collect();
     // 中身がどの枠のものか（並べ替えとコピー）
     let owners = whose(&lines, 1);
-    let mut adopted: Vec<_> = rehomed(&lines, &owners).map(|(r, id)| (IN_MEMBERS, r, id)).collect();
-    // タブの行の順（枠の ID と、書き出したときの並び順。足した枠は None）
-    let mut order: Vec<(String, Option<usize>)> = Vec::new();
-    let mut added: Vec<String> = Vec::new();
+    let (mut rows, mut places) = (Vec::new(), Vec::new());
     for (ri, row) in grid.iter().enumerate().skip(1) {
         let (name, job) = (get(row, c[M_NAME]), get(row, c[M_JOB]));
-        let owner = owners[ri];
-        let mut id = owner.from.map(|j| lines[j].id.clone()).unwrap_or_default();
-        if owner.copy {
-            if lines[owner.from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now) {
-                out.warnings.push(Notice::row(
-                    IN_MEMBERS,
-                    ri,
-                    format!(
-                        "「{name}」の行がコピーされています。元の行と同じなので、足しませんでした（枠を足すときは、名前を変えてください）"
-                    ),
-                ));
-                continue;
-            }
-            if name.is_empty() {
-                continue; // コピーを消そうとしている
-            }
-            // コピーして名前を直した行は、新しい枠
-            id.clear();
-        }
-        if id.is_empty() {
-            if name.is_empty() {
-                if !job.is_empty() {
-                    out.warnings.push(Notice::row(IN_MEMBERS, ri, format!("名前がないので、「{job}」の枠は足しませんでした")));
-                    out.kept.extend(keep(ri, row, "名前がないので、枠を足していません。名前を書いてください"));
-                }
-                continue;
-            }
-            if plan.members.iter().any(|m| m.name == name) {
-                out.warnings.push(Notice::row(IN_MEMBERS, ri, format!("「{name}」はもういるので、足しませんでした")));
-                out.kept.extend(keep(ri, row, "同じ名前の枠がもうあるので、足していません。別の枠なら、名前を変えてください"));
-                continue;
-            }
-            let new = plan.add_member(&name, None);
-            match parse_slot(&job) {
-                Some(slot) => {
-                    set_slot(plan, book, &new, slot);
-                }
-                None if job.is_empty() => {}
-                None => unreadable_job(&mut out, ri, &new, job),
-            }
-            adopted.push((IN_MEMBERS, ri, new.clone()));
-            added.push(new.clone());
-            order.push((new, None));
-            out.added += 1;
+        let from = owners[ri].from.filter(|_| !owners[ri].copy);
+        let snap = from.and_then(|j| snap_of(&grid[j]));
+        let copied = owners[ri].copy && lines[owners[ri].from.unwrap_or(ri)].was.as_ref() == Some(&lines[ri].now);
+        if copied || (from.is_none() && name.is_empty()) {
             continue;
         }
-        let Some(m) = plan.member(&id) else { continue }; // ほかで消された枠
-        let (old_name, old_job) = (m.name.clone(), m.job_label());
-        let Some(snap) = owner.from.and_then(|j| snap_of(&grid[j])) else {
-            out.warnings.push(Notice::row(IN_MEMBERS, ri, "この行は読めないので、取り込んでいません"));
+        let Some(from) = from else {
+            rows.push(SlotRow { at: None, id: String::new(), was: None, name, job: Some(job) });
+            places.push(None);
             continue;
         };
-        if name.is_empty() && !snap.name.is_empty() {
-            let skills = plan.placements.iter().filter(|p| p.member_id == id).count();
-            if plan.remove_member(&id) {
-                out.removed += 1;
-                if skills > 0 {
-                    out.dropped.push(format!("「{old_name}」の枠を消したので、スキル {skills}件も外れました"));
-                }
-                continue;
-            }
-            out.warnings.push(Notice::row(IN_MEMBERS, ri, "最後の枠は消せません"));
-        } else if name != snap.name && name != old_name {
-            if let Some(m) = plan.members.iter_mut().find(|m| m.id == id) {
-                m.name = name.clone();
-            }
-            out.changed += 1;
-        }
-        if job != snap.job && job != old_job {
-            match parse_slot(&job) {
-                Some(slot) => {
-                    let dropped = set_slot(plan, book, &id, slot);
-                    out.changed += 1;
-                    if dropped > 0 {
-                        out.dropped.push(format!("「{old_name}」を{}にしたので、使えないスキル {dropped}件が外れました", slot_label(slot)));
-                    }
-                }
-                None if job.is_empty() => out.warnings.push(Notice::row(
-                    IN_MEMBERS,
-                    ri,
-                    format!("ジョブが空なので、変えませんでした（決まっていない枠は「{EMPTY_SLOT}」を選んでください）"),
-                )),
-                None => unreadable_job(&mut out, ri, &id, job),
-            }
-        }
-        order.push((id, Some(snap.index)));
+        let Some(snap) = snap else {
+            out.warnings.push(format!("メンバーのタブの「{name}」の行は読めないので、取り込んでいません").into());
+            continue;
+        };
+        places.push(Some(snap.index));
+        rows.push(SlotRow { at: None, id: lines[from].id.clone(), was: Some((snap.name, snap.job)), name, job: Some(job) });
     }
-    let shown: HashSet<&str> = lines.iter().map(|l| l.id.as_str()).collect();
-    let gone = plan.members.iter().filter(|m| !added.contains(&m.id) && !shown.contains(m.id.as_str()));
-    out.deleted_rows = gone.map(|m| (IN_MEMBERS, m.id.clone())).collect();
+    for (i, id) in apply_slots(plan, book, &rows, &mut out) {
+        rows[i].id = id;
+    }
+    let order: Vec<(String, Option<usize>)> = rows.into_iter().map(|r| r.id).zip(places).collect();
     if reordered(&order) {
         // タブにない枠は、今の順のまま後ろに
         plan.members.sort_by_key(|m| order.iter().position(|(id, _)| *id == m.id).unwrap_or(usize::MAX));
         out.changed += 1;
     }
-    let mut names = HashSet::new();
-    if out != SheetEdits::default() {
-        for m in plan.members.iter().filter(|m| !names.insert(m.name.as_str())) {
-            out.warnings.push(
-                format!("「{}」という名前の枠が2つあります。スキルの対象や出欠を取り違えないよう、名前を分けてください", m.name).into(),
-            );
-        }
-    }
-    out.adopted = adopted;
     Ok(out)
-}
-
-/// 読めないジョブは、変えずに、セルに残して知らせる
-fn unreadable_job(out: &mut SheetEdits, ri: usize, id: &str, job: String) {
-    out.warnings.push(Notice::row(IN_MEMBERS, ri, format!("ジョブ「{job}」が読めないので、変えませんでした")));
-    out.kept.push(Kept::Cell {
-        row_id: id.to_string(),
-        key: MEMBER_HEADERS[M_JOB].into(),
-        value: job,
-        reason: "ジョブが読めないので、変えませんでした。一覧から選んでください".into(),
-    });
 }
 
 /// 人が行を並べ替えたか、もとの行より前に足したか（下に足しただけなら、そのまま後ろに付くので並べ替えではない）
@@ -242,7 +244,7 @@ fn reordered(order: &[(String, Option<usize>)]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use raid_room_core::CommentTarget;
     use serde_json::{Value, json};
@@ -258,7 +260,8 @@ mod tests {
         p
     }
 
-    fn to_grid(p: &Plan) -> Grid {
+    /// 前の版が作った「メンバー」タブの中身
+    pub(crate) fn to_grid(p: &Plan) -> Grid {
         let mut g = vec![MEMBER_HEADERS.iter().map(|h| json!(h)).collect::<Vec<Value>>()];
         for (i, m) in p.members.iter().enumerate() {
             g.push(vec![json!(m.id), json!(snapshot(i, m)), json!(m.name), json!(m.job_label())]);
@@ -314,11 +317,11 @@ mod tests {
         g[1][M_JOB] = json!("なにか");
         g[2][M_JOB] = json!("");
         let (q, e) = apply(&p, &g);
-        assert_eq!((e.warnings.len(), e.kept.len(), e.changed), (2, 1, 0));
+        assert_eq!((e.warnings.len(), e.kept.len(), e.changed), (2, 0, 0));
         assert_eq!(q.to_json(), p.to_json());
     }
 
-    /// 名前を消すと枠が消える（スキルとメモも）。行ごと消したのは戻す。最後の1枠は消さない
+    /// 名前を消すと枠が消える（スキルとメモも）。行ごと消しただけでは消えない。最後の1枠は消さない
     #[test]
     fn clearing_the_name_removes_the_slot() {
         let p = plan();
@@ -330,8 +333,7 @@ mod tests {
         let mut g = to_grid(&p);
         g.remove(2);
         let (q, e) = apply(&p, &g);
-        let back = SheetEdits { deleted_rows: vec![(IN_MEMBERS, "b".into())], ..Default::default() };
-        assert_eq!((names(&q), e), (vec!["MT", "ST", "H1"], back));
+        assert_eq!((names(&q), e), (vec!["MT", "ST", "H1"], SheetEdits::default()));
         let mut g = to_grid(&p);
         for r in &mut g[1..4] {
             r[M_NAME] = json!("");
@@ -351,7 +353,7 @@ mod tests {
         g.push(g[1].clone());
         let (q, e) = apply(&p, &g);
         assert_eq!((names(&q), q.members[3].job.as_str()), (vec!["MT", "ST", "H1", "D1"], "NIN"));
-        assert_eq!((e.added, e.changed, e.warnings.len()), (1, 0, 3));
+        assert_eq!((e.added, e.changed, e.warnings.len()), (1, 0, 1));
         // 並べ替えと、間に足す
         let mut g = to_grid(&p);
         g.swap(1, 2);

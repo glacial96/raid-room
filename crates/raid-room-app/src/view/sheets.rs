@@ -312,7 +312,7 @@ impl PlannerView {
                 before => self.take_plan_file(&sent.sheet, t.report, before, &mut taken, several),
             };
         }
-        taken.warn("", raid_room_sheets::notice_texts(&r.schedule_notices));
+        taken.warn("", raid_room_sheets::notice_texts(&r.room_notices));
         for id in &r.gone {
             self.keep_gone_plan(id, &mut taken);
         }

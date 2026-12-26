@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 
 mod comments;
 mod edits;
+mod heads;
 mod kept;
+mod memo;
 mod notice;
 mod phase_edits;
 mod unsort;
@@ -28,8 +30,10 @@ mod whose;
 
 pub use comments::*;
 pub use edits::*;
+pub use heads::{ADD_KEY, ADD_LABEL, HeadEdit, head_edits};
 use kept::merge_rows;
 pub(crate) use kept::rescue_cells;
+pub use memo::{Memo, MemoSnap, memo_owner, note_key};
 pub use notice::{Notice, notice_texts};
 pub(crate) use unsort::{Columns, Restored, Unsorted};
 pub(crate) use unsort_blocks::{Block, block_notice, dropped_names, unsort_blocks};
@@ -43,8 +47,8 @@ pub const VISIBLE_HEADER_ROWS: usize = 3;
 /// 列キーの行（0始まり）
 pub const KEY_ROW: usize = 3;
 /// 左の固定列: ID（非表示） / 書き出したときの値（非表示） / 書き出したときの時間（非表示。式が使う） / フェーズ / 時間 / ボスの攻撃 / 種類（アイコン） / 種類（物理・魔法のプルダウン） /
-/// 区分（全体・T強） / ダメージ / 軽減
-pub const FIXED_COLS: usize = 11;
+/// 区分（全体・T強） / ダメージ / 軽減 / メモ
+pub const FIXED_COLS: usize = 12;
 pub const COL_ID: usize = 0;
 pub const COL_SNAP: usize = 1;
 pub const COL_TIME_WAS: usize = 2;
@@ -56,9 +60,10 @@ pub const COL_TYPE: usize = 7;
 pub const COL_TAG: usize = 8;
 pub const COL_DAMAGE: usize = 9;
 pub const COL_MITIGATION: usize = 10;
+pub const COL_MEMO: usize = 11;
 /// 固定列の印（非表示の列キーの行に書く）。人が列を消したり動かしたりしても、印で列を見つける
 pub const FIXED_KEYS: [&str; FIXED_COLS] =
-    ["key", "snap", "time_was", "phase", "time", "name", "type_icon", "type", "tag", "damage", "mitigation"];
+    ["key", "snap", "time_was", "phase", "time", "name", "type_icon", "type", "tag", "damage", "mitigation", "memo"];
 /// 手で入れたチェックを攻撃の何秒前に置くか
 pub const CHECK_LEAD: f32 = 1.0;
 /// 使った直後この秒数以内に攻撃があれば、その攻撃の行に書く
@@ -159,6 +164,9 @@ pub struct RowSnap {
     /// フェーズの欄。None は、この項目を持つ前の版が書いた行（フェーズの編集は読まない）
     #[serde(rename = "h", default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<PhaseSnap>,
+    /// メモの列の印 → セルに書いたコメント
+    #[serde(rename = "m", default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub memos: BTreeMap<String, MemoSnap>,
 }
 
 /// フェーズの欄に書いたもの。フェーズの始まりでない行は、どちらも空
@@ -205,8 +213,27 @@ pub struct Table {
     pub placement_cell: HashMap<String, (String, String)>,
     /// 行ごとの、そこから始まるフェーズ（始まりでない行は空）
     pub phases: Vec<PhaseSnap>,
+    /// 1人のメモの列（枠の ID）。その人のスキルの列のすぐ右に並ぶ
+    pub notes: Vec<String>,
+    /// 行ごとの、メモの列の印 → セル
+    pub memos: Vec<BTreeMap<String, Memo>>,
     /// 行ごとの「書き出したときの値」（`RowSnap` の JSON）
     pub snapshots: Vec<String>,
+}
+
+impl Table {
+    /// 列の印（シートの左から順に。最後は人を足す列）
+    pub fn keys(&self) -> Vec<String> {
+        let fixed = FIXED_KEYS.iter().map(|k| k.to_string());
+        let own = |m: &String| self.columns.iter().filter(|c| c.member_id == *m).map(|c| c.key.clone()).chain([note_key(m)]).collect();
+        fixed.chain(self.notes.iter().flat_map(|m| -> Vec<String> { own(m) })).chain([ADD_KEY.to_string()]).collect()
+    }
+
+    /// `i` 番目のスキルの列の、シートでの位置
+    pub fn skill_col(&self, i: usize) -> usize {
+        let before = self.columns.get(i).and_then(|c| self.notes.iter().position(|m| *m == c.member_id)).unwrap_or(self.notes.len());
+        FIXED_COLS + i + before
+    }
 }
 
 pub fn column_key(member_id: &str, skill_id: &str) -> String {
@@ -369,6 +396,11 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
         taken.insert((row_id.clone(), key.clone()), p);
         placement_cell.insert(p.id.clone(), (row_id, key));
     }
+    // 攻撃のない時刻へのコメントの行
+    for t in plan.comments.iter().filter_map(|c| memo::memo_time(plan, c)) {
+        let id = free_row_id(t);
+        rows.entry(key_of(t, &id)).or_insert_with(|| Row { id, time: t, kind: RowKind::Free });
+    }
     // 戦闘前の行（流行の形のカウントダウンの行）。戦闘前に使ったものがなければ、空の行を1つ出す
     if !rows.values().any(|r| r.time < 0.0) {
         let id = free_row_id(PREPULL_TIME);
@@ -402,11 +434,14 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
             started.map(|p| PhaseSnap { id: p.id.clone(), name: p.name.clone() }).unwrap_or_default()
         })
         .collect();
+    let memos = memo::row_memos(plan, book, &rows, &placement_cell);
     let snapshots = rows
         .iter()
-        .zip(&phases)
-        .map(|(r, phase)| {
-            let mut snap = RowSnap { event: plan.event(&r.id).map(event_snap), phase: Some(phase.clone()), ..Default::default() };
+        .zip(phases.iter().zip(&memos))
+        .map(|(r, (phase, memos))| {
+            let event = plan.event(&r.id).map(event_snap);
+            let memos = memos.iter().filter_map(|(k, m)| Some((k.clone(), m.shown.clone()?))).collect();
+            let mut snap = RowSnap { event, phase: Some(phase.clone()), memos, ..Default::default() };
             for col in &columns {
                 if let Some(p) = taken.get(&(r.id.clone(), col.key.clone())) {
                     let target = col.targeted().then(|| target_of(p));
@@ -416,7 +451,8 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
             serde_json::to_string(&snap).unwrap_or_default()
         })
         .collect();
-    Table { columns, rows, cells, placement_cell, phases, snapshots }
+    let notes = plan.members.iter().map(|m| m.id.clone()).collect();
+    Table { columns, notes, rows, cells, placement_cell, phases, memos, snapshots }
 }
 
 /// 「書き出したときの値」を読む。読めなければ None（空の行も JSON の `{}` で書くので、空の値は読めないとみなす）
@@ -449,37 +485,6 @@ pub fn time_value(v: &serde_json::Value) -> Option<f32> {
         }
         _ => parse_time(&cell_str(v)),
     }
-}
-
-// ─── 担当タブ（メンバーごとの使用順） ───
-
-/// 担当タブの1行: 時刻、スキルの正式名称、そのスキルで受ける攻撃の名前（分かれば）
-#[derive(Debug, Clone, PartialEq)]
-pub struct DutyRow {
-    pub time: f32,
-    pub skill: String,
-    pub attack: String,
-}
-
-/// メンバーごとの使用順（メンバーの並び順、各メンバーの中は時刻順）。
-/// 攻撃は、スキルの効果中（短いものは3秒まで）に来る最初の攻撃。全体攻撃・T強を優先する
-pub fn duty_rows(plan: &Plan, book: &SkillBook) -> Vec<(String, Vec<DutyRow>)> {
-    plan.members
-        .iter()
-        .map(|m| {
-            let mut uses: Vec<_> = plan.placements.iter().filter(|p| p.member_id == m.id).collect();
-            uses.sort_by(|a, b| a.time.total_cmp(&b.time));
-            let rows = uses
-                .into_iter()
-                .filter_map(|p| {
-                    let skill = book.get(&p.skill_id)?;
-                    let attack = raid_room_core::attack_for(plan, book, p).map(|e| e.name.clone()).unwrap_or_default();
-                    Some(DutyRow { time: p.time, skill: skill.name.clone(), attack })
-                })
-                .collect();
-            (m.id.clone(), rows)
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -551,6 +556,7 @@ mod tests {
                 row[COL_NAME] = json!(free_label(r.time));
             }
             row[COL_PHASE] = json!(t.phases[ri].name);
+            row[COL_MEMO] = json!(t.memos[ri].get(FIXED_KEYS[COL_MEMO]).and_then(|m| m.shown.clone()).unwrap_or_default().text);
             row.extend(t.cells[ri].iter().map(|v| match v {
                 Cell::Empty => json!(false),
                 Cell::Checked => json!(true),
@@ -1048,20 +1054,5 @@ mod tests {
         let reply = q.comments.iter().find(|c| c.body == "了解").unwrap();
         let parent = q.comments.iter().find(|c| Some(&c.id) == reply.reply_to.as_ref()).unwrap();
         assert!(parent.is_removed());
-    }
-
-    #[test]
-    fn duty_rows_list_each_members_uses_with_the_attack() {
-        let p = plan();
-        let book = SkillBook::bundled();
-        let rows = duty_rows(&p, &book);
-        assert_eq!(rows.len(), 2);
-        let (mt, mt_rows) = &rows[0];
-        assert_eq!(mt, "m1");
-        // ランパート 18秒 → 20秒の全体攻撃A、120秒 → 攻撃なし
-        assert_eq!(mt_rows.len(), 2);
-        assert_eq!(mt_rows[0].attack, "全体攻撃A");
-        assert_eq!(mt_rows[1].attack, "");
-        assert_eq!(rows[1].1[0].attack, "全体攻撃A");
     }
 }
