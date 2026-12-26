@@ -4,7 +4,7 @@
 //! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
 
 use raid_room_core::schedule::{parse_clock, parse_date, read_date, week_of};
-use raid_room_core::{Attend, Schedule, Session};
+use raid_room_core::{Attend, Schedule, Session, people_renames, with_names};
 
 use super::calendar::Calendar;
 use super::schedule_history::{Moved, ScheduleHistory};
@@ -79,12 +79,6 @@ impl Days {
     }
 }
 
-/// 日程に出す、軽減表のメンバーの名前（空き枠は除く）
-pub(super) fn people(plan: &Plan) -> Vec<String> {
-    let filled = plan.members.iter().filter(|m| (m.slot_role.is_some() || m.has_job()) && !m.name.is_empty());
-    filled.map(|m| m.name.clone()).collect()
-}
-
 impl PlannerView {
     /// 部屋に入る前の、これからの練習日で、部屋にまだないもの。足すか聞く
     pub(super) fn left_behind(&self) -> Vec<Session> {
@@ -148,8 +142,26 @@ impl PlannerView {
         if let Some(disk) = self.storage.read_room(&self.room_id)
             && disk != self.room_seen
         {
-            let (schedule, notes) = raid_room_sheets::rebase_schedule(&self.room_seen.schedule, &self.room.schedule, &disk.schedule);
+            // 出欠は名前で結んでいるので、3つとも、合わせたあとの部屋の人の名前にそろえてから合わせる
+            let (before, there) = (self.shown_people(), with_names(&disk.people, &disk.names));
+            self.room.merge_people(&self.room_seen, &disk);
+            let now = self.shown_people();
+            let seen = with_names(&self.room_seen.people, &self.room_seen.names);
+            let mine = people_renames(&before, &now);
+            let (mut from, mut theirs) = (self.room_seen.schedule.clone(), disk.schedule.clone());
+            from.rename_members(&people_renames(&seen, &now));
+            theirs.rename_members(&people_renames(&there, &now));
+            self.room.schedule.rename_members(&mine);
+            let (schedule, notes) = raid_room_sheets::rebase_schedule(&from, &self.room.schedule, &theirs);
             self.room.schedule = schedule;
+            if !mine.is_empty() {
+                self.days.history.rename_members(&self.room_id, &mine);
+                if let Some((old, new)) = self.my_name().and_then(|me| mine.iter().find(|r| r.0 == me)).cloned() {
+                    self.rename_me(&old, &new);
+                }
+                self.follow_room();
+            }
+            self.gather_people();
             // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかのウィンドウの分を古い文で上書きしないように）
             self.days.inputs_stale();
             // 軽減表の順は、このウィンドウで並べ替えたばかりでなければ、ほかのウィンドウで変わったほう
@@ -172,6 +184,11 @@ impl PlannerView {
             removed.retain(|r| self.room.removed.contains(r) || !self.room_seen.removed.contains(r));
             removed.extend(self.room.removed.iter().filter(|r| !self.room_seen.removed.contains(r)).cloned());
             self.room.removed = removed;
+            let mut left = disk.left;
+            left.retain(|x| self.room.left.contains(x) || !self.room_seen.left.contains(x));
+            left.extend(self.room.left.iter().filter(|x| !self.room_seen.left.contains(x)).cloned());
+            left.dedup();
+            self.room.left = left;
             if self.room.left_behind == self.room_seen.left_behind {
                 self.room.left_behind = disk.left_behind;
             }
@@ -182,28 +199,6 @@ impl PlannerView {
         self.storage.save_room(&self.room_id, &self.room);
         self.room_seen = self.room.clone();
         self.days.history.drop_done(&self.room_id, &self.room.schedule);
-    }
-
-    /// 出欠の列に出すメンバー: 部屋の軽減表のメンバーと、答えにだけ出てくる名前（助っ人）
-    pub(super) fn schedule_members(&self) -> Vec<String> {
-        let mut out = if self.plan_is_in_room() { people(&self.plan) } else { self.room_people.clone() };
-        for s in &self.room.schedule.sessions {
-            for n in s.replies.keys() {
-                if !out.contains(n) {
-                    out.push(n.clone());
-                }
-            }
-        }
-        out
-    }
-
-    /// メンバーの名前を変えたら、部屋の出欠の名前も変える
-    pub(super) fn rename_in_schedule(&mut self, old: &str, new: &str) {
-        let renames = [(old.to_string(), new.to_string())];
-        self.days.history.rename_members(&self.room_id, &renames);
-        if self.room.schedule.rename_members(&renames) {
-            self.save_room();
-        }
     }
 
     pub(super) fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {

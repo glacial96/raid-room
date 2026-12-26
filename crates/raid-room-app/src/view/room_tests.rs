@@ -30,7 +30,7 @@ fn put_synced(s: &Storage, id: &str, room: &str, title: &str) {
     s.save_meta(id, &PlanMeta { room: Some(room.into()), sheet_plan: Some(format!("s-{id}")), synced, ..Default::default() });
 }
 
-fn set_text(
+pub(super) fn set_text(
     cx: &mut TestAppContext,
     window: WindowHandle<gpui_kit::base::Root>,
     input: Entity<gpui_kit::component::input::InputState>,
@@ -40,8 +40,15 @@ fn set_text(
 }
 
 /// 開いている軽減表（変わっていない）だけを出した同期が、`report` で終わった
-fn synced(v: &mut PlannerView, sheet: &str, plans: Vec<SentPlan>, report: RoomReport, cx: &mut Context<PlannerView>) {
-    let sent = Sent { sheet: sheet.into(), schedule: v.room.schedule.clone(), order: v.room.order.clone(), plans };
+pub(super) fn synced(v: &mut PlannerView, sheet: &str, plans: Vec<SentPlan>, report: RoomReport, cx: &mut Context<PlannerView>) {
+    let sent = Sent {
+        sheet: sheet.into(),
+        schedule: v.room.schedule.clone(),
+        names: v.room.names.clone(),
+        left: v.room.left.clone(),
+        order: v.room.order.clone(),
+        plans,
+    };
     let done = v.room_synced(report, sent, cx);
     v.tell_sheet_result(done);
 }
@@ -361,7 +368,7 @@ fn plans_are_sorted_by_dragging(cx: &mut TestAppContext) {
         assert_eq!(v.storage.load_ui_settings().private_order, ["plan-9", "plan-8"]);
         let order = |ids: [&str; 3]| Some(ids.map(|n| format!("s-plan-{n}")).to_vec());
         // 待つあいだに並べ替えたら、その順のまま、まだ同期していないものとして残る
-        let sent = Sent { sheet: "r1".into(), schedule: Default::default(), order: Vec::new(), plans: Vec::new() };
+        let sent = Sent { sheet: "r1".into(), ..Default::default() };
         v.room_synced(RoomReport { order: order(["1", "2", "3"]), ..Default::default() }, sent, cx);
         assert!(v.room.order == ["plan-2", "plan-3", "plan-1"] && v.room_dirty());
         synced(v, "r1", Vec::new(), RoomReport { order: order(["3", "1", "2"]), ..Default::default() }, cx);

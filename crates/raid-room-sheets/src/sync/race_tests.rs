@@ -3,10 +3,10 @@
 use raid_room_core::{Attend, DamageType, Member};
 
 use super::fake::{Book, FakeSheets, run};
-use super::people_tests::{YELLOW, bg, mine};
+use super::people_tests::{YELLOW, bg, mine, row_of, sort_visible};
 use super::*;
-use crate::layout::COL_TIME;
-use crate::member_view::M_NAME;
+use crate::layout::{COL_MEMO, COL_TIME, note_key};
+use crate::roster::R_NAME;
 use crate::schedule_view::{S_DATE, S_MEMO, S_START};
 
 /// アプリ1つ分（1台の PC）の状態
@@ -17,6 +17,7 @@ pub(super) struct App {
     base: Option<Plan>,
     pub(super) schedule: Schedule,
     schedule_base: Option<Schedule>,
+    people: Vec<Person>,
 }
 
 impl App {
@@ -32,6 +33,10 @@ impl App {
             today: "2026-12-24",
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
+            people: &self.people,
+            shown: &self.people,
+            known: &self.people,
+            leavers: &[],
         };
         run(sync(&s.sheets(), &SkillLibrary::bundled(), &req))
     }
@@ -41,6 +46,7 @@ impl App {
             Ok(SyncOutcome::Done(r)) => {
                 (self.plan, self.base) = (r.plan.clone(), Some(r.plan.clone()));
                 (self.schedule, self.schedule_base) = (r.schedule.clone(), Some(r.schedule.clone()));
+                self.people = r.people.clone();
                 *r
             }
             o => panic!("{o:?}"),
@@ -59,7 +65,7 @@ pub(super) fn start() -> (FakeSheets, App, App) {
     let mut schedule = Schedule::default();
     schedule.add("2027-01-08", "21:00", "24:00", "a");
     let s = FakeSheets::default();
-    let mut a = App { name: "a", plan, base: None, schedule, schedule_base: None };
+    let mut a = App { name: "a", plan, base: None, schedule, schedule_base: None, people: Vec::new() };
     a.sync(&s);
     let mut b = App { name: "b", ..a.clone() };
     b.plan.id_salt = "b".into();
@@ -68,20 +74,28 @@ pub(super) fn start() -> (FakeSheets, App, App) {
 
 /// 軽減表の、その名前の攻撃の行
 pub(super) fn attack_row(book: &mut Book, name: &str) -> usize {
-    book.tab("軽減表").cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == name)).unwrap()
+    book.tab("1層").cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == name)).unwrap()
+}
+
+/// 軽減表のメモの列（`member` なら、その人の列）に書く
+pub(super) fn memo(book: &mut Book, row: usize, member: Option<&str>, text: &str) {
+    let key = member.map_or(FIXED_KEYS[COL_MEMO].to_string(), note_key);
+    let t = book.tab("1層");
+    let c = t.cells[KEY_ROW].iter().position(|v| *v == key).unwrap();
+    t.put(row, c, json!(text));
 }
 
 /// 軽減表の、その名前の攻撃の行に、そのスキルのチェックを入れる
 fn check(book: &mut Book, attack: &str, key: &str) {
     let r = attack_row(book, attack);
-    let t = book.tab("軽減表");
+    let t = book.tab("1層");
     let c = t.cells[KEY_ROW].iter().position(|v| v == key).unwrap();
     t.put(r, c, json!(true));
 }
 
 pub(super) fn rename_attack(book: &mut Book, from: &str, to: &str) {
     let r = attack_row(book, from);
-    book.tab("軽減表").put(r, COL_NAME, json!(to));
+    book.tab("1層").put(r, COL_NAME, json!(to));
 }
 
 fn has(p: &Plan, skill: &str) -> bool {
@@ -119,7 +133,7 @@ fn shown(s: &FakeSheets) -> Vec<(String, Grid)> {
     s.book().tabs.into_iter().filter(|t| !t.hidden).map(tab).collect()
 }
 
-/// アプリが書いているあいだ（どの要求のあいだでも）に、ブラウザで4つのタブに書かれた。
+/// アプリが書いているあいだ（どの要求のあいだでも）に、ブラウザで3つのタブに書かれた。
 /// アプリの変更で行が増え、減り、動いても、書かれたものは残り、次の同期で取り込まれる
 #[test]
 fn edits_made_while_writing_survive() {
@@ -142,10 +156,12 @@ fn edits_made_while_writing_survive() {
                 return;
             }
             check(b, "強攻撃", "m1|rampart");
-            b.tab("コメント").type_row(3, &[(1, "0:20"), (2, "全体"), (4, "散開は北")]);
+            let r = attack_row(b, "全体攻撃");
+            memo(b, r, None, "散開は北");
+            memo(b, r, Some("m1"), "無敵は次に");
             let t = b.tab("メンバー");
-            let st = t.cells.iter().position(|r| r.get(M_NAME).is_some_and(|v| v == "ST")).unwrap();
-            t.put(st, M_NAME, json!("サブ"));
+            let st = t.cells.iter().position(|r| r.get(R_NAME).is_some_and(|v| v == "ST")).unwrap();
+            t.put(st, R_NAME, json!("サブ"));
             let t = b.tab("日程");
             t.put(1, S_MEMO, json!("2層から"));
             let c = t.cells[0].iter().position(|v| v == "ST").unwrap();
@@ -160,7 +176,7 @@ fn edits_made_while_writing_survive() {
         assert!(has(&a.plan, "rampart"), "{at}: ブラウザでのチェック");
         let mut bodies: Vec<&str> = a.plan.comments.iter().map(|c| c.body.as_str()).collect();
         bodies.sort();
-        assert_eq!(bodies, ["アプリのメモ", "散開は北"], "{at}");
+        assert_eq!(bodies, ["アプリのメモ", "散開は北", "無敵は次に"], "{at}");
         assert_eq!(a.plan.member("m2").unwrap().name, "サブ", "{at}");
         // 出欠は、直した名前に付いてくる
         let day = &a.schedule.sessions[0];
@@ -187,20 +203,25 @@ fn an_edited_tab_equals_a_new_one() {
     a.plan.members.swap(0, 1);
     a.schedule.add("2027-01-01", "21:00", "", "a");
     s.edit(|b| {
-        b.tab("コメント").type_row(0, &[(1, "0:20"), (2, "全体"), (4, "あ")]);
-        b.tab("コメント").type_row(0, &[(1, "0:10"), (2, "ST"), (4, "い")]);
-        let r = b.tab("軽減表").below();
-        b.tab("軽減表").put(r + 2, COL_NAME, json!("手で足した攻撃"));
-        b.tab("軽減表").put(r + 2, COL_TIME, json!(50.0 / 1440.0));
+        let r = attack_row(b, "全体攻撃");
+        memo(b, r, None, "あ");
+        memo(b, r, Some("m2"), "い");
+        // 部屋のメンバーの順は、アプリで軽減表の枠を並べ替えても変わらないので、そろえる
+        sort_visible(b, "メンバー", 1..3, R_NAME..R_NAME + 2, R_NAME, true);
+        let r = b.tab("1層").below();
+        b.tab("1層").put(r + 2, COL_NAME, json!("手で足した攻撃"));
+        b.tab("1層").put(r + 2, COL_TIME, json!(50.0 / 1440.0));
     });
     a.sync(&s);
     assert_eq!((a.plan.events.len(), a.plan.comments.len()), (4, 2));
     let new = FakeSheets::default();
-    let mut c = App { base: None, schedule_base: None, ..a.clone() };
+    let mut c = App { base: None, schedule_base: None, people: Vec::new(), ..a.clone() };
     c.sync(&new);
     for (x, y) in shown(&s).into_iter().zip(shown(&new)) {
         assert_eq!(x.0, y.0);
         for (i, (p, q)) in x.1.iter().zip(&y.1).enumerate() {
+            // 人の ID は、足した順に付くので違ってよい
+            let (p, q) = if x.0 == "メンバー" { (&p[1..], &q[1..]) } else { (&p[..], &q[..]) };
             assert_eq!(p, q, "{} の {i}行目", x.0);
         }
         assert_eq!(x.1.len(), y.1.len(), "{}", x.0);
@@ -251,18 +272,18 @@ fn a_row_inserted_while_writing_does_not_corrupt_the_plan() {
     s.before_batch(|s| {
         s.edit(|b| {
             let r = attack_row(b, "全体攻撃");
-            b.tab("軽減表").resize(true, true, r, r + 1).unwrap();
-            b.tab("軽減表").put(r, COL_NAME, json!("書きかけ"));
+            b.tab("1層").resize(true, true, r, r + 1).unwrap();
+            b.tab("1層").put(r, COL_NAME, json!("書きかけ"));
         })
     });
     let r = a.sync(&s);
     let names: Vec<&str> = a.plan.events.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["全体攻撃", "新しい名前"]);
-    assert!(r.notes.iter().any(|n| n.contains("軽減表（読めなかった分）")), "{:?}", r.notes);
+    assert!(r.notes.iter().any(|n| n.contains("1層（読めなかった分）")), "{:?}", r.notes);
     let mut book = s.book();
-    let left = book.tab("軽減表（読めなかった分）");
+    let left = book.tab("1層（読めなかった分）");
     assert!(!left.hidden && left.cells.iter().any(|r| r.get(COL_NAME).is_some_and(|v| v == "書きかけ")));
-    assert!(book.tab("軽減表").cells.iter().any(|r| r.get(COL_NAME).is_some_and(|v| v == "新しい名前")), "新しく作り直した表");
+    assert!(book.tab("1層").cells.iter().any(|r| r.get(COL_NAME).is_some_and(|v| v == "新しい名前")), "新しく作り直した表");
     a.sync(&s);
     assert_eq!(a.plan.events.len(), 2);
 }
@@ -337,19 +358,21 @@ fn unreadable_writing_stays_where_it_was_typed() {
         day.put(1, st, json!("たぶん行ける"));
         day.put(5, S_DATE, json!("来週の金曜"));
         day.put(5, S_START, json!("22時くらい"));
-        b.tab("コメント").put(4, 1, json!("0:30"));
-        b.tab("コメント").put(4, 2, json!("MT"));
-        b.tab("メンバー").put(3, M_NAME, json!("MT"));
-        b.tab("メンバー").put(3, M_NAME + 1, json!("白魔道士"));
+        let r = b.tab("1層").below() + 2;
+        b.tab("1層").put(r, COL_TIME, json!("中盤あたり"));
+        memo(b, r, None, "散開は北");
+        b.tab("メンバー").put(3, R_NAME, json!("MT"));
+        b.tab("メンバー").put(3, R_NAME + 1, json!("白魔道士"));
     });
     for _ in 0..3 {
         a.sync(&s);
         let mut book = s.book();
         assert_eq!(book.tab("日程").cells[5][S_DATE], "来週の金曜");
-        assert_eq!(book.tab("コメント").cells[4][1], "0:30");
-        assert_eq!(book.tab("メンバー").cells[3][M_NAME + 1], "白魔道士");
+        let r = row_of(&mut book, "1層", "中盤あたり");
+        assert_eq!(book.tab("1層").cells[r][COL_MEMO], "散開は北");
+        assert_eq!(book.tab("メンバー").cells[3][R_NAME + 1], "白魔道士");
         let all: String = book.tabs.iter().filter(|t| !t.hidden).map(|t| format!("{:?}", t.cells)).collect();
-        for text in ["たぶん行ける", "来週の金曜", "22時くらい", "0:30", "白魔道士"] {
+        for text in ["たぶん行ける", "来週の金曜", "22時くらい", "中盤あたり", "散開は北", "白魔道士"] {
             assert_eq!(all.matches(text).count(), 1, "{text}");
         }
     }
@@ -358,7 +381,8 @@ fn unreadable_writing_stays_where_it_was_typed() {
     s.edit(|b| {
         b.tab("日程").put(5, S_DATE, json!("2027/1/15"));
         b.tab("日程").put(5, S_START, json!("22:00"));
-        b.tab("コメント").put(4, 4, json!("続きを書いた"));
+        let r = row_of(b, "1層", "中盤あたり");
+        b.tab("1層").put(r, COL_TIME, json!("0:40"));
     });
     a.sync(&s);
     assert_eq!((a.schedule.sessions.len(), a.plan.comments.len()), (2, 1));
@@ -371,7 +395,7 @@ fn columns_people_added_are_kept() {
     let (s, mut a, _) = start();
     s.edit(|b| {
         let r = attack_row(b, "強攻撃");
-        let t = b.tab("軽減表");
+        let t = b.tab("1層");
         let end = t.cells[KEY_ROW].len();
         t.resize(true, false, end, end + 1).unwrap();
         t.put(r, end, json!("右のメモ"));
@@ -387,7 +411,7 @@ fn columns_people_added_are_kept() {
         a.sync(&s);
         let mut book = s.book();
         let r = attack_row(&mut book, "強攻撃");
-        let cells = &book.tab("軽減表").cells;
+        let cells = &book.tab("1層").cells;
         let find = |text: &str| -> Vec<(usize, usize)> {
             let row =
                 |(r, x): (usize, &Vec<Value>)| x.iter().enumerate().filter(|(_, v)| *v == text).map(|(c, _)| (r, c)).collect::<Vec<_>>();
@@ -401,8 +425,8 @@ fn columns_people_added_are_kept() {
         assert_eq!(find("メモ欄").len(), 1);
         // 付けた色とメモも、行・列と一緒に動く
         let (right, middle) = (find("右のメモ")[0], find("途中のメモ")[0]);
-        assert_eq!(mine(&mut book, "軽減表", right.0, right.1), json!({ "userEnteredFormat": bg(YELLOW) }));
-        assert_eq!(mine(&mut book, "軽減表", middle.0, middle.1), json!({ "userEnteredFormat": bg(YELLOW), "note": "列のメモ" }));
+        assert_eq!(mine(&mut book, "1層", right.0, right.1), json!({ "userEnteredFormat": bg(YELLOW) }));
+        assert_eq!(mine(&mut book, "1層", middle.0, middle.1), json!({ "userEnteredFormat": bg(YELLOW), "note": "列のメモ" }));
     }
 }
 
@@ -411,7 +435,7 @@ fn columns_people_added_are_kept() {
 fn a_typed_formula_triggers_reading_computed_values() {
     let (s, _, _) = start();
     let raw = |s: &FakeSheets, t: &str| s.book().tab(t).cells.clone();
-    for (kind, t) in [("mitigation", "軽減表"), ("schedule", "日程"), ("comments", "コメント")] {
+    for (kind, t) in [("mitigation", "1層"), ("schedule", "日程")] {
         assert!(!has_typed_formula(kind, &raw(&s, t)), "{t}: アプリの式だけ");
         s.edit(|b| {
             let r = b.tab(t).below();
@@ -441,10 +465,10 @@ fn nothing_written_is_lost_under_random_interleaving() {
             // 書いている最中は、挿入されたばかりの行には書けない（まだ見えない）ので、下のほうの空行に書く
             move |b: &mut Book, writing: bool| {
                 let text = format!("<web{}>", t.fetch_add(1, Ordering::Relaxed) + 1);
-                let tab = b.tab("コメント");
-                let row = tab.below() + if writing { 5 } else { 0 } + r(3) as usize;
-                tab.put(row, 2, json!("全体"));
-                tab.put(row, 4, json!(text));
+                let row = b.tab("1層").below() + if writing { 5 } else { 0 } + r(3) as usize;
+                let time = 200 + t.load(Ordering::Relaxed);
+                b.tab("1層").put(row, COL_TIME, json!(time as f64 / 1440.0));
+                memo(b, row, [None, Some("m1")][r(2) as usize], &text);
             }
         };
         for turn in 0..8 {
@@ -468,7 +492,7 @@ fn nothing_written_is_lost_under_random_interleaving() {
             })));
             if let Ok(SyncOutcome::Done(r)) = app.try_sync(&s) {
                 (app.plan, app.base) = (r.plan.clone(), Some(r.plan));
-                (app.schedule, app.schedule_base) = (r.schedule.clone(), Some(r.schedule));
+                (app.schedule, app.schedule_base, app.people) = (r.schedule.clone(), Some(r.schedule), r.people);
             }
             s.on_request(None);
             s.during_batch(|_| ());

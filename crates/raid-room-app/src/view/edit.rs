@@ -79,18 +79,19 @@ impl PlannerView {
             // 戻したのに「差し替えました」が残らないように
             self.import_msg = None;
         }
-        self.go_to(step, cx);
+        self.go_to(step, false, cx);
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
         let step = self.history.redo(&self.plan);
-        self.go_to(step, cx);
+        self.go_to(step, true, cx);
     }
 
     /// 元に戻す・やり直しの先のプランにする
-    fn go_to(&mut self, moved: Option<history::Moved>, cx: &mut Context<Self>) {
+    fn go_to(&mut self, moved: Option<history::Moved>, redo: bool, cx: &mut Context<Self>) {
         let Some(history::Moved { plan, blocked }) = moved else { return };
-        self.plan = plan;
+        let before = std::mem::replace(&mut self.plan, plan);
+        self.people_moved(&before, redo);
         self.board.lanes.clear();
         self.names_stale();
         if self.persist(cx) {
@@ -253,19 +254,9 @@ impl PlannerView {
     pub(super) fn commit_member_name(&mut self, cx: &mut Context<Self>) {
         let Some((id, name)) = self.member_name.edit(cx) else { return };
         self.member_name.committed(name.clone());
-        if let Some(m) = self.plan.members.iter_mut().find(|m| m.id == id) {
-            // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）。
-            // 部屋にいるあいだに「自分だけ」の軽減表を直しても、部屋のことは変えない
-            let old = std::mem::replace(&mut m.name, name.clone());
-            if self.plan_is_in_room() {
-                self.rename_in_schedule(&old, &name);
-                self.rename_me(&old, &name);
-            }
-            self.changed(cx);
-        }
+        self.name_seat(&id, name, cx);
     }
 
-    /// メンバーのジョブを変える。使えなくなったスキルを消したら、その件数を知らせる
     /// ジョブを未定に戻す（ロールだけの枠か、空き枠にする）
     pub(super) fn set_member_slot_role(&mut self, member_id: &str, role: Option<raid_room_core::SlotRole>, cx: &mut Context<Self>) {
         let removed = self.plan.set_member_slot_role(&self.book, member_id, role);
@@ -273,6 +264,25 @@ impl PlannerView {
         self.changed(cx);
         if removed > 0 {
             self.status = format!("ジョブを未定にしたので、置けなくなったスキルを {removed} 件消しました（元に戻すで戻せます）").into();
+        }
+    }
+
+    /// 枠に入る人を、部屋のほかのメンバーに替える（ジョブもその人のふだんのもの）。使えなくなったスキルを消したら知らせる
+    pub(super) fn replace_member(&mut self, member_id: &str, person: &raid_room_core::Person, cx: &mut Context<Self>) {
+        self.commit_inputs(cx);
+        self.catch_up();
+        let mut seat = person.seat();
+        // 一覧を開いているあいだに、ほかのウィンドウで名前が直された
+        if let Some(p) = self.shown_people().into_iter().find(|p| !p.id.is_empty() && p.id == seat.person) {
+            seat.name = p.name;
+        }
+        self.plan.change_person(member_id, &seat.person, &seat.name);
+        self.person_joins(|id| id == seat.person);
+        self.names_stale();
+        if seat.job.is_empty() {
+            self.set_member_slot_role(member_id, seat.slot_role, cx);
+        } else {
+            self.set_member_job(member_id, &seat.job, cx);
         }
     }
 
@@ -291,18 +301,24 @@ impl PlannerView {
 
     /// 枠を消す（割り当てとメモも消える。元に戻すで戻せる）
     pub(super) fn remove_member(&mut self, member_id: &str, cx: &mut Context<Self>) {
+        self.catch_up();
         let n = self.plan.placements.iter().filter(|p| p.member_id == member_id).count();
         let aimed = self.plan.placements.iter().filter(|p| p.member_id != member_id && p.target.as_deref() == Some(member_id)).count();
         let before = self.plan.clone();
         if !self.plan.remove_member(member_id) {
             return;
         }
+        if let Some(m) = before.member(member_id) {
+            self.person_leaves(&m.person);
+        }
+        let notes = before.comments.len() - self.plan.comments.len();
         let retake = self.retake_note(&before);
         self.meta.hidden_members.retain(|h| h != member_id);
         self.selection = Selection::None;
         self.board.lanes.clear();
         self.changed(cx);
-        let gone = (n > 0).then(|| format!("割り当て {n} 件も消えました"));
+        let gone = [("割り当て", n), ("コメント", notes)].into_iter().filter(|x| x.1 > 0).map(|(what, n)| format!("{what} {n} 件"));
+        let gone = Some(gone.collect::<Vec<_>>().join("と")).filter(|x| !x.is_empty()).map(|x| format!("{x}も消えました"));
         let turned = (aimed > 0).then(|| format!("この枠に向けたスキル {aimed} 件は対象が外れました"));
         let more: Vec<String> = gone.into_iter().chain(turned).chain(retake).collect();
         if !more.is_empty() {

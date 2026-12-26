@@ -12,6 +12,7 @@ pub mod layout;
 pub mod member_view;
 pub mod merge;
 pub mod rebase;
+pub mod roster;
 pub mod schedule_view;
 mod step;
 pub mod sync;

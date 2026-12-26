@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use raid_room_core::{Plan, SkillLibrary};
+use raid_room_core::{Person, Plan, SkillLibrary};
 use raid_room_sheets::{Theirs, apply_step};
 
 /// 戻せなかったところがあるときの知らせ（日程と同じ文）
@@ -89,8 +89,10 @@ impl History {
     }
 
     /// 同期でほかの人の変更が入って `now` になった。操作としては積まず、覚えている操作を `now` から順に当て直す。
-    pub(super) fn synced(&mut self, skills: &SkillLibrary, now: &Plan) {
+    /// `people` は部屋の人
+    pub(super) fn synced(&mut self, skills: &SkillLibrary, people: &[Person], now: &Plan) {
         let now = Rc::new(now.clone());
+        self.give_ids(people, &now);
         let before = std::mem::replace(&mut self.committed, now.clone());
         let theirs = Theirs::new(&before, &now);
         // 新しい操作から順に。`near` は今に近い側、`far` は遠い側
@@ -109,6 +111,14 @@ impl History {
         };
         shift(&mut self.undo, |s| (&mut s.after, &mut s.before));
         shift(&mut self.redo, |s| (&mut s.before, &mut s.after));
+    }
+
+    /// `now` で初めて人の ID が付いた枠を、覚えている操作でも同じ人にする
+    pub(super) fn give_ids(&mut self, people: &[Person], now: &Plan) {
+        let steps = self.undo.iter_mut().chain(&mut self.redo).flat_map(|s| [&mut s.before, &mut s.after]);
+        for plan in steps.chain([&mut self.committed]).filter(|p| p.members.iter().any(|m| m.person.is_empty())) {
+            Rc::make_mut(plan).give_ids(now, people);
+        }
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -183,7 +193,7 @@ mod tests {
         h.record(&titled("c"));
         let mut now = titled("c");
         now.phases.push(raid_room_core::Phase { id: "p".into(), name: "ほかの人".into(), start: 0.0 });
-        h.synced(&skills(), &now);
+        h.synced(&skills(), &[], &now);
         assert!(!h.can_redo());
         for want in ["b", "a"] {
             let m = h.undo(&now).unwrap();
@@ -202,7 +212,7 @@ mod tests {
             h.record(&titled("b"));
             h.record(&titled("c"));
             let now = titled(theirs);
-            h.synced(&skills(), &now);
+            h.synced(&skills(), &[], &now);
             for _ in 0..2 {
                 let m = h.undo(&now).unwrap();
                 assert!(m.blocked && m.plan.title == theirs);
@@ -221,7 +231,7 @@ mod tests {
         let mut h = History::new(&of("a", "x"));
         h.record(&of("b", "y"));
         let now = of("a", "y");
-        h.synced(&skills(), &now);
+        h.synced(&skills(), &[], &now);
         let m = h.undo(&now).unwrap();
         assert!(m.blocked && m.plan.title == "a" && m.plan.phases[0].name == "x");
         let m = h.redo(&m.plan).unwrap();

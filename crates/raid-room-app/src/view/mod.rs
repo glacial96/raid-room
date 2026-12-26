@@ -41,6 +41,7 @@ mod live_side;
 mod log_marks;
 mod mine;
 mod patch;
+mod people;
 mod plans;
 mod review;
 mod room;
@@ -57,6 +58,8 @@ mod time_input;
 mod timeline;
 mod toolbar;
 
+#[cfg(test)]
+mod people_tests;
 #[cfg(test)]
 mod room_tests;
 #[cfg(test)]
@@ -237,8 +240,8 @@ pub struct PlannerView {
     room_seen: raid_room_store::Room,
     /// 部屋の名前の欄（部屋のメニューの中）
     room_name: bound::BoundInput,
-    /// 部屋の、開いていないプランのメンバーの名前（「自分だけ」のプランを開いているあいだ、日程に出す）
-    room_people: Vec<String>,
+    /// 部屋のメンバーと、まだ同期していないプランの参加者（開いているプランの分は [`Self::room_roster`] で足す）
+    room_people: Vec<raid_room_core::Person>,
     /// 招待のリンクをコピーしたことを、少しのあいだ見せる
     invite_copied: bool,
     start: start::StartForm,

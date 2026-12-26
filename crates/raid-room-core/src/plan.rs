@@ -44,6 +44,10 @@ pub struct Member {
     /// 最大 HP（FF Logs から取り込んだとき）。HP の判定に使う（docs/specs/hp-check.md）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_hp: Option<u32>,
+    /// 枠に入っている、部屋の人の ID（[`crate::Person::id`]）。まだ部屋にいない人・部屋の外の軽減表なら空。
+    /// 名前が変わったのが、改名（同じ人）か交代（違う人）かは、これで決まる（docs/specs/sheet-sync.md の 5.12）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub person: String,
 }
 
 /// ジョブが決まっていない枠のロール
@@ -90,7 +94,7 @@ impl SlotRole {
 impl Member {
     /// ジョブまで決まっている枠
     pub fn with_job(id: impl Into<String>, name: impl Into<String>, job: impl Into<String>) -> Self {
-        Self { id: id.into(), name: name.into(), job: job.into(), slot_role: None, max_hp: None }
+        Self { id: id.into(), name: name.into(), job: job.into(), ..Default::default() }
     }
 
     /// ジョブのロール。ジョブが決まっていなければ枠のロール
@@ -434,7 +438,7 @@ impl Plan {
     /// 枠を足す（ロールだけの枠）。足した枠の ID を返す
     pub fn add_member(&mut self, name: &str, role: Option<SlotRole>) -> String {
         let id = self.new_id("m");
-        self.members.push(Member { id: id.clone(), name: name.to_string(), job: String::new(), slot_role: role, max_hp: None });
+        self.members.push(Member { id: id.clone(), name: name.to_string(), slot_role: role, ..Default::default() });
         id
     }
 
@@ -452,6 +456,34 @@ impl Plan {
         self.members.retain(|m| m.id != member_id);
         self.clear_missing_targets();
         true
+    }
+
+    /// 枠 `from` の割り当て・メモ・対象を枠 `to` に移して、`from` を消す（同じ人の枠が2つできたとき）。
+    /// `to` のジョブで使えないスキルは外れ、その件数を返す
+    pub fn fold_member(&mut self, book: &crate::skill::SkillBook, from: &str, to: &str) -> usize {
+        self.replace_member_ids(&|id| (id == from).then(|| to.to_string()));
+        self.members.retain(|m| m.id != from);
+        self.drop_unusable(book, to)
+    }
+
+    /// 枠の ID を指しているところを直す（枠そのものは変えない）
+    pub(crate) fn replace_member_ids(&mut self, new: &dyn Fn(&str) -> Option<String>) {
+        let Plan { events, placements, comments, .. } = self;
+        let refs = (placements.iter_mut().flat_map(|p| std::iter::once(&mut p.member_id).chain(&mut p.target)))
+            .chain(events.iter_mut().flat_map(|e| &mut e.takers))
+            .chain(comments.iter_mut().filter_map(|c| match &mut c.target {
+                CommentTarget::Member { member, .. } => Some(member),
+                _ => None,
+            }));
+        for r in refs {
+            if let Some(id) = new(r) {
+                *r = id;
+            }
+        }
+        for e in events {
+            let mut seen = HashSet::new();
+            e.takers.retain(|t| seen.insert(t.clone()));
+        }
     }
 
     /// いない枠に向いているスキルを、使う人自身に向ける（シートは、いない人を対象に書けない）

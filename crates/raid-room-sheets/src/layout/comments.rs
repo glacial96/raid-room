@@ -64,7 +64,7 @@ fn comment_target(plan: &Plan, time_text: &str, time: Option<f32>, member: &str)
 }
 
 /// 名前のメンバーの ID。同じ名前がなければ、全角と半角・大文字と小文字の違いは無視して探す（1人に決まるときだけ）
-fn find_member(plan: &Plan, name: &str) -> Option<String> {
+pub(super) fn find_member(plan: &Plan, name: &str) -> Option<String> {
     if let Some(m) = plan.members.iter().find(|m| m.name == name) {
         return Some(m.id.clone());
     }
@@ -172,7 +172,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
             answers.push(Answer { row: ri, to: id.clone(), body: answer.clone() });
         }
         if same_copy {
-            out.warnings.push(Notice::row(IN_COMMENTS, ri, "同じコメントが2行あります。元の行と同じなので、足しませんでした"));
+            out.warnings.push(Notice::row(IN_COMMENTS, ri, "同じコメントが2行あります。元の行と同じなので、追加しませんでした"));
             continue;
         }
         // 新しいコメントと返信を1つの行に書いたら、そのコメントへの返信にする（黙って捨てない）

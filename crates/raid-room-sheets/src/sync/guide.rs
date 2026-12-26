@@ -1,27 +1,15 @@
 //! シートを初めて開いた人が、説明を探さずに使えるようにする部品（docs/specs/sheet-layout.md の「初めて開いた人に」）。
-//! 見えるところに書く短い案内、タブの並び、「担当」タブの自分の列へのリンク。
+//! 見えるところに書く短い案内と、タブの並び。
 
-use raid_room_core::Plan;
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use super::request::*;
+use crate::layout::{Grid, KEY_ROW, cell_str, memo_owner};
 
 /// タブの並びを今の形にした、表示の作り方の版。これより前の版が作ったタブは、1度だけ並べ直す
-pub(super) const ARRANGED_SINCE: u32 = 2;
-/// 「担当」タブの表の見出しの行数: メンバー / 列の名前
-pub(super) const DUTY_TABLE_HEAD: usize = 2;
-/// 「担当」タブの表の上の、見るだけのタブだという案内の行数
-const DUTY_GUIDE_ROWS: usize = 1;
-/// 「担当」タブの、固定する行数
-pub(super) const DUTY_HEAD_ROWS: usize = DUTY_GUIDE_ROWS + DUTY_TABLE_HEAD;
-/// 「担当」タブの左の、メンバーの名前の列。右へ送っても見えるように固定する
-pub(super) const DUTY_INDEX_COLS: usize = 1;
-/// 「担当」タブの、1人ぶんの列の名前。列を足すときは、前の版の幅で読む分けも要る
-pub(super) const DUTY_COLUMNS: [&str; 3] = ["時刻", "スキル", "攻撃"];
-/// 「担当」タブの、1人ぶんの列の数
-pub(super) const DUTY_WIDTH: usize = DUTY_COLUMNS.len();
-/// 「担当」タブのいちばん上の案内。自分の担当を最初に見るタブなので、ここで直すものだと思われやすい
-const DUTY_GUIDE: &str = "直すのは「軽減表」タブで。";
+pub(super) const ARRANGED_SINCE: u32 = 5;
 
 /// 軽減表の「ボスの攻撃」の見出し。見出しは3行ぶんの高さがあるので、空いているところに書き方を出す
 /// （列は隠し行の印で見つけるので、見出しの文は自由に変えてよい）
@@ -42,44 +30,6 @@ pub(super) fn attack_head_style(sheet: i64, row: usize, col: usize) -> Value {
     text_runs(sheet, row, col, vec![json!({ "startIndex": 0, "format": {} }), small])
 }
 
-/// `version` の版（タブの印にある）が書いた「担当」タブの、表の始まり（メンバーの見出しの行, 左の列）。その上と左が、[`frame_duties`] の付けたもの。
-/// 見出しの文字は人が書き換えられるので、文字では探さない
-pub(super) fn duty_corner(version: u32) -> (usize, usize) {
-    // 前の版の表には、上の案内の行と、左の名前の列がない
-    if version < ARRANGED_SINCE { (0, 0) } else { (DUTY_GUIDE_ROWS, DUTY_INDEX_COLS) }
-}
-
-/// 「担当」の表（`table`）に、上の案内の行と、左の名前の列を付ける
-pub(super) fn frame_duties(plan: &Plan, sheet: i64, table: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
-    let blank = || cell("", &Fmt::default());
-    let n_cols = duty_col(plan.members.len());
-    let mut rows = vec![vec![blank(); n_cols]];
-    rows.extend(table.into_iter().map(|r| std::iter::once(blank()).chain(r).collect()));
-    rows.resize(rows.len().max(DUTY_HEAD_ROWS + plan.members.len()), vec![blank(); n_cols]);
-    if let Some(guide) = rows[0].get_mut(DUTY_INDEX_COLS) {
-        *guide = cell(DUTY_GUIDE, &Fmt { fg: Some(DIM_TEXT), size: Some(9), ..Default::default() });
-    }
-    for (i, m) in plan.members.iter().enumerate().filter(|(_, m)| !m.name.is_empty()) {
-        rows[DUTY_HEAD_ROWS + i][0] = duty_link(sheet, i, &m.name);
-    }
-    rows
-}
-
-/// 「担当」タブの、`i` 番目のメンバーの列
-pub(super) fn duty_col(i: usize) -> usize {
-    DUTY_INDEX_COLS + i * DUTY_WIDTH
-}
-
-/// 「担当」タブの左の列の、名前のリンク（押すと、その人の列へ移る）。
-/// 1人3列で横に長く、開いたときに見えるのは2、3人ぶんなので。
-/// 1つのセルに全員のリンクを入れると、押したときに番地だけの一覧が出て、だれのものか分からない
-fn duty_link(sheet: i64, i: usize, name: &str) -> Value {
-    let mut c = cell(name, &Fmt { bold: true, ..Default::default() });
-    let uri = format!("#gid={sheet}&range={}{}", col_name(duty_col(i)), DUTY_HEAD_ROWS - 1);
-    c["userEnteredFormat"]["textFormat"]["link"] = json!({ "uri": uri });
-    c
-}
-
 /// Sheets は文字の位置を UTF-16 で数える
 fn utf16(s: &str) -> usize {
     s.encode_utf16().count()
@@ -91,6 +41,82 @@ fn text_runs(sheet: i64, row: usize, col: usize, runs: Vec<Value>) -> Value {
         "start": { "sheetId": sheet, "rowIndex": row, "columnIndex": col },
         "rows": [{ "values": [{ "textFormatRuns": runs }] }],
         "fields": "textFormatRuns" } })
+}
+
+/// 1人のメモの列のグループ（1人に1つ。「＋」で開く）。閉じているか・外したかは人のものなので、同期しても変えない。初めは閉じておく。
+/// スキルのない人（空き枠）の列は、見出しが見えなくなるので、まとめない
+pub(super) struct Groups {
+    sheet: i64,
+    /// 今あるメモの列の印 → その列だけのグループ（人がほかの列とまとめた・外したなら None）
+    now: HashMap<String, Option<OwnGroup>>,
+    /// 人が作ったグループがあるか
+    others: bool,
+}
+
+struct OwnGroup {
+    /// 端に列を挿入されると、広がっている
+    range: (usize, usize),
+    depth: usize,
+    collapsed: bool,
+}
+
+/// その人のスキルの列があるか
+fn has_skills(keys: &[String], memo: &str) -> bool {
+    let id = memo_owner(memo).flatten().unwrap_or_default();
+    keys.iter().any(|k| k.split_once('|').is_some_and(|k| k.0 == id))
+}
+
+impl Groups {
+    /// `grid` は今のタブの中身
+    pub(super) fn of_notes(existing: Option<&Value>, grid: Option<&Grid>) -> Self {
+        let keys: Vec<String> = grid.and_then(|g| g.get(KEY_ROW)).map(|r| r.iter().map(cell_str).collect()).unwrap_or_default();
+        let index = |g: &Value, k: &str| g["range"][k].as_u64().unwrap_or(0) as usize;
+        let all: Vec<&Value> = existing.and_then(|s| s["columnGroups"].as_array()).into_iter().flatten().collect();
+        let range = |g: &Value| (index(g, "startIndex"), index(g, "endIndex"));
+        let keyed = |(a, b): (usize, usize)| keys.iter().take(b).skip(a).filter(|k| !k.is_empty()).count();
+        let mut now = HashMap::new();
+        for (c, key) in keys.iter().enumerate().filter(|(_, k)| memo_owner(k).flatten().is_some() && has_skills(&keys, k)) {
+            let own = all.iter().find(|g| (range(g).0..range(g).1).contains(&c) && keyed(range(g)) == 1);
+            let depth = |g: &&&Value| g["depth"].as_u64().unwrap_or(1) as usize;
+            let group = own.map(|g| OwnGroup { range: range(g), depth: depth(&g), collapsed: g["collapsed"] == true });
+            now.insert(key.clone(), group);
+        }
+        let ours = now.values().flatten().count();
+        let sheet = existing.map_or(0, |s| s["properties"]["sheetId"].as_i64().unwrap_or(0));
+        Self { sheet, now, others: ours < all.len() }
+    }
+
+    fn range(sheet: i64, (a, b): (usize, usize)) -> Value {
+        json!({ "sheetId": sheet, "dimension": "COLUMNS", "startIndex": a, "endIndex": b })
+    }
+
+    /// 列をそろえる前にグループを外す（`open` で付け直す）。付けたまま端に列を足すと、グループが広がるか、入らない
+    pub(super) fn close(&self, reqs: &mut Vec<Value>) {
+        for g in self.now.values().flatten() {
+            reqs.push(json!({ "deleteDimensionGroup": { "range": Self::range(self.sheet, g.range) } }));
+        }
+    }
+
+    /// 列をそろえたあとに、グループを付け、閉じていたなら閉じる。`keys` は書いた列の印
+    pub(super) fn open(&self, sheet: i64, keys: &[String], reqs: &mut Vec<Value>) {
+        for (c, key) in keys.iter().enumerate().filter(|(_, k)| memo_owner(k).flatten().is_some() && has_skills(keys, k)) {
+            let (depth, collapsed) = match self.now.get(key) {
+                Some(Some(g)) => (g.depth, g.collapsed),
+                Some(None) => continue,
+                // 人のグループの隣に付けると、1つにつながってしまう
+                None if self.others => continue,
+                None => (1, true),
+            };
+            let range = Self::range(sheet, (c, c + 1));
+            reqs.push(json!({ "addDimensionGroup": { "range": range } }));
+            if collapsed {
+                reqs.push(json!({ "updateDimensionGroup": {
+                    "dimensionGroup": { "range": range, "depth": depth, "collapsed": true }, "fields": "collapsed" } }));
+                // 列の幅を決めたときに、出してしまっているので
+                reqs.push(hide(sheet, "COLUMNS", c, c + 1));
+            }
+        }
+    }
 }
 
 /// 新しく作ったタブ（`true`）を、`tabs` の順で1つ前にあるタブのすぐ右へ動かす。`now` は今のタブの並びで、

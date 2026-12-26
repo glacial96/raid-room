@@ -1,25 +1,21 @@
-//! 正本タブと、表示用のタブ（軽減表・コメント・メンバー・担当・日程）の中身を、書き込みの要求にする。通信はしない。
+//! 正本タブと、表示用のタブ（軽減表・日程・メンバー）の中身を、書き込みの要求にする。通信はしない。
 
 use raid_room_core::job::Role;
-use raid_room_core::{Plan, Schedule, SkillBook, format_time};
+use raid_room_core::{Plan, Schedule, format_time};
 use serde_json::{Value, json};
 
 use super::align::Tab;
-use super::guide::{
-    ARRANGED_SINCE, DUTY_COLUMNS, DUTY_HEAD_ROWS, DUTY_INDEX_COLS, DUTY_TABLE_HEAD, DUTY_WIDTH, attack_head, attack_head_style, duty_col,
-    duty_corner,
-};
-use super::paint::DutyPaints;
+use super::guide::{attack_head, attack_head_style};
 use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
-    C_AUTHOR, C_BODY, C_ID, C_MEMBER, C_REPLY, C_REPLY_TO, C_TARGET, C_TIME, COL_DAMAGE, COL_ID, COL_MITIGATION, COL_NAME, COL_PHASE,
-    COL_SNAP, COL_TAG, COL_TIME, COL_TIME_WAS, COL_TYPE, COL_TYPE_ICON, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, Cell, EVERYONE, FIXED_COLS,
-    FIXED_KEYS, HEADER_ROWS, IN_COMMENTS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL, KEY_ROW, Kept, REACH_PARTY, REACH_SELF,
-    REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, comment_row,
-    damage_type_key, duty_rows, free_label, member_label, tag_text,
+    ADD_KEY, ADD_LABEL, COL_DAMAGE, COL_ID, COL_MEMO, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TIME_WAS,
+    COL_TYPE, COL_TYPE_ICON, Cell, FIXED_COLS, FIXED_KEYS, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL, KEY_ROW,
+    Kept, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table,
+    VISIBLE_HEADER_ROWS, damage_type_key, free_label, member_label, memo_owner, note_key, tag_text,
 };
-use crate::member_view::{M_ID, M_JOB, M_NAME, M_SNAP, MEMBER_HEADERS, job_choices, snapshot as member_snapshot};
+use crate::member_view::{job_choices, role_of_label};
+use crate::roster::{R_ID, R_JOB, R_NAME, R_SNAP, ROSTER_HEADERS, Roster};
 use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
 
 /// 手で行を足せるよう、空行を残しておく
@@ -27,7 +23,8 @@ pub(super) const SPARE_ROWS: usize = 40;
 /// メンバーのタブの空行（枠を足す用）
 pub(super) const MEMBER_SPARE_ROWS: usize = 8;
 /// メンバー名の見出しに付ける、書き方の案内
-pub(super) const HOW_TO_FILL: &str = "対象を選ぶスキル（インターベンションなど）は、チェックの代わりに対象のメンバーを選んでください。\n\nメンバーの名前・ジョブ・並び順は「メンバー」タブで直せます。\n\n攻撃と関係ない時刻に入れたいときは、表の下の空いている行の「時間」に 1:23 のように書いて、チェックを入れてください。\n\n細かい時刻（何秒前か）はアプリで直せます。チェックの行を変えなければ、アプリで決めた時刻のまま残ります。\n\n同期すると、行は時刻順に並べ直されます（足した行も、その時刻の場所に移ります）。同期の直後は、行番号ではなく攻撃の名前と時間で探してください。";
+pub(super) const HOW_TO_FILL: &str =
+    "選び直すと、この軽減表の参加者が替わります。空にすると外れます。\n使えないスキルのチェックは外れ、元の人に戻しても戻りません。";
 /// スキルのアイコン（FF Logs の画像配信）と、物理 / 魔法のアイコン
 pub(super) const ICON_BASE: &str = "https://assets.rpglogs.com/img/ff/abilities/";
 pub(super) const PHYSICAL_ICON: &str = "https://xivapi.com/i/060000/060011.png";
@@ -119,10 +116,15 @@ pub(super) fn kept_cell(value: &str, reason: &str) -> Value {
 
 // ─── 書き出し ───
 
-pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &SheetEdits, reqs: &mut Vec<Value>) {
+/// `choices` は、参加者の見出しで選べるもの
+pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, t: &Table, edits: &SheetEdits, reqs: &mut Vec<Value>) {
     let kept = &edits.kept;
     let sheet = tab.id;
-    let n_cols = FIXED_COLS + t.columns.len();
+    let keys = t.keys();
+    let n_cols = keys.len();
+    // 人を足す列（いちばん右）
+    let add = n_cols - 1;
+    let col_of = |key: &str| keys.iter().position(|k| k == key);
     let n_rows = HEADER_ROWS + t.rows.len();
     let end = tab.end;
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
@@ -136,6 +138,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     fixed_heads[COL_TAG] = "区分";
     fixed_heads[COL_DAMAGE] = "ダメージ";
     fixed_heads[COL_MITIGATION] = "軽減";
+    fixed_heads[COL_MEMO] = "メモ";
     // 見出し: 1行目 メンバー名 / 2行目 アイコン / 3行目 スキル名 / 4〜9行目（非表示）列キーと式が使う値
     // 固定列の見出しは3行を結合するので、文字は結合の左上（1行目）に書く
     let mut hdr: Vec<Vec<Value>> = vec![
@@ -156,6 +159,9 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     hdr[0][COL_MITIGATION]["note"] = json!(
         "全体に効く軽減を合わせた値。バリアは含みません。\nT強は、受けるタンク本人への軽減も含めた値（2人なら低いほう）。\n受ける人は、攻撃の名前のメモに出ます。なければ、軽減の厚いタンクの値です。"
     );
+    hdr[0][COL_MEMO]["note"] = json!(
+        "書くと、その行の攻撃へのコメントになります。いちばん上の行は、この軽減表の全体へのコメントです。\n1人のメモは、その人のスキルの右の「＋」で開きます。"
+    );
     hdr[0][COL_DAMAGE]["note"] = json!("ログで一番大きかったダメージ（軽減前ではありません）");
     let mut hidden: Vec<Vec<Value>> =
         (0..HEADER_ROWS - VISIBLE_HEADER_ROWS).map(|_| (0..FIXED_COLS).map(|_| cell("", &plain)).collect()).collect();
@@ -164,17 +170,30 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         hidden[0][i] = cell(k, &plain);
     }
     let mut prev_member = "";
-    for c in &t.columns {
-        let first = c.member_id != prev_member;
-        prev_member = &c.member_id;
-        let mut head_cell = cell(
-            if first { c.member_label.as_str() } else { "" },
-            &Fmt { bg: Some(role_color(c.role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() },
-        );
+    // 参加者の見出し（その人のいちばん左の列に書く）
+    let head_of = |label: &str, role: Option<Role>, first: bool| {
+        let style = Fmt { bg: Some(role_color(role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
+        let mut c = cell(if first { label } else { "" }, &style);
         if first {
-            head_cell["note"] = json!(HOW_TO_FILL);
+            c["note"] = json!(HOW_TO_FILL);
         }
-        hdr[0].push(head_cell);
+        c
+    };
+    for key in &keys[FIXED_COLS..add] {
+        if let Some(Some(id)) = memo_owner(key) {
+            // その人のメモの列。軽減率の式がまとめて読む範囲に入るので、効果のないスキルとして 0 を書く
+            let role = plan.member(id).and_then(|m| m.role());
+            hdr[0].push(head_of(&member_label(plan, id), role, prev_member != id));
+            hdr[1].push(cell("", &Fmt { bg: Some(role_pastel(role)), ..Default::default() }));
+            hdr[2].push(cell("メモ", &Fmt { bg: Some(role_pastel(role)), center: true, valign_bottom: true, ..Default::default() }));
+            hidden[0].push(cell(key, &plain));
+            hidden[1..5].iter_mut().for_each(|r| r.push(number(0.0, json!({}))));
+            hidden[5].push(cell(id, &plain));
+            continue;
+        }
+        let Some(c) = t.columns.iter().find(|c| c.key == *key) else { continue };
+        hdr[0].push(head_of(&c.member_label, c.role, c.member_id != prev_member));
+        prev_member = &c.member_id;
         hdr[1].push(match &c.icon {
             Some(f) => formula(
                 &format!("=IMAGE(\"{ICON_BASE}{f}\")"),
@@ -193,6 +212,9 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
                 ..Default::default()
             },
         ));
+        if c.targeted() {
+            hdr[2].last_mut().expect("今足した")["note"] = json!("チェックの代わりに、対象のメンバーを選んでください。");
+        }
         hidden[0].push(cell(&c.key, &plain));
         hidden[1].push(number(c.duration as f64, json!({})));
         hidden[2].push(number(c.physical as f64, json!({})));
@@ -200,10 +222,27 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         hidden[4].push(number(c.reach as f64, json!({})));
         hidden[5].push(cell(&c.member_id, &plain));
     }
+    hdr[0].push(cell(ADD_LABEL, &Fmt { fg: Some(DIM_TEXT), center: true, ..Default::default() }));
+    hdr[0][add]["note"] = json!("選ぶと、この軽減表に入ります。部屋にいない人は、先に「メンバー」のシートに追加してください。");
+    hdr[1..].iter_mut().for_each(|r| r.push(cell("", &plain)));
+    hidden[0].push(cell(ADD_KEY, &plain));
+    hidden[1..].iter_mut().for_each(|r| r.push(cell("", &plain)));
+    let first_col = |m: &str| t.columns.iter().position(|c| c.member_id == m).map(|i| t.skill_col(i)).or_else(|| col_of(&note_key(m)));
+    // 読めなかった見出し
+    for k in kept {
+        let Kept::Head { member, value, reason } = k else { continue };
+        let at = match member {
+            Some(m) => first_col(m),
+            None => Some(add),
+        };
+        if let Some(c) = at {
+            hdr[0][c] = kept_cell(value, reason);
+        }
+    }
     let mut rows = hdr;
     rows.extend(hidden);
 
-    let (first, last) = (col_name(FIXED_COLS), col_name(n_cols - 1));
+    let (first, last) = (col_name(FIXED_COLS), col_name(add - 1));
     let tanks: Vec<(&str, &str)> = plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.as_str(), m.name.as_str())).collect();
     let center = json!({ "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE" });
     let mut phase_starts = Vec::new();
@@ -301,24 +340,38 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
             }
             None => out[COL_NAME] = cell(free_label(row.time), &Fmt { fg: Some(DIM_TEXT), ..Default::default() }),
         }
+        let memo = |key: &str| {
+            let m = t.memos[ri].get(key).cloned().unwrap_or_default();
+            let mut c = cell(&m.shown.map(|s| s.text).unwrap_or_default(), &Fmt { wrap: true, size: Some(9), ..Default::default() });
+            if !m.more.is_empty() {
+                c["note"] = json!(m.more);
+            }
+            c
+        };
+        out[COL_MEMO] = memo(FIXED_KEYS[COL_MEMO]);
         // 行ごと消されて戻した行に、消すときのやり方を書く（次に書くときには消える）
         if was_deleted(edits, IN_MITIGATION, &row.id) {
             mark_returned(&mut out[COL_NAME], if event.is_some() { DELETE_ATTACK } else { DELETE_FREE_ROW });
         }
-        out.extend(t.cells[ri].iter().zip(&t.columns).map(|(v, c)| match v {
-            Cell::Checked => boolean(true),
-            Cell::Target(name) => json!({ "userEnteredValue": { "stringValue": name } }),
-            Cell::Empty if c.targeted() => json!({}),
-            Cell::Empty => boolean(false),
-        }));
+        out.resize(n_cols, json!({}));
+        for (i, (v, c)) in t.cells[ri].iter().zip(&t.columns).enumerate() {
+            out[t.skill_col(i)] = match v {
+                Cell::Checked => boolean(true),
+                Cell::Target(name) => json!({ "userEnteredValue": { "stringValue": name } }),
+                Cell::Empty if c.targeted() => json!({}),
+                Cell::Empty => boolean(false),
+            };
+        }
+        for id in &t.notes {
+            if let Some(c) = col_of(&note_key(id)) {
+                out[c] = memo(&note_key(id));
+            }
+        }
         // 読み取れなかった値は、消さずに書き戻す（理由はセルのメモに）
         for k in kept {
             if let Kept::Cell { row_id, key, value, reason } = k
                 && *row_id == row.id
-                && let Some(ci) = FIXED_KEYS
-                    .iter()
-                    .position(|f| f == key)
-                    .or_else(|| t.columns.iter().position(|c| &c.key == key).map(|i| FIXED_COLS + i))
+                && let Some(ci) = col_of(key)
             {
                 out[ci] = kept_cell(value, reason);
             }
@@ -335,17 +388,19 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         out[COL_TIME] = json!({ "userEnteredValue": { "stringValue": time_text } });
         out[COL_NAME] = json!({ "userEnteredValue": { "stringValue": name } });
         for (key, value) in cells {
-            if let Some(ci) = FIXED_KEYS.iter().position(|k| k == key) {
-                out[ci] = json!({ "userEnteredValue": { "stringValue": value } });
-            } else if let Some(ci) = t.columns.iter().position(|c| &c.key == key) {
-                let member_name = t.columns[ci].targeted() && plan.members.iter().any(|m| &m.name == value);
-                out[FIXED_COLS + ci] = if value == "TRUE" {
+            let Some(ci) = col_of(key) else { continue };
+            let skill = t.columns.iter().find(|c| &c.key == key);
+            if let Some(skill) = skill {
+                let member_name = skill.targeted() && plan.members.iter().any(|m| &m.name == value);
+                out[ci] = if value == "TRUE" {
                     boolean(true)
                 } else if member_name {
                     json!({ "userEnteredValue": { "stringValue": value } })
                 } else {
                     kept_cell(value, reason)
                 };
+            } else {
+                out[ci] = json!({ "userEnteredValue": { "stringValue": value } });
             }
         }
         put_row(&mut rows, tab.place(*row), out);
@@ -360,34 +415,46 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 0, VISIBLE_HEADER_ROWS, c, c1), "mergeType": "MERGE_ALL" } }));
     }
     let d0 = HEADER_ROWS + 1;
-    let mut start = 0;
-    for i in 1..=t.columns.len() {
-        if i == t.columns.len() || t.columns[i].member_id != t.columns[start].member_id {
-            let (c0, c1) = (FIXED_COLS + start, FIXED_COLS + i);
-            if i - start > 1 {
-                reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 0, 1, c0, c1), "mergeType": "MERGE_ALL" } }));
-            }
-            // メンバーの区切り線
-            reqs.push(json!({ "updateBorders": {
-                "range": grid_range(sheet, 0, end, c0, c1),
-                "left": { "style": "SOLID_MEDIUM", "color": rgb(0x9aa3b2) } } }));
-            // 使う行は濃く、効果が続く行は薄く塗る（条件付き書式。式は範囲の左上のセルを基準に書くので、
-            // 対象を選ぶ列とチェックの列で式を分け、同じ種類が並ぶところごとに付ける）
-            let role = t.columns[start].role;
-            let mut c = c0;
-            for run in t.columns[start..i].chunk_by(|a, b| a.targeted() == b.targeted()) {
-                let (dark, light) = use_colors(&col_name(c), d0, end, run[0].targeted().then_some(&plan.members));
-                for (at, formula, color) in [(0, dark, role_color(role)), (1, light, role_pastel(role))] {
-                    reqs.push(json!({ "addConditionalFormatRule": { "index": at, "rule": {
-                        "ranges": [grid_range(sheet, HEADER_ROWS, end, c, c + run.len())],
-                        "booleanRule": {
-                            "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": formula }] },
-                            "format": { "backgroundColor": rgb(color) } } } } }));
-                }
-                c += run.len();
-            }
-            start = i;
+    let names: Vec<Value> = plan.members.iter().map(|m| json!({ "userEnteredValue": m.name })).collect();
+    for id in &t.notes {
+        let own: Vec<_> = t.columns.iter().filter(|c| c.member_id == *id).collect();
+        let (Some(c0), Some(note)) = (first_col(id), col_of(&note_key(id))) else { continue };
+        if note > c0 {
+            reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 0, 1, c0, note + 1), "mergeType": "MERGE_ALL" } }));
         }
+        // メンバーの区切り線
+        reqs.push(json!({ "updateBorders": {
+            "range": grid_range(sheet, 0, end, c0, note + 1),
+            "left": { "style": "SOLID_MEDIUM", "color": rgb(0x9aa3b2) } } }));
+        // 使う行は濃く、効果が続く行は薄く塗る（条件付き書式。式は範囲の左上のセルを基準に書くので、
+        // 対象を選ぶ列とチェックの列で式を分け、同じ種類が並ぶところごとに付ける）
+        let mut c = c0;
+        for run in own.chunk_by(|a, b| a.targeted() == b.targeted()) {
+            let (role, targeted) = (run[0].role, run[0].targeted());
+            let (dark, light) = use_colors(&col_name(c), d0, end, targeted.then_some(&plan.members));
+            for (at, formula, color) in [(0, dark, role_color(role)), (1, light, role_pastel(role))] {
+                reqs.push(json!({ "addConditionalFormatRule": { "index": at, "rule": {
+                    "ranges": [grid_range(sheet, HEADER_ROWS, end, c, c + run.len())],
+                    "booleanRule": {
+                        "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": formula }] },
+                        "format": { "backgroundColor": rgb(color) } } } } }));
+            }
+            // チェックボックス（手で足す行にも）。対象を選ぶ列はメンバーのプルダウン
+            let rule = if targeted {
+                json!({ "condition": { "type": "ONE_OF_LIST", "values": names }, "strict": true, "showCustomUi": true })
+            } else {
+                json!({ "condition": { "type": "BOOLEAN" } })
+            };
+            reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, HEADER_ROWS, end, c, c + run.len()), "rule": rule } }));
+            c += run.len();
+        }
+        if note > c0 {
+            // メモを閉じていても、見出しの名前とジョブが読める幅に（スキルの少ない人のため。32 はプルダウンの矢印と余白）
+            let head: u32 = member_label(plan, id).chars().map(|c| if c.is_ascii() { 8 } else { 13 }).sum::<u32>() + 32;
+            reqs.push(col_width(sheet, c0, note, head.div_ceil((note - c0) as u32).max(28)));
+        }
+        reqs.push(col_width(sheet, note, note + 1, 130));
+        reqs.push(text_format(grid_range(sheet, HEADER_ROWS, end, note, note + 1)));
     }
     // 軽減が足りない攻撃（全体・T強）を赤く
     if !strong_rows.is_empty() {
@@ -407,20 +474,24 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     reqs.push(json!({ "repeatCell": { "range": grid_range(sheet, n_rows, end, COL_TIME, COL_TIME + 1),
         "cell": { "userEnteredFormat": { "numberFormat": { "type": "TIME", "pattern": "[h]:mm" }, "horizontalAlignment": "CENTER" } },
         "fields": "userEnteredFormat(numberFormat,horizontalAlignment)" } }));
-    // チェックボックス（手で足す行にも）。対象を選ぶ列はメンバーのプルダウン
-    let names: Vec<Value> = plan.members.iter().map(|m| json!({ "userEnteredValue": m.name })).collect();
-    let mut c0 = 0;
-    for i in 1..=t.columns.len() {
-        if i == t.columns.len() || t.columns[i].targeted() != t.columns[c0].targeted() {
-            let rule = if t.columns[c0].targeted() {
-                json!({ "condition": { "type": "ONE_OF_LIST", "values": names }, "strict": true, "showCustomUi": true })
-            } else {
-                json!({ "condition": { "type": "BOOLEAN" } })
-            };
-            reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, HEADER_ROWS, end, FIXED_COLS + c0, FIXED_COLS + i), "rule": rule } }));
-            c0 = i;
+    // 参加者の見出しのプルダウン。前の名前のままの人もいるので、一覧にない文字も受け付ける
+    let mut people = choices.to_vec();
+    for l in t.notes.iter().map(|m| member_label(plan, m)) {
+        if !people.contains(&l) {
+            people.push(l);
         }
     }
+    let people: Vec<Value> = people.iter().map(|p| json!({ "userEnteredValue": p })).collect();
+    if !people.is_empty() {
+        // 右端は、初めから書いてある文字も候補に入れる（入れないと、何もしていないのに「無効」の赤い三角が付く）
+        let add = [vec![json!({ "userEnteredValue": ADD_LABEL })], people.clone()].concat();
+        for (from, to, values) in [(FIXED_COLS, n_cols - 1, people), (n_cols - 1, n_cols, add)] {
+            reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 0, 1, from, to),
+                "rule": { "condition": { "type": "ONE_OF_LIST", "values": values }, "strict": false, "showCustomUi": true } } }));
+        }
+    }
+    // 「2:15」とだけ書いたメモも、時刻の数に変えられず、書いたとおりに読めるように
+    reqs.push(text_format(grid_range(sheet, HEADER_ROWS, end, COL_MEMO, COL_MEMO + 1)));
     // 種類・区分のプルダウン（手で足す行にも）
     for (col, values) in [(COL_TYPE, &TYPES), (COL_TAG, &TAGS)] {
         reqs.push(json!({ "setDataValidation": {
@@ -437,26 +508,36 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     reqs.push(col_width(sheet, COL_TAG, COL_TAG + 1, 56));
     reqs.push(col_width(sheet, COL_DAMAGE, COL_DAMAGE + 1, 72));
     reqs.push(col_width(sheet, COL_MITIGATION, COL_MITIGATION + 1, 52));
-    reqs.push(col_width(sheet, FIXED_COLS, n_cols, 28));
+    reqs.push(col_width(sheet, COL_MEMO, COL_MEMO + 1, 210));
+    reqs.push(col_width(sheet, add, n_cols, 100));
     reqs.push(row_height(sheet, 1, 2, 28));
     reqs.push(row_height(sheet, 2, 3, 150));
     reqs.push(hide(sheet, "COLUMNS", COL_ID, COL_TIME_WAS + 1));
     reqs.push(hide(sheet, "ROWS", KEY_ROW, HEADER_ROWS));
     // アプリが管理する部分は、編集時に警告を出す
     reqs.push(protect(grid_range(sheet, 0, end, COL_ID, COL_TIME_WAS + 1), "行のID と書き出したときの値（アプリが管理します）"));
-    reqs.push(protect(grid_range(sheet, 0, HEADER_ROWS, 0, n_cols), "見出し（アプリが管理します）"));
+    reqs.push(protect(grid_range(sheet, 0, 1, 0, FIXED_COLS), "見出し（アプリが管理します）"));
+    // 1人のメモの列は除く。保護された列があると、グループを開くだけで警告が出るため
+    let mut from = 0;
+    let notes = keys.iter().enumerate().filter(|(_, k)| matches!(memo_owner(k), Some(Some(_)))).map(|(c, _)| c);
+    for to in notes.chain([n_cols]) {
+        if from < to {
+            reqs.push(protect(grid_range(sheet, 1, HEADER_ROWS, from, to), "見出し（アプリが管理します）"));
+        }
+        from = to + 1;
+    }
     // フェーズ、攻撃の名前・時間・種類・区分は直せる。ダメージ・軽減率はアプリが管理する
     reqs.push(protect(
         grid_range(sheet, HEADER_ROWS, n_rows, COL_TYPE_ICON, COL_TYPE_ICON + 1),
         "物理 / 魔法のアイコン（右の欄で選び直せます）",
     ));
-    reqs.push(protect(grid_range(sheet, HEADER_ROWS, n_rows, COL_DAMAGE, FIXED_COLS), "ダメージと軽減率（アプリが管理します）"));
+    reqs.push(protect(grid_range(sheet, HEADER_ROWS, n_rows, COL_DAMAGE, COL_MITIGATION + 1), "ダメージと軽減率（アプリが管理します）"));
 }
 
 // 行ごと消されて戻した行に書く、消すときのやり方
 const DELETE_ATTACK: &str = "行を戻しました。攻撃は、名前を消すと消えます";
-const DELETE_FREE_ROW: &str = "行を戻しました。スキルは、チェックを外すと消えます";
-const DELETE_MEMBER: &str = "行を戻しました。枠は、名前を消すと消えます";
+const DELETE_FREE_ROW: &str = "行を戻しました。チェックを外し、メモを消すと、行も消えます";
+const DELETE_MEMBER: &str = "行を戻しました。部屋から外すときは、名前を消してください";
 
 fn was_deleted(edits: &SheetEdits, tab: &str, id: &str) -> bool {
     edits.deleted_rows.iter().any(|(t, r)| *t == tab && r == id)
@@ -469,7 +550,7 @@ fn mark_returned(cell: &mut Value, how: &str) {
 }
 
 /// 行ごと消されて戻した行を、アプリで知らせる文（書く表にある行だけ。アプリでも消したものは戻らない）
-pub(super) fn deleted_row_notes(plan: &Plan, t: &Table, edits: &SheetEdits) -> Vec<String> {
+pub(super) fn deleted_row_notes(plan: &Plan, roster: &Roster, t: &Table, edits: &SheetEdits) -> Vec<String> {
     let (mut attacks, mut free) = (Vec::new(), Vec::new());
     for r in t.rows.iter().filter(|r| was_deleted(edits, IN_MITIGATION, &r.id)) {
         match &r.kind {
@@ -477,7 +558,7 @@ pub(super) fn deleted_row_notes(plan: &Plan, t: &Table, edits: &SheetEdits) -> V
             RowKind::Free => free.push(format!(" {}", format_time(r.time))),
         }
     }
-    let members = plan.members.iter().filter(|m| was_deleted(edits, IN_MEMBERS, &m.id)).map(|m| format!("「{}」", m.name)).collect();
+    let members = roster.rows.iter().filter(|r| was_deleted(edits, IN_MEMBERS, &r.id)).map(|r| format!("「{}」", r.name)).collect();
     let note = |(tab, names, how): (&str, Vec<String>, &str)| {
         let more = if names.len() > 3 { format!(" ほか {}件", names.len() - 3) } else { String::new() };
         let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join("、");
@@ -524,150 +605,43 @@ fn kept_lines(kept: &[Kept], tab: &Tab, name: &str, headers: &[&str]) -> Vec<(us
         .collect()
 }
 
-/// コメントを、タブに書く順に: 時刻の順に並べ、返信は返信先のすぐ後ろに置く
-pub(super) fn comments_in_order<'a>(plan: &'a Plan, book: &SkillBook) -> Vec<&'a raid_room_core::Comment> {
-    let mut roots: Vec<_> = plan.comments.iter().filter(|c| c.reply_to.is_none()).collect();
-    let sort_time = |c: &&raid_room_core::Comment| crate::layout::parse_time(&comment_row(plan, book, c)[C_TIME]).unwrap_or(-1.0);
-    roots.sort_by(|a, b| sort_time(a).total_cmp(&sort_time(b)));
-    roots.into_iter().flat_map(|r| std::iter::once(r).chain(plan.replies_to(&r.id))).collect()
-}
-
-pub(super) fn comment_tab_requests(plan: &Plan, book: &SkillBook, tab: &mut Tab, kept: &[Kept], reqs: &mut Vec<Value>) {
-    let (sheet, end) = (tab.id, tab.end);
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, ..Default::default() };
-    let mut rows = vec![COMMENT_HEADERS.iter().chain(COMMENT_SNAP_HEADERS.iter()).map(|h| cell(h, &head)).collect::<Vec<_>>()];
-    // 開いたときに選ばれるセルなので、このメモは開いた人に最初から見える
-    rows[0][C_TIME]["note"] = json!("空いている行の「内容」に書くと増えます。\n攻撃のことなら、時刻（例: 1:23）も書きます。");
-    rows[0][C_MEMBER]["note"] = json!("メンバーを選ぶとその人へのメモ、「全体」なら近い時刻のボスの攻撃へのコメントになります。");
-    rows[0][C_BODY]["note"] = json!("内容か行を消すと、コメントも削除されます。");
-    rows[0][C_REPLY]["note"] = json!("次の同期で、下の行に移ります。\n名前は、移ったあとに「書いた人」で直せます。");
-    for c in comments_in_order(plan, book) {
-        let r = comment_row(plan, book, c);
-        let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };
-        let mut row: Vec<Value> = r.iter().map(|v| cell(v, &Fmt::default())).collect();
-        for c in [C_ID, C_TARGET, C_REPLY_TO] {
-            row[c] = cell(&r[c], &dim);
-        }
-        row[C_TIME] = cell(&r[C_TIME], &Fmt { center: true, ..Default::default() });
-        for c in [C_BODY, C_REPLY] {
-            row[c] = cell(&r[c], &Fmt { wrap: true, ..Default::default() });
-        }
-        // 書き出したときの値（非表示。読むときに比べる）
-        row.extend([C_TIME, C_MEMBER, C_BODY, C_AUTHOR].map(|c| cell(&r[c], &Fmt::default())));
-        put_kept_cells(&mut row, kept, &c.id, &COMMENT_HEADERS);
-        rows.push(row);
-    }
-    for (at, row) in kept_lines(kept, tab, IN_COMMENTS, &COMMENT_HEADERS) {
-        put_row(&mut rows, at, row);
-    }
-    tab.write(rows, reqs);
-    // 「2:15」とだけ書いた返信も、時刻の数に変えられず、書いたとおりに読めるように
-    reqs.extend([C_TIME, C_BODY, C_REPLY].map(|c| text_format(grid_range(sheet, 1, end, c, c + 1))));
-    for (c, px) in [(C_TIME, 60), (C_MEMBER, 80), (C_TARGET, 170), (C_BODY, 380), (C_AUTHOR, 125), (C_REPLY, 260)] {
-        reqs.push(col_width(sheet, c, c + 1, px));
-    }
-    reqs.push(fit_rows(sheet, 1, end));
-    let n_cols = COMMENT_HEADERS.len() + COMMENT_SNAP_HEADERS.len();
-    reqs.push(hide(sheet, "COLUMNS", C_ID, C_ID + 1));
-    reqs.push(hide(sheet, "COLUMNS", C_REPLY_TO, n_cols));
-    let mut names = vec![json!({ "userEnteredValue": EVERYONE })];
-    names.extend(plan.members.iter().map(|m| json!({ "userEnteredValue": m.name })));
-    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, C_MEMBER, C_MEMBER + 1),
-        "rule": { "condition": { "type": "ONE_OF_LIST", "values": names }, "strict": false, "showCustomUi": true } } }));
-    reqs.push(protect(grid_range(sheet, 0, end, C_ID, C_ID + 1), "コメントのID（アプリが管理します）"));
-    reqs.push(protect(grid_range(sheet, 0, end, C_TARGET, C_TARGET + 1), "対象（アプリが表示します）"));
-    reqs.push(protect(grid_range(sheet, 0, end, C_REPLY_TO, n_cols), "返信先のID と書き出したときの値（アプリが管理します）"));
-}
-
-/// メンバーのタブ: 1行 = 1つの枠（名前とジョブ）
-pub(super) fn member_tab_requests(plan: &Plan, tab: &mut Tab, edits: &SheetEdits, reqs: &mut Vec<Value>) {
+/// メンバーのタブ: 1行 = 1人（名前と、ふだんのジョブ）
+pub(super) fn roster_tab_requests(roster: &Roster, tab: &mut Tab, edits: &SheetEdits, reqs: &mut Vec<Value>) {
     let kept = &edits.kept;
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
-    let mut header: Vec<Value> = MEMBER_HEADERS.iter().map(|h| cell(h, &head)).collect();
-    header[M_NAME]["note"] = json!(
-        "名前は直せます。空いている行に名前を書くと枠が増え、名前を消すと枠が消えます（その枠のスキルとメモも消えます）。\n行の順が、軽減表の並び順になります。"
+    let mut header: Vec<Value> = ROSTER_HEADERS.iter().map(|h| cell(h, &head)).collect();
+    // メモは左上の見出しに付けると、開いたときに勝手に出て、上の人たちに重なる
+    header[R_JOB]["note"] = json!(
+        "空いている行に書くと増えます。名前を消すと、すべての軽減表から外れ、スキルとメモも消えます。\nジョブを変えると、使えないスキルは外れます。"
     );
-    header[M_JOB]["note"] = json!(
-        "ジョブを選び直すと、新しいジョブで使えないスキルは、次の同期で軽減表から外れます。\n決まっていない枠は「タンク（未定）」や「空き」を選んでください。"
-    );
-    let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };
     let mut rows = vec![header];
-    for (i, m) in plan.members.iter().enumerate() {
-        let mut out = vec![json!({}); MEMBER_HEADERS.len()];
-        out[M_ID] = cell(&m.id, &dim);
-        out[M_SNAP] = cell(&member_snapshot(i, m), &dim);
-        out[M_NAME] =
-            cell(&m.name, &Fmt { bg: Some(role_color(m.role())), fg: Some(WHITE), bold: true, center: true, ..Default::default() });
-        out[M_JOB] = cell(&m.job_label(), &Fmt { bg: Some(role_pastel(m.role())), center: true, ..Default::default() });
-        put_kept_cells(&mut out, kept, &m.id, &MEMBER_HEADERS);
-        if was_deleted(edits, IN_MEMBERS, &m.id) {
-            mark_returned(&mut out[M_NAME], DELETE_MEMBER);
+    let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };
+    for r in roster.shown() {
+        let role = role_of_label(&r.job);
+        let mut out = vec![
+            cell(&r.id, &dim),
+            cell(&r.snapshot(), &dim),
+            cell(&r.name, &Fmt { bg: Some(role_color(role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() }),
+            cell(&r.job, &Fmt { bg: Some(role_pastel(role)), center: true, ..Default::default() }),
+        ];
+        put_kept_cells(&mut out, kept, &r.id, &ROSTER_HEADERS);
+        if was_deleted(edits, IN_MEMBERS, &r.id) {
+            mark_returned(&mut out[R_NAME], DELETE_MEMBER);
         }
         rows.push(out);
     }
-    for (at, row) in kept_lines(kept, tab, IN_MEMBERS, &MEMBER_HEADERS) {
+    for (at, row) in kept_lines(kept, tab, IN_MEMBERS, &ROSTER_HEADERS) {
         put_row(&mut rows, at, row);
     }
     tab.write(rows, reqs);
-    reqs.push(text_format(grid_range(sheet, 1, end, M_NAME, M_JOB + 1)));
+    reqs.push(text_format(grid_range(sheet, 1, end, R_NAME, R_JOB + 1)));
     let jobs: Vec<Value> = job_choices().iter().map(|j| json!({ "userEnteredValue": j })).collect();
-    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, M_JOB, M_JOB + 1),
+    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, R_JOB, R_JOB + 1),
         "rule": { "condition": { "type": "ONE_OF_LIST", "values": jobs }, "strict": true, "showCustomUi": true } } }));
-    reqs.push(col_width(sheet, M_NAME, M_NAME + 1, 160));
-    reqs.push(col_width(sheet, M_JOB, M_JOB + 1, 160));
-    reqs.push(hide(sheet, "COLUMNS", M_ID, M_SNAP + 1));
-    reqs.push(protect(grid_range(sheet, 0, end, M_ID, M_SNAP + 1), "枠の ID と書き出したときの値（アプリが管理します）"));
-}
-
-/// 「担当」タブの中身（[`duty_tab_requests`] で書く。人が書いたものを見分けるのにも使う）
-pub(super) fn duty_cells(plan: &Plan, book: &SkillBook) -> Vec<Vec<Value>> {
-    let duties = duty_rows(plan, book);
-    let n_rows = duties.iter().map(|(_, r)| r.len()).max().unwrap_or(0);
-    let mut grid: Vec<Vec<Value>> = vec![Vec::new(); DUTY_TABLE_HEAD + n_rows];
-    let sub = Fmt { fg: Some(DIM_TEXT), size: Some(9), ..Default::default() };
-    for (mid, rows) in &duties {
-        let role = plan.member(mid).and_then(|m| m.role());
-        let head = Fmt { bg: Some(role_color(role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
-        grid[0].push(cell(&member_label(plan, mid), &head));
-        grid[0].push(cell("", &head));
-        grid[0].push(cell("", &head));
-        grid[1].extend(DUTY_COLUMNS.iter().map(|h| cell(h, &sub)));
-        for i in 0..n_rows {
-            let r = rows.get(i);
-            grid[DUTY_TABLE_HEAD + i]
-                .push(cell(&r.map(|r| format_time(r.time)).unwrap_or_default(), &Fmt { center: true, ..Default::default() }));
-            grid[DUTY_TABLE_HEAD + i].push(cell(r.map(|r| r.skill.as_str()).unwrap_or(""), &Fmt { bold: true, ..Default::default() }));
-            grid[DUTY_TABLE_HEAD + i]
-                .push(cell(r.map(|r| r.attack.as_str()).unwrap_or(""), &Fmt { fg: Some(DIM_TEXT), ..Default::default() }));
-        }
-    }
-    grid
-}
-
-/// 担当タブ: メンバーごとに「時刻・スキル・攻撃」の3列を横に並べる（読むだけ。読み込みでは使わない）。
-/// 毎回作り直すので、人が付けた色やメモ（`paints`）は、同じ担当の行に付け直す
-/// `grid` は案内の行と名前の列まで付けたもの（[`frame_duties`]）
-pub(super) fn duty_tab_requests(plan: &Plan, mut grid: Vec<Vec<Value>>, sheet: i64, paints: &DutyPaints, reqs: &mut Vec<Value>) {
-    let (n_rows, n_cols) = (grid.len(), duty_col(plan.members.len()));
-    paints.put_on(&mut grid, duty_corner(ARRANGED_SINCE));
-    reqs.push(write_rows(sheet, grid));
-    if n_cols > DUTY_INDEX_COLS {
-        reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 0, 1, DUTY_INDEX_COLS, n_cols), "mergeType": "MERGE_ALL" } }));
-    }
-    reqs.push(col_width(sheet, 0, DUTY_INDEX_COLS, 136));
-    for c in (0..plan.members.len()).map(duty_col) {
-        reqs.push(json!({ "mergeCells": { "range": grid_range(sheet, 1, 2, c, c + DUTY_WIDTH), "mergeType": "MERGE_ALL" } }));
-        reqs.push(col_width(sheet, c, c + 1, 52));
-        // 最長のスキル名（「エウクラシア・プログノシスII」など）が切れない幅
-        reqs.push(col_width(sheet, c + 1, c + 2, 200));
-        reqs.push(col_width(sheet, c + 2, c + 3, 170));
-        reqs.push(json!({ "updateBorders": {
-            "range": grid_range(sheet, 1, n_rows, c, c + DUTY_WIDTH),
-            "left": { "style": "SOLID_MEDIUM", "color": rgb(0x9aa3b2) } } }));
-    }
-    reqs.push(text_format(grid_range(sheet, DUTY_HEAD_ROWS, n_rows, 0, n_cols)));
-    reqs.push(protect(json!({ "sheetId": sheet }), "アプリが作る一覧です（編集は「軽減表」タブで）"));
+    reqs.push(col_width(sheet, R_NAME, R_JOB + 1, 150));
+    reqs.push(hide(sheet, "COLUMNS", R_ID, R_SNAP + 1));
+    reqs.push(protect(grid_range(sheet, 0, end, R_ID, R_SNAP + 1), "メンバーの ID と書き出したときの値（アプリが管理します）"));
 }
 
 // ─── 正本タブ ───

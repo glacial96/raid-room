@@ -8,7 +8,7 @@ use super::people_tests::{YELLOW, attacks, bg, copy_row, mine, row_of};
 use super::race_tests::{assert_settled, attack_row, start};
 use super::*;
 use crate::layout::{COL_TAG, COL_TIME};
-use crate::member_view::M_NAME;
+use crate::roster::R_NAME;
 use crate::schedule_view::S_DATE;
 
 /// 練習日・攻撃・枠の行をコピーして上に貼り、写しの日付などを直し、下の元の行でも別のところを直した。元のものは残る
@@ -24,12 +24,12 @@ fn the_original_row_is_edited_together_with_its_copy() {
         let c = t.cells[0].iter().position(|v| v == "ST").unwrap();
         t.put(2, c, json!("○"));
         let r = attack_row(b, "全体攻撃");
-        copy_row(b, "軽減表", r, r);
-        b.tab("軽減表").put(r, COL_TIME, json!(200.0 / 1440.0));
-        b.tab("軽減表").put(r + 1, COL_TAG, json!("全体"));
+        copy_row(b, "1層", r, r);
+        b.tab("1層").put(r, COL_TIME, json!(200.0 / 1440.0));
+        b.tab("1層").put(r + 1, COL_TAG, json!("全体"));
         copy_row(b, "メンバー", 1, 1);
-        b.tab("メンバー").put(1, M_NAME, json!("助っ人"));
-        b.tab("メンバー").put(2, M_NAME + 1, json!("暗黒騎士"));
+        b.tab("メンバー").put(1, R_NAME, json!("助っ人"));
+        b.tab("メンバー").put(2, R_NAME + 1, json!("暗黒騎士"));
     });
     let r = a.sync(&s);
     assert!(r.sheet_edits.warnings.is_empty(), "{:?}", r.sheet_edits.warnings);
@@ -51,17 +51,17 @@ fn the_same_attack_typed_twice_is_reported() {
     for t in [0.0, 120.0] {
         let (s, mut a, _) = start();
         s.edit(|b| {
-            let r = b.tab("軽減表").below();
+            let r = b.tab("1層").below();
             for k in 0..2 {
-                b.tab("軽減表").put(r + k, COL_NAME, json!("連続攻撃"));
-                b.tab("軽減表").put(r + k, COL_TIME, json!(t / 1440.0));
+                b.tab("1層").put(r + k, COL_NAME, json!("連続攻撃"));
+                b.tab("1層").put(r + k, COL_TIME, json!(t / 1440.0));
             }
         });
         for _ in 0..2 {
             let r = a.sync(&s);
             assert_eq!(r.sheet_edits.kept.len(), 1, "{:?}", r.sheet_edits);
             assert_eq!(a.plan.events.iter().filter(|e| e.name == "連続攻撃" && e.time == t).count(), 1);
-            let shown = s.book().tab("軽減表").cells.iter().filter(|r| r.iter().any(|v| v == "連続攻撃")).count();
+            let shown = s.book().tab("1層").cells.iter().filter(|r| r.iter().any(|v| v == "連続攻撃")).count();
             assert_eq!(shown, 2, "書いた行は残っている");
         }
     }
@@ -84,9 +84,9 @@ fn times_of_rows_without_an_attack_can_be_edited() {
     };
     let ids: Vec<String> = a.plan.placements.iter().map(|p| p.id.clone()).collect();
     s.edit(|b| {
-        let (free, pre) = (row_of(b, "軽減表", crate::layout::FREE_LABEL), row_of(b, "軽減表", crate::layout::PREPULL_LABEL));
-        b.tab("軽減表").put(free, COL_TIME, json!(250.0 / 1440.0));
-        b.tab("軽減表").put(pre, COL_TIME, json!("-0:08"));
+        let (free, pre) = (row_of(b, "1層", crate::layout::FREE_LABEL), row_of(b, "1層", crate::layout::PREPULL_LABEL));
+        b.tab("1層").put(free, COL_TIME, json!(250.0 / 1440.0));
+        b.tab("1層").put(pre, COL_TIME, json!("-0:08"));
     });
     let r = a.sync(&s);
     assert_eq!((times(&a.plan).len(), r.sheet_edits.changed), (4, 2));
@@ -95,16 +95,16 @@ fn times_of_rows_without_an_attack_can_be_edited() {
     assert_settled(&s, &mut a);
     let before = times(&a.plan);
     s.edit(|b| {
-        let pre = row_of(b, "軽減表", crate::layout::PREPULL_LABEL);
-        b.tab("軽減表").put(pre, COL_TIME, json!("開幕前"));
+        let pre = row_of(b, "1層", crate::layout::PREPULL_LABEL);
+        b.tab("1層").put(pre, COL_TIME, json!("開幕前"));
     });
     let r = a.sync(&s);
     assert_eq!((times(&a.plan), r.sheet_edits.kept.len(), r.sheet_edits.warnings.len()), (before, 1, 1));
     // スキルのない戦闘前の行は、時間だけを直しても残らないので知らせる
     let (s, mut a, _) = start();
     s.edit(|b| {
-        let pre = row_of(b, "軽減表", crate::layout::PREPULL_LABEL);
-        b.tab("軽減表").put(pre, COL_TIME, json!("-0:08"));
+        let pre = row_of(b, "1層", crate::layout::PREPULL_LABEL);
+        b.tab("1層").put(pre, COL_TIME, json!("-0:08"));
     });
     assert_eq!(a.sync(&s).sheet_edits.warnings.len(), 1);
 }
@@ -114,17 +114,17 @@ fn times_of_rows_without_an_attack_can_be_edited() {
 fn formulas_and_rows_only_in_peoples_columns_are_kept() {
     let (s, mut a, _) = start();
     s.edit(|b| {
-        let t = b.tab("軽減表");
+        let t = b.tab("1層");
         // 表の途中の、見出しのない列に式だけ
         t.resize(true, false, COL_NAME + 1, COL_NAME + 2).unwrap();
         t.put(HEADER_ROWS + 1, COL_NAME + 1, json!("=1+1"));
         let end = t.cells[KEY_ROW].len();
         t.resize(true, false, end, end + 1).unwrap();
         t.put(0, end, json!("相談"));
-        for (tab, r) in [("軽減表", HEADER_ROWS + 2), ("コメント", 1)] {
+        for (tab, r) in [("1層", HEADER_ROWS + 2), ("メンバー", 1)] {
             let t = b.tab(tab);
-            let c = t.cells.iter().map(Vec::len).max().unwrap() - usize::from(tab == "軽減表");
-            if tab != "軽減表" {
+            let c = t.cells.iter().map(Vec::len).max().unwrap() - usize::from(tab == "1層");
+            if tab != "1層" {
                 t.resize(true, false, c, c + 1).unwrap();
             }
             t.resize(true, true, r, r + 1).unwrap();
@@ -132,7 +132,7 @@ fn formulas_and_rows_only_in_peoples_columns_are_kept() {
             t.dress(r, c, bg(YELLOW));
         }
         // 書きかけの行にも
-        let t = b.tab("軽減表");
+        let t = b.tab("1層");
         t.resize(true, true, HEADER_ROWS + 1, HEADER_ROWS + 2).unwrap();
         t.put(HEADER_ROWS + 1, COL_NAME, json!("時間はあとで"));
         t.put(HEADER_ROWS + 1, end, json!("要確認"));
@@ -142,15 +142,14 @@ fn formulas_and_rows_only_in_peoples_columns_are_kept() {
         a.sync(&s);
         let mut b = s.book();
         let count = |b: &mut Book, tab: &str, text: &str| b.tab(tab).cells.iter().flatten().filter(|v| *v == text).count();
-        for (tab, text) in [("軽減表", "=1+1"), ("軽減表", "ここで集合"), ("コメント", "ここで集合"), ("軽減表", "要確認")]
-        {
+        for (tab, text) in [("1層", "=1+1"), ("1層", "ここで集合"), ("メンバー", "ここで集合"), ("1層", "要確認")] {
             assert_eq!(count(&mut b, tab, text), 1, "{t} {tab} {text}");
         }
-        let r = row_of(&mut b, "軽減表", "要確認");
-        assert_eq!(b.tab("軽減表").cells[r][COL_NAME], "時間はあとで", "同じ行のまま");
-        let r = row_of(&mut b, "軽減表", "ここで集合");
-        let c = b.tab("軽減表").cells[r].iter().position(|v| v == "ここで集合").unwrap();
-        assert_eq!(mine(&mut b, "軽減表", r, c), json!({ "userEnteredFormat": bg(YELLOW) }));
+        let r = row_of(&mut b, "1層", "要確認");
+        assert_eq!(b.tab("1層").cells[r][COL_NAME], "時間はあとで", "同じ行のまま");
+        let r = row_of(&mut b, "1層", "ここで集合");
+        let c = b.tab("1層").cells[r].iter().position(|v| v == "ここで集合").unwrap();
+        assert_eq!(mine(&mut b, "1層", r, c), json!({ "userEnteredFormat": bg(YELLOW) }));
         a.plan.add_event("足す攻撃", t, DamageType::Magic);
     }
 }
@@ -192,8 +191,8 @@ fn what_people_wrote_on_a_row_without_an_attack_follows_it() {
         a.plan.add_placement("m2", "war_damnation", 59.0);
         a.sync(&s);
         s.edit(|b| {
-            let r = b.tab("軽減表").cells.iter().position(|r| r.first().is_some_and(|v| v == "t:25")).unwrap();
-            let t = b.tab("軽減表");
+            let r = b.tab("1層").cells.iter().position(|r| r.first().is_some_and(|v| v == "t:25")).unwrap();
+            let t = b.tab("1層");
             let end = t.cells[KEY_ROW].len();
             t.resize(true, false, end, end + 1).unwrap();
             t.put(r, end, json!("要確認"));
@@ -211,14 +210,14 @@ fn what_people_wrote_on_a_row_without_an_attack_follows_it() {
             assert_eq!(a.plan.placement(&id).map(|p| p.time), to, "{to:?}");
             let mut b = s.book();
             for text in ["要確認", "たぶん"] {
-                let n = b.tab("軽減表").cells.iter().flatten().filter(|v| *v == text).count();
+                let n = b.tab("1層").cells.iter().flatten().filter(|v| *v == text).count();
                 assert_eq!(n, 1, "{to:?} {text}");
             }
-            let r = row_of(&mut b, "軽減表", "要確認");
-            let c = b.tab("軽減表").cells[r].iter().position(|v| v == "要確認").unwrap();
-            assert_eq!(mine(&mut b, "軽減表", r, c), json!({ "userEnteredFormat": bg(YELLOW) }));
+            let r = row_of(&mut b, "1層", "要確認");
+            let c = b.tab("1層").cells[r].iter().position(|v| v == "要確認").unwrap();
+            assert_eq!(mine(&mut b, "1層", r, c), json!({ "userEnteredFormat": bg(YELLOW) }));
             if to == Some(200.0) {
-                assert_eq!(b.tab("軽減表").cells[r][0], "t:200", "動かした行のまま");
+                assert_eq!(b.tab("1層").cells[r][0], "t:200", "動かした行のまま");
             }
             let new = a.plan.add_event("足す攻撃", 300.0 + a.plan.events.len() as f32, DamageType::Magic);
             a.plan.event_mut(&new).unwrap().raidwide = true;
@@ -232,7 +231,7 @@ fn notes_beside_a_removed_attack_are_kept() {
     let (s, mut a, _) = start();
     s.edit(|b| {
         let r = attack_row(b, "強攻撃");
-        let t = b.tab("軽減表");
+        let t = b.tab("1層");
         let end = t.cells[KEY_ROW].len();
         t.resize(true, false, end, end + 1).unwrap();
         t.put(r, end, json!("要確認"));
@@ -242,7 +241,7 @@ fn notes_beside_a_removed_attack_are_kept() {
     for _ in 0..2 {
         a.sync(&s);
         assert!(!a.plan.events.iter().any(|e| e.name == "強攻撃"));
-        row_of(&mut s.book(), "軽減表", "要確認");
+        row_of(&mut s.book(), "1層", "要確認");
         a.plan.add_event("足す攻撃", 300.0, DamageType::Magic);
     }
 }
@@ -252,8 +251,8 @@ fn notes_beside_a_removed_attack_are_kept() {
 fn a_duplicate_attack_with_an_unreadable_value_keeps_both() {
     let (s, mut a, _) = start();
     s.edit(|b| {
-        let r = b.tab("軽減表").below();
-        let t = b.tab("軽減表");
+        let r = b.tab("1層").below();
+        let t = b.tab("1層");
         let c = t.cells[KEY_ROW].iter().position(|v| v == "m1|rampart").unwrap();
         for k in 0..2 {
             t.put(r + k, COL_NAME, json!("連続攻撃"));
@@ -264,9 +263,9 @@ fn a_duplicate_attack_with_an_unreadable_value_keeps_both() {
     for _ in 0..2 {
         a.sync(&s);
         let mut b = s.book();
-        let r = row_of(&mut b, "軽減表", "たぶん");
-        assert_eq!(b.tab("軽減表").cells[r][COL_NAME], "連続攻撃");
-        assert_eq!(b.tab("軽減表").cells.iter().flatten().filter(|v| *v == "連続攻撃").count(), 2);
+        let r = row_of(&mut b, "1層", "たぶん");
+        assert_eq!(b.tab("1層").cells[r][COL_NAME], "連続攻撃");
+        assert_eq!(b.tab("1層").cells.iter().flatten().filter(|v| *v == "連続攻撃").count(), 2);
     }
 }
 
@@ -275,15 +274,15 @@ fn a_duplicate_attack_with_an_unreadable_value_keeps_both() {
 fn a_time_alone_stays_however_often_we_sync() {
     let line = |s: &FakeSheets, note: &str| -> Vec<String> {
         let mut b = s.book();
-        let r = row_of(&mut b, "軽減表", note);
-        b.tab("軽減表").cells[r].iter().map(crate::layout::cell_str).filter(|v| !v.is_empty() && v != "false").collect()
+        let r = row_of(&mut b, "1層", note);
+        b.tab("1層").cells[r].iter().map(crate::layout::cell_str).filter(|v| !v.is_empty() && v != "false").collect()
     };
     // 1: 攻撃の時間・区分・種類が読めず、アプリで消した
     for (c, text) in [(COL_TIME, "あとで"), (COL_TAG, "たぶん"), (crate::layout::COL_TYPE, "なぞ")] {
         let (s, mut a, _) = start();
         s.edit(|b| {
             let r = attack_row(b, "強攻撃");
-            b.tab("軽減表").put(r, c, json!(text));
+            b.tab("1層").put(r, c, json!(text));
         });
         let id = a.plan.events.iter().find(|e| e.name == "強攻撃").unwrap().id.clone();
         a.plan.remove_event(&id);
@@ -300,7 +299,7 @@ fn a_time_alone_stays_however_often_we_sync() {
         a.plan.add_placement("m1", "rampart", 25.0);
         a.sync(&s);
         s.edit(|b| {
-            let t = b.tab("軽減表");
+            let t = b.tab("1層");
             let end = t.cells[KEY_ROW].len();
             t.resize(true, false, end, end + 1).unwrap();
             let c = t.cells[KEY_ROW].iter().position(|v| v == "m1|rampart").unwrap();
@@ -322,8 +321,8 @@ fn a_time_alone_stays_however_often_we_sync() {
         }
         // あとからチェックを入れると、その時刻に使う
         s.edit(|b| {
-            let r = row_of(b, "軽減表", "要確認");
-            let t = b.tab("軽減表");
+            let r = row_of(b, "1層", "要確認");
+            let t = b.tab("1層");
             let c = t.cells[KEY_ROW].iter().position(|v| v == "m2|war_damnation").unwrap();
             t.put(r, c, json!(true));
         });
@@ -339,7 +338,7 @@ fn a_time_alone_stays_however_often_we_sync() {
 fn reasons_show_times_people_can_read() {
     let (s, mut a, _) = start();
     s.edit(|b| {
-        let t = b.tab("軽減表");
+        let t = b.tab("1層");
         let r = t.below();
         let c = t.cells[KEY_ROW].iter().position(|v| v == "m1|rampart").unwrap();
         t.put(r, COL_TIME, json!(210.0 / 1440.0));
@@ -348,9 +347,9 @@ fn reasons_show_times_people_can_read() {
     for _ in 0..3 {
         a.sync(&s);
         let mut b = s.book();
-        let r = row_of(&mut b, "軽減表", "たぶん");
-        assert_eq!(b.tab("軽減表").cells[r][COL_TIME], "3:30");
-        let notes = b.tab("軽減表").paints[r].iter().filter_map(|p| p.cell()["note"].as_str().map(String::from)).collect::<String>();
+        let r = row_of(&mut b, "1層", "たぶん");
+        assert_eq!(b.tab("1層").cells[r][COL_TIME], "3:30");
+        let notes = b.tab("1層").paints[r].iter().filter_map(|p| p.cell()["note"].as_str().map(String::from)).collect::<String>();
         assert!(notes.contains("3:30 の行"), "{notes}");
     }
 }
@@ -361,7 +360,7 @@ fn warnings_are_short_and_grouped() {
     let (s, mut a, _) = start();
     let mut first = 0;
     s.edit(|b| {
-        let t = b.tab("軽減表");
+        let t = b.tab("1層");
         let c = t.cells[KEY_ROW].iter().position(|v| v == "m1|rampart").unwrap();
         first = t.below();
         t.put(first, COL_TIME, json!(105.0 / 1440.0));
@@ -378,8 +377,8 @@ fn warnings_are_short_and_grouped() {
         ]
     );
     let mut b = s.book();
-    let r = row_of(&mut b, "軽減表", "1:45");
-    let note = b.tab("軽減表").paints[r].iter().filter_map(|p| p.cell()["note"].as_str().map(String::from)).collect::<String>();
+    let r = row_of(&mut b, "1層", "1:45");
+    let note = b.tab("1層").paints[r].iter().filter_map(|p| p.cell()["note"].as_str().map(String::from)).collect::<String>();
     assert!(note.contains("使うスキルにチェックを入れるか"), "{note}");
 }
 
@@ -390,7 +389,7 @@ fn only_real_uses_are_colored() {
     let (s, _, _) = start();
     let mut b = s.book();
     let formulas: Vec<String> = b
-        .tab("軽減表")
+        .tab("1層")
         .rules
         .iter()
         .filter_map(|r| r["booleanRule"]["condition"]["values"][0]["userEnteredValue"].as_str())

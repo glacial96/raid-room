@@ -1,13 +1,13 @@
-//! 「日程」「コメント」で一部の列だけを並べ替えても、出欠や本文が別の行のものにならないことを確かめる
+//! 「日程」（と、前の版の「コメント」）で一部の列だけを並べ替えても、出欠や本文が別の行のものにならないことを確かめる
 //! （docs/specs/sheet-sync.md の 5.7）。
 
 use raid_room_core::{Attend, CommentTarget};
 
 use super::fake::{Book, FakeSheets};
-use super::people_tests::{YELLOW, bg, mine, row_of, sort_visible};
+use super::people_tests::{YELLOW, bg, mine, sort_visible};
 use super::race_tests::{App, assert_settled, start};
 use super::*;
-use crate::layout::{C_AUTHOR, C_BODY, C_MEMBER, C_REPLY, C_TIME};
+use crate::layout::{C_AUTHOR, C_BODY, C_MEMBER, C_REPLY, C_TIME, COMMENT_HEADERS, COMMENT_SNAP_HEADERS, comment_row};
 use crate::schedule_view::{S_DATE, S_MEMO, S_START, reply_text};
 
 const DAYS: [&str; 5] = ["2027-01-08", "2027-01-15", "2027-01-22", "2027-01-29", "2027-02-05"];
@@ -32,6 +32,19 @@ fn weeks(vary: bool) -> (FakeSheets, App) {
     }
     a.sync(&s);
     (s, a)
+}
+
+/// 前の版が作った「コメント」のタブ
+pub(super) fn old_comments(p: &Plan) -> super::fake::Tab {
+    let mut t = super::fake::Tab::empty(900, "コメント", 60, 12);
+    let head = COMMENT_HEADERS.iter().chain(&COMMENT_SNAP_HEADERS);
+    head.enumerate().for_each(|(c, h)| t.put(0, c, json!(h)));
+    for (r, c) in p.comments.iter().enumerate() {
+        let row = comment_row(p, &SkillBook::bundled(), c);
+        let snap = [C_TIME, C_MEMBER, C_BODY, C_AUTHOR].map(|i| row[i].clone());
+        row.iter().chain(&snap).enumerate().for_each(|(i, v)| t.put(r + 1, i, json!(v)));
+    }
+    t
 }
 
 /// 対象と書いた人の違うコメント
@@ -104,11 +117,12 @@ fn sorting_some_columns_of_the_schedule_changes_nothing() {
     }
 }
 
-/// どの列からどの列までを選んで、どの列で並べ替えても、コメントは変わらない。
+/// 前の版の「コメント」のタブで、どの列からどの列までを選んで、どの列で並べ替えても、コメントは変わらない。
 /// 内容を含めずに、2行だけ、またはメンバーの列だけが変わったものは、直したものとして読む
 #[test]
 fn sorting_some_columns_of_the_comments_changes_nothing() {
     let (s, a) = talk();
+    s.edit(|b| b.tabs.push(old_comments(&a.plan)));
     for (cols, by, down) in every_sort(C_TIME..C_REPLY + 1) {
         let mut b = s.book();
         sort_visible(&mut b, "コメント", 1..7, cols.clone(), by, down);
@@ -289,69 +303,4 @@ fn ordinary_edits_are_not_taken_for_a_sort() {
     let r = a.sync(&s);
     assert_eq!((counts(&r), told(&r).len()), ((1, 0, 1), 0), "{:?}", r.sheet_edits);
     assert_eq!((session(&a, DAYS[1]).start.as_str(), session(&a, DAYS[1]).replies.len()), ("19:00", 1));
-}
-
-/// 並べ替えと一緒に直した・足した・消したコメントは、それぞれのコメントのものになる
-#[test]
-fn comments_edited_with_the_sort_are_read() {
-    for (from, to) in [(C_TIME, C_AUTHOR), (C_BODY, C_BODY + 1), (C_MEMBER, C_AUTHOR)] {
-        for down in [true, false] {
-            let (s, mut a) = talk();
-            let find = |a: &App, body: &str| a.plan.comments.iter().find(|c| c.body == body).cloned();
-            let (edited, kept) = (find(&a, "了解").unwrap(), find(&a, "あとにずらす"));
-            s.edit(|b| {
-                let r = row_of(b, "コメント", "了解");
-                b.tab("コメント").put(r, C_BODY, json!("了解です"));
-                sort_visible(b, "コメント", 1..7, from..to, C_BODY, down);
-            });
-            let r = a.sync(&s);
-            assert_eq!((counts(&r), told(&r).len()), ((0, 1, 0), 1), "{from}..{to} {:?}", r.sheet_edits);
-            let now = find(&a, "了解です").unwrap();
-            assert_eq!((now.id, now.author, now.target), (edited.id, edited.author, edited.target));
-            assert_eq!(find(&a, "あとにずらす"), kept);
-
-            s.edit(|b| {
-                let r = row_of(b, "コメント", "了解です");
-                b.tab("コメント").put(r, C_BODY, json!(""));
-                b.tab("コメント").type_row(0, &[(C_TIME, "0:50"), (C_MEMBER, "MT"), (C_BODY, "新しい"), (C_AUTHOR, "H2")]);
-                sort_visible(b, "コメント", 1..8, C_TIME..C_AUTHOR, C_TIME, down);
-            });
-            let before = a.plan.comments.len();
-            a.sync(&s);
-            assert_eq!(find(&a, "あとにずらす"), kept);
-            assert_eq!(find(&a, "北で受ける").unwrap().author, "D1");
-            assert!(a.plan.comments.len() <= before);
-        }
-    }
-}
-
-/// 並べ替えた表の「返信」の欄に書いたものは、どのコメントへのものか分からないので、中身を知らせる
-#[test]
-fn a_reply_on_a_sorted_table_is_reported() {
-    let (s, mut a) = talk();
-    let before = a.plan.to_json();
-    s.edit(|b| {
-        sort_visible(b, "コメント", 1..7, C_TIME..C_AUTHOR, C_BODY, true);
-        let r = row_of(b, "コメント", "了解");
-        b.tab("コメント").put(r, C_REPLY, json!("ありがとう"));
-    });
-    let r = a.sync(&s);
-    assert_eq!(a.plan.to_json(), before);
-    assert!(told(&r)[0].ends_with("\n「了解」: 返信「ありがとう」"), "{:?}", told(&r));
-    assert_settled(&s, &mut a);
-}
-
-/// 2つのコメントの時刻だけを入れ替えたのは、直したもの
-#[test]
-fn swapping_two_times_is_an_edit() {
-    let (s, mut a) = talk();
-    s.edit(|b| {
-        let (x, y) = (row_of(b, "コメント", "ここで使う"), row_of(b, "コメント", "足りないかも"));
-        let t = b.tab("コメント");
-        let (vx, vy) = (t.cells[x][C_TIME].clone(), t.cells[y][C_TIME].clone());
-        t.put(x, C_TIME, vy);
-        t.put(y, C_TIME, vx);
-    });
-    let r = a.sync(&s);
-    assert_eq!((counts(&r), told(&r).len()), ((0, 2, 0), 0), "{:?}", r.sheet_edits);
 }

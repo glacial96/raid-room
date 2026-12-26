@@ -30,18 +30,18 @@ fn busy() -> (FakeSheets, App) {
     }
     a.plan.phases.push(raid_room_core::Phase { id: "ph1".into(), name: "P2".into(), start: 160.0 });
     a.sync(&s);
-    row_of(&mut s.book(), "軽減表", crate::layout::FREE_LABEL);
+    row_of(&mut s.book(), "1層", crate::layout::FREE_LABEL);
     (s, a)
 }
 
 /// 攻撃の列（`cols`）だけを並べ替える
 fn sort_attacks(b: &mut Book, cols: std::ops::Range<usize>, by: usize, down: bool) {
-    let rows = HEADER_ROWS..b.tab("軽減表").below();
-    sort_visible(b, "軽減表", rows, cols, by, down);
+    let rows = HEADER_ROWS..b.tab("1層").below();
+    sort_visible(b, "1層", rows, cols, by, down);
 }
 
 fn skill_col(b: &mut Book, key: &str) -> usize {
-    b.tab("軽減表").cells[KEY_ROW].iter().position(|v| v == key).unwrap()
+    b.tab("1層").cells[KEY_ROW].iter().position(|v| v == key).unwrap()
 }
 
 fn counts(r: &SyncReport) -> (usize, usize, usize) {
@@ -60,10 +60,10 @@ fn sorting_only_the_attack_columns_moves_no_skill() {
         for (by, down) in [(COL_NAME, true), (COL_NAME, false), (COL_TIME, true)] {
             let (s, mut a) = busy();
             let plan = a.plan.to_json();
-            let before = s.book().tab("軽減表").cells.clone();
+            let before = s.book().tab("1層").cells.clone();
             s.edit(|b| {
                 let r = attack_row(b, "え");
-                b.tab("軽減表").dress(r, COL_NAME, bg(YELLOW));
+                b.tab("1層").dress(r, COL_NAME, bg(YELLOW));
                 sort_attacks(b, cols.clone(), by, down);
             });
             let r = a.sync(&s);
@@ -74,7 +74,7 @@ fn sorting_only_the_attack_columns_moves_no_skill() {
             let blank = |v: &Value| v.is_null() || v == "" || *v == json!(false);
             for (r, row) in before.iter().enumerate() {
                 for (c, v) in row.iter().enumerate() {
-                    let now = b.tab("軽減表").cells[r].get(c).cloned().unwrap_or_default();
+                    let now = b.tab("1層").cells[r].get(c).cloned().unwrap_or_default();
                     assert!(now == *v || (blank(&now) && blank(v)), "{cols:?} {r} {c}: {now} {v}");
                 }
             }
@@ -82,7 +82,7 @@ fn sorting_only_the_attack_columns_moves_no_skill() {
             for name in ["え", "あ", "い"] {
                 let r = attack_row(&mut b, name);
                 let want = if name == "え" { json!({ "userEnteredFormat": bg(YELLOW) }) } else { json!({}) };
-                assert_eq!(mine(&mut b, "軽減表", r, COL_NAME), want, "{name}");
+                assert_eq!(mine(&mut b, "1層", r, COL_NAME), want, "{name}");
             }
             assert_settled(&s, &mut a);
         }
@@ -116,17 +116,17 @@ fn attack_edits_made_with_the_sort_are_read() {
     s.edit(|b| {
         let mut put = |name: &str, c: usize, v: Value| {
             let r = attack_row(b, name);
-            b.tab("軽減表").put(r, c, v);
+            b.tab("1層").put(r, c, v);
         };
         put("い", COL_NAME, json!("ん"));
         put("え", COL_TIME, json!(195.0 / 1440.0));
         put("あ", COL_TYPE, json!("特殊"));
         put("お", COL_NAME, json!(""));
-        let r = b.tab("軽減表").below();
+        let r = b.tab("1層").below();
         let c = skill_col(b, "m1|rampart");
-        b.tab("軽減表").put(r, COL_TIME, json!(300.0 / 1440.0));
-        b.tab("軽減表").put(r, COL_NAME, json!("か"));
-        b.tab("軽減表").put(r, c, json!(true));
+        b.tab("1層").put(r, COL_TIME, json!(300.0 / 1440.0));
+        b.tab("1層").put(r, COL_NAME, json!("か"));
+        b.tab("1層").put(r, c, json!(true));
         sort_attacks(b, COL_PHASE..COL_MITIGATION + 1, COL_TIME, true);
     });
     let r = a.sync(&s);
@@ -154,17 +154,17 @@ fn checks_changed_with_the_sort_are_reported() {
     s.edit(|b| {
         sort_attacks(b, COL_PHASE..COL_MITIGATION + 1, COL_TIME, true);
         let (r, c) = (attack_row(b, "お"), skill_col(b, "m1|rampart"));
-        b.tab("軽減表").put(r, c, json!(true));
+        b.tab("1層").put(r, c, json!(true));
         let (r, c) = (attack_row(b, "強攻撃"), skill_col(b, "m1|rampart"));
-        b.tab("軽減表").put(r, c, json!(true));
+        b.tab("1層").put(r, c, json!(true));
         let (r, c) = (attack_row(b, "い"), skill_col(b, "m1|reprisal"));
-        b.tab("軽減表").put(r, c, json!("たぶん"));
+        b.tab("1層").put(r, c, json!("たぶん"));
     });
     let r = a.sync(&s);
     let texts = notice_texts(&r.sheet_edits.warnings);
     assert!(texts[0].ends_with("入れ直してください）:\n1:00 強攻撃: MT ランパート\n4:10 お: MT ランパート"), "{texts:?}");
     assert_eq!(a.plan.to_json(), plan);
-    row_of(&mut s.book(), "軽減表", "たぶん");
+    row_of(&mut s.book(), "1層", "たぶん");
 }
 
 /// 人が足した列は、並べ替えに入っていれば攻撃と一緒に戻り、入っていなければそのまま
@@ -172,7 +172,7 @@ fn checks_changed_with_the_sort_are_reported() {
 fn columns_people_added_follow_the_attacks() {
     let (s, mut a) = busy();
     s.edit(|b| {
-        let t = b.tab("軽減表");
+        let t = b.tab("1層");
         t.resize(true, false, COL_NAME + 1, COL_NAME + 2).unwrap();
         t.put(0, COL_NAME + 1, json!("読み"));
         let end = t.cells[KEY_ROW].len();
@@ -180,8 +180,8 @@ fn columns_people_added_follow_the_attacks() {
         t.put(0, end, json!("相談"));
         for name in ["え", "あ", "い"] {
             let r = attack_row(b, name);
-            b.tab("軽減表").put(r, COL_NAME + 1, json!(format!("{name}の読み")));
-            b.tab("軽減表").put(r, end, json!(format!("{name}の相談")));
+            b.tab("1層").put(r, COL_NAME + 1, json!(format!("{name}の読み")));
+            b.tab("1層").put(r, end, json!(format!("{name}の相談")));
         }
         sort_attacks(b, COL_PHASE..COL_MITIGATION + 2, COL_NAME, false);
     });
@@ -190,10 +190,10 @@ fn columns_people_added_follow_the_attacks() {
     let mut b = s.book();
     for name in ["え", "あ", "い"] {
         for what in ["読み", "相談"] {
-            assert_eq!(row_of(&mut b, "軽減表", &format!("{name}の{what}")), attack_row(&mut b, name), "{name} {what}");
+            assert_eq!(row_of(&mut b, "1層", &format!("{name}の{what}")), attack_row(&mut b, name), "{name} {what}");
         }
     }
-    assert_eq!(b.tab("軽減表").cells.iter().flatten().filter(|v| v.as_str().is_some_and(|v| v.contains("の読み"))).count(), 3);
+    assert_eq!(b.tab("1層").cells.iter().flatten().filter(|v| v.as_str().is_some_and(|v| v.contains("の読み"))).count(), 3);
     assert_settled(&s, &mut a);
 }
 
@@ -204,10 +204,10 @@ fn a_sort_that_cannot_be_undone_leaves_the_table() {
     let plan = a.plan.to_json();
     s.edit(|b| {
         for (name, t, key) in [("か", 5.0, "m1|rampart"), ("き", 110.0, "m2|reprisal")] {
-            let (r, c) = (b.tab("軽減表").below(), skill_col(b, key));
-            b.tab("軽減表").put(r, COL_TIME, json!(t / 1440.0));
-            b.tab("軽減表").put(r, COL_NAME, json!(name));
-            b.tab("軽減表").put(r, c, json!(true));
+            let (r, c) = (b.tab("1層").below(), skill_col(b, key));
+            b.tab("1層").put(r, COL_TIME, json!(t / 1440.0));
+            b.tab("1層").put(r, COL_NAME, json!(name));
+            b.tab("1層").put(r, c, json!(true));
         }
         sort_attacks(b, COL_PHASE..COL_MITIGATION + 1, COL_TIME, true);
     });
@@ -238,7 +238,7 @@ fn swapping_two_names_is_an_edit() {
         let (s, mut a) = busy();
         s.edit(|b| {
             let (x, y) = (attack_row(b, "い"), attack_row(b, "あ"));
-            let t = b.tab("軽減表");
+            let t = b.tab("1層");
             let (vx, vy) = (t.cells[x][c].clone(), t.cells[y][c].clone());
             t.put(x, c, vy);
             t.put(y, c, vx);
@@ -257,9 +257,9 @@ fn a_kept_row_is_not_mixed_into_the_attacks() {
         for (by, down) in [(COL_NAME, true), (COL_NAME, false), (COL_TIME, true), (COL_TIME, false)] {
             let (s, mut a) = busy();
             s.edit(|b| {
-                let r = b.tab("軽減表").below();
-                b.tab("軽減表").put(r, COL_TIME, json!("2分ごろ"));
-                b.tab("軽減表").put(r, COL_NAME, json!("うえ仮"));
+                let r = b.tab("1層").below();
+                b.tab("1層").put(r, COL_TIME, json!("2分ごろ"));
+                b.tab("1層").put(r, COL_NAME, json!("うえ仮"));
             });
             a.sync(&s);
             let plan = a.plan.to_json();
@@ -268,9 +268,9 @@ fn a_kept_row_is_not_mixed_into_the_attacks() {
             assert_eq!(counts(&r), (0, 0, 0), "{from} {by} {down} {:?}", r.sheet_edits);
             assert_eq!(a.plan.to_json(), plan, "{from} {by} {down}");
             let mut b = s.book();
-            let r = row_of(&mut b, "軽減表", "うえ仮");
-            assert_eq!(b.tab("軽減表").cells[r][COL_TIME], "2分ごろ");
-            assert_eq!(b.tab("軽減表").cells.iter().flatten().filter(|v| *v == "うえ仮").count(), 1);
+            let r = row_of(&mut b, "1層", "うえ仮");
+            assert_eq!(b.tab("1層").cells[r][COL_TIME], "2分ごろ");
+            assert_eq!(b.tab("1層").cells.iter().flatten().filter(|v| *v == "うえ仮").count(), 1);
             assert_settled(&s, &mut a);
         }
     }
@@ -282,7 +282,7 @@ fn nothing_written_with_the_sort_is_lost_silently() {
     let (s, mut a) = busy();
     s.edit(|b| {
         let r = attack_row(b, "え");
-        let t = b.tab("軽減表");
+        let t = b.tab("1層");
         t.resize(true, false, COL_NAME + 1, COL_NAME + 2).unwrap();
         t.put(0, COL_NAME + 1, json!("読み"));
         t.put(r, COL_NAME + 1, json!("えの読み"));
@@ -290,7 +290,7 @@ fn nothing_written_with_the_sort_is_lost_silently() {
         t.put(r, COL_TIME, json!(""));
         sort_attacks(b, COL_TIME..COL_MITIGATION + 2, COL_NAME, false);
         let r = attack_row(b, "い");
-        b.tab("軽減表").put(r, COL_PHASE, json!("雑魚フェーズ"));
+        b.tab("1層").put(r, COL_PHASE, json!("雑魚フェーズ"));
     });
     let r = a.sync(&s);
     assert_eq!((counts(&r), told(&r)), ((0, 0, 1), 1), "{:?}", r.sheet_edits);
@@ -298,6 +298,6 @@ fn nothing_written_with_the_sort_is_lost_silently() {
     assert!(a.plan.placements.iter().any(|p| p.time == 189.0), "スキルは残る");
     let texts = notice_texts(&r.sheet_edits.warnings);
     assert!(texts.iter().any(|w| w.contains("\n1:40 い: フェーズ「雑魚フェーズ」")), "{texts:?}");
-    row_of(&mut s.book(), "軽減表", "えの読み");
+    row_of(&mut s.book(), "1層", "えの読み");
     assert_settled(&s, &mut a);
 }

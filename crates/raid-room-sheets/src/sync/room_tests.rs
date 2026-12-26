@@ -8,43 +8,63 @@ use crate::layout::COL_NAME;
 
 /// アプリ1つ分（1台の PC）の、部屋の状態
 #[derive(Default)]
-struct Pc {
+pub(super) struct Pc {
     name: &'static str,
     /// (ファイルの ID, 今, 控え, シートの中の ID)
-    plans: Vec<(String, Plan, Option<Plan>, String)>,
-    removed: Vec<(String, Plan)>,
+    pub(super) plans: Vec<(String, Plan, Option<Plan>, String)>,
+    pub(super) removed: Vec<(String, Plan)>,
     title: Option<String>,
     order: Option<Vec<String>>,
-    schedule: Schedule,
+    pub(super) schedule: Schedule,
     schedule_base: Option<Schedule>,
+    pub(super) people: Vec<Person>,
+    /// アプリで直した名前（人の ID → 名前）
+    names: std::collections::BTreeMap<String, String>,
+    pub(super) leavers: Vec<String>,
 }
 
 impl Pc {
-    fn new(name: &'static str) -> Self {
+    pub(super) fn new(name: &'static str) -> Self {
         Self { name, ..Default::default() }
     }
 
     fn sync(&mut self, s: &FakeSheets) -> RoomReport {
+        self.try_sync(s, None).unwrap()
+    }
+
+    /// 同期する。`choices` は、ぶつかりで選んだほう。通信が途切れたら、書いたかもしれないのに結果が分からないまま Err
+    pub(super) fn try_sync(&mut self, s: &FakeSheets, choices: Option<(String, HashMap<String, Choice>)>) -> Result<RoomReport, Error> {
         let plans = self.plans.iter().map(|(key, plan, base, id)| RoomPlan {
             key: key.clone(),
             plan: plan.clone(),
             base: base.clone(),
             id: id.clone(),
         });
+        let shown = self.shown();
         let req = RoomRequest {
             plans: plans.collect(),
             removed: self.removed.clone(),
             title: self.title.take(),
             order: self.order.take(),
-            choices: None,
+            choices,
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
+            people: &self.people,
+            shown: &shown,
+            leavers: &self.leavers,
             id_salt: self.name,
             client: self.name,
             now: || 1000.0,
             today: "2026-12-24",
         };
-        let r = run(sync_room(&s.sheets(), &SkillLibrary::bundled(), &req)).unwrap();
+        let r = run(sync_room(&s.sheets(), &SkillLibrary::bundled(), &req))?;
+        if r.stop.is_none() {
+            self.leavers.clear();
+        }
+        if let Some(p) = &r.people {
+            self.people.clone_from(p);
+            self.names.clear();
+        }
         for t in &r.plans {
             let (plan, id) = (&t.report.plan, &t.report.plan_id);
             match t.key.as_ref().and_then(|k| self.plans.iter_mut().find(|p| &p.0 == k)) {
@@ -57,16 +77,49 @@ impl Pc {
         if let Some(sc) = &r.schedule {
             (self.schedule, self.schedule_base) = (sc.clone(), Some(sc.clone()));
         }
-        r
+        // 枠の名前は、部屋の人の名前の写し（アプリと同じ）
+        for p in &mut self.plans {
+            p.1.follow_people(&self.people);
+        }
+        Ok(r)
     }
 
-    fn ok(&mut self, s: &FakeSheets) -> RoomReport {
+    pub(super) fn ok(&mut self, s: &FakeSheets) -> RoomReport {
         let r = self.sync(s);
         assert!(r.stop.is_none(), "{r:?}");
         r
     }
 
-    fn plan(&mut self, id: &str) -> &mut Plan {
+    /// 部屋の人（アプリで見えている名前で）
+    pub(super) fn shown(&self) -> Vec<Person> {
+        raid_room_core::with_names(&self.people, &self.names)
+    }
+
+    /// 人の ID（アプリで見えている名前から）
+    pub(super) fn id(&self, name: &str) -> String {
+        self.shown().iter().find(|p| p.name == name).unwrap().id.clone()
+    }
+
+    /// アプリで部屋の人の名前を直す。出欠の名前も変わる
+    pub(super) fn rename(&mut self, old: &str, new: &str) {
+        let id = self.id(old);
+        self.names.insert(id, new.into());
+        self.schedule.rename_members(&[(old.into(), new.into())]);
+        let shown = self.shown();
+        for p in &mut self.plans {
+            p.1.follow_people(&shown);
+        }
+    }
+
+    /// アプリで、軽減表 `plan` の `at` 番目の枠に、部屋の人を入れる
+    pub(super) fn swap(&mut self, plan: &str, at: usize, name: &str) {
+        let id = self.id(name);
+        let p = self.plan(plan);
+        let slot = p.members[at].id.clone();
+        p.change_person(&slot, &id, name);
+    }
+
+    pub(super) fn plan(&mut self, id: &str) -> &mut Plan {
         &mut self.plans.iter_mut().find(|p| p.3 == id).unwrap().1
     }
 
@@ -111,7 +164,7 @@ fn everything_in_the_room_arrives_at_once_and_then_stays_quiet() {
     let (s, mut a, mut b) = start();
     assert_eq!(b.titles(), ["1層", "2層"]);
     assert_eq!(b.schedule, a.schedule);
-    assert!(tabs(&s).contains(&"1層 軽減表".to_string()) && tabs(&s).contains(&"2層 軽減表".to_string()), "{:?}", tabs(&s));
+    assert!(tabs(&s).contains(&"1層".to_string()) && tabs(&s).contains(&"2層".to_string()), "{:?}", tabs(&s));
     // 2つ目を足したので、1つ目のタブに名前が付く分を書き終えてから
     a.ok(&s);
     b.ok(&s);
@@ -131,7 +184,7 @@ fn edits_to_any_plan_travel_in_one_sync() {
     a.plan("p2").add_placement("m1", "rampart", 30.0);
     a.schedule.add("2027-01-15", "21:00", "", "a");
     s.edit(|book| {
-        let t = book.tab("1層 軽減表");
+        let t = book.tab("1層");
         let r = t.cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == "全体攻撃")).unwrap();
         t.put(r, COL_NAME, json!("ブラウザで直した"));
     });
@@ -158,8 +211,8 @@ fn a_removed_plan_leaves_the_room() {
     a.removed.push((gone.3, gone.2.unwrap()));
     let r = a.ok(&s);
     assert_eq!((r.removed, r.kept.len()), (vec!["p2".to_string()], 0));
-    assert_eq!(tabs(&s), ["コメント", "メンバー", "担当", "日程", "軽減表"]);
-    assert!(s.book().tabs.iter().any(|t| t.hidden && t.title == "2層 軽減表（消した軽減表）"));
+    assert_eq!(tabs(&s), ["1層", "メンバー", "日程"]);
+    assert!(s.book().tabs.iter().any(|t| t.hidden && t.title == "2層（消した軽減表）"));
     let r = b.ok(&s);
     assert_eq!(r.gone, ["p2"]);
     assert_eq!(b.titles(), ["1層"]);
@@ -179,7 +232,7 @@ fn a_plan_edited_by_others_is_not_removed() {
     assert_eq!(a.plan("p2").placements.len(), 2);
     // シートで直しただけのときも
     s.edit(|book| {
-        let t = book.tab("1層 軽減表");
+        let t = book.tab("1層");
         let r = t.cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == "全体攻撃")).unwrap();
         t.put(r, COL_NAME, json!("ブラウザで直した"));
     });
@@ -219,7 +272,7 @@ fn plans_with_the_same_name_do_not_fight_over_tabs() {
     assert!(tabs(&s).iter().all(|t| !t.contains("前のもの")));
     a.plan("p2").title = "2層".into();
     a.ok(&s);
-    assert!(tabs(&s).contains(&"2層 軽減表".to_string()) && tabs(&s).contains(&"新しい軽減表 軽減表".to_string()), "{:?}", tabs(&s));
+    assert!(tabs(&s).contains(&"2層".to_string()) && tabs(&s).contains(&"新しい軽減表".to_string()), "{:?}", tabs(&s));
 }
 
 /// 固定する列の境目をまたいで結合されていても（前の版の表や、人が結合したもの）、同期できる
@@ -308,7 +361,7 @@ fn schedule_notices_are_told_once() {
     });
     for _ in 0..2 {
         let r = a.ok(&s);
-        assert_eq!(r.schedule_notices.len(), 1, "{r:?}");
+        assert_eq!(r.room_notices.len(), 1, "{r:?}");
         assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()));
         assert!(r.plans.len() <= 1, "ほかの軽減表は書き直さない");
     }

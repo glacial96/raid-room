@@ -12,7 +12,10 @@ use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Member, Phas
 use crate::layout::{Grid, cell_str};
 
 /// 正本の形式の版（`_meta` の `schema`）。列の意味・形を変えるときだけ上げる。列やタブを足すだけなら上げない
-pub const SCHEMA: u32 = 1;
+///
+/// - 1: 最初の版
+/// - 2: 部屋に1つの「メンバー」（`_people`）。前の版が、やめたタブを作り直さないように上げた
+pub const SCHEMA: u32 = 2;
 
 pub const META: &str = "_meta";
 pub const PLANS: &str = "_plans";
@@ -25,12 +28,14 @@ pub const BARRIERS: &str = "_barriers";
 /// 日程と出欠（部屋に1つ。プランの列はない）
 pub const SCHEDULE: &str = "_schedule";
 pub const ATTENDANCE: &str = "_attendance";
+/// 部屋のメンバー（部屋に1つ。軽減表の枠は `_members`）
+pub const PEOPLE: &str = "_people";
 
 /// 正本タブの名前と、アプリが書く列（この順に並べる。知らない列はこの後ろに残る）
-pub const TABS: [(&str, &[&str]); 10] = [
+pub const TABS: [(&str, &[&str]); 11] = [
     (META, &["key", "value"]),
     (PLANS, &["id", "title", "short", "order", "next_id", "game_version"]),
-    (MEMBERS, &["plan", "id", "order", "name", "job", "slot_role", "max_hp"]),
+    (MEMBERS, &["plan", "id", "order", "name", "job", "slot_role", "max_hp", "person", "own_job"]),
     (PHASES, &["plan", "id", "name", "start"]),
     (
         EVENTS,
@@ -55,7 +60,24 @@ pub const TABS: [(&str, &[&str]); 10] = [
     (BARRIERS, &["plan", "skill", "amount"]),
     (SCHEDULE, &["id", "date", "start", "end", "memo"]),
     (ATTENDANCE, &["session", "member", "status", "note"]),
+    (PEOPLE, &["id", "order", "name", "job"]),
 ];
+
+pub use raid_room_core::Person;
+
+/// 軽減表の枠と、そこに入る部屋の人
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Seat {
+    pub plan: String,
+    pub member: String,
+    /// 枠の名前とジョブ（最後に同期したときの、部屋の人の名前とジョブ）
+    pub name: String,
+    pub job: String,
+    /// 部屋の人の ID。前の版のシートなら空
+    pub person: String,
+    /// ふだんのジョブに付いていかない、この軽減表だけのジョブか
+    pub own: bool,
+}
 
 /// 1件（列の名前 → 値）
 pub type Record = BTreeMap<String, String>;
@@ -198,7 +220,14 @@ impl Canon {
             let slot_role = from_key::<SlotRole>(&g(&r, "slot_role"));
             members.push((
                 f(&r, "order").unwrap_or(0.0),
-                Member { id: g(&r, "id"), name: g(&r, "name"), job: g(&r, "job"), slot_role, max_hp: u(&r, "max_hp").map(|v| v as u32) },
+                Member {
+                    id: g(&r, "id"),
+                    name: g(&r, "name"),
+                    job: g(&r, "job"),
+                    slot_role,
+                    max_hp: u(&r, "max_hp").map(|v| v as u32),
+                    person: g(&r, "person"),
+                },
             ));
         }
         members.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -310,6 +339,7 @@ impl Canon {
                     ("job", m.job.clone()),
                     ("slot_role", m.slot_role.map(|r| key_of(&r)).unwrap_or_default()),
                     ("max_hp", opt(m.max_hp)),
+                    ("person", m.person.clone()),
                 ])
             })
             .collect();
@@ -490,6 +520,56 @@ impl Canon {
         self.put_where(ATTENDANCE, |_| true, &["session", "member"], replies);
     }
 
+    /// 部屋のメンバー（並び順に）
+    pub fn read_people(&self) -> Vec<Person> {
+        let get = |r: &Record, k: &str| r.get(k).cloned().unwrap_or_default();
+        let person = |r: Record| {
+            let order = get(&r, "order").parse::<usize>().unwrap_or(usize::MAX);
+            (order, Person { id: get(&r, "id"), name: get(&r, "name"), job: get(&r, "job") })
+        };
+        let mut out: Vec<(usize, Person)> = self.tab(PEOPLE).records().into_iter().map(person).filter(|p| !p.1.id.is_empty()).collect();
+        out.sort_by_key(|p| p.0);
+        out.into_iter().map(|p| p.1).collect()
+    }
+
+    /// 部屋のメンバーを書き込んだ形にする（知らない列は残す）
+    pub fn write_people(&mut self, people: &[Person]) {
+        let row = |(i, p): (usize, &Person)| {
+            rec(&[("id", p.id.clone()), ("order", i.to_string()), ("name", p.name.clone()), ("job", p.job.clone())])
+        };
+        self.put_where(PEOPLE, |_| true, &["id"], people.iter().enumerate().map(row).collect());
+    }
+
+    /// すべての軽減表の枠（軽減表の順、枠の順に）
+    pub fn seats(&self) -> Vec<Seat> {
+        let records = self.tab(MEMBERS).records();
+        let get = |r: &Record, k: &str| r.get(k).cloned().unwrap_or_default();
+        let link = |plan: &str, id: &str| records.iter().find(|r| get(r, "plan") == plan && get(r, "id") == id);
+        let mut out = Vec::new();
+        for p in self.plans() {
+            for m in self.read_plan(&p.id, &mut Vec::new()).unwrap_or_default().members {
+                let of = |k: &str| link(&p.id, &m.id).map(|r| get(r, k)).unwrap_or_default();
+                let (person, own) = (of("person"), of("own_job") == "true");
+                out.push(Seat { plan: p.id.clone(), name: m.name.clone(), job: m.job_label(), person, own, member: m.id });
+            }
+        }
+        out
+    }
+
+    /// 枠に入る人を書き込んだ形にする（枠そのものは `write_plan` で書く）
+    pub fn write_seats(&mut self, seats: &[Seat]) {
+        let mut records = self.tab(MEMBERS).records();
+        for r in &mut records {
+            let is = |k: &str, v: &String| r.get(k) == Some(v);
+            if let Some(s) = seats.iter().find(|s| is("plan", &s.plan) && is("id", &s.member)) {
+                r.insert("person".into(), s.person.clone());
+                r.insert("own_job".into(), if s.own { flag(true) } else { String::new() });
+            }
+        }
+        let tab = self.tab(MEMBERS);
+        self.tabs.insert(MEMBERS.into(), rebuild(MEMBERS, &tab, records));
+    }
+
     /// 部屋のメンバーの名前（すべてのプランの `_members`。並びは最初に出てきた順）
     pub fn member_names(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -501,7 +581,7 @@ impl Canon {
         out
     }
 
-    /// プランを正本から消す
+    /// プランを正本から消す。そこに参加していた人は、部屋に残る
     pub fn remove_plan(&mut self, plan_id: &str) {
         for (tab, cols) in TABS {
             if tab == PLANS || cols.first() == Some(&"plan") {
