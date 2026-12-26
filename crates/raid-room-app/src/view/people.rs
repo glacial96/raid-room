@@ -24,8 +24,30 @@ pub(super) struct Renames {
     pub(super) all: Vec<(String, String)>,
 }
 
-/// 同期のあとの部屋の人 `now` を、部屋に入れる。`sent` は、同期に出した名前の直し
-pub(super) fn take_people(room: &mut Room, sent: &BTreeMap<String, String>, now: Vec<Person>) -> Renames {
+/// 同期を待つあいだに直した枠のうち、同期の結果で初めて人の ID が付いたもの
+#[derive(Default)]
+pub(super) struct Late {
+    /// 名前を直した人（人の ID, 直した名前）
+    names: Vec<(String, String)>,
+    /// 枠を消した人
+    left: Vec<String>,
+}
+
+impl Late {
+    /// 同期に出した `sent` と、今の `now` の枠に、結果 `done` で付いた人の ID を付ける
+    pub(super) fn give_ids(&mut self, sent: &mut Plan, now: &mut Plan, done: &Plan, people: &[Person]) {
+        let old = sent.clone();
+        let fresh = |id: &str| old.members.iter().any(|m| m.person.is_empty() && done.member(&m.id).is_some_and(|d| d.person == id));
+        sent.give_ids(done, &[]);
+        let changed = |id: &str, name: &str| sent.members.iter().any(|m| m.person == id && m.name != name);
+        self.names.extend(now.give_ids(done, people).into_iter().filter(|(id, name)| changed(id, name)));
+        let gone = now.removed_seat(sent).map(|m| m.person.clone());
+        self.left.extend(gone.filter(|id| fresh(id) && now.members.iter().all(|m| m.person != *id)));
+    }
+}
+
+/// 同期のあとの部屋の人 `now` を、部屋に入れる。`sent` は同期に出した名前の直し、`late` は待つあいだの直し
+pub(super) fn take_people(room: &mut Room, sent: &BTreeMap<String, String>, late: Late, now: Vec<Person>) -> Renames {
     let (then, here) = (with_names(&room.people, sent), with_names(&room.people, &room.names));
     // 待つあいだに直した（または、直すのをやめた）名前は、次の同期で書く
     let mut waiting: BTreeMap<String, String> =
@@ -35,6 +57,16 @@ pub(super) fn take_people(room: &mut Room, sent: &BTreeMap<String, String>, now:
             waiting.insert(p.id.clone(), h.name.clone());
         }
     }
+    // ID のなかった人の出欠は、もう直した名前になっている
+    let mut here = here;
+    for (id, name) in late.names {
+        match here.iter_mut().find(|p| p.id == id) {
+            Some(p) => p.name.clone_from(&name),
+            None => here.push(Person { id: id.clone(), name: name.clone(), ..Default::default() }),
+        }
+        waiting.insert(id, name);
+    }
+    room.left.extend(late.left);
     waiting.retain(|id, name| now.iter().any(|p| p.id == *id && p.name != *name));
     let after = with_names(&now, &waiting);
     let renames = Renames {
@@ -142,7 +174,9 @@ impl PlannerView {
     /// いない名前なら、その人の名前を直す。部屋にいるあいだに「自分だけ」の軽減表を直しても、部屋のことは変えない
     pub(super) fn name_seat(&mut self, slot: &str, name: String, cx: &mut Context<Self>) {
         let Some(m) = self.plan.member(slot).cloned() else { return };
-        let person = self.room_roster().into_iter().find(|p| p.name == name);
+        // 枠を消したばかりの人も、同期するまでは部屋にいる
+        let gone = if self.seats_people() { self.shown_people() } else { Vec::new() };
+        let person = self.room_roster().into_iter().chain(gone).find(|p| p.name == name);
         let taken = self.plan.members.iter().any(|x| x.id != slot && x.name == name);
         if self.seats_people() && taken {
             self.names_stale();
@@ -173,6 +207,18 @@ impl PlannerView {
         }
     }
 
+    /// ほかのウィンドウと合わせたときに初めて人の ID が付いた枠の、直した名前と消した人を部屋に入れる。
+    /// 出欠の名前は、直したときに変えてある
+    pub(super) fn take_late(&mut self, late: Late) {
+        if !self.seats_people() || (late.names.is_empty() && late.left.is_empty()) {
+            return;
+        }
+        self.save_room();
+        self.room.names.extend(late.names);
+        self.room.left.extend(late.left);
+        self.save_room();
+    }
+
     /// 枠を消した人は、どの軽減表にも参加していなければ、次の同期で部屋からも外す
     pub(super) fn person_leaves(&mut self, id: &str) {
         if self.seats_people() && !id.is_empty() && !self.room.left.iter().any(|x| x == id) {
@@ -191,16 +237,17 @@ impl PlannerView {
 
     /// 開いている軽減表の枠の名前を、部屋の人の今の名前にそろえる。自分の操作ではないので、「元に戻す」には積まない
     pub(super) fn follow_room(&mut self) -> bool {
-        let changed = self.seats_people() && self.plan.follow_people(&self.shown_people());
+        let people = self.shown_people();
+        let changed = self.seats_people() && self.plan.follow_people(&people);
         if changed {
-            self.history.synced(&self.skills, &self.plan);
+            self.history.synced(&self.skills, &people, &self.plan);
             self.names_stale();
         }
         changed
     }
 
     /// 元に戻す・やり直しで `before` から移ったあと、部屋の人のことも合わせる
-    pub(super) fn people_moved(&mut self, before: &Plan) {
+    pub(super) fn people_moved(&mut self, before: &Plan, redo: bool) {
         if !self.seats_people() {
             return;
         }
@@ -212,9 +259,7 @@ impl PlannerView {
                 self.rename_person(&m.person, &m.name);
             }
         }
-        let mut gone = before.members.iter().filter(|b| now.member(&b.id).is_none());
-        // 枠を1つ消したのをやり直した（ログでの置き換えなら、枠がいくつも変わる）
-        if let (Some(b), None, true) = (gone.next(), gone.next(), before.members.len() == now.members.len() + 1) {
+        if let Some(b) = now.removed_seat(before).filter(|_| redo) {
             self.person_leaves(&b.person);
         }
         self.person_joins(|id| now.members.iter().any(|m| m.person == id));

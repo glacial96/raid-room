@@ -4,7 +4,7 @@
 //! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
 
 use raid_room_core::schedule::{parse_clock, parse_date, read_date, week_of};
-use raid_room_core::{Attend, Schedule, Session};
+use raid_room_core::{Attend, Schedule, Session, people_renames, with_names};
 
 use super::calendar::Calendar;
 use super::schedule_history::{Moved, ScheduleHistory};
@@ -142,8 +142,25 @@ impl PlannerView {
         if let Some(disk) = self.storage.read_room(&self.room_id)
             && disk != self.room_seen
         {
-            let (schedule, notes) = raid_room_sheets::rebase_schedule(&self.room_seen.schedule, &self.room.schedule, &disk.schedule);
+            // 出欠は名前で結んでいるので、3つとも、合わせたあとの部屋の人の名前にそろえてから合わせる
+            let (before, there) = (self.shown_people(), with_names(&disk.people, &disk.names));
+            self.room.merge_people(&self.room_seen, &disk);
+            let now = self.shown_people();
+            let seen = with_names(&self.room_seen.people, &self.room_seen.names);
+            let mine = people_renames(&before, &now);
+            let (mut from, mut theirs) = (self.room_seen.schedule.clone(), disk.schedule.clone());
+            from.rename_members(&people_renames(&seen, &now));
+            theirs.rename_members(&people_renames(&there, &now));
+            self.room.schedule.rename_members(&mine);
+            let (schedule, notes) = raid_room_sheets::rebase_schedule(&from, &self.room.schedule, &theirs);
             self.room.schedule = schedule;
+            if !mine.is_empty() {
+                self.days.history.rename_members(&self.room_id, &mine);
+                if let Some((old, new)) = self.my_name().and_then(|me| mine.iter().find(|r| r.0 == me)).cloned() {
+                    self.rename_me(&old, &new);
+                }
+                self.follow_room();
+            }
             // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかのウィンドウの分を古い文で上書きしないように）
             self.days.inputs_stale();
             // 軽減表の順は、このウィンドウで並べ替えたばかりでなければ、ほかのウィンドウで変わったほう
@@ -156,7 +173,6 @@ impl PlannerView {
             if self.room.synced_schedule == self.room_seen.synced_schedule {
                 self.room.synced_schedule = disk.synced_schedule;
                 self.room.title = disk.title;
-                self.room.people = disk.people;
             }
             // このウィンドウで変えていなければ、ほかのウィンドウで付け直した名前
             if self.room.new_title == self.room_seen.new_title {
@@ -167,13 +183,6 @@ impl PlannerView {
             removed.retain(|r| self.room.removed.contains(r) || !self.room_seen.removed.contains(r));
             removed.extend(self.room.removed.iter().filter(|r| !self.room_seen.removed.contains(r)).cloned());
             self.room.removed = removed;
-            // 直した名前は、このウィンドウで変えた分だけを足す
-            let mut names = disk.names;
-            for (id, name) in self.room.names.iter().filter(|(id, name)| self.room_seen.names.get(*id) != Some(*name)) {
-                names.insert(id.clone(), name.clone());
-            }
-            names.retain(|id, _| self.room.names.contains_key(id) || !self.room_seen.names.contains_key(id));
-            self.room.names = names;
             let mut left = disk.left;
             left.retain(|x| self.room.left.contains(x) || !self.room_seen.left.contains(x));
             left.extend(self.room.left.iter().filter(|x| !self.room_seen.left.contains(x)).cloned());

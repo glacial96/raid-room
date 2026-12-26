@@ -397,13 +397,23 @@ impl Roster {
         let place = |rows: &[Row], id: &str| rows.iter().position(|r| r.id == id);
         let first = merged.members.iter().find_map(|m| place(&self.rows, &m.person));
         let mut left = first.unwrap_or(self.rows.len());
+        let mut wants: Vec<(String, String)> = Vec::new();
         for m in &mut merged.members {
             let label = m.job_label();
-            let at = place(&self.rows, &m.person).unwrap_or_else(|| self.insert(left, &m.name, &label));
+            let at = place(&self.rows, &m.person).unwrap_or_else(|| {
+                // 出欠は名前で結ぶので、同じ名前の人を2人にしない
+                let twin = |n: &str| self.rows.iter().any(|r| r.name == n);
+                if !m.name.is_empty() && twin(&m.name) {
+                    let new = (2..).map(|i| format!("{}（{i}）", m.name)).find(|n| !twin(n)).unwrap_or_default();
+                    told.push(format!("「{}」という名前の人が2人になるので、1人を「{new}」にしました", m.name));
+                    m.name = new;
+                }
+                self.insert(left, &m.name, &label)
+            });
             left = at + 1;
             m.person.clone_from(&self.rows[at].id);
-            if !m.name.is_empty() && m.name != self.rows[at].name && !self.rename(at, &m.name, &mut told) {
-                m.name.clone_from(&self.rows[at].name);
+            if !m.name.is_empty() && m.name != self.rows[at].name {
+                wants.push((m.person.clone(), m.name.clone()));
             }
             let person = m.person.clone();
             self.seats.push(Seat { plan: plan_id.into(), member: m.id.clone(), name: m.name.clone(), job: label, person, own: false });
@@ -412,9 +422,18 @@ impl Roster {
         for r in std::mem::take(&mut self.renamed) {
             let Some(at) = self.rows.iter().position(|x| x.id == r.person && x.name != r.new && !used.contains(&x.id)) else { continue };
             if self.rows[at].name == r.old {
-                self.rename(at, &r.new, &mut told);
+                wants.push((r.person, r.new));
             } else if !self.rows[at].name.is_empty() {
                 told.push(format!("「{}」の名前は、シートで「{}」に直されていたので、そちらにそろえました", r.old, self.rows[at].name));
+            }
+        }
+        self.rename_all(wants, &mut told);
+        // 直せなかった名前は、部屋の人のもの
+        for m in &mut merged.members {
+            let name = self.row(&m.person).map(|r| r.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| m.name.clone());
+            m.name.clone_from(&name);
+            if let Some(s) = self.seats.iter_mut().find(|s| s.plan == plan_id && s.member == m.id) {
+                s.name = name;
             }
         }
         let seated: HashSet<&String> = self.seats.iter().map(|s| &s.person).collect();
@@ -425,14 +444,23 @@ impl Roster {
         told
     }
 
-    /// `at` 番目の人の名前を直す。同じ名前の人がほかにいれば、直さずに知らせる（出欠は名前で結ぶので、取り違える）
-    fn rename(&mut self, at: usize, name: &str, told: &mut Vec<String>) -> bool {
-        if self.rows.iter().enumerate().any(|(i, r)| i != at && r.name == name) {
-            told.push(format!("「{name}」という名前の人がもういるので、「{}」の名前は変えませんでした", self.rows[at].name));
-            return false;
+    /// 人の名前をまとめて直す（空いた名前をほかの人に付けても、順番によらない）。
+    /// 同じ名前の人がほかに残るときは、直さずに知らせる（出欠は名前で結ぶので、取り違える）
+    fn rename_all(&mut self, mut wants: Vec<(String, String)>, told: &mut Vec<String>) {
+        let clash = |rows: &[Row], wants: &[(String, String)]| {
+            let last = |r: &Row| wants.iter().find(|w| w.0 == r.id).map_or(&r.name, |w| &w.1).clone();
+            wants.iter().rposition(|w| rows.iter().any(|r| r.id != w.0 && last(r) == w.1))
+        };
+        while let Some(i) = clash(&self.rows, &wants) {
+            let (id, name) = wants.remove(i);
+            let old = self.row(&id).map(|r| r.name.clone()).unwrap_or_default();
+            told.push(format!("「{name}」という名前の人がもういるので、「{old}」の名前は変えませんでした"));
         }
-        self.rows[at].name = name.to_string();
-        true
+        for (id, name) in wants {
+            if let Some(r) = self.rows.iter_mut().find(|r| r.id == id) {
+                r.name = name;
+            }
+        }
     }
 
     /// ふだんのジョブ: どの軽減表でも使っていなければ、いちばん多いものにする。それと違うジョブの枠に、印を付ける

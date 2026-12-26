@@ -79,19 +79,19 @@ impl PlannerView {
             // 戻したのに「差し替えました」が残らないように
             self.import_msg = None;
         }
-        self.go_to(step, cx);
+        self.go_to(step, false, cx);
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
         let step = self.history.redo(&self.plan);
-        self.go_to(step, cx);
+        self.go_to(step, true, cx);
     }
 
     /// 元に戻す・やり直しの先のプランにする
-    fn go_to(&mut self, moved: Option<history::Moved>, cx: &mut Context<Self>) {
+    fn go_to(&mut self, moved: Option<history::Moved>, redo: bool, cx: &mut Context<Self>) {
         let Some(history::Moved { plan, blocked }) = moved else { return };
         let before = std::mem::replace(&mut self.plan, plan);
-        self.people_moved(&before);
+        self.people_moved(&before, redo);
         self.board.lanes.clear();
         self.names_stale();
         if self.persist(cx) {

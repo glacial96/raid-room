@@ -217,7 +217,7 @@ impl PlannerView {
             if meta.synced.is_none() {
                 // ほかの部屋の人の ID が、この部屋の別の人を指さないように
                 self.plan.forget_people();
-                self.history.synced(&self.skills, &self.plan);
+                self.history.synced(&self.skills, &[], &self.plan);
             }
             self.meta = meta;
             self.follow_room();

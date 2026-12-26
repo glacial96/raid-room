@@ -15,21 +15,28 @@ impl PlannerView {
 
     /// 保存する中身: このウィンドウの内容に、ほかのウィンドウの保存した編集を足したもの（ほかが書いていなければ、そのまま）。
     /// どちらかしか残せなかったところは、知らせの文にして返す
-    fn with_disk(&self) -> Result<(Plan, Vec<String>), String> {
-        let Some(base) = self.disk_text.as_deref() else { return Ok((self.plan.clone(), Vec::new())) };
+    fn with_disk(&self) -> Result<(Plan, Vec<String>, people::Late), String> {
+        let Some(base) = self.disk_text.as_deref() else { return Ok((self.plan.clone(), Vec::new(), people::Late::default())) };
         if !raid_room_store::changed_elsewhere(Some(base), self.storage.plan_file_text(&self.plan_id).as_deref()) {
-            return Ok((self.plan.clone(), Vec::new()));
+            return Ok((self.plan.clone(), Vec::new(), people::Late::default()));
         }
-        let disk = self.storage.load_plan(&self.plan_id)?;
-        let base = Plan::from_json(base).map_err(|e| e.to_string())?;
-        raid_room_sheets::rebase_plan(&self.skills, &base, &self.plan, &disk).map_err(|e| e.to_string())
+        let (mut disk, mut mine) = (self.storage.load_plan(&self.plan_id)?, self.plan.clone());
+        let mut base = Plan::from_json(base).map_err(|e| e.to_string())?;
+        // どちらかのウィンドウで同期して、枠に初めて人の ID が付いた
+        let (people, mut late) = (self.shown_people(), people::Late::default());
+        late.give_ids(&mut base.clone(), &mut mine, &disk, &people);
+        late.give_ids(&mut base.clone(), &mut disk, &mine, &people);
+        base.give_ids(&mine, &[]);
+        let merged = raid_room_sheets::rebase_plan(&self.skills, &base, &mine, &disk).map_err(|e| e.to_string());
+        merged.map(|(plan, notes)| (plan, notes, late))
     }
 
     /// 両方の編集を合わせて保存し、開き直す。片方しか残せなかったところの知らせを返す（下の帯にも出す）。
     /// 合わせられなければ Err で、何も変えない（このウィンドウの編集を捨てない）
     pub(super) fn merge_disk(&mut self, cx: &mut Context<Self>) -> Result<Vec<String>, String> {
         self.commit_inputs(cx);
-        let done = self.with_disk().and_then(|(plan, notes)| {
+        let done = self.with_disk().and_then(|(plan, notes, late)| {
+            self.take_late(late);
             let selected = self.selection.clone();
             let saved = self.open_plan_file(self.plan_id.clone(), plan, cx);
             self.selection = selected; // なくなっていれば、次の描画で外れる
@@ -64,12 +71,15 @@ impl PlannerView {
 
     /// ほかのプランへ移る前に、保存していない編集を保存する。元のプランに合わせられなければ、別のプランとして残す。
     /// 知らせることがあれば Some。どこにも保存できなければ Err（移らない）
-    pub(super) fn save_before_leaving(&self) -> Result<Option<String>, String> {
+    pub(super) fn save_before_leaving(&mut self) -> Result<Option<String>, String> {
         if !self.unsaved {
             return Ok(None);
         }
-        let title = &self.plan.title;
-        let merged = self.with_disk().and_then(|(plan, notes)| self.storage.save_plan_file(&self.plan_id, &plan).map(|_| notes));
+        let title = self.plan.title.clone();
+        let merged = self.with_disk().and_then(|(plan, notes, late)| {
+            self.take_late(late);
+            self.storage.save_plan_file(&self.plan_id, &plan).map(|_| notes)
+        });
         let Err(why) = merged else {
             return Ok(merged.ok().filter(|n| !n.is_empty()).map(|n| format!("「{title}」: {}", n.join("。"))));
         };

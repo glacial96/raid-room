@@ -87,6 +87,32 @@ impl Plan {
         changed
     }
 
+    /// 同期した結果 `done` で初めて人の ID が付いた枠に、同じ ID を付ける（同期に出したもの・そのあとに直したもの・覚えている操作は、
+    /// ID のないままなので）。部屋のほかの人 `people` の名前になっている枠は、その人（交代）。
+    /// 返すのは、`done` と違う名前の枠の人（人の ID, 枠の名前）
+    pub fn give_ids(&mut self, done: &Plan, people: &[Person]) -> Vec<(String, String)> {
+        let mut named = Vec::new();
+        for i in 0..self.members.len() {
+            let m = &self.members[i];
+            let Some(d) = done.member(&m.id).filter(|d| m.person.is_empty() && !d.person.is_empty()) else { continue };
+            let other = |p: &&Person| !p.id.is_empty() && p.name == m.name && self.members.iter().all(|x| x.person != p.id);
+            let id = people.iter().find(other).map_or(&d.person, |p| &p.id).clone();
+            if id == d.person && m.name != d.name && !m.name.is_empty() {
+                named.push((id.clone(), m.name.clone()));
+            }
+            self.members[i].person = id;
+        }
+        named
+    }
+
+    /// `before` から、枠を1つ消したところか（攻撃も変わるのは、ログでの置き換え）。消した枠を返す
+    pub fn removed_seat<'a>(&self, before: &'a Plan) -> Option<&'a Member> {
+        let mut gone = before.members.iter().filter(|b| self.member(&b.id).is_none());
+        let one = gone.next().filter(|_| gone.next().is_none() && before.members.len() == self.members.len() + 1)?;
+        let events = |p: &Plan| p.events.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        (events(before) == events(self)).then_some(one)
+    }
+
     /// 枠の人を、部屋から切り離す（ほかの部屋の人の ID が、この部屋の別の人を指さないように）
     pub fn forget_people(&mut self) {
         self.members.iter_mut().for_each(|m| m.person.clear());

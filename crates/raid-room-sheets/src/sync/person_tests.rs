@@ -71,8 +71,11 @@ fn play(seed: u64) {
         let who = shown[dice.roll(shown.len())].clone();
         match what {
             0 | 1 => {
-                log.push(format!("{turn}: PC{k} で {} を N{turn} に改名", who.name));
-                pcs[k].rename(&who.name, &format!("N{turn}"));
+                // 空いた名前を、ほかの人に付けることもある
+                let free = ["MT", "ST", "H1"].into_iter().find(|n| shown.iter().all(|p| p.name != *n));
+                let new = free.filter(|_| dice.roll(2) == 0).map_or_else(|| format!("N{turn}"), str::to_string);
+                log.push(format!("{turn}: PC{k} で {} を {new} に改名", who.name));
+                pcs[k].rename(&who.name, &new);
             }
             2 | 3 => {
                 let pc = &mut pcs[k];

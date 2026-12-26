@@ -667,3 +667,126 @@ fn the_order_is_shared_between_windows(cx: &mut TestAppContext) {
         assert!(is(v, "d", true), "このウィンドウで並べ替えたばかり");
     });
 }
+
+/// 初めて人の ID が付く同期（作ったばかりの部屋）を待つあいだに直した名前・交代・消した枠は、そのまま残る
+#[gpui_kit::test]
+fn edits_during_the_first_sync_are_kept(cx: &mut TestAppContext) {
+    for what in ["改名", "交代", "削除", "ジョブ", "前に改名"] {
+        let (_, view) = open(cx, small_plan());
+        view.update(cx, |v, cx| {
+            in_room(v);
+            let day = v.room.schedule.add("2090-01-08", "21:00", "", "t");
+            v.room.schedule.set_reply(&day, "MT", Some(raid_room_core::Attend::Yes));
+            v.ui.me.insert("sheet".into(), "MT".into());
+            if what == "前に改名" {
+                v.name_seat("m1", "まあ".into(), cx);
+            }
+            let there = v.room.schedule.clone();
+            let sent = Sent {
+                sheet: "sheet".into(),
+                schedule: there.clone(),
+                plans: vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: false }],
+                ..Default::default()
+            };
+            let people = vec![person("a", &v.plan.members[0].name, "暗黒騎士"), person("b", "H1", "白魔道士"), person("c", "D1", "忍者")];
+            let mut done = v.plan.clone();
+            assert!(done.follow_people(&people));
+            match what {
+                "改名" => v.name_seat("m1", "まあ".into(), cx),
+                "交代" => v.replace_member("m1", &person("", "D1", "忍者"), cx),
+                "削除" => v.remove_member("m2", cx),
+                "ジョブ" => v.set_member_job("m2", "SGE", cx),
+                _ => {}
+            }
+            let report = raid_room_sheets::SyncReport {
+                plan_id: "p".into(),
+                sheet_title: String::new(),
+                plan: done,
+                schedule: there.clone(),
+                people: people.clone(),
+                sheet_edits: Default::default(),
+                notes: Vec::new(),
+                pending: Vec::new(),
+            };
+            let report = RoomReport {
+                title: "固定A".into(),
+                plans: vec![raid_room_sheets::TakenPlan { key: Some(v.plan_id.clone()), report }],
+                schedule: Some(there),
+                people: Some(people),
+                ..Default::default()
+            };
+            v.room_synced(report, sent, cx);
+            assert!(v.sheets.warnings.is_empty(), "{what} {:?}", v.sheets.warnings);
+            let seats: Vec<_> = v.plan.members.iter().map(|m| (m.person.as_str(), m.name.as_str(), m.job.as_str())).collect();
+            let replies: Vec<_> = v.room.schedule.sessions[0].replies.keys().map(String::as_str).collect();
+            let me = v.my_name().unwrap();
+            match what {
+                "改名" => assert_eq!((seats[0], replies, me), (("a", "まあ", "DRK"), vec!["まあ"], "まあ")),
+                "交代" => assert_eq!((seats[0], replies, me), (("c", "D1", "NIN"), vec!["MT"], "MT")),
+                "削除" => assert_eq!((seats.len(), v.room.left.clone()), (1, vec!["b".to_string()])),
+                "ジョブ" => assert_eq!(seats[1], ("b", "H1", "SGE")),
+                _ => {
+                    // 同期の前に直した名前も、元に戻せる
+                    v.undo(cx);
+                    let seat = &v.plan.members[0];
+                    assert_eq!((seat.person.as_str(), seat.name.as_str(), v.my_name()), ("a", "MT", Some("MT")));
+                    assert_eq!(v.room.schedule.sessions[0].replies.keys().collect::<Vec<_>>(), ["MT"]);
+                }
+            }
+        });
+    }
+}
+
+/// 枠を消したばかりの人の名前を、ほかの枠に書いたら、その人との交代
+#[gpui_kit::test]
+fn typing_the_name_of_someone_just_removed_is_a_swap(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        v.remove_member("m2", cx);
+        v.refresh_plan_list();
+        v.name_seat("m1", "H1".into(), cx);
+        assert_eq!((v.plan.members[0].person.as_str(), v.plan.members[0].job.as_str()), ("b", "WHM"));
+        assert!(v.room.names.is_empty() && v.room.left.is_empty());
+        assert!(v.room.schedule.sessions[0].replies.contains_key("MT"));
+    });
+}
+
+/// ログで置き換えて増えた枠を元に戻しても、その人は部屋から外れない
+#[gpui_kit::test]
+fn undoing_a_replace_keeps_the_people(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        let mut log = small_plan();
+        log.members.push(raid_room_core::Member::with_job("m3", "だれか", "NIN"));
+        v.apply_import(log, super::ImportMode::Replace, cx);
+        assert_eq!(v.plan.members.len(), 3);
+        v.undo(cx);
+        assert_eq!((v.plan.members.len(), v.room.left.len()), (2, 0));
+    });
+}
+
+/// ウィンドウが2つのとき: 1つが同期するあいだに、もう1つで同じ人の名前をまた直した。前の名前のまま答えた出欠も、同じ人のもの
+#[gpui_kit::test]
+fn names_changed_in_two_windows_meet(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        v.name_seat("m1", "X".into(), cx);
+        // もう1つのウィンドウが X を Z に直す
+        let mut other = v.storage.load_room("sheet");
+        other.names.insert("a".into(), "Z".into());
+        other.schedule.rename_members(&[("X".into(), "Z".into())]);
+        v.storage.save_room("sheet", &other);
+        // このウィンドウは X を書き終えて、X のまま答えを直す
+        v.room.people[0].name = "X".into();
+        v.room.names.clear();
+        let day = v.room.schedule.sessions[0].id.clone();
+        v.room.schedule.set_reply(&day, "X", Some(raid_room_core::Attend::No));
+        v.save_room();
+        let replies = &v.room.schedule.sessions[0].replies;
+        assert_eq!((replies.len(), replies["Z"].status), (1, raid_room_core::Attend::No));
+        assert_eq!((v.shown_people()[0].name.as_str(), v.plan.members[0].name.as_str()), ("Z", "Z"));
+    });
+}

@@ -104,6 +104,9 @@ struct Taken {
     changed: usize,
     removed: usize,
     warnings: Vec<String>,
+    /// 同期のあとの部屋の人
+    people: Vec<raid_room_core::Person>,
+    late: people::Late,
     /// シートで名前が変わった人（前, 今）。まだ部屋の人が分からない、前の版からの部屋で使う
     renames: Vec<(String, String)>,
 }
@@ -321,7 +324,7 @@ impl PlannerView {
         // 打ちかけの名前や時刻などを、取り込みで入れ直して消さないように
         self.commit_inputs(cx);
         let here = sent.sheet == self.room_id;
-        let mut taken = Taken::default();
+        let mut taken = Taken { people: r.people.clone().unwrap_or_default(), ..Default::default() };
         let several = sent.plans.len().max(r.plans.len()) > 1;
         let (mut ok, joined) = (true, sent.plans.is_empty());
         let got_plans = !r.plans.is_empty();
@@ -353,10 +356,12 @@ impl PlannerView {
         taken.renames.dedup();
         // 枠の人が交代したのは、名前が変わったのとは違う。前回のメンバーが分かれば、同じ人の名前だけを比べる
         let knew = !room.people.is_empty();
-        let mut renames = r.people.map(|now| people::take_people(&mut room, &sent.names, now)).unwrap_or_default();
+        let late = std::mem::take(&mut taken.late);
+        let mut renames = r.people.map(|now| people::take_people(&mut room, &sent.names, late, now)).unwrap_or_default();
         if !knew {
-            let r = std::mem::take(&mut taken.renames);
-            renames = people::Renames { sent: r.clone(), here: r.clone(), waiting: Vec::new(), all: r };
+            for list in [&mut renames.sent, &mut renames.here, &mut renames.all] {
+                list.extend(taken.renames.iter().cloned());
+            }
         }
         if r.stop.is_none() {
             room.left.retain(|id| !sent.left.contains(id));
@@ -438,8 +443,11 @@ impl PlannerView {
         several: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        let mine = self.plan.to_json();
+        let mut from = sent.plan.clone();
+        taken.late.give_ids(&mut from, &mut self.plan, &r.plan, &taken.people);
         // 同期の最中にこのウィンドウで直したものは、同期の結果に足す（次の同期で書く）
-        let (plan, notes) = match raid_room_sheets::rebase_plan(&self.skills, &sent.plan, &self.plan, &r.plan) {
+        let (plan, notes) = match raid_room_sheets::rebase_plan(&self.skills, &from, &self.plan, &r.plan) {
             Ok(x) => x,
             Err(e) => {
                 // 控えを変えていないので、もう一度同期すればそろう
@@ -448,18 +456,21 @@ impl PlannerView {
             }
         };
         // 同期の最中に直していなければ、知らせは同期のほうで済んでいる
-        let notes = if self.plan.to_json() == sent.plan.to_json() { Vec::new() } else { notes };
-        let changed = plan.to_json() != self.plan.to_json();
+        let notes = if mine == sent.plan.to_json() { Vec::new() } else { notes };
+        let changed = plan.to_json() != mine;
+        // 初めての同期で中身まで替わったら、元に戻せるように積む。ほかは自分の操作ではないので積まない
+        let replaced = !sent.had_base && plan.to_json() != self.plan.to_json();
         if changed {
-            if sent.had_base {
-                // 自分の操作ではないので、「元に戻す」には積まない
-                self.history.synced(&self.skills, &plan);
+            if replaced {
+                self.history.give_ids(&taken.people, &plan);
+            } else {
+                self.history.synced(&self.skills, &taken.people, &plan);
             }
             self.plan = plan;
             self.names_stale();
             self.board.lanes.clear();
         }
-        let saved = if changed && !sent.had_base { self.changed(cx) } else { self.persist(cx) };
+        let saved = if replaced { self.changed(cx) } else { self.persist(cx) };
         // 控えは、プランを保存できたときだけ進める。控えだけが新しいと、ファイルの古いプランを読み直したときに、
         // シートで足されたものを「アプリで消した」と取り違えて、次の同期で消してしまう
         if saved {
@@ -484,7 +495,11 @@ impl PlannerView {
         // 待つあいだにほかのウィンドウで直されていたら、その分も残す
         let disk = self.storage.plan_file_text(&id);
         let merged = match (sent, self.storage.load_plan_file(&id)) {
-            (Some(s), Some(now)) => raid_room_sheets::rebase_plan(&self.skills, &s.plan, &now, &r.plan),
+            (Some(s), Some(mut now)) => {
+                let mut from = s.plan.clone();
+                taken.late.give_ids(&mut from, &mut now, &r.plan, &taken.people);
+                raid_room_sheets::rebase_plan(&self.skills, &from, &now, &r.plan)
+            }
             // 待つあいだに、ほかのウィンドウで削除された
             (Some(_), None) => return true,
             (None, _) => Ok((r.plan.clone(), Vec::new())),

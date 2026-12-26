@@ -172,10 +172,13 @@ impl Ctx<'_> {
         let (mut b, mut l, mut r) = (b.clone(), l.clone(), r.clone());
         let who = |m: &Item| m.get("person").and_then(Value::as_str).unwrap_or_default().to_string();
         // まだ部屋にいなかった人が、部屋に入って ID が付いただけなら、替わったのではない
-        if !who(&r).is_empty() && who(&b).is_empty() && b.get("name") == r.get("name") {
-            for m in [&mut b, &mut l] {
-                if who(m).is_empty() {
-                    m.insert("person".into(), r["person"].clone());
+        if who(&b).is_empty() {
+            let given = [&l, &r].into_iter().find(|m| !who(m).is_empty() && b.get("name") == m.get("name")).map(|m| m["person"].clone());
+            if let Some(id) = given {
+                for m in [&mut b, &mut l, &mut r] {
+                    if who(m).is_empty() && !m.is_empty() {
+                        m.insert("person".into(), id.clone());
+                    }
                 }
             }
         }

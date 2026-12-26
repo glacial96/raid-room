@@ -440,6 +440,19 @@ impl Room {
         }
     }
 
+    /// ほかのウィンドウが書いた `disk` の、部屋の人と直した名前を合わせる。`seen` は、このウィンドウが最後に見たもの
+    pub fn merge_people(&mut self, seen: &Room, disk: &Room) {
+        // このウィンドウで同期したばかりならこちら、そうでなければファイルのほうが新しい
+        if self.people == seen.people {
+            self.people.clone_from(&disk.people);
+        }
+        // 直した名前は、このウィンドウで変えた分だけを足す。やめた・書き終えた名前は、ほかのウィンドウがそのあとに直していなければ消す
+        let mut names = disk.names.clone();
+        names.retain(|id, name| self.names.contains_key(id) || seen.names.get(id) != Some(name));
+        names.extend(self.names.iter().filter(|(id, name)| seen.names.get(*id) != Some(*name)).map(|(i, n)| (i.clone(), n.clone())));
+        self.names = names;
+    }
+
     /// プランのほかに、まだ同期していないものがある
     pub fn unsynced(&self) -> bool {
         let base = self.synced_schedule.as_ref();
