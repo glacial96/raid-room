@@ -355,6 +355,8 @@ fn plans_are_sorted_by_dragging(cx: &mut TestAppContext) {
     drag(cx, window, "plan-plan-8", "plans-private");
     assert_eq!(shown(cx, true), ["plan-8", "plan-9"], "見出しに落とすと、そのすぐ下");
     drag(cx, window, "plan-plan-8", "plans-end");
+    drag(cx, window, "plan-plan-2", "plans-end");
+    assert_eq!((shown(cx, false)[0].as_str(), shown(cx, true)[1].as_str()), ("plan-2", "plan-8"), "下の空きは、すぐ上の「自分だけ」のもの");
     view.update(cx, |v, cx| {
         assert_eq!(v.storage.load_ui_settings().private_order, ["plan-9", "plan-8"]);
         let order = |ids: [&str; 3]| Some(ids.map(|n| format!("s-plan-{n}")).to_vec());

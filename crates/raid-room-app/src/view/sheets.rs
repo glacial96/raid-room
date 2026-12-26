@@ -376,7 +376,7 @@ impl PlannerView {
             return false;
         }
 
-        let parts: Vec<String> = [(taken.added, "足された"), (taken.changed, "直された"), (taken.removed, "消された")]
+        let parts: Vec<String> = [(taken.added, "追加された"), (taken.changed, "直された"), (taken.removed, "消された")]
             .iter()
             .filter(|(n, _)| *n > 0 && !joined)
             .map(|(n, w)| format!("{w}もの {n}件"))

@@ -76,7 +76,7 @@ struct DraggedPlan {
 /// つかんでいるあいだ、マウスに付いてくる札
 impl Render for DraggedPlan {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let card = div()
             .max_w(px(180.0))
             .px_2()
             .py_1()
@@ -87,7 +87,9 @@ impl Render for DraggedPlan {
             .text_sm()
             .text_color(text_main())
             .truncate()
-            .child(self.title.clone())
+            .child(self.title.clone());
+        // 入る先の名前に重ならないように、少し右下に出す
+        div().pl_4().pt_5().child(card)
     }
 }
 
@@ -179,14 +181,14 @@ impl PlannerView {
         for (at, p) in self.plans_shown(!in_room).into_iter().enumerate() {
             plans = plans.child(self.render_plan_row(p, at, !in_room, cx));
         }
+        let below_private = !in_room || !private.is_empty();
         if in_room && !private.is_empty() {
-            let head = div().id("plans-private").flex().flex_none().items_center().pl_2().mt_2().h(px(28.0)).child(heading("自分だけ"));
-            plans = plans.child(self.drop_outside(head, 0, cx));
+            plans = plans.child(self.private_heading(cx));
             for (at, p) in private.into_iter().enumerate() {
                 plans = plans.child(self.render_plan_row(p, at, true, cx));
             }
         }
-        plans = plans.child(self.drop_outside(div().id("plans-end").flex_1().min_h(px(8.0)), usize::MAX, cx));
+        plans = plans.child(self.below_plans(below_private, cx));
         let frame = div()
             .id("room")
             .test_support()
@@ -271,8 +273,7 @@ impl PlannerView {
     /// 部屋のリンク（スプレッドシートの URL）と、コピー・開くボタン
     fn render_invite(&self, url: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let copied = self.invite_copied;
-        let (icon, tip) =
-            if copied { (Ic::Check, "コピーしました") } else { (Ic::Copy, "リンクをコピー（メンバーに送る）") };
+        let (icon, tip) = if copied { (Ic::Check, "コピーしました") } else { (Ic::Copy, "リンクをコピー") };
         let (shown, open) = (url.clone(), url);
         div().id("room-invite").test_support().flex().flex_none().flex_col().gap_1().px_2().pb_1().child(heading("メンバーを招く")).child(
             div()
@@ -305,11 +306,27 @@ impl PlannerView {
         )
     }
 
-    /// つかんだ軽減表を、一覧の行のないところ（`el`）に落とす。部屋のものはいちばん後ろへ、「自分だけ」のものは `private_to` 番目へ
-    fn drop_outside(&self, el: Stateful<Div>, private_to: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        el.test_support().drag_over::<DraggedPlan>(|s, _, _, _| s.border_t_2().border_color(accent())).on_drop(cx.listener(
-            move |this, d: &DraggedPlan, _, cx| this.move_plan(&d.id, d.private, if d.private { private_to } else { usize::MAX }, cx),
-        ))
+    /// 「自分だけ」の見出し: 部屋の一覧のすぐ下なので、部屋のものを落とすといちばん後ろへ、「自分だけ」のものは先頭へ入る（線の出る側）
+    fn private_heading(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let head = div().id("plans-private").flex().flex_none().items_center().pl_2().mt_2().h(px(28.0)).child(heading("自分だけ"));
+        head.test_support()
+            .drag_over::<DraggedPlan>(|s, d, _, _| if d.private { s.border_b_2() } else { s.border_t_2() }.border_color(accent()))
+            .on_drop(cx.listener(|this, d: &DraggedPlan, _, cx| {
+                this.move_plan(&d.id, d.private, if d.private { 0 } else { usize::MAX }, cx);
+            }))
+    }
+
+    /// 一覧の下の空き: すぐ上の一覧（`private`）のものだけ、いちばん後ろへ入る
+    fn below_plans(&self, private: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let empty = div().id("plans-end").flex_1().min_h(px(8.0));
+        empty
+            .test_support()
+            .drag_over::<DraggedPlan>(move |s, d, _, _| if d.private == private { s.border_t_2().border_color(accent()) } else { s })
+            .on_drop(cx.listener(move |this, d: &DraggedPlan, _, cx| {
+                if d.private == private {
+                    this.move_plan(&d.id, private, usize::MAX, cx);
+                }
+            }))
     }
 
     /// 軽減表の1行。上下に引っぱると並べ替えられる。`at` は一覧の中の順番
