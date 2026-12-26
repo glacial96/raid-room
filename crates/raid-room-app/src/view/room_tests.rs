@@ -352,6 +352,9 @@ fn plans_are_sorted_by_dragging(cx: &mut TestAppContext) {
     assert_eq!(shown(cx, false).len() + shown(cx, true).len(), 5);
     drag(cx, window, "plan-plan-8", "plan-plan-9");
     assert_eq!(shown(cx, true), ["plan-9", "plan-8"]);
+    drag(cx, window, "plan-plan-8", "plans-private");
+    assert_eq!(shown(cx, true), ["plan-8", "plan-9"], "見出しに落とすと、そのすぐ下");
+    drag(cx, window, "plan-plan-8", "plans-end");
     view.update(cx, |v, cx| {
         assert_eq!(v.storage.load_ui_settings().private_order, ["plan-9", "plan-8"]);
         let order = |ids: [&str; 3]| Some(ids.map(|n| format!("s-plan-{n}")).to_vec());
@@ -376,4 +379,59 @@ fn the_invite_link_can_be_copied(cx: &mut TestAppContext) {
     click(cx, window, "invite-copy");
     let copied = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some("https://docs.google.com/spreadsheets/d/sheet/edit"));
+}
+
+/// 続けて追加した軽減表は、どれを開いていても、左の列の順にシートへ送る。同期したことのあるものは、開いているものが先
+#[gpui_kit::test]
+fn new_plans_are_sent_in_the_order_shown(cx: &mut TestAppContext) {
+    let (_, view) = start(cx, |s| {
+        for id in ["plan-1", "plan-2"] {
+            put_synced(s, id, "r1", id);
+        }
+        for id in ["plan-3", "plan-4"] {
+            s.save_plan_file(id, &titled(id)).unwrap();
+            s.save_meta(id, &PlanMeta { room: Some("r1".into()), ..Default::default() });
+        }
+        s.save_ui_settings(&UiSettings { current_plan: "plan-4".into(), ..Default::default() });
+    });
+    view.update(cx, |v, cx| {
+        let sent = |v: &mut PlannerView, order: &[String]| v.plans_to_sync("r1", order).into_iter().map(|p| p.key).collect::<Vec<_>>();
+        assert_eq!(sent(v, &[]), ["plan-1", "plan-2", "plan-3", "plan-4"]);
+        assert_eq!(sent(v, &["plan-4".into(), "plan-1".into()]), ["plan-4", "plan-1", "plan-2", "plan-3"]);
+        assert!(v.open_plan("plan-2".into(), titled("plan-2"), cx));
+        assert_eq!(sent(v, &[]), ["plan-2", "plan-1", "plan-3", "plan-4"]);
+    });
+}
+
+/// ウィンドウを2つ開いていても、並べ替えたほうの順が残り、同期したほうの順にそろう
+#[gpui_kit::test]
+fn the_order_is_shared_between_windows(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, _| {
+        in_room(v);
+        let set = |r: &mut Room, id: &str, changed: bool| (r.order, r.order_changed) = (vec![id.into()], changed);
+        let is = |v: &PlannerView, id: &str, changed: bool| {
+            let file = v.storage.load_room("sheet");
+            v.room.order == [id] && v.room.order_changed == changed && file.order == v.room.order && file.order_changed == changed
+        };
+        let write = |v: &PlannerView, id: &str, changed: bool| {
+            let mut other = v.storage.load_room("sheet");
+            set(&mut other, id, changed);
+            v.storage.save_room("sheet", &other);
+        };
+        write(v, "a", true);
+        v.save_room();
+        assert!(is(v, "a", true), "ほかのウィンドウで並べ替えた");
+        write(v, "a", false);
+        v.save_room();
+        assert!(is(v, "a", false), "ほかのウィンドウで同期した");
+        write(v, "b", true);
+        set(&mut v.room, "c", false);
+        v.save_room();
+        assert!(is(v, "b", true), "同期を待つあいだに、ほかのウィンドウで並べ替えた");
+        write(v, "a", false);
+        set(&mut v.room, "d", true);
+        v.save_room();
+        assert!(is(v, "d", true), "このウィンドウで並べ替えたばかり");
+    });
 }

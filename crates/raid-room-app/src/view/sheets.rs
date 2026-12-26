@@ -180,7 +180,7 @@ impl PlannerView {
             self.save_room();
         }
         let room = if here { self.room.clone() } else { self.storage.load_room(&id) };
-        let plans = self.plans_to_sync(&id);
+        let plans = self.plans_to_sync(&id, &room.order);
         let sent = Sent {
             sheet: id.clone(),
             schedule: room.schedule.clone(),
@@ -240,11 +240,12 @@ impl PlannerView {
         .detach();
     }
 
-    /// 部屋 `room` の手元の軽減表。開いているものを先に（見ているものから済むように）
-    fn plans_to_sync(&mut self, room: &str) -> Vec<raid_room_sheets::RoomPlan> {
+    /// 部屋 `room` の手元の軽減表。開いているものを先に（見ているものから済むように）。
+    /// ただし、追加したばかりのものは、左の列（`order`）の順のまま。シートには送った順に並ぶため
+    pub(super) fn plans_to_sync(&mut self, room: &str, order: &[String]) -> Vec<raid_room_sheets::RoomPlan> {
         self.refresh_plan_list();
-        let mut ids: Vec<String> = raid_room_store::plans_in(&self.plan_list, room, &[]).iter().map(|p| p.id.clone()).collect();
-        ids.sort_by_key(|id| *id != self.plan_id);
+        let mut ids: Vec<String> = raid_room_store::plans_in(&self.plan_list, room, order).iter().map(|p| p.id.clone()).collect();
+        ids.sort_by_key(|id| *id != self.plan_id || self.meta.synced.is_none());
         let mut plans = Vec::new();
         for id in ids {
             let open = id == self.plan_id;

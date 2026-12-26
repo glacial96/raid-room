@@ -181,12 +181,12 @@ impl PlannerView {
         }
         if in_room && !private.is_empty() {
             let head = div().id("plans-private").flex().flex_none().items_center().pl_2().mt_2().h(px(28.0)).child(heading("自分だけ"));
-            plans = plans.child(self.drop_at_end(head, cx));
+            plans = plans.child(self.drop_outside(head, 0, cx));
             for (at, p) in private.into_iter().enumerate() {
                 plans = plans.child(self.render_plan_row(p, at, true, cx));
             }
         }
-        plans = plans.child(self.drop_at_end(div().id("plans-end").flex_1().min_h(px(8.0)), cx));
+        plans = plans.child(self.drop_outside(div().id("plans-end").flex_1().min_h(px(8.0)), usize::MAX, cx));
         let frame = div()
             .id("room")
             .test_support()
@@ -305,11 +305,11 @@ impl PlannerView {
         )
     }
 
-    /// つかんだ軽減表を `el` に落とすと、自分の一覧のいちばん後ろへ
-    fn drop_at_end(&self, el: Stateful<Div>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        el.test_support()
-            .drag_over::<DraggedPlan>(|s, _, _, _| s.border_t_2().border_color(accent()))
-            .on_drop(cx.listener(|this, d: &DraggedPlan, _, cx| this.move_plan(&d.id, d.private, usize::MAX, cx)))
+    /// つかんだ軽減表を、一覧の行のないところ（`el`）に落とす。部屋のものはいちばん後ろへ、「自分だけ」のものは `private_to` 番目へ
+    fn drop_outside(&self, el: Stateful<Div>, private_to: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        el.test_support().drag_over::<DraggedPlan>(|s, _, _, _| s.border_t_2().border_color(accent())).on_drop(cx.listener(
+            move |this, d: &DraggedPlan, _, cx| this.move_plan(&d.id, d.private, if d.private { private_to } else { usize::MAX }, cx),
+        ))
     }
 
     /// 軽減表の1行。上下に引っぱると並べ替えられる。`at` は一覧の中の順番
