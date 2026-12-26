@@ -68,8 +68,7 @@ pub fn name_after_people(plan: &mut Plan, people: &[Person]) {
     let same_job = |m: &Member, p: &Member| m.has_job() && m.job == p.job;
     let same_role = |m: &Member, p: &Member| role_of(&m.job).is_some() && m.role() == p.role();
     let any_dps = |m: &Member, p: &Member| fits(Some(SlotRole::Dps), m) && fits(Some(SlotRole::Dps), p);
-    let same: [&dyn Fn(&Member, &Member) -> bool; 3] = [&same_job, &same_role, &any_dps];
-    for same in same {
+    for same in [same_job, same_role, any_dps] {
         open.retain(|i| {
             let m = &mut plan.members[*i];
             let Some(at) = left.iter().position(|p| same(m, p)) else { return true };

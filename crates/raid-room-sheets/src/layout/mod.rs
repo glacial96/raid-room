@@ -17,6 +17,7 @@ pub use raid_room_core::parse_time;
 use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Kind, Phase, Plan, SkillBook, Target, format_time};
 use serde::{Deserialize, Serialize};
 
+mod cells;
 mod comments;
 mod edits;
 mod heads;

@@ -14,7 +14,7 @@ use crate::roster::{R_JOB, R_NAME};
 fn plan(title: &str, members: &[(&str, &str)]) -> Plan {
     let mut p = Plan { title: title.into(), ..Default::default() }.with_id_salt("a");
     for (i, (name, job)) in members.iter().enumerate() {
-        p.members.push(Member::with_job(&format!("m{i}"), *name, *job));
+        p.members.push(Member::with_job(format!("m{i}"), *name, *job));
     }
     p.add_event("全体攻撃", 20.0, DamageType::Magic);
     p.add_event("強攻撃", 60.0, DamageType::Physical);
@@ -374,9 +374,7 @@ fn a_sheet_from_the_previous_version_is_brought_up_to_date() {
     let plans: Vec<Plan> = ["p1", "p2"].iter().map(|id| a.plan(id).clone()).collect();
     s.edit(|b| {
         // 前の版の形に戻す
-        for name in ["_people"] {
-            b.tabs.retain(|t| t.title != name);
-        }
+        b.tabs.retain(|t| t.title != "_people");
         let t = b.tab("_members");
         for col in ["person", "own_job"] {
             let c = t.cells[0].iter().position(|v| v == col).unwrap();
