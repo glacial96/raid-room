@@ -236,3 +236,42 @@ fn only_a_removed_seat_takes_the_person_out_of_the_room() {
     assert_eq!(b.plan("p1").members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["D2"]);
     assert_quiet(&s, [&mut a, &mut b]);
 }
+
+/// だれも入れていない枠は、「メンバー」・「日程」・見出しの候補に出ない。前の作りで「メンバー」に出ていた行は消える
+#[test]
+fn empty_seats_are_not_listed_as_members() {
+    let (s, mut a, mut b) = two_groups();
+    let id = a.plan("p1").add_member("枠5", None);
+    a.ok(&s);
+    let all = |s: &FakeSheets| people(s).into_iter().map(|p| p.0).collect::<Vec<_>>();
+    assert_eq!(all(&s).len(), 8, "{:?}", all(&s));
+    // 人が入っていた行が空きの枠になっても、書く行の数がずれない（前の作りの「メンバー」と同じ形）
+    set_member(&s, "ST", crate::roster::R_NAME, "枠9");
+    set_member(&s, "枠9", crate::roster::R_JOB, "空き");
+    b.ok(&s);
+    a.ok(&s);
+    assert_eq!(all(&s), ["MT", "H1", "D1", "D3", "H2", "D2", "D4"]);
+    assert!(!s.book().tab("日程").cells[0].iter().any(|c| c.as_str().is_some_and(|c| c.starts_with('枠'))));
+    // 人を入れれば出る
+    a.plan("p1").members.iter_mut().filter(|m| m.id == id).for_each(|m| m.person.clear());
+    a.swap("p1", 4, "D4");
+    a.ok(&s);
+    b.ok(&s);
+    assert_eq!(b.plan("p1").members[4].name, "D4");
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 控えにまだ人の ID がなくても、シートで外された枠は外れる（アプリの枠に ID が付いただけなのを、直したことにしない）
+#[test]
+fn a_seat_removed_in_the_sheet_leaves_even_without_ids_in_the_base() {
+    let (s, mut a, mut b) = two_groups();
+    for p in &mut b.plans {
+        p.1.forget_people();
+        p.2.as_mut().unwrap().forget_people();
+    }
+    pick(&s, "1組", "m1", "");
+    a.ok(&s);
+    let r = b.ok(&s);
+    assert_eq!(b.plan("p1").members.len(), 3, "{r:?}");
+    assert_quiet(&s, [&mut a, &mut b]);
+}

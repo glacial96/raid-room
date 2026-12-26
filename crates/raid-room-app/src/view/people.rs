@@ -108,7 +108,9 @@ impl PlannerView {
             if !self.room.people.is_empty() && !p.unsynced && self.room.left.is_empty() {
                 continue;
             }
-            if let Some(plan) = self.storage.load_plan_file(&p.id) {
+            if let Some(mut plan) = self.storage.load_plan_file(&p.id) {
+                // まだ ID のない枠は、前回の同期の名前で書かれている
+                plan.follow_people(&self.room.people);
                 add_people(&plan, &mut out);
             }
             if self.room_id == LOCAL_ROOM {

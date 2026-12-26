@@ -842,7 +842,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
                 frozen: (1, 0),
                 key_row: 0,
                 cols: ROSTER_HEADERS.iter().map(|h| h.to_string()).collect(),
-                rows: roster.rows.iter().map(|r| r.id.clone()).collect(),
+                rows: roster.shown().map(|r| r.id.clone()).collect(),
                 ours: &|_| false,
                 adopted: adopted(&edits, IN_MEMBERS),
                 unsorted: None,

@@ -325,6 +325,8 @@ impl Roster {
             for m in b.members.iter_mut().filter(|m| m.person.is_empty()) {
                 m.person = self.first.get(&m.id).cloned().unwrap_or_default();
             }
+            // シートで消された枠は、アプリの枠から。ID が付いただけなのを、アプリで直したことにしない
+            b.give_ids(local, &[]);
             (old, &*b)
         });
         for m in local.members.iter_mut().filter(|m| m.person.is_empty()) {
