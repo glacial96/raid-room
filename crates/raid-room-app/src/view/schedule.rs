@@ -161,6 +161,7 @@ impl PlannerView {
                 }
                 self.follow_room();
             }
+            self.gather_people();
             // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかのウィンドウの分を古い文で上書きしないように）
             self.days.inputs_stale();
             // 軽減表の順は、このウィンドウで並べ替えたばかりでなければ、ほかのウィンドウで変わったほう

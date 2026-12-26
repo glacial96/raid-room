@@ -59,6 +59,8 @@ mod timeline;
 mod toolbar;
 
 #[cfg(test)]
+mod people_tests;
+#[cfg(test)]
 mod room_tests;
 #[cfg(test)]
 mod tests;

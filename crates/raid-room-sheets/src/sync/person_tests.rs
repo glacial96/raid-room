@@ -275,3 +275,20 @@ fn a_seat_removed_in_the_sheet_leaves_even_without_ids_in_the_base() {
     assert_eq!(b.plan("p1").members.len(), 3, "{r:?}");
     assert_quiet(&s, [&mut a, &mut b]);
 }
+
+/// 改名して空いた名前を、同じ同期で新しい枠に付けても、元の人と取り違えない（元の人が、その軽減表にいてもいなくても）
+#[test]
+fn a_freed_name_can_go_to_a_new_seat_in_the_same_sync() {
+    for plan in ["p1", "p2"] {
+        let (s, mut a, mut b) = two_groups();
+        let mt = a.id("MT");
+        a.rename("MT", "X");
+        a.plan(plan).add_member("MT", None);
+        let r = a.ok(&s);
+        b.ok(&s);
+        let new = b.plan(plan).members.last().unwrap().clone();
+        assert_eq!(new.name, "MT", "{plan} {r:?}");
+        assert!(new.person != mt && b.id("X") == mt, "{plan}");
+        assert_quiet(&s, [&mut a, &mut b]);
+    }
+}

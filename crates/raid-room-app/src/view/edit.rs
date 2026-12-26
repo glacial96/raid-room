@@ -270,7 +270,12 @@ impl PlannerView {
     /// 枠に入る人を、部屋のほかのメンバーに替える（ジョブもその人のふだんのもの）。使えなくなったスキルを消したら知らせる
     pub(super) fn replace_member(&mut self, member_id: &str, person: &raid_room_core::Person, cx: &mut Context<Self>) {
         self.commit_inputs(cx);
-        let seat = person.seat();
+        self.catch_up();
+        let mut seat = person.seat();
+        // 一覧を開いているあいだに、ほかのウィンドウで名前が直された
+        if let Some(p) = self.shown_people().into_iter().find(|p| !p.id.is_empty() && p.id == seat.person) {
+            seat.name = p.name;
+        }
         self.plan.change_person(member_id, &seat.person, &seat.name);
         self.person_joins(|id| id == seat.person);
         self.names_stale();
@@ -296,6 +301,7 @@ impl PlannerView {
 
     /// 枠を消す（割り当てとメモも消える。元に戻すで戻せる）
     pub(super) fn remove_member(&mut self, member_id: &str, cx: &mut Context<Self>) {
+        self.catch_up();
         let n = self.plan.placements.iter().filter(|p| p.member_id == member_id).count();
         let aimed = self.plan.placements.iter().filter(|p| p.member_id != member_id && p.target.as_deref() == Some(member_id)).count();
         let before = self.plan.clone();

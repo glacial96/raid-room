@@ -3,6 +3,8 @@
 //! 気づいたら（`disk_changed`）、両方の編集を合わせるまで保存しない。そのあいだは、どの画面でも上の帯で知らせる。
 //! このウィンドウの編集がここにしかないので、プランを離れる・ウィンドウを閉じる前には、必ず合わせて保存する。
 
+use raid_room_core::with_names;
+
 use super::*;
 
 impl PlannerView {
@@ -23,10 +25,14 @@ impl PlannerView {
         let (mut disk, mut mine) = (self.storage.load_plan(&self.plan_id)?, self.plan.clone());
         let mut base = Plan::from_json(base).map_err(|e| e.to_string())?;
         // どちらかのウィンドウで同期して、枠に初めて人の ID が付いた
-        let (people, mut late) = (self.shown_people(), people::Late::default());
-        late.give_ids(&mut base.clone(), &mut mine, &disk, &people);
-        late.give_ids(&mut base.clone(), &mut disk, &mine, &people);
-        base.give_ids(&mine, &[]);
+        // 部屋の人は、このウィンドウがまだ読んでいないことがある（交代を、改名と取り違える）
+        let room = self.storage.read_room(&self.room_id);
+        let people = room.map_or_else(|| self.shown_people(), |r| with_names(&r.people, &r.names));
+        let (old, mut late) = (base.clone(), people::Late::default());
+        base.give_ids(&mine, &people);
+        base.give_ids(&disk, &people);
+        late.gather(&old, &base, &mut mine, &disk, &people);
+        late.gather(&old, &base, &mut disk, &mine, &people);
         let merged = raid_room_sheets::rebase_plan(&self.skills, &base, &mine, &disk).map_err(|e| e.to_string());
         merged.map(|(plan, notes)| (plan, notes, late))
     }

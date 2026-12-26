@@ -387,6 +387,19 @@ impl Roster {
                 m.person.clear();
             }
         }
+        // 名前を先に直す（空いた名前を新しい人に付けたとき、前にその名前だった人と取り違えない）
+        let renamed = |m: &&Member| !m.name.is_empty() && self.row(&m.person).is_some_and(|r| r.name != m.name);
+        let mut wants: Vec<(String, String)> = merged.members.iter().filter(renamed).map(|m| (m.person.clone(), m.name.clone())).collect();
+        // アプリで直した名前は、その人がこの軽減表に入っていなくても（直したあとに交代した、ほかの軽減表の人）、部屋の人に反映する
+        for r in std::mem::take(&mut self.renamed) {
+            let Some(at) = self.rows.iter().position(|x| x.id == r.person && x.name != r.new && !used.contains(&x.id)) else { continue };
+            if self.rows[at].name == r.old {
+                wants.push((r.person, r.new));
+            } else if !self.rows[at].name.is_empty() {
+                told.push(format!("「{}」の名前は、シートで「{}」に直されていたので、そちらにそろえました", r.old, self.rows[at].name));
+            }
+        }
+        self.rename_all(wants, &mut told);
         // まだ部屋にいない人。同じ名前の人がいれば、その人
         for m in merged.members.iter_mut().filter(|m| m.person.is_empty()) {
             let row = self.rows.iter().find(|r| !m.name.is_empty() && r.name == m.name && !used.contains(&r.id));
@@ -399,7 +412,6 @@ impl Roster {
         let place = |rows: &[Row], id: &str| rows.iter().position(|r| r.id == id);
         let first = merged.members.iter().find_map(|m| place(&self.rows, &m.person));
         let mut left = first.unwrap_or(self.rows.len());
-        let mut wants: Vec<(String, String)> = Vec::new();
         for m in &mut merged.members {
             let label = m.job_label();
             let at = place(&self.rows, &m.person).unwrap_or_else(|| {
@@ -414,22 +426,9 @@ impl Roster {
             });
             left = at + 1;
             m.person.clone_from(&self.rows[at].id);
-            if !m.name.is_empty() && m.name != self.rows[at].name {
-                wants.push((m.person.clone(), m.name.clone()));
-            }
             let person = m.person.clone();
             self.seats.push(Seat { plan: plan_id.into(), member: m.id.clone(), name: m.name.clone(), job: label, person, own: false });
         }
-        // アプリで直した名前は、その人がこの軽減表に入っていなくても（直したあとに交代した、ほかの軽減表の人）、部屋の人に反映する
-        for r in std::mem::take(&mut self.renamed) {
-            let Some(at) = self.rows.iter().position(|x| x.id == r.person && x.name != r.new && !used.contains(&x.id)) else { continue };
-            if self.rows[at].name == r.old {
-                wants.push((r.person, r.new));
-            } else if !self.rows[at].name.is_empty() {
-                told.push(format!("「{}」の名前は、シートで「{}」に直されていたので、そちらにそろえました", r.old, self.rows[at].name));
-            }
-        }
-        self.rename_all(wants, &mut told);
         // 直せなかった名前は、部屋の人のもの
         for m in &mut merged.members {
             let name = self.row(&m.person).map(|r| r.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| m.name.clone());

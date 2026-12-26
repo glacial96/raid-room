@@ -37,8 +37,13 @@ impl Late {
     /// 同期に出した `sent` と、今の `now` の枠に、結果 `done` で付いた人の ID を付ける
     pub(super) fn give_ids(&mut self, sent: &mut Plan, now: &mut Plan, done: &Plan, people: &[Person]) {
         let old = sent.clone();
-        let fresh = |id: &str| old.members.iter().any(|m| m.person.is_empty() && done.member(&m.id).is_some_and(|d| d.person == id));
         sent.give_ids(done, &[]);
+        self.gather(&old, sent, now, done, people);
+    }
+
+    /// `now` の枠に、`done` の人の ID を付ける。直す前の軽減表が、`old`（ID が付く前）と `sent`（付けたあと）
+    pub(super) fn gather(&mut self, old: &Plan, sent: &Plan, now: &mut Plan, done: &Plan, people: &[Person]) {
+        let fresh = |id: &str| old.members.iter().any(|m| m.person.is_empty() && done.member(&m.id).is_some_and(|d| d.person == id));
         let changed = |id: &str, name: &str| sent.members.iter().any(|m| m.person == id && m.name != name);
         self.names.extend(now.give_ids(done, people).into_iter().filter(|(id, name)| changed(id, name)));
         let gone = now.removed_seat(sent).map(|m| m.person.clone());
@@ -172,9 +177,18 @@ impl PlannerView {
         self.plan.follow_people(&self.shown_people());
     }
 
+    /// 枠の人を変える前に、ほかのウィンドウで直した部屋を取り込む。
+    /// 変えたあとに取り込むと、その変更までほかの人のものとして扱われ、元に戻せなくなる
+    pub(super) fn catch_up(&mut self) {
+        if self.seats_people() {
+            self.save_room();
+        }
+    }
+
     /// 枠の名前の欄に書いた名前を確定する。部屋にいる人の名前なら、その人との交代（交代のボタンと同じ。前の人の出欠はそのまま）、
     /// いない名前なら、その人の名前を直す。部屋にいるあいだに「自分だけ」の軽減表を直しても、部屋のことは変えない
     pub(super) fn name_seat(&mut self, slot: &str, name: String, cx: &mut Context<Self>) {
+        self.catch_up();
         let Some(m) = self.plan.member(slot).cloned() else { return };
         // 枠を消したばかりの人も、同期するまでは部屋にいる
         let gone = if self.seats_people() { self.shown_people() } else { Vec::new() };
@@ -194,7 +208,9 @@ impl PlannerView {
         if known {
             self.rename_person(&m.person, &name);
         } else {
-            if self.plan_is_in_room() && person.is_none() {
+            // 同じ名前の人が部屋にいれば、出欠はその人のもの
+            let twin = self.shown_people().iter().any(|p| p.name == m.name);
+            if self.plan_is_in_room() && person.is_none() && !twin {
                 self.rename_in_schedule(&m.name, &name);
             }
             if let Some(m) = self.plan.members.iter_mut().find(|m| m.id == slot) {
@@ -264,8 +280,10 @@ impl PlannerView {
         if let Some(b) = now.removed_seat(before).filter(|_| redo) {
             self.person_leaves(&b.person);
         }
-        self.person_joins(|id| now.members.iter().any(|m| m.person == id));
         self.follow_room();
+        // 枠の人の ID は、ここまでに付いていることがある
+        let seated: Vec<String> = self.plan.members.iter().map(|m| m.person.clone()).collect();
+        self.person_joins(|id| seated.iter().any(|x| x == id));
     }
 
     /// 同期で部屋の人の名前が変わったら、部屋 `sheet` の手元のすべての軽減表の枠もそろえる
