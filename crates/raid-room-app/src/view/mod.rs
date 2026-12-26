@@ -41,6 +41,7 @@ mod live_side;
 mod log_marks;
 mod mine;
 mod patch;
+mod people;
 mod plans;
 mod review;
 mod room;

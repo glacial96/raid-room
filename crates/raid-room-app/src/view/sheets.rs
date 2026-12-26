@@ -76,10 +76,14 @@ impl SheetPanel {
 }
 
 /// 同期に出したもの。終わったときに、そのあいだに直したものを見分ける
+#[derive(Default)]
 pub(super) struct Sent {
     /// スプレッドシートの ID
     pub(super) sheet: String,
     pub(super) schedule: raid_room_core::Schedule,
+    /// アプリで直した名前と、枠を消した人（`Room::names`・`Room::left`）
+    pub(super) names: std::collections::BTreeMap<String, String>,
+    pub(super) left: Vec<String>,
     /// 軽減表の順（`Room::order`）
     pub(super) order: Vec<String>,
     pub(super) plans: Vec<SentPlan>,
@@ -91,16 +95,6 @@ pub(super) struct SentPlan {
     pub(super) plan: Plan,
     /// 前回の同期の控えがあったか
     pub(super) had_base: bool,
-    /// 前回の同期のあとに、アプリで直したメンバーの名前（前の名前, 新しい名前。交代は入れない）
-    pub(super) renames: Vec<(String, String)>,
-}
-
-impl SentPlan {
-    /// `people` は、前回の同期の部屋のメンバー
-    fn of(p: &raid_room_sheets::RoomPlan, people: &[raid_room_core::Person]) -> Self {
-        let renames = p.base.as_ref().map(|b| raid_room_sheets::app_renames(people, b, &p.plan)).unwrap_or_default();
-        Self { id: p.key.clone(), plan: p.plan.clone(), had_base: p.base.is_some(), renames }
-    }
 }
 
 /// 同期の結果を取り込むあいだに集めた、知らせること
@@ -110,7 +104,7 @@ struct Taken {
     changed: usize,
     removed: usize,
     warnings: Vec<String>,
-    /// シートで名前が変わった人（前, 今）
+    /// シートで名前が変わった人（前, 今）。まだ部屋の人が分からない、前の版からの部屋で使う
     renames: Vec<(String, String)>,
 }
 
@@ -195,7 +189,9 @@ impl PlannerView {
             sheet: id.clone(),
             schedule: room.schedule.clone(),
             order: room.order.clone(),
-            plans: plans.iter().map(|p| SentPlan::of(p, &room.people)).collect(),
+            names: room.names.clone(),
+            left: room.left.clone(),
+            plans: plans.iter().map(|p| SentPlan { id: p.key.clone(), plan: p.plan.clone(), had_base: p.base.is_some() }).collect(),
         };
         // 選んでもらった結果は、そのぶつかりにだけ使う
         let choices = match &self.sheets.confirm {
@@ -213,6 +209,7 @@ impl PlannerView {
         self.sheets.busy = Some(busy);
         self.sheets.clear_notices();
         cx.notify();
+        let shown = raid_room_core::with_names(&room.people, &room.names);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -226,6 +223,8 @@ impl PlannerView {
                         schedule: &room.schedule,
                         schedule_base: room.synced_schedule.as_ref(),
                         people: &room.people,
+                        shown: &shown,
+                        leavers: &room.left,
                         id_salt: &client,
                         client: &client,
                         now: platform::now_secs,
@@ -326,11 +325,6 @@ impl PlannerView {
         let several = sent.plans.len().max(r.plans.len()) > 1;
         let (mut ok, joined) = (true, sent.plans.is_empty());
         let got_plans = !r.plans.is_empty();
-        // アプリで直した名前。途中で止まったら、書けた軽減表の分だけがシートに入っている
-        let wrote = |p: &&SentPlan| r.stop.is_none() || r.plans.iter().any(|t| t.key.as_ref() == Some(&p.id));
-        let of = |p: &SentPlan| p.renames.clone();
-        let mine: Vec<(String, String)> = sent.plans.iter().filter(wrote).flat_map(of).collect();
-        let waiting: Vec<(String, String)> = sent.plans.iter().filter(|p| !wrote(p)).flat_map(of).collect();
         for t in r.plans {
             let before = t.key.as_ref().and_then(|k| sent.plans.iter().find(|p| &p.id == k));
             ok &= match before {
@@ -355,15 +349,19 @@ impl PlannerView {
             taken.warn("", [format!("部屋の名前は、ほかの人が「{theirs}」に変えていました。「{}」にそろえました", r.title)]);
         }
         room.title = r.title;
-        if let Some(now) = r.people {
-            // 枠の人が交代したのは、名前が変わったのとは違う。前回のメンバーが分かれば、同じ人の名前だけを比べる
-            if !room.people.is_empty() {
-                taken.renames = raid_room_sheets::people_renames(&room.people, &mine, &now);
-            }
-            room.people = now;
-        }
         taken.renames.sort();
         taken.renames.dedup();
+        // 枠の人が交代したのは、名前が変わったのとは違う。前回のメンバーが分かれば、同じ人の名前だけを比べる
+        let knew = !room.people.is_empty();
+        let mut renames = r.people.map(|now| people::take_people(&mut room, &sent.names, now)).unwrap_or_default();
+        if !knew {
+            let r = std::mem::take(&mut taken.renames);
+            renames = people::Renames { sent: r.clone(), here: r.clone(), waiting: Vec::new(), all: r };
+        }
+        if r.stop.is_none() {
+            room.left.retain(|id| !sent.left.contains(id));
+        }
+        let shown = raid_room_core::with_names(&room.people, &room.names);
         // 待つあいだに並べ替えていたら、その順のまま（次の同期で書く）
         if let Some(order) = r.order.filter(|_| room.order == sent.order) {
             let list = self.storage.list_plans();
@@ -373,23 +371,27 @@ impl PlannerView {
         if let Some(there) = r.schedule {
             // シートで名前が変わった人は、同期を待つあいだに答えた出欠と「自分」も、新しい名前にする
             let mut base = sent.schedule;
-            base.rename_members(&taken.renames);
-            room.schedule.rename_members(&taken.renames);
-            self.days.history.rename_members(&sent.sheet, &taken.renames);
+            base.rename_members(&renames.sent);
+            room.schedule.rename_members(&renames.here);
+            self.days.history.rename_members(&sent.sheet, &renames.all);
             let (schedule, notes) = raid_room_sheets::rebase_schedule(&base, &room.schedule, &there);
             taken.warn("", notes);
             (room.schedule, room.synced_schedule) = (schedule, Some(there));
-            room.schedule.rename_members(&waiting);
+            room.schedule.rename_members(&renames.waiting);
         }
         if here {
             self.room = room;
             self.save_room();
-            let me = self.my_name().and_then(|me| taken.renames.iter().find(|r| r.0 == me)).cloned();
+            let me = self.my_name().and_then(|me| renames.all.iter().find(|r| r.0 == me)).cloned();
             if let Some((old, new)) = me {
                 self.rename_me(&old, &new);
             }
         } else {
             self.storage.save_room(&sent.sheet, &room);
+        }
+        self.follow_in_files(&sent.sheet, &shown);
+        if self.follow_room() {
+            self.persist(cx);
         }
         let moved = self.rehome_drafts(cx);
         if moved > 0 {

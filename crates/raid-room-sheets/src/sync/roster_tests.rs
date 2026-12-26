@@ -11,7 +11,7 @@ use crate::layout::{ADD_KEY, COL_MEMO, FIXED_KEYS, KEY_ROW, note_key};
 use crate::member_view::tests::to_grid;
 use crate::roster::{R_JOB, R_NAME};
 
-fn plan(title: &str, members: &[(&str, &str)]) -> Plan {
+pub(super) fn plan(title: &str, members: &[(&str, &str)]) -> Plan {
     let mut p = Plan { title: title.into(), ..Default::default() }.with_id_salt("a");
     for (i, (name, job)) in members.iter().enumerate() {
         p.members.push(Member::with_job(format!("m{i}"), *name, *job));
@@ -25,7 +25,7 @@ const G1: [(&str, &str); 4] = [("MT", "PLD"), ("H1", "WHM"), ("D1", "NIN"), ("D3
 const G2: [(&str, &str); 4] = [("ST", "WAR"), ("H2", "SCH"), ("D2", "DRG"), ("D4", "BLM")];
 
 /// 8人の固定が、4人の討滅戦を2グループで進める部屋。2台目はリンクから入った PC
-fn two_groups() -> (FakeSheets, Pc, Pc) {
+pub(super) fn two_groups() -> (FakeSheets, Pc, Pc) {
     let s = FakeSheets::default();
     let mut a = Pc::new("a");
     for (id, title, g) in [("p1", "1組", &G1), ("p2", "2組", &G2)] {
@@ -55,7 +55,7 @@ fn head_col(b: &mut Book, tab: &str, member: &str) -> usize {
 }
 
 /// 見出しで選ぶ
-fn pick(s: &FakeSheets, tab: &str, member: &str, text: &str) {
+pub(super) fn pick(s: &FakeSheets, tab: &str, member: &str, text: &str) {
     s.edit(|b| {
         let c = head_col(b, tab, member);
         b.tab(tab).put(0, c, json!(text));
@@ -68,13 +68,13 @@ fn head(s: &FakeSheets, tab: &str, member: &str) -> String {
     crate::layout::cell_str(&b.tab(tab).cells[0][c])
 }
 
-fn people(s: &FakeSheets) -> Vec<(String, String)> {
+pub(super) fn people(s: &FakeSheets) -> Vec<(String, String)> {
     let text = |r: &Vec<Value>, c: usize| r.get(c).map(crate::layout::cell_str).unwrap_or_default();
     let rows: Vec<_> = s.book().tab("メンバー").cells.iter().skip(1).map(|r| (text(r, R_NAME), text(r, R_JOB))).collect();
     rows.into_iter().filter(|r| !r.0.is_empty()).collect()
 }
 
-fn set_member(s: &FakeSheets, name: &str, col: usize, v: &str) {
+pub(super) fn set_member(s: &FakeSheets, name: &str, col: usize, v: &str) {
     s.edit(|b| {
         let r = row_of(b, "メンバー", name);
         b.tab("メンバー").put(r, col, json!(v));
@@ -82,7 +82,7 @@ fn set_member(s: &FakeSheets, name: &str, col: usize, v: &str) {
 }
 
 /// もう一度同期しても、だれも何も書かない
-fn assert_quiet(s: &FakeSheets, pcs: [&mut Pc; 2]) {
+pub(super) fn assert_quiet(s: &FakeSheets, pcs: [&mut Pc; 2]) {
     let n = s.batches().len();
     for pc in pcs {
         let r = pc.ok(s);
@@ -220,8 +220,8 @@ fn names_changed_in_the_app_reach_the_room() {
     let (s, mut a, mut b) = two_groups();
     pick(&s, "1組", "", "ST 戦士");
     a.ok(&s);
-    a.plan("p2").members[0].name = "サブ".into();
-    a.plan("p1").members[0].name = "D4".into();
+    a.rename("ST", "サブ");
+    a.swap("p1", 0, "D4");
     a.ok(&s);
     b.ok(&s);
     assert_eq!(names(b.plan("p1")), ["D4", "H1", "D1", "D3", "サブ"]);
@@ -233,7 +233,7 @@ fn names_changed_in_the_app_reach_the_room() {
 
 /// アプリで MT の枠を ST と交代する（同期はまだ）
 fn swap_in_app(pc: &mut Pc) {
-    pc.plan("p1").change_person("m0", "ST");
+    pc.swap("p1", 0, "ST");
     pc.plan("p1").members[0].job = "WAR".into();
 }
 
@@ -250,8 +250,7 @@ fn a_swap_in_the_app_follows_a_rename_by_others() {
         if by_sheet {
             set_member(&s, "ST", R_NAME, "サブ");
         } else {
-            a.plan("p2").members[0].name = "サブ".into();
-            a.schedule.rename_members(&[("ST".into(), "サブ".into())]);
+            a.rename("ST", "サブ");
             a.ok(&s);
         }
         swap_in_app(&mut b);
@@ -321,8 +320,7 @@ fn a_rename_in_another_plan_keeps_one_reply() {
     a.schedule.set_reply(&day, "ST", Some(Attend::No));
     a.ok(&s);
     // 先に同期するのは p1。名前を直したのは p2
-    b.plan("p2").members[0].name = "サブ".into();
-    b.schedule.rename_members(&[("ST".into(), "サブ".into())]);
+    b.rename("ST", "サブ");
     b.ok(&s);
     a.ok(&s);
     for pc in [&a, &b] {
@@ -356,6 +354,7 @@ fn a_member_who_left_has_no_column_in_the_schedule() {
     let id = a.plan("p1").add_member("新ST", None);
     a.ok(&s);
     assert!(head(&s).contains(&"新ST".to_string()));
+    a.leavers = vec![a.plan("p1").member(&id).unwrap().person.clone()];
     a.plan("p1").remove_member(&id);
     a.ok(&s);
     b.ok(&s);

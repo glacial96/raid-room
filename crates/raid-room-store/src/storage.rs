@@ -399,6 +399,12 @@ pub struct Room {
     /// 前回の同期の、部屋のメンバー（「メンバー」のシートの順）
     #[serde(default)]
     pub people: Vec<raid_room_core::Person>,
+    /// アプリで直した、部屋の人の名前（人の ID → 名前）。次の同期で、「メンバー」のシートも変える
+    #[serde(default)]
+    pub names: std::collections::BTreeMap<String, String>,
+    /// アプリで枠を消した人（人の ID）。どの軽減表にも参加していなければ、次の同期で部屋からも外す
+    #[serde(default)]
+    pub left: Vec<String>,
     /// アプリで付け直した名前。次の同期で、スプレッドシートの名前にする
     #[serde(default)]
     pub new_title: Option<String>,
@@ -438,7 +444,10 @@ impl Room {
     pub fn unsynced(&self) -> bool {
         let base = self.synced_schedule.as_ref();
         let days = base.map_or(!self.schedule.sessions.is_empty(), |b| *b != self.schedule);
-        self.new_title.is_some() || self.order_changed || !self.removed.is_empty() || days
+        self.new_title.is_some()
+            || self.order_changed
+            || days
+            || !(self.removed.is_empty() && self.names.is_empty() && self.left.is_empty())
     }
 }
 

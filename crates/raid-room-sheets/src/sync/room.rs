@@ -6,6 +6,7 @@ use super::*;
 use crate::layout::Notice;
 
 /// 部屋の、手元の軽減表1つ
+#[derive(Clone)]
 pub struct RoomPlan {
     /// 呼ぶ側での見分け（ファイルの ID など）
     pub key: String,
@@ -31,6 +32,10 @@ pub struct RoomRequest<'a> {
     pub schedule_base: Option<&'a Schedule>,
     /// 前回の同期の、部屋のメンバー（分からなければ空）
     pub people: &'a [Person],
+    /// `people` を、アプリで直した名前にしたもの（[`raid_room_core::with_names`]）
+    pub shown: &'a [Person],
+    /// アプリで枠を消した人の ID
+    pub leavers: &'a [String],
     /// 手元で足すものの ID に付ける文字列（`Plan::id_salt`）
     pub id_salt: &'a str,
     pub client: &'a str,
@@ -125,8 +130,13 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
     let there = f.canon.plans();
     let new_here = there.iter().filter(|p| !req.plans.iter().any(|x| x.id == p.id));
     let empty = Plan::default().with_id_salt(req.id_salt);
+    // 枠の名前は、アプリで見えていた部屋の人のもの。同期で部屋の人の名前が変わる前に、だれのことかを決めておく
+    let mut plans = req.plans.clone();
+    for p in &mut plans {
+        p.plan.follow_people(req.shown);
+    }
     let mut work: Vec<(Option<&str>, &Plan, Option<&Plan>, &str)> = Vec::new();
-    for p in &req.plans {
+    for p in &plans {
         if p.base.is_some() && !there.iter().any(|x| x.id == p.id) {
             out.gone.push(p.key.clone());
         } else {
@@ -154,6 +164,9 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
         schedule: req.schedule.clone(),
         base: req.schedule_base.cloned(),
         people: req.people.to_vec(),
+        shown: req.shown.to_vec(),
+        // ほかの軽減表に入れ直した人は、部屋に残す
+        leavers: req.leavers.iter().filter(|id| !plans.iter().any(|p| p.plan.members.iter().any(|m| m.person == **id))).cloned().collect(),
     };
     let mut pending: Vec<String> = Vec::new();
     let mut order: Vec<String> = there.iter().map(|p| p.id.clone()).collect();
@@ -205,6 +218,9 @@ struct Round<'a> {
     schedule: Schedule,
     base: Option<Schedule>,
     people: Vec<Person>,
+    /// `schedule` に書かれている名前の、部屋の人
+    shown: Vec<Person>,
+    leavers: Vec<String>,
 }
 
 impl Round<'_> {
@@ -221,11 +237,6 @@ impl Round<'_> {
             self.f = fetch(self.sheets).await.map_err(RoomStop::Failed)?;
         }
         let no_choices = HashMap::new();
-        // この同期で増えた人も
-        let mut known = self.req.people.to_vec();
-        known.extend(self.people.iter().filter(|p| !self.req.people.iter().any(|k| k.name == p.name)).cloned());
-        let renamed = |p: &RoomPlan| p.base.as_ref().map(|b| app_renames(self.req.people, b, &p.plan)).unwrap_or_default();
-        let renames: Vec<(String, String)> = self.req.plans.iter().flat_map(renamed).collect();
         let one = SyncRequest {
             local,
             base,
@@ -237,8 +248,9 @@ impl Round<'_> {
             schedule: &self.schedule,
             schedule_base: self.base.as_ref(),
             people: &self.people,
-            known: &known,
-            renames: &renames,
+            shown: &self.shown,
+            known: self.req.people,
+            leavers: &self.leavers,
         };
         let take = |e: &mut SheetEdits| [IN_SCHEDULE, IN_MEMBERS].map(|t| e.take_notices(t)).concat();
         // 書くものがなければ、シートには触らない（待つ時間と、API の回数の上限のため）
@@ -273,6 +285,7 @@ impl Round<'_> {
         self.base = Some(self.schedule.clone());
         out.schedule = Some(self.schedule.clone());
         self.people = report.people.clone();
+        self.shown = report.people.clone();
         out.people = Some(self.people.clone());
         Ok((*report, wrote))
     }
@@ -330,7 +343,9 @@ fn nothing_to_write(f: &Fetched, w: &Write<Box<SyncReport>>, req: &SyncRequest<'
             Some(b) => *b == there && *req.schedule == there,
             None => req.schedule.sessions.is_empty(),
         };
-    views && quiet && plan && days
+    // どの軽減表にも入っていない人の名前を直したときも、書くものがある
+    let people = r.people == f.canon.read_people();
+    views && quiet && plan && days && people
 }
 
 /// 軽減表を部屋から消す。`base` のあとにシートで直されていたら、消さずに false。
@@ -338,7 +353,7 @@ fn nothing_to_write(f: &Fetched, w: &Write<Box<SyncReport>>, req: &SyncRequest<'
 async fn remove(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, id: &str, base: &Plan) -> Result<bool, RoomStop> {
     let plan = |f: &Fetched| -> Result<Planned<bool>, Error> {
         // 「日程」は軽減表を消しても残るので、そこの編集は見ない（次の同期で取り込む）
-        let now = read_remote(f, skills, id, req.id_salt, req.today)?;
+        let now = read_remote(f, skills, id, req.people, req.id_salt, req.today)?;
         let edits = now.edits.added + now.edits.changed + now.edits.removed;
         let same = now.plan.as_ref().is_none_or(|p| p.to_json() == base.to_json());
         if !same || edits > 0 || !now.edits.kept.is_empty() || !now.broken.is_empty() {

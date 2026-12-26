@@ -1845,8 +1845,8 @@ fn finish_sync(
     cx: &mut gpui_kit::Context<PlannerView>,
 ) {
     in_room(v);
-    let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: base.is_some(), renames: Vec::new() };
-    let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: v.room.schedule.clone(), order: Vec::new(), plans: vec![plan] };
+    let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: base.is_some() };
+    let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: v.room.schedule.clone(), plans: vec![plan], ..Default::default() };
     let done = v.room_synced(synced_room(v, synced, schedule), sent, cx);
     v.tell_sheet_result(done);
 }
@@ -2006,8 +2006,8 @@ fn being_renamed_on_the_sheet_keeps_me_and_my_answers(cx: &mut TestAppContext) {
         let (mut synced, mut schedule) = (sent.clone(), before.clone());
         synced.members[0].name = "新しい名前".into();
         schedule.rename_members(&[(old, "新しい名前".into())]);
-        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent, had_base: true, renames: Vec::new() };
-        let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, order: Vec::new(), plans: vec![plan] };
+        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent, had_base: true };
+        let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, plans: vec![plan], ..Default::default() };
         v.room_synced(synced_room(v, &synced, &schedule), sent, cx);
         assert_eq!(v.my_name(), Some("新しい名前"));
         let replies: Vec<_> = v.room.schedule.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
@@ -2089,8 +2089,8 @@ fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
         v.save_room();
         let before = v.room.schedule.clone();
         v.cycle_reply(&day, "MT", cx);
-        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: true, renames: Vec::new() };
-        let report_sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, order: Vec::new(), plans: vec![plan] };
+        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: true };
+        let report_sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, plans: vec![plan], ..Default::default() };
         v.room_synced(synced_room(v, &sent, &synced), report_sent, cx);
         let r = &v.room.schedule.get(&day).unwrap().replies;
         assert_eq!((r["MT"].status, r["ST"].status), (Attend::Maybe, Attend::Maybe));

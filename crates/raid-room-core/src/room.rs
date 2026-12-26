@@ -1,9 +1,11 @@
 //! 部屋のメンバー（docs/specs/sheet-sync.md の 5.12）。名前とふだんのジョブだけを持ち、だれが参加するかは軽減表の枠（[`Plan::members`]）が決める。
 
+use std::collections::{BTreeMap, HashMap};
+
 use serde::{Deserialize, Serialize};
 
 use crate::job::{all_jobs, role_of};
-use crate::plan::{CommentTarget, Member, Plan, SlotRole, party_template};
+use crate::plan::{Member, Plan, SlotRole, party_template};
 
 /// 部屋のメンバー1人
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -19,7 +21,12 @@ pub struct Person {
 
 impl Person {
     pub fn of(m: &Member) -> Self {
-        Self { id: String::new(), name: m.name.clone(), job: m.job_label() }
+        Self { id: m.person.clone(), name: m.name.clone(), job: m.job_label() }
+    }
+
+    /// だれも入っていない枠（「枠9」のまま、ロールも決まっていない）。部屋の人としては見せない
+    pub fn is_blank(&self) -> bool {
+        is_slot_number(&self.name) && self.job == Member::default().job_label()
     }
 
     /// ふだんのジョブとロール（名前も入れた枠の形。ID は空）。読めないジョブなら空き枠
@@ -27,51 +34,94 @@ impl Person {
         let open = |role| Member { slot_role: role, ..Default::default() };
         let mut all = all_jobs().map(|j| Member::with_job("", "", j)).chain(SlotRole::ALL.map(|r| open(Some(r))));
         let seat = all.find(|m| m.job_label() == self.job).unwrap_or_else(|| open(None));
-        Member { name: self.name.clone(), ..seat }
+        Member { name: self.name.clone(), person: self.id.clone(), ..seat }
     }
 }
 
 impl Plan {
     /// 枠に入る人を、部屋のほかの人に替える（ジョブは [`Plan::set_member_job`] などで変える）。
     /// 前の人の最大 HP は消す（残すと、違う人の HP で倒れるかを見る）
-    pub fn change_person(&mut self, member_id: &str, name: &str) {
+    pub fn change_person(&mut self, member_id: &str, id: &str, name: &str) {
         if let Some(m) = self.members.iter_mut().find(|m| m.id == member_id) {
-            (m.name, m.max_hp) = (name.to_string(), None);
+            (m.person, m.name, m.max_hp) = (id.to_string(), name.to_string(), None);
         }
     }
 
-    /// 枠の ID を全部付け直す（`old` にない ID に）。別のログで置き換えた枠を、前の枠の名前を直したものと取り違えないように
+    /// 枠の ID を付け直す。`old` にいる人の枠はその ID、ほかは `old` にない新しい ID。
+    /// 別のログで置き換えた枠が、たまたま同じ ID の、違う人の枠に重ならないように
     pub fn renew_members(&mut self, old: &Plan) {
         self.next_id = self.next_id.max(old.next_id);
-        for i in 0..self.members.len() {
-            let id = loop {
-                let id = self.new_id("m");
-                if old.member(&id).is_none() {
-                    break id;
+        let mut ids: HashMap<String, String> = HashMap::new();
+        for m in self.members.clone() {
+            let same = old.members.iter().find(|o| !m.person.is_empty() && o.person == m.person).map(|o| o.id.clone());
+            let id = same.unwrap_or_else(|| {
+                loop {
+                    let id = self.new_id("m");
+                    if old.member(&id).is_none() && !ids.values().any(|x| *x == id) {
+                        break id;
+                    }
                 }
-            };
-            let was = std::mem::replace(&mut self.members[i].id, id.clone());
-            let refs = (self.placements.iter_mut().flat_map(|p| std::iter::once(&mut p.member_id).chain(&mut p.target)))
-                .chain(self.events.iter_mut().flat_map(|e| &mut e.takers))
-                .chain(self.comments.iter_mut().filter_map(|c| match &mut c.target {
-                    CommentTarget::Member { member, .. } => Some(member),
-                    _ => None,
-                }));
-            for r in refs.filter(|r| **r == was) {
-                r.clone_from(&id);
-            }
+            });
+            ids.insert(m.id, id);
+        }
+        for m in &mut self.members {
+            m.id.clone_from(&ids[&m.id]);
+        }
+        self.replace_member_ids(&|id| ids.get(id).cloned());
+    }
+
+    /// 枠の名前を、入っている部屋の人の今の名前にそろえる。変えたら true。
+    /// 枠に入っているのがだれかは ID で決まり、名前は部屋の人のもの（軽減表の枠の名前は、その写し）。
+    /// まだ ID のない枠（同期する前に足した枠）は、同じ名前の人がいて、ほかの枠に入っていなければ、その人にする
+    pub fn follow_people(&mut self, people: &[Person]) -> bool {
+        let mut changed = false;
+        for i in 0..self.members.len() {
+            let m = &self.members[i];
+            let free = |p: &&Person| !p.id.is_empty() && p.name == m.name && self.members.iter().all(|x| x.person != p.id);
+            let found = if m.person.is_empty() { people.iter().find(free) } else { people.iter().find(|p| p.id == m.person) };
+            let Some(p) = found.filter(|p| !p.name.is_empty() && (p.id != m.person || p.name != m.name)) else { continue };
+            let m = &mut self.members[i];
+            (m.person, m.name) = (p.id.clone(), p.name.clone());
+            changed = true;
+        }
+        changed
+    }
+
+    /// 枠の人を、部屋から切り離す（ほかの部屋の人の ID が、この部屋の別の人を指さないように）
+    pub fn forget_people(&mut self) {
+        self.members.iter_mut().for_each(|m| m.person.clear());
+    }
+}
+
+/// 部屋の人を、アプリで直した名前（人の ID → 名前。まだ同期していない）にする
+pub fn with_names(people: &[Person], names: &BTreeMap<String, String>) -> Vec<Person> {
+    let mut out = people.to_vec();
+    for p in &mut out {
+        if let Some(n) = names.get(&p.id) {
+            p.name.clone_from(n);
         }
     }
+    out
+}
+
+/// 名前の変わった人（`before` の名前, `now` の名前）
+pub fn people_renames(before: &[Person], now: &[Person]) -> Vec<(String, String)> {
+    let new = |p: &Person| now.iter().find(|n| n.id == p.id && !n.name.is_empty() && n.name != p.name).map(|n| n.name.clone());
+    before.iter().filter(|p| !p.id.is_empty() && !p.name.is_empty()).filter_map(|p| Some((p.name.clone(), new(p)?))).collect()
+}
+
+/// アプリが自動で付けた枠の番号か（「枠9」）
+fn is_slot_number(name: &str) -> bool {
+    name.strip_prefix("枠").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// アプリが自動で付けた枠の名前か（ひな形の MT・H1 など、「枠9」）
 pub fn is_slot_name(name: &str) -> bool {
-    let number = name.strip_prefix("枠").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-    number || [4, 8].iter().any(|n| party_template(*n).iter().any(|t| t.0 == name))
+    is_slot_number(name) || [4, 8].iter().any(|n| party_template(*n).iter().any(|t| t.0 == name))
 }
 
 fn put(m: &mut Member, seat: Member) {
-    (m.name, m.job, m.slot_role) = (seat.name, seat.job, seat.slot_role);
+    (m.person, m.name, m.job, m.slot_role) = (seat.person, seat.name, seat.job, seat.slot_role);
 }
 
 /// ロールだけの枠に入る人か
@@ -111,7 +161,8 @@ pub fn name_after_people(plan: &mut Plan, people: &[Person]) {
         open.retain(|i| {
             let m = &mut plan.members[*i];
             let Some(at) = left.iter().position(|p| same(m, p)) else { return true };
-            m.name = left.remove(at).name;
+            let p = left.remove(at);
+            (m.person, m.name) = (p.person, p.name);
             false
         });
     }

@@ -617,7 +617,7 @@ pub(super) fn roster_tab_requests(roster: &Roster, tab: &mut Tab, edits: &SheetE
     );
     let mut rows = vec![header];
     let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };
-    for r in &roster.rows {
+    for r in roster.shown() {
         let role = role_of_label(&r.job);
         let mut out = vec![
             cell(&r.id, &dim),

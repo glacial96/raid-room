@@ -41,7 +41,14 @@ fn set_text(
 
 /// 開いている軽減表（変わっていない）だけを出した同期が、`report` で終わった
 fn synced(v: &mut PlannerView, sheet: &str, plans: Vec<SentPlan>, report: RoomReport, cx: &mut Context<PlannerView>) {
-    let sent = Sent { sheet: sheet.into(), schedule: v.room.schedule.clone(), order: v.room.order.clone(), plans };
+    let sent = Sent {
+        sheet: sheet.into(),
+        schedule: v.room.schedule.clone(),
+        names: v.room.names.clone(),
+        left: v.room.left.clone(),
+        order: v.room.order.clone(),
+        plans,
+    };
     let done = v.room_synced(report, sent, cx);
     v.tell_sheet_result(done);
 }
@@ -222,7 +229,7 @@ fn a_plan_removed_by_others_stays_with_me(cx: &mut TestAppContext) {
     let (_, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
         in_room(v);
-        let sent = vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true, renames: Vec::new() }];
+        let sent = vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true }];
         let report = RoomReport { title: "固定A".into(), gone: vec![v.plan_id.clone()], ..Default::default() };
         synced(v, "sheet", sent, report, cx);
         assert!(!v.plan_is_in_room() && v.plan.title == "テスト" && v.sheets.unread);
@@ -329,6 +336,7 @@ fn room_of_three(v: &mut PlannerView) {
     let day = v.room.schedule.add("2090-01-08", "21:00", "", "t");
     v.room.schedule.set_reply(&day, "MT", Some(raid_room_core::Attend::Yes));
     v.save_room();
+    v.follow_room();
     let synced = SyncedState { spreadsheet_id: "sheet".into(), plan_json: v.plan.to_json() };
     v.meta.synced = Some(synced);
     v.storage.save_meta(&v.plan_id, &v.meta);
@@ -355,8 +363,7 @@ fn a_seat_is_given_to_another_member_of_the_room(cx: &mut TestAppContext) {
         assert_eq!(v.my_name(), Some("MT"));
         assert!(v.room.schedule.sessions[0].replies.contains_key("MT"));
         // 同期しても、MT が D1 になったことにはならない
-        let base = Plan::from_json(&v.meta.synced.as_ref().unwrap().plan_json).unwrap();
-        let sent = SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true, renames: base.renames_to(&v.plan) };
+        let sent = SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true };
         let report = RoomReport {
             title: "固定A".into(),
             schedule: Some(v.room.schedule.clone()),
@@ -392,7 +399,7 @@ fn typing_a_name_is_a_swap_only_for_a_known_member(cx: &mut TestAppContext) {
 }
 
 /// 名前の欄で交代しても、交代のボタンと同じ（ジョブはその人のもの、前の人の最大 HP は消す）。
-/// まだ同期していない名前の人は、同期で改名と区別できないので、交代の一覧に出さない
+/// まだ同期していない人とも交代できる
 #[gpui_kit::test]
 fn typing_a_known_name_is_the_same_as_the_swap_button(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
@@ -403,7 +410,7 @@ fn typing_a_known_name_is_the_same_as_the_swap_button(cx: &mut TestAppContext) {
         v.selection = Selection::Member("m1".into());
     });
     frame(cx, window);
-    assert!(has(cx, window, "swap-D1") && !has(cx, window, "swap-助っ人"));
+    assert!(has(cx, window, "swap-D1") && has(cx, window, "swap-助っ人"));
     let input = view.read_with(cx, |v, _| v.member_name.input.clone());
     set_text(cx, window, input, "D1");
     view.update(cx, |v, cx| {
@@ -431,27 +438,76 @@ fn a_log_that_replaces_the_plan_keeps_the_people(cx: &mut TestAppContext) {
     });
 }
 
-/// 同期が途中で止まったら、まだ書いていない軽減表で直した「自分」の名前は、直したまま
+/// 同期を待つあいだに直した「自分」の名前は、取り込んだあとも直したまま。次の同期で書く
 #[gpui_kit::test]
-fn a_stopped_sync_keeps_my_new_name(cx: &mut TestAppContext) {
+fn a_name_changed_during_a_sync_is_kept(cx: &mut TestAppContext) {
     let (_, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
         room_of_three(v);
-        v.ui.me.insert("sheet".into(), "まあ".into());
-        v.room.schedule.rename_members(&[("MT".into(), "まあ".into())]);
-        let mut there = v.room.schedule.clone();
-        there.rename_members(&[("まあ".into(), "MT".into())]);
-        let sent = SentPlan { id: "other".into(), plan: v.plan.clone(), had_base: true, renames: vec![("MT".into(), "まあ".into())] };
-        let report = RoomReport {
-            title: "固定A".into(),
-            schedule: Some(there),
-            people: Some(v.room.people.clone()),
-            stop: Some(raid_room_sheets::RoomStop::Busy("H1".into())),
+        v.ui.me.insert("sheet".into(), "MT".into());
+        let there = v.room.schedule.clone();
+        let sent = Sent {
+            sheet: "sheet".into(),
+            schedule: there.clone(),
+            plans: vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true }],
             ..Default::default()
         };
-        synced(v, "sheet", vec![sent], report, cx);
+        v.name_seat("m1", "まあ".into(), cx);
+        let mut people = v.room.people.clone();
+        people[1].name = "H9".into();
+        let report = RoomReport { title: "固定A".into(), schedule: Some(there), people: Some(people), ..Default::default() };
+        v.room_synced(report, sent, cx);
         assert_eq!(v.my_name(), Some("まあ"));
         assert_eq!(v.room.schedule.sessions[0].replies.keys().collect::<Vec<_>>(), ["まあ"]);
+        assert_eq!(v.plan.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["まあ", "H9"]);
+        assert_eq!(v.schedule_members(), ["まあ", "H9", "D1"]);
+        assert!(v.room.names.len() == 1 && v.room_dirty());
+    });
+}
+
+/// 直した名前は、元に戻すと、出欠と「自分」も戻る。替わった人の枠は、その人の今の名前になる
+#[gpui_kit::test]
+fn undoing_a_rename_or_a_swap_follows_the_person(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        v.ui.me.insert("sheet".into(), "MT".into());
+        let reply = |v: &PlannerView| v.room.schedule.sessions[0].replies.keys().cloned().collect::<Vec<_>>();
+        v.name_seat("m1", "まあ".into(), cx);
+        assert_eq!((reply(v), v.my_name()), (vec!["まあ".to_string()], Some("まあ")));
+        // 直したあとに交代しても、直した名前と出欠は本人のもの
+        v.name_seat("m1", "D1".into(), cx);
+        assert_eq!((reply(v), v.schedule_members()), (vec!["まあ".into()], vec!["まあ".into(), "H1".into(), "D1".into()]));
+        v.undo(cx);
+        assert_eq!((v.plan.members[0].name.as_str(), reply(v)), ("まあ", vec!["まあ".into()]));
+        v.undo(cx);
+        assert_eq!((v.plan.members[0].name.as_str(), reply(v), v.my_name()), ("MT", vec!["MT".into()], Some("MT")));
+        assert!(v.room.names.is_empty());
+        v.redo(cx);
+        v.redo(cx);
+        assert_eq!((v.plan.members[0].name.as_str(), reply(v), v.my_name()), ("D1", vec!["まあ".into()], Some("まあ")));
+    });
+}
+
+/// 枠を消した人は、ほかの軽減表にもいなければ、部屋のメンバーからも外れる。元に戻せば戻る。交代しただけなら残る
+#[gpui_kit::test]
+fn a_removed_seat_takes_the_person_out_of_the_room(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        v.remove_member("m2", cx);
+        v.refresh_plan_list();
+        assert_eq!((v.schedule_members(), v.room.left.clone()), (vec!["MT".to_string(), "D1".into()], vec!["b".to_string()]));
+        assert!(v.room_dirty());
+        v.undo(cx);
+        v.refresh_plan_list();
+        assert_eq!((v.schedule_members().len(), v.room.left.len()), (3, 0));
+        v.name_seat("m2", "D1".into(), cx);
+        assert_eq!((v.schedule_members().len(), v.room.left.len()), (3, 0));
+        // もう入っている人の名前にはできない
+        v.name_seat("m2", "MT".into(), cx);
+        assert_eq!(v.plan.members[1].name, "D1");
+        assert!(v.status.contains("もうこの軽減表に参加"), "{}", v.status);
     });
 }
 
@@ -535,7 +591,7 @@ fn plans_are_sorted_by_dragging(cx: &mut TestAppContext) {
         assert_eq!(v.storage.load_ui_settings().private_order, ["plan-9", "plan-8"]);
         let order = |ids: [&str; 3]| Some(ids.map(|n| format!("s-plan-{n}")).to_vec());
         // 待つあいだに並べ替えたら、その順のまま、まだ同期していないものとして残る
-        let sent = Sent { sheet: "r1".into(), schedule: Default::default(), order: Vec::new(), plans: Vec::new() };
+        let sent = Sent { sheet: "r1".into(), ..Default::default() };
         v.room_synced(RoomReport { order: order(["1", "2", "3"]), ..Default::default() }, sent, cx);
         assert!(v.room.order == ["plan-2", "plan-3", "plan-1"] && v.room_dirty());
         synced(v, "r1", Vec::new(), RoomReport { order: order(["3", "1", "2"]), ..Default::default() }, cx);

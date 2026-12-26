@@ -105,8 +105,8 @@ pub struct SlotRow {
     pub id: String,
     /// 書き出したときの名前とジョブ
     pub was: Option<(String, String)>,
-    /// 名前が変わったのは、ほかの人に替わったから（改名ではない）
-    pub swapped: bool,
+    /// 枠に入る人（部屋の人の ID）。替えなければ None
+    pub person: Option<String>,
     pub name: String,
     /// ジョブの欄の文字。この軽減表に参加しないなら None
     pub job: Option<String>,
@@ -153,8 +153,8 @@ pub fn apply_slots(plan: &mut Plan, book: &SkillBook, rows: &[SlotRow], out: &mu
             }
             out.warnings.push(say("最後の枠は消せません".into()));
         } else if name != was_name && *name != old_name {
-            if row.swapped {
-                plan.change_person(&row.id, name);
+            if let Some(p) = &row.person {
+                plan.change_person(&row.id, p, name);
             } else if let Some(m) = plan.members.iter_mut().find(|m| m.id == row.id) {
                 m.name = name.clone();
             }
@@ -167,7 +167,7 @@ pub fn apply_slots(plan: &mut Plan, book: &SkillBook, rows: &[SlotRow], out: &mu
                 out.changed += 1;
                 if dropped > 0 {
                     let job = slot_label(slot);
-                    let what = if row.swapped {
+                    let what = if row.person.is_some() {
                         format!("「{old_name}」を「{name}（{job}）」に替えた")
                     } else {
                         format!("「{old_name}」を{job}にした")
@@ -227,7 +227,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
             continue;
         }
         let Some(from) = from else {
-            rows.push(SlotRow { at: None, id: String::new(), was: None, swapped: false, name, job: Some(job) });
+            rows.push(SlotRow { at: None, id: String::new(), was: None, person: None, name, job: Some(job) });
             places.push(None);
             continue;
         };
@@ -236,7 +236,7 @@ pub fn apply_member_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Res
             continue;
         };
         places.push(Some(snap.index));
-        rows.push(SlotRow { at: None, id: lines[from].id.clone(), was: Some((snap.name, snap.job)), swapped: false, name, job: Some(job) });
+        rows.push(SlotRow { at: None, id: lines[from].id.clone(), was: Some((snap.name, snap.job)), person: None, name, job: Some(job) });
     }
     for (i, id) in apply_slots(plan, book, &rows, &mut out) {
         rows[i].id = id;

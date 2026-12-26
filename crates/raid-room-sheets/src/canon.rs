@@ -220,7 +220,14 @@ impl Canon {
             let slot_role = from_key::<SlotRole>(&g(&r, "slot_role"));
             members.push((
                 f(&r, "order").unwrap_or(0.0),
-                Member { id: g(&r, "id"), name: g(&r, "name"), job: g(&r, "job"), slot_role, max_hp: u(&r, "max_hp").map(|v| v as u32) },
+                Member {
+                    id: g(&r, "id"),
+                    name: g(&r, "name"),
+                    job: g(&r, "job"),
+                    slot_role,
+                    max_hp: u(&r, "max_hp").map(|v| v as u32),
+                    person: g(&r, "person"),
+                },
             ));
         }
         members.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -332,6 +339,7 @@ impl Canon {
                     ("job", m.job.clone()),
                     ("slot_role", m.slot_role.map(|r| key_of(&r)).unwrap_or_default()),
                     ("max_hp", opt(m.max_hp)),
+                    ("person", m.person.clone()),
                 ])
             })
             .collect();

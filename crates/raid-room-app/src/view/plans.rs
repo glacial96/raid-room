@@ -46,6 +46,7 @@ impl PlannerView {
             self.open_room(self.meta.room_id().to_string());
         }
         self.plan = plan;
+        self.follow_room();
         self.selection = Selection::None;
         self.names_stale();
         self.confirm_delete = false;
@@ -75,19 +76,7 @@ impl PlannerView {
     /// 左の列に出す一覧を読み直す
     pub(super) fn refresh_plan_list(&mut self) {
         self.plan_list = self.storage.list_plans();
-        self.room_people = self.room.people.clone();
-        for p in self.plan_list.iter().filter(|p| p.room == self.room_id && p.id != self.plan_id) {
-            // 同期してから変えていない軽減表の人は、控えにいる
-            if !self.room.people.is_empty() && !p.unsynced {
-                continue;
-            }
-            if let Some(plan) = self.storage.load_plan_file(&p.id) {
-                schedule::add_people(&plan, self.storage.load_meta(&p.id).synced.as_ref(), &mut self.room_people);
-            }
-            if self.room_id == raid_room_store::LOCAL_ROOM {
-                break;
-            }
-        }
+        self.gather_people();
     }
 
     /// 左の列に並べる順の軽減表（`private` なら「自分だけ」、そうでなければ今いる部屋のもの）
@@ -225,13 +214,20 @@ impl PlannerView {
                 let synced = raid_room_store::SyncedState { spreadsheet_id: self.room_id.clone(), plan_json: r.plan_json };
                 (meta.sheet_plan, meta.synced) = (Some(r.id), Some(synced));
             }
+            if meta.synced.is_none() {
+                // ほかの部屋の人の ID が、この部屋の別の人を指さないように
+                self.plan.forget_people();
+                self.history.synced(&self.skills, &self.plan);
+            }
             self.meta = meta;
+            self.follow_room();
         } else {
             let sheet_plan = self.meta.sheet_plan.clone();
             self.leave_room();
             self.meta = raid_room_store::PlanMeta { hidden_members, sheet_plan, ..private_meta() };
         }
         self.storage.save_meta(&self.plan_id, &self.meta);
+        self.persist(cx);
         self.refresh_plan_list();
         cx.notify();
     }

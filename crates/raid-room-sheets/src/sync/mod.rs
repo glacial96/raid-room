@@ -19,6 +19,8 @@ mod paint;
 #[cfg(test)]
 mod people_tests;
 #[cfg(test)]
+mod person_tests;
+#[cfg(test)]
 mod race_tests;
 mod request;
 mod room;
@@ -36,7 +38,7 @@ mod unsort_tests;
 
 use std::collections::HashMap;
 
-use raid_room_core::{Plan, Schedule, SkillBook, SkillLibrary};
+use raid_room_core::{Plan, Schedule, SkillBook, SkillLibrary, people_renames};
 use serde_json::{Value, json};
 
 use crate::Error;
@@ -49,7 +51,7 @@ use crate::layout::{
 };
 use crate::member_view::apply_member_edits;
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
-use crate::roster::{R_ID, R_SNAP, ROSTER_HEADERS, Roster, app_renames, people_renames};
+use crate::roster::{R_ID, R_SNAP, ROSTER_HEADERS, Roster};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
 use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs, sort_plan_tabs};
@@ -149,10 +151,12 @@ pub struct SyncRequest<'a> {
     pub schedule_base: Option<&'a Schedule>,
     /// 前回の同期の、部屋のメンバー（日程の控えの出欠は、この名前で書かれている）。分からなければ空
     pub people: &'a [Person],
-    /// 前回の同期の、部屋のメンバー。軽減表の枠の名前は、これで書かれている（部屋の2つ目からの軽減表では、`people` はもう新しい）
+    /// `people` を、アプリで直した名前にしたもの（[`raid_room_core::with_names`]。アプリの日程の出欠は、この名前で書かれている）
+    pub shown: &'a [Person],
+    /// 部屋の同期を始める前の `people`（部屋の2つ目からの軽減表では、`people` のほうが新しい）
     pub known: &'a [Person],
-    /// アプリで直した名前（前の名前, 新しい名前）のうち、この軽減表の外のもの（部屋のほかの軽減表で直した分）
-    pub renames: &'a [(String, String)],
+    /// アプリで枠を消した人の ID。どの軽減表にも参加していなければ、部屋からも外す
+    pub leavers: &'a [String],
 }
 
 #[derive(Debug)]
@@ -411,6 +415,7 @@ pub async fn sync(sheets: &Sheets, skills: &SkillLibrary, req: &SyncRequest<'_>)
         schedule: &report.schedule,
         schedule_base: Some(&report.schedule),
         people: &report.people,
+        shown: &report.people,
         ..*req
     };
     if let Ok(Step::Written(mut again, _)) = write_once(sheets, skills, &next).await {
@@ -603,7 +608,7 @@ struct Remote {
 
 /// シートの今を読む。人が足したものの ID の末尾は `salt` ＋「s」にする
 /// （アプリで足した、まだ同期していないものと同じ ID になって、混ざらないように）
-fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, salt: &str, today: &str) -> Result<Remote, Error> {
+fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, known: &[Person], salt: &str, today: &str) -> Result<Remote, Error> {
     let salt = format!("{salt}s");
     let (mut edits, mut broken, mut unread) = (SheetEdits::default(), Vec::new(), Vec::new());
     let mut plan = f.canon.read_plan(plan_id, &mut unread);
@@ -615,6 +620,7 @@ fn read_remote(f: &Fetched, skills: &SkillLibrary, plan_id: &str, salt: &str, to
     }
     // メンバーと参加者は、軽減表のあとに当てる（軽減表の対象は、書き出したときの名前なので）
     let (mut roster, members_broken) = read_roster(f, &salt);
+    roster.known = known.to_vec();
     broken.extend(members_broken);
     if let Some(p) = &mut plan {
         let book = book_for(skills, p)?;
@@ -661,16 +667,15 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         PlanChoice::Unknown(_) => return Ok(Planned::Outcome(SyncOutcome::ChoosePlan(plans))),
     };
     let Remote { plan: remote, schedule: remote_schedule, mut edits, days, mut broken, days_broken, mut roster, unread: mut notes } =
-        read_remote(f, skills, &plan_id, &req.local.id_salt, req.today)?;
+        read_remote(f, skills, &plan_id, req.known, &req.local.id_salt, req.today)?;
     edits.merge(days);
     broken.extend(days_broken);
     let edited = remote.clone();
     // ぶつかり（プランと日程の両方。どちらかにあれば何も書かずに選んでもらう）
     let mut conflicts_all: Vec<Conflict> = Vec::new();
-    // アプリで入れた人の名前を、その人の今の名前に
     let (mut base, mut local) = (req.base.cloned(), req.local.clone());
-    notes.extend(roster.follow_swaps(req.known, base.as_mut(), &mut local, edited.as_ref()));
-    let merged = if is_new {
+    notes.extend(roster.align(req.people, req.shown, base.as_mut(), &mut local, edited.as_ref()));
+    let mut merged = if is_new {
         book_for(skills, &local)?;
         let mut p = local;
         p.sort();
@@ -693,10 +698,11 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         }
     };
     let book = book_for(skills, &merged)?;
+    one_seat_each(&mut merged, edited.as_ref(), book, &mut notes);
     // 部屋の日程（プランとは別に、部屋に1つ）
     let before = f.canon.read_plan(&plan_id, &mut Vec::new());
     let short = short_name(&plans, &plan_id, &merged.title);
-    roster.settle(&plan_id, edited.as_ref(), &merged);
+    notes.extend(roster.settle(&plan_id, &mut merged, req.leavers));
     edits.merge(std::mem::take(&mut roster.edits));
     edits.kept.extend(roster.unread());
     // 出欠は名前で結んでいる。名前の変わった人は、部屋で1度だけ直す（軽減表ごとに直すと、入れ替えた名前が元に戻る）
@@ -706,7 +712,6 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         return Ok(Planned::Outcome(SyncOutcome::Conflicts(conflicts_all)));
     }
     // 版を持たない古いプランは、読んだ版（最初の版）をはっきり書く
-    let mut merged = merged;
     if merged.game_version.is_empty() {
         merged.game_version = book.game_version.clone();
     }
@@ -963,6 +968,23 @@ fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: Vi
     }
 }
 
+/// 同じ人が2つの枠に入っていたら（2人が別々に同じ人を足した、ログで置き換えた軽減表に、ほかの人の直した枠が残った）、
+/// シートにある枠にまとめる
+fn one_seat_each(merged: &mut Plan, remote: Option<&Plan>, book: &SkillBook, notes: &mut Vec<String>) {
+    let twice = |p: &Plan| {
+        let pairs = p.members.iter().enumerate().flat_map(|(i, a)| p.members[i + 1..].iter().map(move |b| (a, b)));
+        pairs.into_iter().find(|(a, b)| !a.person.is_empty() && a.person == b.person).map(|(a, b)| (a.id.clone(), b.id.clone()))
+    };
+    while let Some((a, b)) = twice(merged) {
+        let there = |id: &String| remote.is_some_and(|r| r.member(id).is_some());
+        let (from, to) = if there(&b) && !there(&a) { (a, b) } else { (b, a) };
+        let name = merged.member(&to).map(|m| m.name.clone()).unwrap_or_default();
+        let lost = merged.fold_member(book, &from, &to);
+        let gone = if lost > 0 { format!("。使えないスキル {lost}件は外れました") } else { String::new() };
+        notes.push(format!("「{name}」の枠が2つになっていたので、1つにまとめました{gone}"));
+    }
+}
+
 /// 部屋の日程を合わせる（docs/specs/schedule.md）。シートの今（「日程」タブの人の編集を当てたもの）と、アプリの変更を3者で合わせる。
 /// 控えがなければ（この部屋をこの PC で初めて同期する）、シートの日程に、手元で足した練習日を足す。
 /// 出欠はメンバーの名前で結んでいるので、名前が変わった人（`renames` は、シートの前の名前から。`merged` は合わせたあと）は、
@@ -984,9 +1006,9 @@ fn sync_schedule(
             s.rename_members(&names);
             return;
         }
-        let mut mine = req.base.zip(from).map(|(b, p)| app_renames(req.known, b, p)).unwrap_or_default();
-        mine.extend(req.renames.iter().filter(|_| from.is_some_and(|p| std::ptr::eq(p, req.local))).cloned());
-        s.rename_members(&people_renames(req.people, &mine, &roster.people()));
+        // アプリの日程は、アプリで直した名前になっている
+        let names = if from.is_some_and(|p| std::ptr::eq(p, req.local)) { req.shown } else { req.people };
+        s.rename_members(&people_renames(names, &roster.people()));
     };
     remote.rename_members(renames);
     // 控えがなくても手元に練習日があるのは、前の同期が、書いたあとの結果を受け取れずに終わったとき。どちらの分も残す
@@ -1058,8 +1080,9 @@ mod tests {
             schedule: Box::leak(Box::default()),
             schedule_base: None,
             people: &[],
+            shown: &[],
             known: &[],
-            renames: &[],
+            leavers: &[],
         }
     }
 

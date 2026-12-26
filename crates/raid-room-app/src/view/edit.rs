@@ -90,7 +90,8 @@ impl PlannerView {
     /// 元に戻す・やり直しの先のプランにする
     fn go_to(&mut self, moved: Option<history::Moved>, cx: &mut Context<Self>) {
         let Some(history::Moved { plan, blocked }) = moved else { return };
-        self.plan = plan;
+        let before = std::mem::replace(&mut self.plan, plan);
+        self.people_moved(&before);
         self.board.lanes.clear();
         self.names_stale();
         if self.persist(cx) {
@@ -253,27 +254,7 @@ impl PlannerView {
     pub(super) fn commit_member_name(&mut self, cx: &mut Context<Self>) {
         let Some((id, name)) = self.member_name.edit(cx) else { return };
         self.member_name.committed(name.clone());
-        // 部屋にいる人の名前にしたのは、その人との交代（交代のボタンと同じ）。前の人の出欠はそのまま
-        let person = self.swap_choices().into_iter().find(|p| p.name == name);
-        let swap = person.is_some();
-        if let Some(p) = person.filter(|_| self.plan_is_in_room() && self.plan.members.iter().all(|m| m.name != name)) {
-            self.replace_member(&id, &p, cx);
-            return;
-        }
-        if let Some(m) = self.plan.members.iter_mut().find(|m| m.id == id) {
-            // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）。
-            // 部屋にいるあいだに「自分だけ」の軽減表を直しても、部屋のことは変えない
-            let old = std::mem::replace(&mut m.name, name.clone());
-            if self.plan_is_in_room() && !swap {
-                self.rename_in_schedule(&old, &name);
-                self.rename_me(&old, &name);
-            }
-            self.changed(cx);
-            // この軽減表だけの代わりの人のつもりで書くと、本人の名前と出欠が変わったことに気づけない
-            if self.plan_is_in_room() && !swap && self.room.people.iter().any(|p| p.name == old) {
-                self.status = format!("部屋のメンバー「{old}」の名前を「{name}」に変えました（元に戻すで戻せます）").into();
-            }
-        }
+        self.name_seat(&id, name, cx);
     }
 
     /// ジョブを未定に戻す（ロールだけの枠か、空き枠にする）
@@ -290,7 +271,8 @@ impl PlannerView {
     pub(super) fn replace_member(&mut self, member_id: &str, person: &raid_room_core::Person, cx: &mut Context<Self>) {
         self.commit_inputs(cx);
         let seat = person.seat();
-        self.plan.change_person(member_id, &seat.name);
+        self.plan.change_person(member_id, &seat.person, &seat.name);
+        self.person_joins(|id| id == seat.person);
         self.names_stale();
         if seat.job.is_empty() {
             self.set_member_slot_role(member_id, seat.slot_role, cx);
@@ -320,12 +302,17 @@ impl PlannerView {
         if !self.plan.remove_member(member_id) {
             return;
         }
+        if let Some(m) = before.member(member_id) {
+            self.person_leaves(&m.person);
+        }
+        let notes = before.comments.len() - self.plan.comments.len();
         let retake = self.retake_note(&before);
         self.meta.hidden_members.retain(|h| h != member_id);
         self.selection = Selection::None;
         self.board.lanes.clear();
         self.changed(cx);
-        let gone = (n > 0).then(|| format!("割り当て {n} 件も消えました"));
+        let gone = [("割り当て", n), ("コメント", notes)].into_iter().filter(|x| x.1 > 0).map(|(what, n)| format!("{what} {n} 件"));
+        let gone = Some(gone.collect::<Vec<_>>().join("と")).filter(|x| !x.is_empty()).map(|x| format!("{x}も消えました"));
         let turned = (aimed > 0).then(|| format!("この枠に向けたスキル {aimed} 件は対象が外れました"));
         let more: Vec<String> = gone.into_iter().chain(turned).chain(retake).collect();
         if !more.is_empty() {

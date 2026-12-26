@@ -160,7 +160,56 @@ struct Ctx<'a> {
     notes: MergeNotes,
 }
 
+/// 枠の項目のうち、入っている人のもの
+const PERSON_FIELDS: [&str; 5] = ["person", "name", "job", "slot_role", "max_hp"];
+
+type Item = Map<String, Value>;
+
 impl Ctx<'_> {
+    /// 枠に入る人が替わっていたら、その人の項目（名前・ジョブ・最大 HP）は、替えたほうのものにそろえる。
+    /// 項目ごとに合わせると、違う人の名前や HP が混ざる。両方が違う人に替えていれば、だれにするかを1度だけ選んでもらう
+    fn one_person(&mut self, key: &str, label: &str, b: &Item, l: &Item, r: &Item) -> (Item, Item, Item) {
+        let (mut b, mut l, mut r) = (b.clone(), l.clone(), r.clone());
+        let who = |m: &Item| m.get("person").and_then(Value::as_str).unwrap_or_default().to_string();
+        // まだ部屋にいなかった人が、部屋に入って ID が付いただけなら、替わったのではない
+        if !who(&r).is_empty() && who(&b).is_empty() && b.get("name") == r.get("name") {
+            for m in [&mut b, &mut l] {
+                if who(m).is_empty() {
+                    m.insert("person".into(), r["person"].clone());
+                }
+            }
+        }
+        let (bp, lp, rp) = (who(&b), who(&l), who(&r));
+        let copy = |from: &Item, to: &mut Item| {
+            for f in PERSON_FIELDS {
+                match from.get(f) {
+                    Some(v) => to.insert(f.into(), v.clone()),
+                    None => to.remove(f),
+                };
+            }
+        };
+        if b.is_empty() || lp == rp {
+            return (b, l, r);
+        }
+        if rp == bp {
+            copy(&b, &mut r);
+        } else if lp == bp {
+            copy(&b, &mut l);
+        } else {
+            let key = format!("{key}:person:{lp}|{rp}");
+            let choice = self.choices.get(&key).copied();
+            if choice.is_none() {
+                let name = |m: &Item| show("name", m.get("name"), &self.names);
+                self.conflicts.push(Conflict { key, label: format!("{label}に入る人"), local: name(&l), remote: name(&r) });
+            }
+            match choice {
+                Some(Choice::Remote) => copy(&b, &mut l),
+                _ => copy(&b, &mut r),
+            }
+        }
+        (b, l, r)
+    }
+
     /// 1件を項目ごとに合わせる
     fn merge_item(
         &mut self,
@@ -170,6 +219,7 @@ impl Ctx<'_> {
         l: &Map<String, Value>,
         r: &Map<String, Value>,
     ) -> Map<String, Value> {
+        let (b, l, r) = &self.one_person(key_prefix, label, b, l, r);
         let fields: BTreeSet<&String> = b.keys().chain(l.keys()).chain(r.keys()).collect();
         let mut out = Map::new();
         for f in fields {

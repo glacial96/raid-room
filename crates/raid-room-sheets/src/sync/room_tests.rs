@@ -17,7 +17,10 @@ pub(super) struct Pc {
     order: Option<Vec<String>>,
     pub(super) schedule: Schedule,
     schedule_base: Option<Schedule>,
-    people: Vec<Person>,
+    pub(super) people: Vec<Person>,
+    /// アプリで直した名前（人の ID → 名前）
+    names: std::collections::BTreeMap<String, String>,
+    pub(super) leavers: Vec<String>,
 }
 
 impl Pc {
@@ -26,27 +29,42 @@ impl Pc {
     }
 
     fn sync(&mut self, s: &FakeSheets) -> RoomReport {
+        self.try_sync(s, None).unwrap()
+    }
+
+    /// 同期する。`choices` は、ぶつかりで選んだほう。通信が途切れたら、書いたかもしれないのに結果が分からないまま Err
+    pub(super) fn try_sync(&mut self, s: &FakeSheets, choices: Option<(String, HashMap<String, Choice>)>) -> Result<RoomReport, Error> {
         let plans = self.plans.iter().map(|(key, plan, base, id)| RoomPlan {
             key: key.clone(),
             plan: plan.clone(),
             base: base.clone(),
             id: id.clone(),
         });
+        let shown = self.shown();
         let req = RoomRequest {
             plans: plans.collect(),
             removed: self.removed.clone(),
             title: self.title.take(),
             order: self.order.take(),
-            choices: None,
+            choices,
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
             people: &self.people,
+            shown: &shown,
+            leavers: &self.leavers,
             id_salt: self.name,
             client: self.name,
             now: || 1000.0,
             today: "2026-12-24",
         };
-        let r = run(sync_room(&s.sheets(), &SkillLibrary::bundled(), &req)).unwrap();
+        let r = run(sync_room(&s.sheets(), &SkillLibrary::bundled(), &req))?;
+        if r.stop.is_none() {
+            self.leavers.clear();
+        }
+        if let Some(p) = &r.people {
+            self.people.clone_from(p);
+            self.names.clear();
+        }
         for t in &r.plans {
             let (plan, id) = (&t.report.plan, &t.report.plan_id);
             match t.key.as_ref().and_then(|k| self.plans.iter_mut().find(|p| &p.0 == k)) {
@@ -59,14 +77,46 @@ impl Pc {
         if let Some(sc) = &r.schedule {
             (self.schedule, self.schedule_base) = (sc.clone(), Some(sc.clone()));
         }
-        self.people = r.people.clone().unwrap_or(std::mem::take(&mut self.people));
-        r
+        // 枠の名前は、部屋の人の名前の写し（アプリと同じ）
+        for p in &mut self.plans {
+            p.1.follow_people(&self.people);
+        }
+        Ok(r)
     }
 
     pub(super) fn ok(&mut self, s: &FakeSheets) -> RoomReport {
         let r = self.sync(s);
         assert!(r.stop.is_none(), "{r:?}");
         r
+    }
+
+    /// 部屋の人（アプリで見えている名前で）
+    pub(super) fn shown(&self) -> Vec<Person> {
+        raid_room_core::with_names(&self.people, &self.names)
+    }
+
+    /// 人の ID（アプリで見えている名前から）
+    pub(super) fn id(&self, name: &str) -> String {
+        self.shown().iter().find(|p| p.name == name).unwrap().id.clone()
+    }
+
+    /// アプリで部屋の人の名前を直す。出欠の名前も変わる
+    pub(super) fn rename(&mut self, old: &str, new: &str) {
+        let id = self.id(old);
+        self.names.insert(id, new.into());
+        self.schedule.rename_members(&[(old.into(), new.into())]);
+        let shown = self.shown();
+        for p in &mut self.plans {
+            p.1.follow_people(&shown);
+        }
+    }
+
+    /// アプリで、軽減表 `plan` の `at` 番目の枠に、部屋の人を入れる
+    pub(super) fn swap(&mut self, plan: &str, at: usize, name: &str) {
+        let id = self.id(name);
+        let p = self.plan(plan);
+        let slot = p.members[at].id.clone();
+        p.change_person(&slot, &id, name);
     }
 
     pub(super) fn plan(&mut self, id: &str) -> &mut Plan {
