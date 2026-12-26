@@ -114,6 +114,26 @@ pub(super) fn arrange_tabs(ids: &[i64]) -> impl Iterator<Item = Value> {
     ids.iter().enumerate().map(|(i, id)| tab_index(*id, i))
 }
 
+/// 軽減表のタブを、軽減表の順に並べ替える。`now` は今のタブの並びと、その軽減表の順番（軽減表のタブでなければ None）。
+/// 動かすのは軽減表のタブどうしだけ。同じ軽減表のタブの並びと、ほかのタブ（日程、人が足したもの）の場所は変えない
+pub(super) fn sort_plan_tabs(now: &[(i64, Option<usize>)]) -> Vec<Value> {
+    let mut sorted: Vec<&(i64, Option<usize>)> = now.iter().filter(|t| t.1.is_some()).collect();
+    sorted.sort_by_key(|t| t.1);
+    let mut sorted = sorted.into_iter().map(|t| t.0);
+    let want: Vec<i64> = now.iter().map(|(id, rank)| if rank.is_some() { sorted.next().unwrap_or(*id) } else { *id }).collect();
+    let mut at: Vec<i64> = now.iter().map(|t| t.0).collect();
+    let mut reqs = Vec::new();
+    for (i, id) in want.iter().enumerate() {
+        // 前から順に決めるので、動くのは左向きだけ（`arrange_tabs` と同じ）
+        if let Some(from) = at.iter().position(|x| x == id).filter(|from| *from != i) {
+            at.remove(from);
+            at.insert(i, *id);
+            reqs.push(tab_index(*id, i));
+        }
+    }
+    reqs
+}
+
 fn tab_index(id: i64, index: usize) -> Value {
     json!({ "updateSheetProperties": { "properties": { "sheetId": id, "index": index }, "fields": "index" } })
 }

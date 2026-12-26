@@ -83,7 +83,7 @@ impl PlannerView {
             self.save_room();
             let n = self.left_behind().len();
             if n > 0 {
-                self.status = format!("部屋に入る前の練習日 {n}件を、日程の画面でこの部屋にも足せます").into();
+                self.status = format!("部屋に入る前の練習日 {n}件を、日程の画面でこの部屋にも追加できます").into();
             }
         }
         cx.notify();

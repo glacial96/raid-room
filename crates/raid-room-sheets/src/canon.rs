@@ -280,9 +280,8 @@ impl Canon {
     /// プランを書き込んだ形にする（そのプランの行だけを入れ替える。ほかのプランの行・知らない列は残す）。
     /// `order` は新しいプランの並び順（すでにあるプランは今の順のまま）
     pub fn write_plan(&mut self, plan_id: &str, plan: &Plan, short: &str) {
-        let order = self.plans().len();
         let existing = self.tab(PLANS).records().into_iter().find(|r| r.get("id").map(String::as_str) == Some(plan_id));
-        let order = existing.as_ref().and_then(|r| r.get("order").cloned()).unwrap_or_else(|| order.to_string());
+        let order = existing.as_ref().and_then(|r| r.get("order").cloned()).unwrap_or_else(|| self.next_order().to_string());
         self.put(
             PLANS,
             None,
@@ -382,6 +381,26 @@ impl Canon {
         self.put(COMMENTS, Some("plan"), plan_id, &["id"], comments);
         let barriers = plan.barriers.iter().map(|(k, v)| rec(&[p(), ("skill", k.clone()), ("amount", v.to_string())])).collect();
         self.put(BARRIERS, Some("plan"), plan_id, &["skill"], barriers);
+    }
+
+    /// 新しいプランの並び順（いちばん後ろ。途中のプランが消えて番号が空いていても、重ならないように）
+    fn next_order(&self) -> f64 {
+        let orders = self.tab(PLANS).records();
+        orders.iter().filter_map(|r| r.get("order")?.parse::<f64>().ok()).fold(-1.0, f64::max) + 1.0
+    }
+
+    /// プランを `ids` の順に並べる。`ids` にないもの（ほかの人が足したばかりのもの）は、今の順のまま後ろに
+    pub fn sort_plans(&mut self, ids: &[String]) {
+        let mut now: Vec<String> = self.plans().into_iter().map(|p| p.id).collect();
+        now.sort_by_key(|id| ids.iter().position(|x| x == id).unwrap_or(usize::MAX));
+        let mut recs = self.tab(PLANS).records();
+        for r in &mut recs {
+            if let Some(i) = now.iter().position(|id| r.get("id") == Some(id)) {
+                r.insert("order".into(), i.to_string());
+            }
+        }
+        let tab = self.tab(PLANS);
+        self.tabs.insert(PLANS.into(), rebuild(PLANS, &tab, recs));
     }
 
     /// `_meta` の値を入れる
@@ -586,6 +605,22 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(back.to_json(), p.to_json());
         assert_eq!(c.plans(), vec![PlanSummary { id: "pa".into(), title: "1層".into(), short: "1層".into() }]);
+    }
+
+    /// 並べ替えても、ほかの列とほかの人が足したプランは残る。消えて番号が空いたあとに足しても、いちばん後ろに入る
+    #[test]
+    fn plans_can_be_sorted() {
+        let mut c = Canon::default();
+        for id in ["pa", "pb", "pc"] {
+            c.write_plan(id, &sample(), id);
+        }
+        let ids = |c: &Canon| c.plans().into_iter().map(|p| p.id).collect::<Vec<_>>();
+        c.sort_plans(&["pc".into(), "gone".into(), "pa".into()]);
+        assert_eq!(ids(&c), ["pc", "pa", "pb"]);
+        assert_eq!(c.read_plan("pa", &mut Vec::new()).unwrap().to_json(), sample().to_json());
+        c.remove_plan("pa");
+        c.write_plan("pd", &sample(), "pd");
+        assert_eq!(ids(&c), ["pc", "pb", "pd"]);
     }
 
     #[test]

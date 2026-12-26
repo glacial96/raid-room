@@ -190,9 +190,9 @@ impl PlannerView {
         let (y, m) = c.month;
         let month = format!("{y:04}-{m:02}-");
         let label = match c.picked.iter().filter(|d| !d.starts_with(&month) && !self.room.schedule.has(d, &start)).count() {
-            _ if n == 0 => "練習日を足す".to_string(),
-            0 => format!("{n}件を足す"),
-            others => format!("{n}件を足す（ほかの月の{others}件も）"),
+            _ if n == 0 => "練習日を追加する".to_string(),
+            0 => format!("{n}件を追加する"),
+            others => format!("{n}件を追加する（ほかの月の{others}件も）"),
         };
         let field = |i: usize| {
             let handle = c.clock[i].clone();
@@ -214,7 +214,7 @@ impl PlannerView {
                     .items_center()
                     .gap_2()
                     .child(Icon::new(Ic::CalendarPlus).size(px(16.0)).text_color(accent()))
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child("練習日を足す")),
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("練習日を追加する")),
             )
             .child(self.render_month(Use::Add, &|d| c.picked.contains(d), cx))
             .child(
@@ -229,7 +229,7 @@ impl PlannerView {
             )
             .when(unread, |d| d.child(div().text_xs().text_color(danger()).child("時刻は 21:00 の形で書いてください")))
             .when(!unread && same > 0, |d| {
-                d.child(div().text_xs().text_color(text_dim()).child(format!("同じ時刻の練習日がある{same}件は足しません")))
+                d.child(div().text_xs().text_color(text_dim()).child(format!("同じ時刻の練習日がある{same}件は追加しません")))
             })
             .child(
                 Button::new("new-sessions-add")

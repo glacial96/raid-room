@@ -125,19 +125,19 @@ impl PlannerView {
                 .rounded_md()
                 .bg(warn().opacity(0.14))
                 .text_sm()
-                .child(div().flex_1().min_w_0().child(format!("部屋に入る前の練習日を、この部屋にも足しますか？ {}", days.join("、"))))
+                .child(div().flex_1().min_w_0().child(format!("部屋に入る前の練習日を、この部屋にも追加しますか？ {}", days.join("、"))))
                 .child(
                     Button::new("left-behind-add")
                         .small()
                         .primary()
-                        .label("足す")
+                        .label("追加する")
                         .on_click(cx.listener(|this, _, _, cx| this.settle_left_behind(true, cx))),
                 )
                 .child(
                     Button::new("left-behind-skip")
                         .small()
                         .ghost()
-                        .label("足さない")
+                        .label("追加しない")
                         .on_click(cx.listener(|this, _, _, cx| this.settle_left_behind(false, cx))),
                 ),
         )
@@ -152,6 +152,12 @@ impl PlannerView {
             self.room.schedule = schedule;
             // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかのウィンドウの分を古い文で上書きしないように）
             self.days.inputs_stale();
+            // 軽減表の順は、このウィンドウで並べ替えたばかりでなければ、ほかのウィンドウで変わったほう
+            let sorted = |r: &raid_room_store::Room| (r.order.clone(), r.order_changed);
+            let mine = sorted(&self.room) != sorted(&self.room_seen) && self.room.order_changed;
+            if !mine && sorted(&disk) != sorted(&self.room_seen) {
+                (self.room.order, self.room.order_changed) = (disk.order, disk.order_changed);
+            }
             // 控えと名前は、このウィンドウで同期したばかりならこちら、そうでなければファイルのほうが新しい
             if self.room.synced_schedule == self.room_seen.synced_schedule {
                 self.room.synced_schedule = disk.synced_schedule;
@@ -448,7 +454,7 @@ impl PlannerView {
                         .text_sm()
                         .text_color(text_dim())
                         .child(div().flex_1().min_w_0().child(
-                            "練習日はまだありません。足して同期すると、スプレッドシートの「日程」タブで、メンバーが出欠を答えられます",
+                            "練習日はまだありません。追加して同期すると、スプレッドシートの「日程」タブで、メンバーが出欠を答えられます",
                         ))
                         .when(self.selection != Selection::NewSessions, |d| {
                             d.child(
@@ -456,7 +462,7 @@ impl PlannerView {
                                     .small()
                                     .primary()
                                     .icon(Ic::CalendarPlus)
-                                    .label("練習日を足す")
+                                    .label("練習日を追加する")
                                     .on_click(cx.listener(|this, _, window, cx| this.toggle_new_sessions(window, cx))),
                             )
                         }),
@@ -467,9 +473,9 @@ impl PlannerView {
 
     /// 練習日を足すボタン（ツールバーに出す）
     pub(super) fn schedule_add_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let repeat = icon_btn("schedule-repeat", Ic::Repeat, "最後の1週間の練習日を、次の週にも同じ曜日・時刻で足す")
+        let repeat = icon_btn("schedule-repeat", Ic::Repeat, "最後の1週間の練習日を、次の週にも同じ曜日・時刻で追加する")
             .on_click(cx.listener(|this, _, _, cx| this.repeat_week(cx)));
-        let add = icon_btn("schedule-add", Ic::CalendarPlus, "練習日を足す")
+        let add = icon_btn("schedule-add", Ic::CalendarPlus, "練習日を追加する")
             .selected(self.selection == Selection::NewSessions)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_new_sessions(window, cx)));
         let mut out = Vec::new();
