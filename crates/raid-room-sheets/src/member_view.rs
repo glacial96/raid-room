@@ -77,6 +77,11 @@ pub fn job_text(s: &str) -> Option<String> {
 }
 
 /// ジョブの欄の文字の、ロール（色を付けるため）
+/// ジョブまで決まっているか
+pub fn has_job(s: &str) -> bool {
+    matches!(parse_slot(s), Some(Slot::Job(_)))
+}
+
 pub fn role_of_label(s: &str) -> Option<Role> {
     match parse_slot(s)? {
         Slot::Job(j) => role_of(j),

@@ -49,7 +49,7 @@ use crate::layout::{
 };
 use crate::member_view::apply_member_edits;
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
-use crate::roster::{R_ID, R_JOB, R_SNAP, ROSTER_HEADERS, Roster};
+use crate::roster::{R_ID, R_JOB, R_SNAP, ROSTER_HEADERS, Roster, people_renames};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
 use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs};
@@ -176,7 +176,7 @@ pub struct SyncReport {
     /// スプレッドシートの名前（部屋の名前）
     pub sheet_title: String,
     /// 「メンバー」の直しが、まだ当たっていない軽減表（シートの中の ID）。もう一度同期すると当たる
-    pub(crate) pending: Vec<String>,
+    pub pending: Vec<String>,
     /// 部屋のメンバー（「メンバー」タブの順に）
     pub people: Vec<Person>,
 }
@@ -978,18 +978,8 @@ fn sync_schedule(
             s.rename_members(&names);
             return;
         }
-        // アプリで名前を変えた人は、手元の日程ではもう新しい名前になっている（部屋にいる人の名前にしたのは、交代）
-        let mut mine = req.base.zip(from).map(|(b, p)| b.renames_to(p)).unwrap_or_default();
-        mine.retain(|(_, new)| !req.people.iter().any(|p| p.name == *new));
-        let was = |p: &Person| mine.iter().find(|x| x.0 == p.name).map_or(&p.name, |x| &x.1).clone();
-        let now = roster.people();
-        let names: Vec<(String, String)> = req
-            .people
-            .iter()
-            .filter_map(|p| Some((was(p), now.iter().find(|n| n.id == p.id && !n.name.is_empty())?.name.clone())))
-            .filter(|(old, new)| old != new)
-            .collect();
-        s.rename_members(&names);
+        let mine = req.base.zip(from).map(|(b, p)| b.renames_to(p)).unwrap_or_default();
+        s.rename_members(&people_renames(req.people, &mine, &roster.people()));
     };
     remote.rename_members(renames);
     // 控えがなくても手元に練習日があるのは、前の同期が、書いたあとの結果を受け取れずに終わったとき。どちらの分も残す

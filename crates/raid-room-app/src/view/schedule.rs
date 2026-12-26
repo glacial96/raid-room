@@ -4,7 +4,7 @@
 //! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
 
 use raid_room_core::schedule::{parse_clock, parse_date, read_date, week_of};
-use raid_room_core::{Attend, Schedule, Session};
+use raid_room_core::{Attend, Person, Schedule, Session};
 
 use super::calendar::Calendar;
 use super::schedule_history::{Moved, ScheduleHistory};
@@ -79,10 +79,22 @@ impl Days {
     }
 }
 
-/// 日程に出す、軽減表のメンバーの名前（空き枠は除く）
-pub(super) fn people(plan: &Plan) -> Vec<String> {
-    let filled = plan.members.iter().filter(|m| (m.slot_role.is_some() || m.has_job()) && !m.name.is_empty());
-    filled.map(|m| m.name.clone()).collect()
+/// 軽減表の枠の人を `out` に足す（同じ名前の人は1人）。前回の同期 `synced` のあとに変えた名前は、`out` の人の名前も変える
+/// （部屋にいる人の名前にしたのは、交代なので変えない）
+pub(super) fn add_people(plan: &Plan, synced: Option<&raid_room_store::SyncedState>, out: &mut Vec<Person>) {
+    let base = synced.and_then(|s| Plan::from_json(&s.plan_json).ok());
+    for (old, new) in base.map(|b| b.renames_to(plan)).unwrap_or_default() {
+        if !out.iter().any(|p| p.name == new)
+            && let Some(p) = out.iter_mut().find(|p| p.name == old)
+        {
+            p.name = new;
+        }
+    }
+    for m in plan.members.iter().filter(|m| !m.name.is_empty()) {
+        if !out.iter().any(|p| p.name == m.name) {
+            out.push(Person::of(m));
+        }
+    }
 }
 
 impl PlannerView {
@@ -156,6 +168,7 @@ impl PlannerView {
             if self.room.synced_schedule == self.room_seen.synced_schedule {
                 self.room.synced_schedule = disk.synced_schedule;
                 self.room.title = disk.title;
+                self.room.people = disk.people;
             }
             // このウィンドウで変えていなければ、ほかのウィンドウで付け直した名前
             if self.room.new_title == self.room_seen.new_title {
@@ -178,9 +191,21 @@ impl PlannerView {
         self.days.history.drop_done(&self.room_id, &self.room.schedule);
     }
 
-    /// 出欠の列に出すメンバー: 部屋の軽減表のメンバーと、答えにだけ出てくる名前（助っ人）
+    /// 部屋のメンバー: 「メンバー」のシートの人と、まだ同期していない軽減表の人。部屋に入っていなければ、開いている軽減表の人
+    pub(super) fn room_roster(&self) -> Vec<Person> {
+        let here = self.plan_is_in_room();
+        // 「自分だけ」には部屋がないので、開いている軽減表の人だけ
+        let mut out = if here && self.room_id == raid_room_store::LOCAL_ROOM { Vec::new() } else { self.room_people.clone() };
+        if here {
+            add_people(&self.plan, self.meta.synced.as_ref(), &mut out);
+        }
+        out
+    }
+
+    /// 出欠の列に出すメンバー: 部屋のメンバーと、答えにだけ出てくる名前（助っ人）
     pub(super) fn schedule_members(&self) -> Vec<String> {
-        let mut out = if self.plan_is_in_room() { people(&self.plan) } else { self.room_people.clone() };
+        let filled = |p: &Person| !p.seat().job_label().starts_with("空き");
+        let mut out: Vec<String> = self.room_roster().into_iter().filter(filled).map(|p| p.name).collect();
         for s in &self.room.schedule.sessions {
             for n in s.replies.keys() {
                 if !out.contains(n) {

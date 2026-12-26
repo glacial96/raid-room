@@ -389,6 +389,9 @@ pub struct Room {
     /// 前回の同期の日程（次の同期で、アプリで直したところを見分ける控え）
     #[serde(default)]
     pub synced_schedule: Option<raid_room_core::Schedule>,
+    /// 前回の同期の、部屋のメンバー（「メンバー」のシートの順）
+    #[serde(default)]
+    pub people: Vec<raid_room_core::Person>,
     /// アプリで付け直した名前。次の同期で、スプレッドシートの名前にする
     #[serde(default)]
     pub new_title: Option<String>,

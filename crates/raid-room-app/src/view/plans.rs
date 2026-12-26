@@ -75,14 +75,19 @@ impl PlannerView {
     /// 左の列に出す一覧を読み直す
     pub(super) fn refresh_plan_list(&mut self) {
         self.plan_list = self.storage.list_plans();
-        // 「自分だけ」のプランを開いているあいだも、日程には部屋のメンバーを出す
-        self.room_people = self
-            .plan_list
-            .iter()
-            .filter(|p| p.room == self.room_id && p.id != self.plan_id)
-            .find_map(|p| self.storage.load_plan_file(&p.id))
-            .map(|p| schedule::people(&p))
-            .unwrap_or_default();
+        self.room_people = self.room.people.clone();
+        for p in self.plan_list.iter().filter(|p| p.room == self.room_id && p.id != self.plan_id) {
+            // 同期してから変えていない軽減表の人は、控えにいる
+            if !self.room.people.is_empty() && !p.unsynced {
+                continue;
+            }
+            if let Some(plan) = self.storage.load_plan_file(&p.id) {
+                schedule::add_people(&plan, self.storage.load_meta(&p.id).synced.as_ref(), &mut self.room_people);
+            }
+            if self.room_id == raid_room_store::LOCAL_ROOM {
+                break;
+            }
+        }
     }
 
     /// 開いているプランが、今いる部屋のものか（部屋に入っていないときは、「自分だけ」のもの）
@@ -139,7 +144,10 @@ impl PlannerView {
             return false;
         }
         // 新しいプランは最新のパッチの定義で作る
-        let plan = raid_room_core::blank_plan(size, &self.skills.latest().game_version);
+        let mut plan = raid_room_core::blank_plan(size, &self.skills.latest().game_version);
+        if self.room_id != raid_room_store::LOCAL_ROOM {
+            raid_room_core::seat_people(&mut plan, &self.room_roster());
+        }
         self.add_plan(plan, false, cx)
     }
 

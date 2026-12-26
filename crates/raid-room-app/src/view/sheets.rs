@@ -89,6 +89,15 @@ pub(super) struct SentPlan {
     pub(super) plan: Plan,
     /// 前回の同期の控えがあったか
     pub(super) had_base: bool,
+    /// 前回の同期のあとに、アプリで変えたメンバーの名前（前の名前, 新しい名前）
+    pub(super) renames: Vec<(String, String)>,
+}
+
+impl SentPlan {
+    fn of(p: &raid_room_sheets::RoomPlan) -> Self {
+        let renames = p.base.as_ref().map(|b| b.renames_to(&p.plan)).unwrap_or_default();
+        Self { id: p.key.clone(), plan: p.plan.clone(), had_base: p.base.is_some(), renames }
+    }
 }
 
 /// 同期の結果を取り込むあいだに集めた、知らせること
@@ -179,11 +188,7 @@ impl PlannerView {
         }
         let room = if here { self.room.clone() } else { self.storage.load_room(&id) };
         let plans = self.plans_to_sync(&id);
-        let sent = Sent {
-            sheet: id.clone(),
-            schedule: room.schedule.clone(),
-            plans: plans.iter().map(|p| SentPlan { id: p.key.clone(), plan: p.plan.clone(), had_base: p.base.is_some() }).collect(),
-        };
+        let sent = Sent { sheet: id.clone(), schedule: room.schedule.clone(), plans: plans.iter().map(SentPlan::of).collect() };
         // 選んでもらった結果は、そのぶつかりにだけ使う
         let choices = match &self.sheets.confirm {
             Some(SheetConfirm::Conflicts { key, .. }) => Some((key.clone(), self.sheets.choices.clone())),
@@ -206,6 +211,7 @@ impl PlannerView {
                         choices,
                         schedule: &room.schedule,
                         schedule_base: room.synced_schedule.as_ref(),
+                        people: &room.people,
                         id_salt: &client,
                         client: &client,
                         now: platform::now_secs,
@@ -329,6 +335,16 @@ impl PlannerView {
             taken.warn("", [format!("部屋の名前は、ほかの人が「{theirs}」に変えていました。「{}」にそろえました", r.title)]);
         }
         room.title = r.title;
+        if let Some(now) = r.people {
+            // 枠の人が交代したのは、名前が変わったのとは違う。前回のメンバーが分かれば、同じ人の名前だけを比べる
+            let mine: Vec<(String, String)> = sent.plans.iter().flat_map(|p| p.renames.clone()).collect();
+            if !room.people.is_empty() {
+                taken.renames = raid_room_sheets::people_renames(&room.people, &mine, &now);
+            }
+            room.people = now;
+        }
+        taken.renames.sort();
+        taken.renames.dedup();
         if let Some(there) = r.schedule {
             // シートで名前が変わった人は、同期を待つあいだに答えた出欠と「自分」も、新しい名前にする
             let mut base = sent.schedule;

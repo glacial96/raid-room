@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod job;
 pub mod patch;
 pub mod plan;
+pub mod room;
 pub mod schedule;
 pub mod skill;
 
@@ -19,5 +20,6 @@ pub use plan::{
     BossEvent, Comment, CommentTarget, DamageType, FORMAT_VERSION, Member, Phase, Placement, Plan, SlotRole, blank_plan, format_time,
     format_version_of, group_digits, parse_time, party_template,
 };
+pub use room::{Person, name_after_people, seat_people};
 pub use schedule::{Attend, Reply, Schedule, Session};
 pub use skill::{Kind, Skill, SkillBook, SkillLibrary, Target, compare_versions};

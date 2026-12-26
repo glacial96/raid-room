@@ -253,11 +253,13 @@ impl PlannerView {
     pub(super) fn commit_member_name(&mut self, cx: &mut Context<Self>) {
         let Some((id, name)) = self.member_name.edit(cx) else { return };
         self.member_name.committed(name.clone());
+        // 部屋にいる人の名前にしたのは、その人との交代。前の人の出欠はそのまま
+        let swap = self.room_roster().iter().any(|p| p.name == name);
         if let Some(m) = self.plan.members.iter_mut().find(|m| m.id == id) {
             // 日程の出欠は名前で結ぶので、部屋の出欠の名前も変える（docs/specs/schedule.md の R4）。
             // 部屋にいるあいだに「自分だけ」の軽減表を直しても、部屋のことは変えない
             let old = std::mem::replace(&mut m.name, name.clone());
-            if self.plan_is_in_room() {
+            if self.plan_is_in_room() && !swap {
                 self.rename_in_schedule(&old, &name);
                 self.rename_me(&old, &name);
             }
@@ -265,7 +267,6 @@ impl PlannerView {
         }
     }
 
-    /// メンバーのジョブを変える。使えなくなったスキルを消したら、その件数を知らせる
     /// ジョブを未定に戻す（ロールだけの枠か、空き枠にする）
     pub(super) fn set_member_slot_role(&mut self, member_id: &str, role: Option<raid_room_core::SlotRole>, cx: &mut Context<Self>) {
         let removed = self.plan.set_member_slot_role(&self.book, member_id, role);
@@ -273,6 +274,22 @@ impl PlannerView {
         self.changed(cx);
         if removed > 0 {
             self.status = format!("ジョブを未定にしたので、置けなくなったスキルを {removed} 件消しました（元に戻すで戻せます）").into();
+        }
+    }
+
+    /// 枠に入る人を、部屋のほかのメンバーに替える（ジョブもその人のふだんのもの）。使えなくなったスキルを消したら知らせる
+    pub(super) fn replace_member(&mut self, member_id: &str, person: &raid_room_core::Person, cx: &mut Context<Self>) {
+        self.commit_inputs(cx);
+        let seat = person.seat();
+        let Some(m) = self.plan.members.iter_mut().find(|m| m.id == member_id) else { return };
+        m.name = seat.name;
+        // 前の人の HP で、倒れるかを見ない
+        m.max_hp = None;
+        self.names_stale();
+        if seat.job.is_empty() {
+            self.set_member_slot_role(member_id, seat.slot_role, cx);
+        } else {
+            self.set_member_job(member_id, &seat.job, cx);
         }
     }
 

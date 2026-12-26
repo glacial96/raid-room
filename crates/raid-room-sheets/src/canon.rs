@@ -63,14 +63,7 @@ pub const TABS: [(&str, &[&str]); 11] = [
     (PEOPLE, &["id", "order", "name", "job"]),
 ];
 
-/// 部屋のメンバー1人
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Person {
-    pub id: String,
-    pub name: String,
-    /// ふだんのジョブ（「メンバー」タブに書く文字。`Member::job_label`）
-    pub job: String,
-}
+pub use raid_room_core::Person;
 
 /// 軽減表の枠と、そこに入る部屋の人
 #[derive(Debug, Clone, Default, PartialEq)]

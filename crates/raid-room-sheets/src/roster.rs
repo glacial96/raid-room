@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::canon::{Canon, Person, Seat};
 use crate::layout::{Grid, HeadEdit, IN_MEMBERS, IN_MITIGATION, Kept, Line, Notice, SheetEdits, cell_str, kept_line, rehomed, whose};
-use crate::member_view::{EMPTY_SLOT, SlotRow, apply_slots, job_text};
+use crate::member_view::{EMPTY_SLOT, SlotRow, apply_slots, has_job, job_text};
 
 /// 「メンバー」タブの見出し。左の2列（人の ID と書き出したときの値）は非表示
 pub const ROSTER_HEADERS: [&str; 4] = ["ID", "書き出し", "名前", "ジョブ"];
@@ -46,6 +46,17 @@ impl Row {
     pub fn snapshot(&self) -> String {
         serde_json::to_string(&RowSnap { name: self.name.clone(), job: self.job.clone() }).unwrap_or_default()
     }
+}
+
+/// 手元の日程の名前が、今のだれの名前になったか（手元の名前, 今の名前）。`before` と `now` は、前回と今回の同期の部屋のメンバー。
+/// `mine` は、そのあいだにアプリで変えた枠の名前で、手元の日程ではもう新しい名前になっている（部屋にいる人の名前にしたのは、交代）
+pub fn people_renames(before: &[Person], mine: &[(String, String)], now: &[Person]) -> Vec<(String, String)> {
+    let renamed = |p: &Person| mine.iter().find(|(old, new)| *old == p.name && !before.iter().any(|b| b.name == *new));
+    let pair = |p: &Person| {
+        let n = now.iter().find(|n| n.id == p.id && !n.name.is_empty())?;
+        Some((renamed(p).map_or(&p.name, |x| &x.1).clone(), n.name.clone()))
+    };
+    before.iter().filter_map(pair).filter(|(old, new)| old != new).collect()
 }
 
 /// 部屋のメンバーと、軽減表の枠
@@ -328,7 +339,9 @@ impl Roster {
         let by_app = |s: &&Seat| merged.member(&s.member).is_none() && remote.is_some_and(|r| r.member(&s.member).is_some());
         let gone: Vec<&String> = old.iter().filter(by_app).map(|s| &s.person).collect();
         let seated: HashSet<&String> = self.seats.iter().map(|s| &s.person).collect();
-        self.rows.retain(|r| seated.contains(&r.id) || !(gone.contains(&&r.id) || r.name.is_empty()));
+        // ジョブも決まっていない枠の名前（「枠9」など）を、アプリで部屋の人に変えたときも
+        let open = |r: &Row| old.iter().any(|s| s.person == r.id) && !has_job(&r.job);
+        self.rows.retain(|r| seated.contains(&r.id) || !(gone.contains(&&r.id) || r.name.is_empty() || open(r)));
         self.usual_jobs(plan_id);
     }
 

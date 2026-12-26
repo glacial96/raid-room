@@ -256,6 +256,10 @@ impl PlannerView {
                 self.changed(cx);
             }
             ImportMode::NewPlan => {
+                let mut imported = imported;
+                if self.room_id != raid_room_store::LOCAL_ROOM {
+                    raid_room_core::name_after_people(&mut imported, &self.room_roster());
+                }
                 self.add_plan(imported, false, cx);
                 self.selection = Selection::Import;
             }

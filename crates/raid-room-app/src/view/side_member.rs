@@ -206,6 +206,7 @@ impl PlannerView {
                 .flex_col()
                 .gap_3()
                 .child(self.bound_field(&self.member_name, cx))
+                .children(self.render_others(id, cx))
                 .when_some(raid_room_core::member_max_hp(&self.plan, m).filter(|_| self.ui.show_hp), |d, hp| {
                     let tip = if m.max_hp.is_some() {
                         "最大 HP（FF Logs のログから取った値）。倒れる見込みの判定に使います"
@@ -260,6 +261,29 @@ impl PlannerView {
                 .child(div().h(px(1.0)).bg(line()))
                 .child(self.render_duties(id, false, cx)),
         )
+    }
+
+    /// 部屋のメンバーのうち、この軽減表に入っていない人。押すと、この枠に入る
+    fn render_others(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.plan_is_in_room() || self.room_id == raid_room_store::LOCAL_ROOM {
+            return None;
+        }
+        let here = |name: &str| self.plan.members.iter().any(|m| m.name == name);
+        let others: Vec<_> = self.room_roster().into_iter().filter(|p| !here(&p.name)).collect();
+        let mut row = div().flex().flex_wrap().gap_1();
+        for p in &others {
+            let (mid, person) = (id.to_string(), p.clone());
+            row = row.child(
+                Button::new(SharedString::from(format!("swap-{}", p.name)))
+                    .xsmall()
+                    .outline()
+                    .icon(Ic::ArrowRightLeft)
+                    .label(p.name.clone())
+                    .tooltip(format!("{}（{}）と交代", p.name, p.job))
+                    .on_click(cx.listener(move |this, _, _, cx| this.replace_member(&mid, &person, cx))),
+            );
+        }
+        (!others.is_empty()).then_some(row)
     }
 
     /// メンバーの使用順（当日に自分の担当を見る用）。押すとそこまでスクロールする。

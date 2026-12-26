@@ -1845,7 +1845,7 @@ fn finish_sync(
     cx: &mut gpui_kit::Context<PlannerView>,
 ) {
     in_room(v);
-    let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: base.is_some() };
+    let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: base.is_some(), renames: Vec::new() };
     let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: v.room.schedule.clone(), plans: vec![plan] };
     let done = v.room_synced(synced_room(v, synced, schedule), sent, cx);
     v.tell_sheet_result(done);
@@ -1883,6 +1883,8 @@ pub(super) fn plan_report(id: &str, plan: &Plan) -> raid_room_sheets::SyncReport
         notes: Vec::new(),
         schedule: Default::default(),
         sheet_title: String::new(),
+        pending: Vec::new(),
+        people: Vec::new(),
     }
 }
 
@@ -2004,7 +2006,7 @@ fn being_renamed_on_the_sheet_keeps_me_and_my_answers(cx: &mut TestAppContext) {
         let (mut synced, mut schedule) = (sent.clone(), before.clone());
         synced.members[0].name = "新しい名前".into();
         schedule.rename_members(&[(old, "新しい名前".into())]);
-        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent, had_base: true };
+        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent, had_base: true, renames: Vec::new() };
         let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, plans: vec![plan] };
         v.room_synced(synced_room(v, &synced, &schedule), sent, cx);
         assert_eq!(v.my_name(), Some("新しい名前"));
@@ -2087,7 +2089,7 @@ fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
         v.save_room();
         let before = v.room.schedule.clone();
         v.cycle_reply(&day, "MT", cx);
-        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: true };
+        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent.clone(), had_base: true, renames: Vec::new() };
         let report_sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, plans: vec![plan] };
         v.room_synced(synced_room(v, &sent, &synced), report_sent, cx);
         let r = &v.room.schedule.get(&day).unwrap().replies;
@@ -2139,14 +2141,14 @@ fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppCont
         view.update(cx, |v, cx| {
             v.selection = Selection::Member("m8".into());
             v.sync_name_inputs(window, cx);
-            v.member_name.input.update(cx, |s, cx| s.set_value("D4", window, cx));
+            v.member_name.input.update(cx, |s, cx| s.set_value("D9", window, cx));
             v.commit_member_name(cx);
         })
     })
     .unwrap();
     view.read_with(cx, |v, _| {
-        assert_eq!(v.my_member().map(|m| m.name.as_str()), Some("D4"));
-        assert_eq!(v.storage.load_ui_settings().me.values().next().map(String::as_str), Some("D4"));
+        assert_eq!(v.my_member().map(|m| m.name.as_str()), Some("D9"));
+        assert_eq!(v.storage.load_ui_settings().me.values().next().map(String::as_str), Some("D9"));
     });
     // 日程の画面からは、選び直しだけ
     click(cx, window, "mode-schedule");

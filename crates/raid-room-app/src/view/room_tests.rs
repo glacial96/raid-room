@@ -222,7 +222,7 @@ fn a_plan_removed_by_others_stays_with_me(cx: &mut TestAppContext) {
     let (_, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
         in_room(v);
-        let sent = vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true }];
+        let sent = vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true, renames: Vec::new() }];
         let report = RoomReport { title: "固定A".into(), gone: vec![v.plan_id.clone()], ..Default::default() };
         synced(v, "sheet", sent, report, cx);
         assert!(!v.plan_is_in_room() && v.plan.title == "テスト" && v.sheets.unread);
@@ -316,4 +316,113 @@ fn a_plan_name_is_kept_when_clicking_away(cx: &mut TestAppContext) {
     frame(cx, window);
     click(cx, window, "mode-schedule");
     view.read_with(cx, |v, _| assert_eq!(v.plan.title, "2層（本番）"));
+}
+
+fn person(id: &str, name: &str, job: &str) -> raid_room_core::Person {
+    raid_room_core::Person { id: id.into(), name: name.into(), job: job.into() }
+}
+
+/// 部屋には MT・H1・D1 がいて、開いている軽減表には MT と H1 が入っている。MT は出欠に答えている
+fn room_of_three(v: &mut PlannerView) {
+    in_room(v);
+    v.room.people = vec![person("a", "MT", "暗黒騎士"), person("b", "H1", "白魔道士"), person("c", "D1", "忍者")];
+    let day = v.room.schedule.add("2090-01-08", "21:00", "", "t");
+    v.room.schedule.set_reply(&day, "MT", Some(raid_room_core::Attend::Yes));
+    v.save_room();
+    let synced = SyncedState { spreadsheet_id: "sheet".into(), plan_json: v.plan.to_json() };
+    v.meta.synced = Some(synced);
+    v.storage.save_meta(&v.plan_id, &v.meta);
+    v.refresh_plan_list();
+}
+
+/// 枠の人は、部屋のほかのメンバーと入れ替えられる。前の人の名前が変わったことにはしない
+#[gpui_kit::test]
+fn a_seat_is_given_to_another_member_of_the_room(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| {
+        room_of_three(v);
+        v.ui.me.insert("sheet".into(), "MT".into());
+        v.selection = Selection::Member("m1".into());
+    });
+    frame(cx, window);
+    assert!(!has(cx, window, "swap-H1"), "もう入っている人は出さない");
+    click(cx, window, "swap-D1");
+    frame(cx, window);
+    assert!(has(cx, window, "swap-MT") && !has(cx, window, "swap-D1"), "替わった人を戻せる");
+    view.update(cx, |v, cx| {
+        assert_eq!((v.plan.members[0].name.as_str(), v.plan.members[0].job.as_str()), ("D1", "NIN"));
+        assert_eq!(v.schedule_members(), ["MT", "H1", "D1"]);
+        assert_eq!(v.my_name(), Some("MT"));
+        assert!(v.room.schedule.sessions[0].replies.contains_key("MT"));
+        // 同期しても、MT が D1 になったことにはならない
+        let base = Plan::from_json(&v.meta.synced.as_ref().unwrap().plan_json).unwrap();
+        let sent = SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true, renames: base.renames_to(&v.plan) };
+        let report = RoomReport {
+            title: "固定A".into(),
+            schedule: Some(v.room.schedule.clone()),
+            people: Some(v.room.people.clone()),
+            ..Default::default()
+        };
+        synced(v, "sheet", vec![sent], report, cx);
+        assert_eq!(v.my_name(), Some("MT"));
+        assert!(v.room.schedule.sessions[0].replies.contains_key("MT"));
+    });
+}
+
+/// 名前の欄に、部屋のほかの人の名前を入れたら交代。いない名前なら、その人の名前が変わる
+#[gpui_kit::test]
+fn typing_a_name_is_a_swap_only_for_a_known_member(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| room_of_three(v));
+    let rename = |cx: &mut TestAppContext, name: &'static str| {
+        view.update(cx, |v, _| v.selection = Selection::Member("m1".into()));
+        frame(cx, window);
+        let input = view.read_with(cx, |v, _| v.member_name.input.clone());
+        set_text(cx, window, input, name);
+        view.update(cx, |v, cx| {
+            v.commit_member_name(cx);
+            let replies = &v.room.schedule.sessions[0].replies;
+            (replies.keys().cloned().collect::<Vec<_>>(), v.schedule_members())
+        })
+    };
+    assert_eq!(rename(cx, "D1"), (vec!["MT".to_string()], vec!["MT".to_string(), "H1".into(), "D1".into()]));
+    view.update(cx, |v, cx| v.undo(cx));
+    assert_eq!(rename(cx, "ST"), (vec!["ST".to_string()], vec!["ST".to_string(), "H1".into(), "D1".into()]));
+}
+
+/// シートでメンバーの名前が変わったら、出欠と「自分」も変わる。どの軽減表にも入っていない人でも
+#[gpui_kit::test]
+fn a_member_renamed_in_the_sheet_keeps_the_replies(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        let day = v.room.schedule.sessions[0].id.clone();
+        v.room.schedule.set_reply(&day, "D1", Some(raid_room_core::Attend::No));
+        v.ui.me.insert("sheet".into(), "D1".into());
+        let mut there = v.room.schedule.clone();
+        there.rename_members(&[("D1".into(), "D9".into())]);
+        let mut people = v.room.people.clone();
+        people[2].name = "D9".into();
+        let report = RoomReport { title: "固定A".into(), schedule: Some(there), people: Some(people), ..Default::default() };
+        synced(v, "sheet", Vec::new(), report, cx);
+        assert_eq!(v.my_name(), Some("D9"));
+        assert_eq!(v.schedule_members(), ["MT", "H1", "D9"]);
+        assert_eq!(v.room.schedule.sessions[0].replies.keys().collect::<Vec<_>>(), ["D9", "MT"]);
+        assert_eq!(v.storage.load_room("sheet").people[2].name, "D9", "次に開いても覚えている");
+    });
+}
+
+/// 新しい軽減表には、部屋のメンバーがロールに合わせて入る。「自分だけ」はひな形のまま
+#[gpui_kit::test]
+fn a_new_plan_starts_with_the_members_of_the_room(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.new_plan(4, cx);
+        assert_eq!(v.plan.members, raid_room_core::blank_plan(4, "").members);
+        assert!(v.open_plan(v.plan_list.iter().find(|p| p.title == "テスト").unwrap().id.clone(), small_plan(), cx));
+        room_of_three(v);
+        v.new_plan(4, cx);
+        let seats: Vec<_> = v.plan.members.iter().map(|m| (m.name.as_str(), m.job.as_str())).collect();
+        assert_eq!(seats, [("MT", "DRK"), ("H1", "WHM"), ("D1", "NIN"), ("D2", "")]);
+    });
 }
