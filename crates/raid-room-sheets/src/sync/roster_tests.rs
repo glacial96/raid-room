@@ -480,3 +480,17 @@ fn choices_made_while_writing_survive() {
     }
     assert!(steps > 30, "{steps}");
 }
+
+/// 1人のメモのグループは、保護の警告なしに開ける（グループの列に、保護した範囲を重ねない）
+#[test]
+fn opening_the_memos_of_a_member_gives_no_warning() {
+    let (s, ..) = two_groups();
+    let mut b = s.book();
+    for tab in ["1組", "2組"] {
+        for m in ["m0", "m1", "m2", "m3"] {
+            let t = b.tab(tab);
+            let c = t.cells[KEY_ROW].iter().position(|k| *k == note_key(m)).unwrap();
+            assert!(!t.protections.iter().any(|p| p.1.contains(&c)), "{tab} {m}");
+        }
+    }
+}

@@ -49,7 +49,7 @@ use crate::layout::{
 };
 use crate::member_view::apply_member_edits;
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
-use crate::roster::{R_ID, R_JOB, R_SNAP, ROSTER_HEADERS, Roster, people_renames};
+use crate::roster::{R_ID, R_SNAP, ROSTER_HEADERS, Roster, people_renames};
 use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
 use align::{Shape, Tab, open_tab};
 use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs, sort_plan_tabs};
@@ -828,7 +828,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         let tab = if kind == ViewKind::Members {
             let shape = Shape {
                 head: 1,
-                frozen: (1, R_JOB + 1),
+                frozen: (1, 0),
                 key_row: 0,
                 cols: ROSTER_HEADERS.iter().map(|h| h.to_string()).collect(),
                 rows: roster.rows.iter().map(|r| r.id.clone()).collect(),

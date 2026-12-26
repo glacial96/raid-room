@@ -269,7 +269,10 @@ impl PlannerView {
             return None;
         }
         let here = |name: &str| self.plan.members.iter().any(|m| m.name == name);
-        let others: Vec<_> = self.room_roster().into_iter().filter(|p| !here(&p.name)).collect();
+        let mut others: Vec<_> = self.room_roster().into_iter().filter(|p| !here(&p.name)).collect();
+        // 同じロールの人を先に
+        let role = self.plan.member(id).and_then(|m| m.role());
+        others.sort_by_key(|p| p.seat().role() != role);
         let mut row = div().flex().flex_wrap().gap_1();
         for p in &others {
             let (mid, person) = (id.to_string(), p.clone());

@@ -445,7 +445,9 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
             c += run.len();
         }
         if note > c0 {
-            reqs.push(col_width(sheet, c0, note, 28));
+            // メモを閉じていても、見出しの名前とジョブが読める幅に（スキルの少ない人のため。32 はプルダウンの矢印と余白）
+            let head: u32 = member_label(plan, id).chars().map(|c| if c.is_ascii() { 8 } else { 13 }).sum::<u32>() + 32;
+            reqs.push(col_width(sheet, c0, note, head.div_ceil((note - c0) as u32).max(28)));
         }
         reqs.push(col_width(sheet, note, note + 1, 130));
         reqs.push(text_format(grid_range(sheet, HEADER_ROWS, end, note, note + 1)));
@@ -507,7 +509,15 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
     // アプリが管理する部分は、編集時に警告を出す
     reqs.push(protect(grid_range(sheet, 0, end, COL_ID, COL_TIME_WAS + 1), "行のID と書き出したときの値（アプリが管理します）"));
     reqs.push(protect(grid_range(sheet, 0, 1, 0, FIXED_COLS), "見出し（アプリが管理します）"));
-    reqs.push(protect(grid_range(sheet, 1, HEADER_ROWS, 0, n_cols), "見出し（アプリが管理します）"));
+    // 1人のメモの列は除く。保護された列があると、グループを開くだけで警告が出るため
+    let mut from = 0;
+    let notes = keys.iter().enumerate().filter(|(_, k)| matches!(memo_owner(k), Some(Some(_)))).map(|(c, _)| c);
+    for to in notes.chain([n_cols]) {
+        if from < to {
+            reqs.push(protect(grid_range(sheet, 1, HEADER_ROWS, from, to), "見出し（アプリが管理します）"));
+        }
+        from = to + 1;
+    }
     // フェーズ、攻撃の名前・時間・種類・区分は直せる。ダメージ・軽減率はアプリが管理する
     reqs.push(protect(
         grid_range(sheet, HEADER_ROWS, n_rows, COL_TYPE_ICON, COL_TYPE_ICON + 1),

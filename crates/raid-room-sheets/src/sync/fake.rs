@@ -36,7 +36,8 @@ pub(super) struct Tab {
     pub(super) hidden_cols: std::collections::BTreeSet<usize>,
     rows: usize,
     cols: usize,
-    protections: Vec<i64>,
+    /// 保護した範囲の ID と、列の範囲
+    pub(super) protections: Vec<(i64, std::ops::Range<usize>)>,
     /// 結合している列の範囲
     pub(super) merged: Vec<(usize, usize)>,
     /// 固定している列の数
@@ -245,6 +246,9 @@ impl Book {
                 let size = |k: &str| p["gridProperties"][k].as_u64().unwrap() as usize;
                 let (rows, cols) = (size("rowCount"), size("columnCount"));
                 let frozen = p["gridProperties"]["frozenColumnCount"].as_u64().unwrap_or(0) as usize;
+                if frozen >= cols {
+                    return Err("You can't freeze all visible columns on the sheet.".into());
+                }
                 self.tabs.push(Tab { id, title: title.into(), hidden: p["hidden"] == true, rows, cols, frozen, ..Default::default() });
             }
             "deleteSheet" => {
@@ -261,6 +265,9 @@ impl Book {
                 }
                 let tab = self.by_id(&p["sheetId"])?;
                 let frozen = p["gridProperties"]["frozenColumnCount"].as_u64().map_or(tab.frozen, |n| n as usize);
+                if frozen > 0 && frozen >= tab.cols {
+                    return Err("You can't freeze all visible columns on the sheet.".into());
+                }
                 if tab.merged.iter().any(|(a, b)| *a < frozen && frozen < *b) {
                     return Err("you can't freeze columns which contain only part of a merged cell".into());
                 }
@@ -351,12 +358,15 @@ impl Book {
             }
             "addProtectedRange" => {
                 let id = self.next();
-                self.by_id(&q["protectedRange"]["range"]["sheetId"])?.protections.push(id);
+                let g = &q["protectedRange"]["range"];
+                let col = |k: &str| g[k].as_u64().map(|n| n as usize);
+                let cols = col("startColumnIndex").unwrap_or(0)..col("endColumnIndex").unwrap_or(usize::MAX);
+                self.by_id(&g["sheetId"])?.protections.push((id, cols));
             }
             "deleteProtectedRange" => {
                 let id = q["protectedRangeId"].as_i64().unwrap();
-                let tab = self.tabs.iter_mut().find(|t| t.protections.contains(&id));
-                tab.ok_or(format!("No protected range with id: {id}"))?.protections.retain(|p| *p != id);
+                let tab = self.tabs.iter_mut().find(|t| t.protections.iter().any(|p| p.0 == id));
+                tab.ok_or(format!("No protected range with id: {id}"))?.protections.retain(|p| p.0 != id);
             }
             "createDeveloperMetadata" => {
                 let (id, m) = (self.next(), &q["developerMetadata"]);
@@ -438,7 +448,7 @@ impl Book {
                         "range": { "sheetId": t.id, "dimension": "COLUMNS", "startIndex": a, "endIndex": b },
                         "depth": 1, "collapsed": shut })).collect::<Vec<_>>(),
                     "conditionalFormats": t.rules,
-                    "protectedRanges": t.protections.iter().map(|p| json!({ "protectedRangeId": p })).collect::<Vec<_>>(),
+                    "protectedRanges": t.protections.iter().map(|p| json!({ "protectedRangeId": p.0 })).collect::<Vec<_>>(),
                     "developerMetadata": t.metadata.iter().map(|(id, k, v)|
                         json!({ "metadataId": id, "metadataKey": k, "metadataValue": v })).collect::<Vec<_>>(),
                 })
