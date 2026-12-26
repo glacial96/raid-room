@@ -237,7 +237,7 @@ pub struct PlannerView {
     room_seen: raid_room_store::Room,
     /// 部屋の名前の欄（部屋のメニューの中）
     room_name: bound::BoundInput,
-    /// 部屋の、開いていないプランのメンバーの名前（「自分だけ」のプランを開いているあいだ、日程に出す）
+    /// 部屋のメンバーと、まだ同期していないプランの参加者（開いているプランの分は [`Self::room_roster`] で足す）
     room_people: Vec<raid_room_core::Person>,
     /// 招待のリンクをコピーしたことを、少しのあいだ見せる
     invite_copied: bool,

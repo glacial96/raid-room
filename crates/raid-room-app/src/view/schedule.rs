@@ -191,7 +191,7 @@ impl PlannerView {
         self.days.history.drop_done(&self.room_id, &self.room.schedule);
     }
 
-    /// 部屋のメンバー: 「メンバー」のシートの人と、まだ同期していない軽減表の人。部屋に入っていなければ、開いている軽減表の人
+    /// 部屋のメンバー: 「メンバー」のシートの人と、まだ同期していない軽減表の参加者。部屋に入っていなければ、開いている軽減表の参加者
     pub(super) fn room_roster(&self) -> Vec<Person> {
         let here = self.plan_is_in_room();
         // 「自分だけ」には部屋がないので、開いている軽減表の人だけ
