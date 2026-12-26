@@ -13,7 +13,7 @@ use crate::layout::{
     COL_DAMAGE, COL_MITIGATION, COL_TAG, COL_TYPE, COL_TYPE_ICON, FIXED_KEYS, Grid, HEADER_ROWS, IN_MITIGATION, IN_SCHEDULE, KEY_ROW, Kept,
     Notice, VISIBLE_HEADER_ROWS, a1_col, cell_str, memo_owner,
 };
-use crate::schedule_view::{S_COUNT, S_ID, S_MEMO, S_WEEKDAY, SCHEDULE_HEADERS, reply_text};
+use crate::schedule_view::{S_COUNT, S_MEMO, S_WEEKDAY, SCHEDULE_HEADERS, reply_text};
 
 /// アプリが書く欄に書かれていたものを、同じセルのメモに移すときの文
 pub(super) fn was_here(text: &str) -> String {
@@ -79,14 +79,25 @@ impl<'a> Names<'a> {
     }
 }
 
-/// 「日程」の、読めない書き込みのある人の列
-pub(super) fn unread_columns(kept: &[Kept]) -> Vec<String> {
-    let of = |k: &Kept| match k {
-        Kept::Cell { tab, key, .. } if *tab == IN_SCHEDULE => vec![key.clone()],
-        Kept::Line { tab, cells, .. } if *tab == IN_SCHEDULE => cells.iter().map(|c| c.0.clone()).collect(),
-        _ => Vec::new(),
-    };
-    kept.iter().flat_map(of).filter(|k| !SCHEDULE_HEADERS.contains(&k.as_str())).collect()
+/// 「日程」の、読めない書き込みのある人の列。`ours` はアプリの書いた列か。
+/// 人が自分で足した列（「費用」など）に書いたものは、列ごとそのまま残るので、`kept` から外す
+pub(super) fn unread_columns(kept: &mut Vec<Kept>, ours: impl Fn(&str) -> bool) -> Vec<String> {
+    let ours = |key: &str| SCHEDULE_HEADERS.contains(&key) || ours(key);
+    let mut out = Vec::new();
+    kept.retain_mut(|k| match k {
+        Kept::Cell { tab, key, .. } if *tab == IN_SCHEDULE => {
+            out.extend(ours(key).then(|| key.clone()));
+            ours(key)
+        }
+        Kept::Line { tab, cells, .. } if *tab == IN_SCHEDULE => {
+            cells.retain(|c| ours(&c.0));
+            out.extend(cells.iter().map(|c| c.0.clone()));
+            true
+        }
+        _ => true,
+    });
+    out.retain(|k| !SCHEDULE_HEADERS.contains(&k.as_str()));
+    out
 }
 
 /// 今の行ごとの ID（中身の持ち主が分かっていれば、そちら）
@@ -102,7 +113,7 @@ pub(super) fn row_ids(grid: &Grid, key_row: usize, key: &str, adopted: &[(&str, 
 }
 
 /// アプリが書く欄（ダメージ・軽減・アイコン、日程の曜日・参加、時刻だけの行の区分・種類）に、人が書いたもの。
-/// `ids` は行ごとの ID、`plan` は前に書いた軽減表。式は、アプリの書いたものと見分けられないので数えない
+/// `ids` は行ごとの ID、`plan` は前に書いた軽減表。アプリが式を書く列の式は、だれが書いたか見分けられないので数えない
 pub(super) fn typed_over(kind: ViewKind, grid: &Grid, ids: &[String], plan: Option<&Plan>, unsorted: bool) -> Vec<Typed> {
     let (head, key_row, keys): (_, _, Vec<&str>) = match kind {
         ViewKind::Mitigation => {
@@ -116,6 +127,7 @@ pub(super) fn typed_over(kind: ViewKind, grid: &Grid, ids: &[String], plan: Opti
     for key in keys {
         let Some(col) = heads.iter().position(|v| cell_str(v) == key) else { continue };
         // 区分と種類は、攻撃の行なら読んでいる。人が足した行は、読めなければ行ごと残している
+        let formulas = ![COL_DAMAGE, COL_TAG, COL_TYPE].iter().any(|c| FIXED_KEYS[*c] == key);
         let free_only = [COL_TAG, COL_TYPE].iter().any(|c| FIXED_KEYS[*c] == key);
         for (row, line) in grid.iter().enumerate().skip(head) {
             let Some(v) = line.get(col) else { continue };
@@ -124,7 +136,7 @@ pub(super) fn typed_over(kind: ViewKind, grid: &Grid, ids: &[String], plan: Opti
             let ours = key == FIXED_KEYS[COL_DAMAGE]
                 && v.as_f64().is_some_and(|n| plan.is_some_and(|p| p.events.iter().any(|e| e.max_damage.is_some_and(|d| d as f64 == n))));
             let read = free_only && (unsorted || !ids[row].starts_with("t:"));
-            if !(text.is_empty() || text.starts_with('=') || matches!(v, Value::Bool(_)) || ours || read) {
+            if !(text.is_empty() || (formulas && text.starts_with('=')) || matches!(v, Value::Bool(_)) || ours || read) {
                 out.push(Typed { row, col, text });
             }
         }
@@ -165,13 +177,14 @@ pub(super) fn lost_note(lost: &[String]) -> Option<String> {
     (!lost.is_empty()).then(|| format!("列がなくなったので、次のものはシートから消えました: {}", lost.join("、")))
 }
 
-/// この PC で消していないのになくなった練習日と、そこに書かれていたもの。`was` はアプリの日程、`now` は合わせた日程
-pub(super) fn gone_days(was: &Schedule, now: &Schedule, grid: &Grid) -> Option<String> {
+/// この PC で消していないのになくなった練習日と、そこに書かれていたもの。`was` はアプリの日程、`now` は合わせた日程。
+/// `sheet` は「日程」の今の中身と行ごとの ID（一部の列だけが並べ替えられていて、行と中身が合わなければ None）
+pub(super) fn gone_days(was: &Schedule, now: &Schedule, sheet: Option<(&Grid, &[String])>) -> Option<String> {
+    let (grid, ids) = sheet.map_or((&[][..], &[][..]), |(g, ids)| (g.as_slice(), ids));
     let head = grid.first().map(Vec::as_slice).unwrap_or_default();
-    let id_col = head.iter().position(|v| cell_str(v) == SCHEDULE_HEADERS[S_ID]);
     let line = |s: &Session| {
         // 日付だけを消した行には、まだ取り込んでいないものが残っている
-        let row = grid.iter().skip(1).find(|r| id_col.and_then(|c| r.get(c)).is_some_and(|v| cell_str(v) == s.id));
+        let row = grid.iter().zip(ids).skip(1).find(|(_, id)| **id == s.id).map(|x| x.0);
         let typed = |name: &str| {
             let c = head.iter().position(|v| cell_str(v) == name)?;
             row?.get(c).map(cell_str).filter(|t| !t.is_empty())

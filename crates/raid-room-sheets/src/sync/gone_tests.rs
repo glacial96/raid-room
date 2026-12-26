@@ -300,3 +300,149 @@ fn a_copied_day_keeps_its_date_in_the_reason() {
         assert!(notes.contains("元の日付 2027"), "{i} {notes}");
     }
 }
+
+/// 「日程」に人が足した列は、出欠として読めなくても、アプリの列にしない（式・時刻・同じ見出しの列）
+#[test]
+fn own_columns_of_the_schedule_stay_as_they_are() {
+    let (s, mut a, _) = start();
+    let mut first = 0;
+    let own = [("集合", json!(0.8541666666666666)), ("費用", json!("=100*3")), ("備考", json!("会場予約")), ("備考", json!("駐車場"))];
+    s.edit(|b| {
+        first = own_column(b, "日程");
+        (1..own.len()).for_each(|_| {
+            own_column(b, "日程");
+        });
+        let t = b.tab("日程");
+        for (i, (head, v)) in own.iter().enumerate() {
+            t.put(0, first + i, json!(head));
+            t.put(1, first + i, v.clone());
+        }
+        // 日付のない行にも
+        t.put(4, first + 1, json!("未定"));
+    });
+    for i in 0..3 {
+        let all = told(&a.sync(&s));
+        assert!(!all.contains("移しました") && !all.contains("消えました"), "{i} {all}");
+        let mut b = s.book();
+        let t = b.tab("日程");
+        for (n, (head, v)) in own.iter().enumerate() {
+            assert_eq!((&t.cells[0][first + n], &t.cells[1][first + n]), (&json!(head), v), "{i}");
+        }
+        for text in ["会場予約", "駐車場", "未定"] {
+            assert_eq!(count(&s, "日程", text), 1, "{i} {text}");
+        }
+    }
+    // 練習日を消しても、自分の列に書いたものは残る
+    let id = a.schedule.sessions[0].id.clone();
+    a.schedule.remove(&id);
+    for _ in 0..2 {
+        a.sync(&s);
+        for text in ["=100*3", "会場予約", "駐車場"] {
+            assert_eq!(count(&s, "日程", text), 1, "{text}");
+        }
+    }
+}
+
+/// 人の列を写して同じ見出しが2つあっても、両方の値が残り、行は増えない
+#[test]
+fn two_columns_of_the_same_member_both_stay() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let c = col(b, "日程", 0, "ST");
+        let new = own_column(b, "日程");
+        let t = b.tab("日程");
+        t.put(1, c, json!("たぶん"));
+        t.put(0, new, json!("ST"));
+        t.put(1, new, json!("やめる"));
+    });
+    for i in 0..3 {
+        a.sync(&s);
+        let b = s.book();
+        let cells = &b.tabs.iter().find(|t| t.title == "日程").unwrap().cells;
+        for text in ["たぶん", "やめる"] {
+            assert_eq!(cells.iter().flatten().filter(|v| *v == text).count(), 1, "{i} {text}");
+        }
+    }
+}
+
+/// 一部の列だけの並べ替えと、攻撃の削除が重なっても、「元の行」は書いた攻撃のもの
+#[test]
+fn the_row_told_is_right_after_a_partial_sort() {
+    let (s, mut a, _) = start();
+    for (n, t) in [("い", 80.0), ("う", 100.0), ("え", 120.0), ("お", 140.0)] {
+        a.plan.add_event(n, t, DamageType::Magic);
+    }
+    a.sync(&s);
+    let all = ["全体攻撃", "強攻撃", "い", "う", "え", "お"];
+    s.edit(|b| {
+        for n in all {
+            let r = attack_row(b, n);
+            b.tab("1層").dress(r, COL_NAME, json!({ "note": format!("メモ{n}。") }));
+        }
+        let below = b.tab("1層").below();
+        super::people_tests::sort_visible(b, "1層", HEADER_ROWS..below, crate::layout::COL_PHASE..COL_MITIGATION + 1, COL_NAME, true);
+    });
+    let gone = [("い", "1:20"), ("お", "2:20"), ("強攻撃", "1:00")];
+    a.plan.events.retain(|e| gone.iter().all(|g| g.0 != e.name));
+    a.sync(&s);
+    let b = s.book();
+    let paints = &b.tabs.iter().find(|t| t.title == "1層").unwrap().paints;
+    for n in all {
+        let notes: Vec<String> = paints.iter().flatten().filter_map(|p| p.by_people().cell()["note"].as_str().map(String::from)).collect();
+        let note = notes.iter().find(|x| x.contains(&format!("メモ{n}。"))).unwrap();
+        match gone.iter().find(|g| g.0 == n) {
+            Some((_, time)) => assert!(note.contains(&format!("元の行: {time}「{n}」")), "{note}"),
+            None => assert!(!note.contains("元の行"), "{note}"),
+        }
+    }
+}
+
+/// 見えている列だけを並べ替えてから消した練習日も、その日の中身を知らせる
+#[test]
+fn a_day_deleted_after_a_sort_is_told_with_its_own_contents() {
+    // 全部の見えている列 / 日付だけ
+    for cols in [S_DATE..10, S_DATE..S_DATE + 1] {
+        let (s, mut a, mut b) = start();
+        a.schedule.sessions[0].memo = "メモ一".into();
+        for (d, m) in [("2027-01-15", "メモ二"), ("2027-01-22", "メモ三")] {
+            let id = a.schedule.add(d, "21:00", "24:00", "a");
+            a.schedule.get_mut(&id).unwrap().memo = m.into();
+        }
+        a.sync(&s);
+        b.sync(&s);
+        let whole = cols.len() > 1;
+        s.edit(|x| {
+            super::people_tests::sort_visible(x, "日程", 1..4, cols.clone(), S_DATE, true);
+            if whole {
+                x.tab("日程").put(1, S_DATE, json!(""));
+            }
+        });
+        if !whole {
+            let id = a.schedule.sessions[2].id.clone();
+            a.schedule.remove(&id);
+            a.sync(&s);
+        }
+        let all = told(&b.sync(&s));
+        assert!(all.contains("1/22（金）") && all.contains("メモ「メモ三」"), "{whole} {all}");
+        assert!(!all.contains("メモ一") && !all.contains("メモ二"), "{whole} {all}");
+    }
+}
+
+/// なくなる列の見出しのメモと、「ダメージ」に書いた式も、知らせなしに消えない
+#[test]
+fn header_notes_and_typed_formulas_are_told() {
+    let (s, mut a, _) = start();
+    s.edit(|b| {
+        let r = attack_row(b, "全体攻撃");
+        let c = col(b, "1層", KEY_ROW, "m2|reprisal");
+        let t = b.tab("1層");
+        t.put(r, COL_DAMAGE, json!("=100000*1.2"));
+        t.dress(VISIBLE_HEADER_ROWS - 1, c, json!({ "note": "見出しのメモ" }));
+    });
+    let m2 = a.plan.members[1].id.clone();
+    a.plan.remove_member(&m2);
+    let all = told(&a.sync(&s));
+    assert!(all.contains("見出しのメモ"), "{all}");
+    assert_eq!(count(&s, "1層", "書かれていた「=100000*1.2」"), 1, "{all}");
+    assert_eq!(told(&a.sync(&s)), "");
+}

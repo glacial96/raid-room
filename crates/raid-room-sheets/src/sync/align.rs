@@ -316,7 +316,7 @@ impl Shape<'_> {
         let table = keys.iter().rposition(|k| !k.is_empty() && (self.cols.contains(k) || (self.ours)(k))).map_or(0, |i| i + 1);
         cols.truncate(table);
         let note = |r: usize, c: usize| paints.get(r).and_then(|x| x.get(c)).map(Paint::peoples_note).unwrap_or_default();
-        let dropped = (0..table).filter(|c| cols[*c] == Now::Drop).flat_map(|c| (self.head..height).map(move |r| (r, c, note(r, c))));
+        let dropped = (0..table).filter(|c| cols[*c] == Now::Drop).flat_map(|c| (0..height).map(move |r| (r, c, note(r, c))));
         let mut leftover = Leftover {
             rows: Vec::new(),
             cols: (0..table).filter(|c| cols[*c] == Now::Foreign).collect(),
@@ -370,7 +370,8 @@ impl Shape<'_> {
         for r in &leftover.rows {
             let label = (self.label)(*r);
             if !label.is_empty() {
-                hints.extend(peoples(*r).into_iter().map(|c| ((*r, c), format!("元の行: {label}"))));
+                let from = |c: usize| self.unsorted.as_ref().map_or(*r, |u| u.source(*r, c));
+                hints.extend(peoples(*r).into_iter().map(|c| ((from(c), c), format!("元の行: {label}"))));
             }
         }
         let kept: Vec<usize> = self.kept.iter().chain(&leftover.rows).copied().collect();

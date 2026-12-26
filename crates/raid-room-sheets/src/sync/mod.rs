@@ -767,7 +767,11 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     // 読めない出欠のある人の列は、その人が部屋から外れても、直されるまで残す
     labels.rename_columns(&mut edits.kept);
     let mut day_cols = columns(&schedule, &roster.names());
-    for c in unread_columns(&edits.kept) {
+    // 前に書いたメンバーの列（名前を変えた・枠を消したなど、もういらなければ消す）
+    let names: Vec<String> = f.canon.read_people().into_iter().map(|p| p.name).chain(f.canon.member_names()).collect();
+    let old_cols = columns(&f.canon.read_schedule(&mut Vec::new()), &names);
+    let apps = |key: &str| old_cols.iter().chain(&day_cols).any(|c| c == key) || renames.iter().any(|r| r.1 == key);
+    for c in unread_columns(&mut edits.kept, apps) {
         if !day_cols.contains(&c) {
             day_cols.push(c);
         }
@@ -777,7 +781,9 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     let member_heads = ROSTER_HEADERS.map(String::from);
     lost.extend(rescue_cells(&mut edits, &to(IN_MEMBERS, roster.shown().map(|r| r.id.as_str()).collect(), &member_heads)));
     let days_grid = view(find_view(&f.info, ROOM, ViewKind::Schedule));
-    notes.extend(leftover::gone_days(req.schedule, &schedule, days_grid));
+    let day_ids = leftover::row_ids(days_grid, 0, SCHEDULE_HEADERS[S_ID], &edits.adopted, IN_SCHEDULE);
+    let days_sheet = (!edits.unsorted.contains_key(IN_SCHEDULE)).then_some((days_grid, day_ids.as_slice()));
+    notes.extend(leftover::gone_days(req.schedule, &schedule, days_sheet));
     let kept = |edits: &SheetEdits, tab: &str| -> Vec<usize> {
         let row = |k: &Kept| match k {
             Kept::Row { row, .. } if tab == IN_MITIGATION => Some(*row),
@@ -891,16 +897,13 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
             tab
         } else {
             let ids = leftover::row_ids(grid, 0, SCHEDULE_HEADERS[S_ID], &edits.adopted, IN_SCHEDULE);
-            // 前に書いたメンバーの列（名前を変えた・枠を消したなど、もういらなければ消す）
-            let names: Vec<String> = f.canon.read_people().into_iter().map(|p| p.name).chain(f.canon.member_names()).collect();
-            let before = columns(&f.canon.read_schedule(&mut Vec::new()), &names);
             let shape = Shape {
                 head: 1,
                 frozen: (1, S_WEEKDAY + 1),
                 key_row: 0,
                 cols: day_heads.clone(),
                 rows: schedule.sessions.iter().map(|s| s.id.clone()).collect(),
-                ours: &|name| before.iter().any(|b| b == name),
+                ours: &|name| old_cols.iter().any(|b| b == name),
                 adopted: adopted(&edits, IN_SCHEDULE),
                 unsorted: edits.unsorted.get(IN_SCHEDULE).cloned(),
                 kept: kept(&edits, IN_SCHEDULE),
