@@ -4,7 +4,7 @@ use gpui_kit::base::Root;
 use gpui_kit::{AppContext, ElementId, Entity, TestAppContext, WindowHandle};
 use raid_room_core::{CommentTarget, Plan};
 
-use super::tests::{click, finish_sync, frame, has, open, open_with, small_plan};
+use super::tests::{click, finish_sync, frame, has, open, open_with, small_plan, type_comment};
 use super::{PlannerView, Selection, Startup};
 
 /// コメントが1つあるプランを開き、鉛筆を押したところ
@@ -16,8 +16,12 @@ struct Editing {
 
 impl Editing {
     fn start(cx: &mut TestAppContext) -> Self {
+        Self::start_with(cx, "散開は南")
+    }
+
+    fn start_with(cx: &mut TestAppContext, body: &str) -> Self {
         let mut plan = small_plan();
-        let id = plan.add_comment(CommentTarget::Plan, "MT", "散開は南");
+        let id = plan.add_comment(CommentTarget::Plan, "MT", body);
         let (window, view) = open(cx, plan);
         click(cx, window, "open-notes");
         frame(cx, window);
@@ -32,10 +36,11 @@ impl Editing {
     }
 
     fn write(&self, cx: &mut TestAppContext, text: &str) {
-        cx.update_window(self.window.into(), |_, w, cx| {
-            self.view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value(text.to_string(), w, cx)))
-        })
-        .unwrap();
+        type_comment(cx, self.window, &self.view, text);
+    }
+
+    fn keys(&self, cx: &mut TestAppContext, keys: &str) {
+        cx.simulate_keystrokes(self.window.into(), keys);
         frame(cx, self.window);
     }
 
@@ -200,4 +205,38 @@ fn an_untouched_edit_is_not_moved_to_the_plan(cx: &mut TestAppContext) {
     click(cx, window, "open-notes");
     frame(cx, window);
     assert_eq!(e.input(cx), "");
+}
+
+/// 知らせが出たあとに打ち直して、途中で元の文や届いた文と同じになっても、続きの Enter で上書きしない
+#[gpui_kit::test]
+fn retyping_through_a_matching_text_still_asks(cx: &mut TestAppContext) {
+    for (mine, on_the_way) in [("散開は南東", "散開は南"), ("散開は北東", "散開は北")] {
+        let e = Editing::start(cx);
+        e.write(cx, mine);
+        e.fixed_to(cx, "散開は北");
+        frame(cx, e.window);
+        e.keys(cx, "backspace");
+        assert_eq!(e.input(cx), on_the_way, "打っている欄は変わらない");
+        e.keys(cx, "backspace");
+        cx.simulate_input(e.window.into(), "西");
+        e.keys(cx, "enter");
+        assert_eq!((e.bodies(cx), e.input(cx)), (vec!["散開は北".to_string()], "散開は西".to_string()));
+        assert!(has(cx, e.window, "comment-replace"));
+    }
+}
+
+/// 欄は改行を捨てるが、改行のあるコメントでも、鉛筆を押しただけなら手を付けていないと見る
+#[gpui_kit::test]
+fn an_untouched_edit_with_line_breaks_follows_the_sync(cx: &mut TestAppContext) {
+    let e = Editing::start_with(cx, "散開は南\n頭割りは北");
+    e.fixed_to(cx, "散開は東\n頭割りは北");
+    frame(cx, e.window);
+    assert_eq!(e.input(cx), "散開は東頭割りは北");
+    assert!(!has(cx, e.window, "comment-replace"));
+    e.keys(cx, "enter");
+    assert_eq!(e.bodies(cx), ["散開は東\n頭割りは北"], "触らずに Enter を押しても、改行は残る");
+    e.pencil(cx);
+    e.arrive(cx, |p| p.remove_comment(&e.id));
+    e.keys(cx, "enter");
+    assert_eq!((e.bodies(cx), e.input(cx)), (Vec::new(), String::new()));
 }

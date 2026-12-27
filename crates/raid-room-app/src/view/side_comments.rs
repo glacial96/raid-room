@@ -67,8 +67,10 @@ pub(super) struct CommentBox {
     /// 入力が、新しいコメント・返信・書き直しのどれか
     mode: CommentMode,
     /// 書き直しで、最後に見た元の本文。今の本文と違えば、書いているあいだにほかで直されている。
-    /// None は分からない（前の版の書きかけ）
+    /// None は分からない（前の版の書きかけ。確定の前に聞く）
     base: Option<String>,
+    /// 人が欄に打ったか。欄と元の本文を比べて決めない（打っている途中でたまたま一致する。欄は改行を捨てるので、触らなくても違う）
+    touched: bool,
     /// 入力がどれのものか（プランの ID と対象）。選び直したら入れ替える
     owner: (String, CommentTarget),
     drafts: Vec<Draft>,
@@ -81,14 +83,18 @@ impl CommentBox {
     pub(super) fn new(loaded: Vec<Draft>, window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(CommentMode::New.placeholder()));
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                this.submit_comment(window, cx);
+            match ev {
+                InputEvent::PressEnter { .. } => this.submit_comment(window, cx),
+                // アプリが入れた文（`set_value`）では来ない
+                InputEvent::Change => this.comments.touched = true,
+                _ => {}
             }
         });
         Self {
             input,
             mode: CommentMode::New,
             base: None,
+            touched: false,
             owner: (String::new(), CommentTarget::Plan),
             drafts: loaded.clone(),
             loaded,
@@ -132,11 +138,12 @@ impl PlannerView {
         moved
     }
 
-    /// 入力欄の書きかけ。手を付けていない書き直しは、元の本文と同じなので数えない
+    /// 入力欄の書きかけ。手を付けていない書き直しは数えない
     fn draft_now(&self, cx: &App) -> Option<Draft> {
         let body = self.comments.input.read(cx).value().to_string();
-        let base = matches!(self.comments.mode, CommentMode::Edit(_)).then(|| self.comments.base.clone()).flatten();
-        let untouched = base.as_ref() == Some(&body);
+        let editing = matches!(self.comments.mode, CommentMode::Edit(_));
+        let untouched = editing && !self.comments.touched;
+        let base = self.comments.base.clone().filter(|_| editing);
         let (plan, target) = self.comments.owner.clone();
         (!body.trim().is_empty() && !untouched).then(|| Draft { plan, target, mode: self.comments.mode.clone(), body, base })
     }
@@ -179,6 +186,7 @@ impl PlannerView {
                 (None, _) => (String::new(), None),
             };
             self.show_comment_input(mode, body, base, window, cx);
+            self.comments.touched = kept.is_some();
         }
         self.comments.input.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
@@ -194,6 +202,8 @@ impl PlannerView {
             None => (CommentMode::New, String::new(), None),
         };
         self.show_comment_input(mode, body, base, window, cx);
+        // 取っておくのは、手を付けた書きかけだけ
+        self.comments.touched = true;
         cx.notify();
     }
 
@@ -232,27 +242,26 @@ impl PlannerView {
     /// 手を付けていれば欄はそのままにし、確定の前に聞く（`edited_under`）
     fn follow_edited_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let CommentMode::Edit(id) = &self.comments.mode else { return };
-        let text = self.comments.input.read(cx).value().to_string();
-        let untouched = self.comments.base.as_ref() == Some(&text);
+        if self.comments.touched {
+            return;
+        }
         match self.plan.comments.iter().find(|c| &c.id == id && !c.is_removed()).map(|c| c.body.clone()) {
             // 消された。元の文を新しいコメントとして書き戻さない
-            None if untouched => self.resume_unfocused(window, cx),
+            None => self.resume_unfocused(window, cx),
             Some(body) if self.comments.base.as_ref() != Some(&body) => {
-                if untouched {
-                    self.comments.input.update(cx, |s, cx| s.set_value(body.clone(), window, cx));
-                }
-                if untouched || self.comments.base.is_none() || text.trim() == body {
-                    self.comments.base = Some(body);
-                }
+                self.comments.input.update(cx, |s, cx| s.set_value(body.clone(), window, cx));
+                self.comments.base = Some(body);
             }
-            _ => {}
+            Some(_) => {}
         }
     }
 
-    /// 書き直しているあいだに、元のコメントがほかで直されていれば、その本文
-    fn edited_under(&self) -> Option<String> {
+    /// 書き直しているあいだに、元のコメントがほかで直されていれば、その本文。欄の文と同じなら、消えるものがないので聞かない
+    fn edited_under(&self, cx: &App) -> Option<String> {
         let CommentMode::Edit(id) = self.effective_comment_mode() else { return None };
-        self.plan.comments.iter().find(|c| c.id == id).map(|c| c.body.clone()).filter(|body| self.comments.base.as_ref() != Some(body))
+        let body = &self.plan.comments.iter().find(|c| c.id == id)?.body;
+        let same = self.comments.input.read(cx).value().trim() == body;
+        (self.comments.base.as_ref() != Some(body) && !same).then(|| body.clone())
     }
 
     /// ほかで直された本文 `seen` を見たうえで、書き直した文で置き換える
@@ -265,7 +274,7 @@ impl PlannerView {
         let was = self.comments.mode.clone();
         self.sync_comment_draft(window, cx);
         // 書き直しが終わって前の書きかけが戻った（まだ見ていないので送らない）か、ほかの人の直しを消してしまう
-        if (matches!(was, CommentMode::Edit(_)) && was != self.comments.mode) || self.edited_under().is_some() {
+        if (matches!(was, CommentMode::Edit(_)) && was != self.comments.mode) || self.edited_under(cx).is_some() {
             cx.notify();
             return;
         }
@@ -283,9 +292,10 @@ impl PlannerView {
             CommentMode::Reply(id) => {
                 self.plan.add_reply(id, &author, &body);
             }
-            // 空にして確定したら、書き直しをやめる（消すのはごみ箱のボタンで）
+            // 手を付けていなければ何も変えない（欄は改行を捨てている）。空にして確定したら、書き直しをやめる（消すのはごみ箱のボタンで）
             CommentMode::Edit(id) => {
-                if !body.is_empty()
+                if self.comments.touched
+                    && !body.is_empty()
                     && let Some(c) = self.plan.comments.iter_mut().find(|c| &c.id == id)
                 {
                     c.body = body;
@@ -361,7 +371,7 @@ impl PlannerView {
                 ),
             );
         }
-        let under = self.edited_under();
+        let under = self.edited_under(cx);
         let asking = under.is_some();
         // 返信・書き直しのときは、何をしているかを入力欄の上に出す（×でやめる）
         let banner = match &mode {
