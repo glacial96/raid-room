@@ -20,12 +20,12 @@ fn main() -> ExitCode {
     let root = root();
     let ok = match args.as_slice() {
         ["lint"] => run_lint(&root),
-        ["check", "--fast"] => run_lint(&root) && cargo(&root, &with_packages(&["test"])),
+        ["check", "--fast"] => run_lint(&root) && cargo(&root, &with_packages(&["test", "-q"])),
         ["check"] => {
             run_lint(&root)
                 && cargo(&root, &["fmt", "--all", "--check"])
                 && cargo(&root, &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])
-                && cargo(&root, &["test", "--workspace"])
+                && cargo(&root, &["test", "-q", "--workspace"])
                 && cargo(&root, &with_packages(&["check", "--lib", "--target", "wasm32-unknown-unknown"]))
         }
         ["licenses"] => licenses::write(&root).inspect_err(|e| eprintln!("✗ {e}")).is_ok(),
@@ -45,6 +45,7 @@ fn with_packages<'a>(args: &[&'a str]) -> Vec<&'a str> {
     args.iter().copied().chain(LOGIC.iter().flat_map(|p| ["-p", p])).collect()
 }
 
+/// 出力は失敗したものだけにする（テストは `-q`。通ったテストの一覧は読まないので出さない）
 fn cargo(root: &Path, args: &[&str]) -> bool {
     println!("\n▶ cargo {}", args.join(" "));
     let ok = Command::new("cargo").args(args).current_dir(root).status().is_ok_and(|s| s.success());
