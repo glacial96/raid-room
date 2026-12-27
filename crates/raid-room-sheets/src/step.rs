@@ -168,9 +168,11 @@ fn hold_used(to: &mut Plan, from: &Plan, now: &Plan, book: &SkillBook, touched: 
     // 受ける人を、ほかの人が選び直した攻撃
     let picked: Vec<_> = now.events.iter().filter(|e| from.event(&e.id).is_none_or(|x| x.takers != e.takers)).collect();
     let taker = |id: &str| picked.iter().any(|e| e.takers.iter().any(|t| t == id));
+    let linked = |id: &str| placed.iter().any(|p| p.event.as_deref() == Some(id));
     let used = |kind: &str, id: &str| {
         touched.get(kind, id).is_some()
             || taker(id)
+            || linked(id)
             || news.iter().any(|c| belongs(c, id, now))
             || placed.iter().any(|p| p.member_id == id || p.target.as_deref() == Some(id))
     };
@@ -265,6 +267,18 @@ mod tests {
 
     fn undo(after: &Plan, before: &Plan, now: &Plan) -> (Plan, bool) {
         apply_step(&SkillLibrary::bundled(), after, before, now, &Theirs::new(after, now)).unwrap()
+    }
+
+    /// 足した攻撃に、ほかの人がスキルを結び付けていたら、戻しても消さない
+    #[test]
+    fn an_added_attack_that_others_linked_to_stays() {
+        let (before, _) = plan();
+        let mut after = before.clone();
+        let e = after.add_event("足した攻撃", 100.0, DamageType::Magic);
+        let mut now = after.clone();
+        now.add_placement_for("m1", "reprisal", &e).unwrap();
+        let (p, blocked) = apply_step(&SkillLibrary::bundled(), &after, &before, &now, &Theirs::new(&after, &now)).unwrap();
+        assert!(blocked && p.event(&e).is_some() && p.placements[0].event.as_ref() == Some(&e));
     }
 
     #[test]

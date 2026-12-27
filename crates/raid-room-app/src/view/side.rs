@@ -2,6 +2,7 @@
 //!
 //! 方針は docs/product/ui-design.md。見出しは付けず、数値はアイコンと数字で出し、詳しい説明はツールチップに回す。
 
+use super::sidebar::Menu;
 use super::*;
 
 impl PlannerView {
@@ -142,6 +143,69 @@ impl PlannerView {
             .when_some(refused, |d, text| d.child(div().text_xs().text_color(danger()).child(text)))
     }
 
+    /// 一緒に動く攻撃（なし、または選ぶ）。選べるのは、効果の届く攻撃
+    fn link_row(&self, p: &raid_room_core::Placement, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = |e: &BossEvent| format!("{} {}", format_time(e.time), e.name);
+        let now = p.event.clone();
+        let label = now.as_deref().and_then(|id| self.plan.event(id)).map_or("なし".to_string(), name);
+        let near = self.plan.linkable(&self.book, p).into_iter().map(|e| (Some(e.id.clone()), name(e)));
+        let choices: Vec<(Option<String>, String)> = std::iter::once((None, "なし".to_string())).chain(near).collect();
+        let (view, pid) = (cx.entity(), p.id.clone());
+        let menu = Popover::new("link-menu")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("link-btn").xsmall().ghost().disabled(choices.len() == 1).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .min_w_0()
+                        .child(div().max_w(px(150.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(label))
+                        .child(Icon::new(Ic::ChevronDown).size(px(12.0)).text_color(text_dim())),
+                ),
+            )
+            .content(move |_, _, cx| {
+                let menu = Menu { view: view.clone(), popover: cx.entity() };
+                let mut list = div().id("link-list").flex().flex_col().gap_0p5().min_w(px(180.0)).max_h(px(320.0)).overflow_y_scroll();
+                for (i, (event, text)) in choices.iter().enumerate() {
+                    let (pid, event, current) = (pid.clone(), event.clone(), *event == now);
+                    list = list.child(
+                        div()
+                            .id(ElementId::Name(format!("link-{i}").into()))
+                            .test_support()
+                            .flex_none()
+                            .px_1p5()
+                            .py_1()
+                            .rounded_md()
+                            .text_xs()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(surface_hover()))
+                            .when(current, |d| d.bg(surface()).font_weight(FontWeight::SEMIBOLD))
+                            .child(text.clone())
+                            .on_click(menu.act(move |this, _, cx| {
+                                if let Some(p) = this.plan.placement_mut(&pid) {
+                                    p.event.clone_from(&event);
+                                }
+                                this.changed(cx);
+                            })),
+                    );
+                }
+                list
+            });
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .pl_2()
+            .py_0p5()
+            .rounded_md()
+            .bg(surface())
+            .text_xs()
+            .child(div().flex_none().text_color(text_dim()).child("一緒に動く攻撃"))
+            .child(menu)
+    }
+
     pub(super) fn render_placement_detail(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let p = self.plan.placement(id)?;
         let skill = self.book.get(&p.skill_id)?;
@@ -194,6 +258,7 @@ impl PlannerView {
                     )
                 })
                 .child(self.time_row(p.time, cx))
+                .child(self.link_row(p, cx))
                 // 単体スキルの対象
                 .when(skill.target == raid_room_core::Target::Single, |d| {
                     let current = p.target.clone().unwrap_or_else(|| p.member_id.clone());

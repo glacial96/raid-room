@@ -250,8 +250,6 @@ pub struct PlannerView {
     mine: mine::Mine,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
     window_title: String,
-    /// 攻撃を動かすときに一緒に動かすスキル（最初に動かしたときに決めて、選び直すまで変えない）
-    event_move_group: Option<(String, Vec<String>)>,
     /// 選んでいるメンバーの名前
     member_name: bound::BoundInput,
     /// プランの名前（プランのメニューの中）
@@ -439,7 +437,6 @@ impl PlannerView {
             start: start::StartForm::new(window, cx),
             mine: mine::Mine::default(),
             window_title: String::new(),
-            event_move_group: None,
             member_name: bound::BoundInput::new(member_name_input),
             plan_title: bound::BoundInput::new(plan_title_input),
             plan_list: Vec::new(),

@@ -151,6 +151,62 @@ fn placement_detail_moves_and_deletes(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.plan.placement(&id).is_none()));
 }
 
+/// スキルの「一緒に動く攻撃」: なしにする・選ぶ。攻撃を動かすと、結び付けたものだけが動く
+#[gpui_kit::test]
+fn a_skill_can_be_linked_and_unlinked(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    let id = view.read_with(cx, |v, _| v.plan.placements[0].id.clone());
+    let link =
+        |cx: &mut TestAppContext, view: &Entity<PlannerView>| view.read_with(cx, |v, _| v.plan.placement(&id).unwrap().event.clone());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Placement(id.clone());
+        cx.notify();
+    });
+    assert_eq!(link(cx, &view), None, "T強の2秒前");
+    click(cx, window, "link-btn");
+    frame(cx, window);
+    click(cx, window, "link-1");
+    assert_eq!(link(cx, &view).as_deref(), Some("e2"));
+    view.update(cx, |v, cx| v.move_by(&Selection::Event("e2".into()), 5.0, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&id).unwrap().time), 63.0);
+    click(cx, window, "link-btn");
+    frame(cx, window);
+    click(cx, window, "link-0");
+    assert_eq!(link(cx, &view), None);
+    view.update(cx, |v, cx| v.move_by(&Selection::Event("e2".into()), 5.0, cx));
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&id).unwrap().time), 63.0);
+    // 元に戻すと、結び付きも戻る
+    view.update(cx, |v, cx| {
+        v.undo(cx);
+        v.undo(cx);
+    });
+    assert_eq!(link(cx, &view).as_deref(), Some("e2"));
+}
+
+/// ドラッグの途中で別の攻撃を通っても、結び付きは離したところで決まる
+#[gpui_kit::test]
+fn a_dragged_skill_is_linked_where_it_is_dropped(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    let id = view.read_with(cx, |v, _| v.plan.placements[0].id.clone());
+    let drag = |cx: &mut TestAppContext, to: &[f32]| {
+        view.update(cx, |v, cx| {
+            let start_time = v.plan.placement(&id).unwrap().time;
+            v.drag = Some(super::Drag { id: id.clone(), start_y: 0.0, start_time, moved: true });
+            for t in to {
+                v.plan.placement_mut(&id).unwrap().time = *t;
+            }
+            v.drop_drag(cx);
+            let p = v.plan.placement(&id).unwrap();
+            (p.time, p.event.clone())
+        })
+    };
+    assert_eq!(drag(cx, &[60.0, 45.0]), (45.0, None), "通っただけの攻撃には付かない");
+    assert_eq!(drag(cx, &[60.0]), (60.0, Some("e2".into())));
+    assert_eq!(drag(cx, &[50.0]), (50.0, Some("e2".into())), "効果がまだ届く");
+    assert_eq!(drag(cx, &[20.0]), (20.0, Some("e1".into())));
+    assert_eq!(drag(cx, &[100.0]), (100.0, None));
+}
+
 #[gpui_kit::test]
 fn every_panel_renders(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
@@ -323,7 +379,7 @@ fn undo_refreshes_the_name_field_without_writing_it_back(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn moving_an_attack_moves_the_skills_placed_for_it(cx: &mut TestAppContext) {
-    // T強（60秒）の2秒前のランパート（58秒）は前後1秒の外なので動かない。59.5秒のものは一緒に動く
+    // T強（60秒）の2秒前のランパート（58秒）は、結び付いていないので動かない。重ねて置いた（59.5秒）ものは一緒に動く
     let mut plan = small_plan();
     let near = plan.add_placement("m1", "reprisal", 59.5);
     let (window, view) = open(cx, plan);
@@ -2417,7 +2473,7 @@ fn shown_time(cx: &mut TestAppContext, view: &Entity<PlannerView>) -> String {
     view.read_with(cx, |v, cx| v.time_input.input().read(cx).value().to_string())
 }
 
-/// 攻撃の時刻を打ち込める。矢印と同じように、合わせて置いたスキルも一緒に動く
+/// 攻撃の時刻を打ち込める。矢印と同じように、結び付けたスキルも一緒に動く
 #[gpui_kit::test]
 fn typing_a_time_moves_the_attack_and_its_skills(cx: &mut TestAppContext) {
     let mut plan = small_plan();

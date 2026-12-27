@@ -348,7 +348,7 @@ fn apply_views(
             edits.deleted_rows.extend(deleted_rows(plan, book, grid));
         }
         let result = match kind {
-            ViewKind::Mitigation => apply_grid_edits(plan, grid),
+            ViewKind::Mitigation => apply_grid_edits(plan, book, grid),
             ViewKind::Comments => apply_comment_edits(plan, grid),
             _ => apply_member_edits(plan, book, grid),
         };

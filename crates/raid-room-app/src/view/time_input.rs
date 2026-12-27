@@ -62,7 +62,7 @@ impl PlannerView {
     }
 
     /// 打ち込んだ時刻を確定する（Enter か、欄から離れたとき、別のものを選んだとき）。
-    /// 攻撃なら、矢印で動かすのと同じように、合わせて置いたスキルも一緒に動く。読めなかったら false
+    /// 攻撃なら、矢印で動かすのと同じように、結び付けたスキルも一緒に動く。読めなかったら false
     pub(super) fn commit_time(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((_, text)) = self.time_input.field.edit_allow_empty(cx) else { return true };
         cx.notify();
