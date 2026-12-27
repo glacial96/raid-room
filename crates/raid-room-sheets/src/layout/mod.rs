@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use raid_room_core::job::Role;
 pub use raid_room_core::parse_time;
-use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Kind, Phase, Plan, SkillBook, Target, format_time};
+use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Kind, LEAD, Phase, Plan, Skill, SkillBook, Target, format_time};
 use serde::{Deserialize, Serialize};
 
 mod attack_edits;
@@ -306,26 +306,33 @@ fn event_snap(e: &BossEvent) -> EventSnap {
 
 /// 配置を書く行（使い始める行）を決める。
 ///
-/// シートでは、チェックを入れた行の時刻に使ったものとして、効果が続く行を塗り、軽減率を計算する。
+/// シートは、攻撃の行のチェックを攻撃の `LEAD` 秒前に使ったものとして、効果が続く行を塗り、軽減率を計算する（`sync/tabs.rs` の `in_effect`）。
 /// そこで、**効果がかかる全体攻撃・T強の組がアプリと同じになる行**を選ぶ（シートの軽減率がアプリと一致する）。
 /// 候補は順に、結び付けた攻撃の行、使った直後（`CAST_SNAP` 秒以内）の攻撃の行、効果が届く次の攻撃の行、使う直前（同じ秒数以内）の攻撃の行。
-/// どれも組が変わってしまう・近くに攻撃がないときは None（その時刻だけの行を作る）。効果の届かない離れた攻撃の行には書かない
-fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], p: &raid_room_core::plan::Placement, duration: f32) -> Option<&'a BossEvent> {
+/// どれも組が変わってしまう・近くに攻撃がないときは None（その時刻だけの行を作る）。効果の届かない離れた攻撃の行には書かない。
+/// 軽減率に入らないスキル（バリアなど）は、結び付けた攻撃の行に出しても率は変わらないので、いつもそこに書く
+fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], p: &raid_room_core::plan::Placement, skill: &Skill) -> Option<&'a BossEvent> {
     let t = p.time;
-    let covered = |t0: f32| -> Vec<i64> {
-        strong
-            .iter()
-            .filter(|e| **e >= t0 - 0.05 && **e < t0 + duration + raid_room_core::analysis::APPLY_DELAY)
-            .map(|e| (e * 10.0).round() as i64)
-            .collect()
+    let reach = skill.duration + raid_room_core::analysis::APPLY_DELAY;
+    // `from` の行から、`until` より前まで
+    let covered = |from: f32, until: f32| -> Vec<i64> {
+        strong.iter().filter(|e| **e >= from - 0.05 && **e < until - 0.01).map(|e| (e * 10.0).round() as i64).collect()
     };
-    let actual = covered(t);
+    let actual = covered(t, t + reach);
     let linked = events.iter().find(|e| p.event.as_ref() == Some(&e.id));
+    if !counted(skill) && linked.is_some() {
+        return linked.copied();
+    }
     let next = events.iter().find(|e| e.time >= t - 0.05);
     let snap = next.filter(|e| e.time - t <= CAST_SNAP);
-    let reached = next.filter(|e| e.time < t + duration + raid_room_core::analysis::APPLY_DELAY);
+    let reached = next.filter(|e| e.time < t + reach);
     let prev = events.iter().rev().find(|e| e.time <= t + 0.05).filter(|e| t - e.time <= CAST_SNAP);
-    [linked, snap, reached, prev].into_iter().flatten().find(|e| covered(e.time) == actual).copied()
+    [linked, snap, reached, prev].into_iter().flatten().find(|e| covered(e.time, e.time - LEAD + reach) == actual).copied()
+}
+
+/// シートの軽減率に入るスキルか（軽減と無敵。バリア・回復・バフは入らない）
+fn counted(skill: &Skill) -> bool {
+    skill.kind == Kind::Invuln || (skill.kind == Kind::Mit && skill.physical.max(skill.magic) > 0.0)
 }
 
 /// プランから表を作る。行は攻撃すべてと、攻撃に結びつかない使用の時刻。
@@ -386,9 +393,9 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
         if !col_index.contains_key(key.as_str()) {
             continue;
         }
-        let duration = book.get(&p.skill_id).map(|s| s.duration).unwrap_or(0.0);
+        let Some(skill) = book.get(&p.skill_id) else { continue };
         let on_event =
-            cast_row(&events, &strong, p, duration).map(|e| e.id.clone()).filter(|id| !taken.contains_key(&(id.clone(), key.clone())));
+            cast_row(&events, &strong, p, skill).map(|e| e.id.clone()).filter(|id| !taken.contains_key(&(id.clone(), key.clone())));
         let row_id = match on_event {
             Some(id) => id,
             None => {
@@ -1155,5 +1162,32 @@ mod tests {
         let reply = q.comments.iter().find(|c| c.body == "了解").unwrap();
         let parent = q.comments.iter().find(|c| Some(&c.id) == reply.reply_to.as_ref()).unwrap();
         assert!(parent.is_removed());
+    }
+
+    /// 攻撃の1秒前に置いたものは、効果がちょうど切れるころに次の攻撃があっても、その攻撃の行に出る
+    /// （前は、行の時刻に使ったものと数えていたので次の攻撃に届くことになり、時刻だけの行に分かれた）
+    #[test]
+    fn a_check_stays_on_its_attack_when_the_effect_just_misses_the_next() {
+        let book = SkillBook::bundled();
+        let mut p = Plan::default();
+        p.members.push(Member::with_job("m1", "H1", "WHM"));
+        p.members.push(Member::with_job("m2", "D2", "NIN"));
+        let mut attack = |name: &str, t: f32| {
+            let id = p.add_event(name, t, DamageType::Magic);
+            p.event_mut(&id).unwrap().raidwide = true;
+            id
+        };
+        let (first, _, before, after) = (attack("地走り", 40.0), attack("極光", 60.0), attack("落石", 170.0), attack("落石の後", 171.0));
+        let cast = p.add_placement_for("m1", "whm_temperance", &first).unwrap();
+        let row = |p: &Plan, id: &str| build_table(p, &book).placement_cell[id].0.clone();
+        assert_eq!((p.placement(&cast).unwrap().time, row(&p, &cast)), (39.0, first.clone()));
+        // 効果が次の攻撃に届くほど遅く使うなら、攻撃の行には出せない
+        p.placement_mut(&cast).unwrap().time = 40.0;
+        assert!(row(&p, &cast).starts_with(FREE_PREFIX));
+        // 軽減率に入らないスキルは、前の攻撃に重なっていても、結び付けた攻撃の行
+        let shade = p.add_placement("m2", "nin_shade_shift", 170.0);
+        assert_eq!(row(&p, &shade), before);
+        p.placement_mut(&shade).unwrap().event = Some(after.clone());
+        assert_eq!(row(&p, &shade), after);
     }
 }

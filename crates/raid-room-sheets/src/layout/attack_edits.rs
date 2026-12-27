@@ -1,7 +1,6 @@
 //! 軽減表の攻撃の行と、足したチェックの、人の編集をプランに当てる（docs/specs/sheet-sync.md の 5.2）。
 
 use super::*;
-use raid_room_core::LEAD;
 
 /// 足す攻撃（書かれていた行, 名前, 時刻, 区分, 種類, 区分と種類の欄の写し, チェックもあるか）
 pub(super) type NewEvent = (usize, String, f32, (bool, bool), DamageType, Vec<(String, String)>, bool);

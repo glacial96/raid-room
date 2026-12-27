@@ -20,7 +20,8 @@ fn unreadable_times_count_as_the_time_written_before() {
         rate.contains("all,ARRAYFORMULA(IF(ISNUMBER($E$10:$E$") && rate.contains("IF(ISNUMBER($C$10:$C$"),
         "行の順によらず、表の全部の行を見る: {rate}"
     );
-    assert!(rate.contains("(times<=cur+0.05/1440)*(times>cur-(dur+"), "{rate}");
+    assert!(rate.contains("(times<=cur+0.05/1440)*(times>cur-(dur-early+"), "{rate}");
+    assert!(rate.contains("<>\"（時刻のみ）\")"), "時刻だけの行は、その時刻ちょうどに使ったもの: {rate}");
     // 同期しても字は残り、隠した時間は元のまま
     s.edit(|b| b.tab("1層").put(r, COL_TIME, json!("0:2b")));
     a.sync(&s);

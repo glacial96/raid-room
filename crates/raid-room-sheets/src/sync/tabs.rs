@@ -1,7 +1,7 @@
 //! 正本タブと、表示用のタブ（軽減表・日程・メンバー）の中身を、書き込みの要求にする。通信はしない。
 
 use raid_room_core::job::Role;
-use raid_room_core::{Plan, Schedule, format_time};
+use raid_room_core::{LEAD, Plan, Schedule, format_time};
 use serde_json::{Value, json};
 
 use super::align::Tab;
@@ -10,9 +10,9 @@ use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
     ADD_KEY, ADD_LABEL, COL_DAMAGE, COL_ID, COL_MEMO, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TIME_WAS,
-    COL_TYPE, COL_TYPE_ICON, Cell, FIXED_COLS, FIXED_KEYS, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL, KEY_ROW,
-    Kept, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC, TYPE_PHYSICAL, TYPES, Table,
-    VISIBLE_HEADER_ROWS, damage_type_key, free_label, member_label, memo_owner, note_key, tag_text,
+    COL_TYPE, COL_TYPE_ICON, Cell, FIXED_COLS, FIXED_KEYS, FREE_LABEL, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL,
+    KEY_ROW, Kept, PREPULL_LABEL, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
+    TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, damage_type_key, free_label, member_label, memo_owner, note_key, tag_text,
 };
 use crate::member_view::{job_choices, role_of_label};
 use crate::roster::{R_ID, R_JOB, R_NAME, R_SNAP, ROSTER_HEADERS, Roster};
@@ -44,6 +44,12 @@ fn in_effect(times: &str, now: &str, dur: &str) -> String {
     format!("({times}<={now}+0.05/1440)*({times}>{now}-({dur}+{})/1440)", effect_delay())
 }
 
+/// 行の時刻より何秒前に使ったものとして数えるか。攻撃の行のチェックは攻撃の少し前に使う（`Plan::lead_time`）ので、
+/// 効果もそのぶん早く切れる。時刻だけの行は、その時刻ちょうど。`names` は攻撃の名前の欄
+fn used_before(names: &str) -> String {
+    format!("({names}<>\"\")*({names}<>\"{FREE_LABEL}\")*({names}<>\"{PREPULL_LABEL}\")*{LEAD:.0}")
+}
+
 /// 軽減率の式（その行の攻撃に、効果中の軽減を掛け合わせる。先頭の `=` は付けない）。
 /// `tank`（メンバーID, 名前）があれば、そのタンク自身のスキルと、そのタンクを対象にした単体のスキルも数える（T強の行）。
 /// アプリと同じく、同じスキルは何人が使っても1回分（リプライザル2つなど）。
@@ -61,7 +67,7 @@ pub(super) fn mitigation_formula(r: usize, end: usize, first: &str, last: &str, 
     };
     // 列ごとの効いている軽減率（効いていなければ 0）と、列のスキル（列キーの「|」のあと）
     format!(
-        "LET(all,ARRAYFORMULA({times}),cur,{cur},near,ARRAYFORMULA({near}>0),times,FILTER(all,near),\
+        "LET(all,ARRAYFORMULA({times}),cur,{cur},near,ARRAYFORMULA({near}>0),times,FILTER(all,near),early,FILTER(ARRAYFORMULA({early}),near),\
          v,BYCOL(VSTACK({first}$4:{last}${HEADER_ROWS},FILTER({first}${d0}:{last}${end},near)),LAMBDA(c,LET(dur,INDEX(c,2),\
          rate,IF(${ty}{r}=\"{TYPE_MAGIC}\",INDEX(c,4),IF(${ty}{r}=\"{TYPE_PHYSICAL}\",INDEX(c,3),MIN(INDEX(c,3),INDEX(c,4))))/100,\
          reach,INDEX(c,5),ck,CHOOSEROWS(c,SEQUENCE(ROWS(c)-6,1,7)),\
@@ -73,7 +79,8 @@ pub(super) fn mitigation_formula(r: usize, end: usize, first: &str, last: &str, 
         times = shown_time(|c| format!("${c}${d0}:${c}${end}"), "-1"),
         cur = shown_time(|c| format!("${c}{r}"), "-1"),
         near = in_effect("all", "cur", &format!("MAX({first}$5:{last}$5)")),
-        active = in_effect("times", "cur", "dur"),
+        early = used_before(&format!("${0}${d0}:${0}${end}", col_name(COL_NAME))),
+        active = in_effect("times", "cur", "dur-early"),
     )
 }
 
@@ -97,7 +104,7 @@ fn use_colors(c: &str, d0: usize, end: usize, names: Option<&Vec<raid_room_core:
     let light = format!(
         "=AND(${time}{d0}&${was}{d0}<>\"\",OR({cell}=\"\",{cell}=FALSE),SUMPRODUCT({hit}*{active})>0)",
         hit = used(&format!("{c}${d0}:{c}${end}")),
-        active = in_effect(&times, &now, &format!("{c}$5")),
+        active = in_effect(&times, &now, &format!("{c}$5-{}", used_before(&format!("${0}${d0}:${0}${end}", col_name(COL_NAME))))),
     );
     (format!("={}", used(&cell)), light)
 }

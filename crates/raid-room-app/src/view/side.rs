@@ -151,17 +151,22 @@ impl PlannerView {
         let near = self.plan.linkable(&self.book, p).into_iter().map(|e| (Some(e.id.clone()), name(e)));
         let choices: Vec<(Option<String>, String)> = std::iter::once((None, "なし".to_string())).chain(near).collect();
         let (view, pid) = (cx.entity(), p.id.clone());
-        let menu = Popover::new("link-menu")
+        let alone = choices.len() == 1;
+        Popover::new("link-menu")
             .anchor(Anchor::TopRight)
             .trigger(
-                Button::new("link-btn").xsmall().ghost().disabled(choices.len() == 1).child(
+                Button::new("link-btn").xsmall().ghost().w_full().bg(surface()).disabled(alone).child(
                     div()
                         .flex()
-                        .items_center()
-                        .gap_1()
+                        .flex_1()
+                        .w_full()
                         .min_w_0()
-                        .child(div().max_w(px(150.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(label))
-                        .child(Icon::new(Ic::ChevronDown).size(px(12.0)).text_color(text_dim())),
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .child(div().flex_none().text_color(text_dim()).child("一緒に動く攻撃"))
+                        .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label))
+                        .when(!alone, |d| d.child(Icon::new(Ic::ChevronDown).flex_none().size(px(12.0)).text_color(text_dim()))),
                 ),
             )
             .content(move |_, _, cx| {
@@ -191,19 +196,7 @@ impl PlannerView {
                     );
                 }
                 list
-            });
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .pl_2()
-            .py_0p5()
-            .rounded_md()
-            .bg(surface())
-            .text_xs()
-            .child(div().flex_none().text_color(text_dim()).child("一緒に動く攻撃"))
-            .child(menu)
+            })
     }
 
     pub(super) fn render_placement_detail(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
