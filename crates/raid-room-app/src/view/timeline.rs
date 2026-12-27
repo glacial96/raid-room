@@ -401,18 +401,31 @@ impl Table<'_> {
             // その時点の全体軽減は軽減率の列に（攻撃名やチップに重ならないように。近くに攻撃の軽減率があるときは出さない）
             let near_pill = self.plan.events.iter().any(|e| (e.raidwide || e.tankbuster) && (self.y_of(e.time) - (y - 11.0)).abs() < 22.0);
             if !near_pill {
-                content = content.child(
-                    bubble_box()
-                        .left(px(TIME_W + EVENT_W + 2.0))
-                        .top(px(y - 20.0))
+                let at = bubble_box().left(px(TIME_W + EVENT_W + 2.0)).top(px(y - 20.0));
+                content = content.child(match self.autos_mitigation(t) {
+                    // オートアタックの区間の中では、受けるタンクの軽減（本人への軽減も含む）
+                    Some(text) => at.id("hover-autos").test_support().child(text).into_any_element(),
+                    None => at
                         .child(dmg_icon(DamageType::Physical, 11.0).text_color(on_bubble()))
                         .child(format!("{:.0}%", cov.physical * 100.0))
                         .child(dmg_icon(DamageType::Magic, 11.0).text_color(on_bubble()))
-                        .child(format!("{:.0}%", cov.magic * 100.0)),
-                );
+                        .child(format!("{:.0}%", cov.magic * 100.0))
+                        .into_any_element(),
+                });
             }
         }
         content
+    }
+
+    /// 時刻 `t` がオートアタックの区間の中なら、受ける人ごとの軽減（「MT 20%  ST 無敵」）
+    fn autos_mitigation(&self, t: f32) -> Option<String> {
+        let run = self.plan.events.iter().find(|e| e.is_autos() && e.time <= t && t <= e.end())?;
+        let of = |id: &String| {
+            let cov = member_coverage_at(self.plan, self.book, id, t);
+            let value = if cov.invuln { "無敵".to_string() } else { format!("{:.0}%", cov.for_type(run.damage_type) * 100.0) };
+            Some(format!("{} {value}", self.plan.member(id)?.name))
+        };
+        Some(run.takers.iter().filter_map(of).collect::<Vec<_>>().join("  ")).filter(|s| !s.is_empty())
     }
 }
 

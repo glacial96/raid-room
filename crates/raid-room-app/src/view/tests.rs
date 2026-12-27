@@ -3099,6 +3099,15 @@ fn autos_are_shown_as_a_band(cx: &mut TestAppContext) {
     let label = |id: &str| ElementId::Name(format!("ev-{id}").into());
     assert!(has(cx, window, label("a1")), "全体攻撃の下にずらして出す");
     assert!(!has(cx, window, label("a2")), "空きがなければ帯だけ");
+    // 区間の中にマウスを置くと、受ける人の軽減が出る。区間の外では出さない
+    for (t, shown) in [(40.0, true), (55.0, false)] {
+        view.update(cx, |v, cx| {
+            v.shown_board_mut().hover_t = Some(t);
+            cx.notify();
+        });
+        frame(cx, window);
+        assert_eq!(has(cx, window, "hover-autos"), shown, "{t}");
+    }
     click(cx, window, ElementId::Name("autos-a2".into()));
     assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("a2".into()));
     frame(cx, window);
