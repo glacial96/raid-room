@@ -342,7 +342,7 @@ fn names_changed_in_two_windows_meet(cx: &mut TestAppContext) {
         let mut other = v.storage.load_room("sheet");
         other.names.insert("a".into(), "Z".into());
         other.schedule.rename_members(&[("X".into(), "Z".into())]);
-        v.storage.save_room("sheet", &other);
+        v.storage.save_room("sheet", &other).unwrap();
         // このウィンドウは X を書き終えて、X のまま答えを直す
         v.room.people[0].name = "X".into();
         v.room.names.clear();
@@ -365,7 +365,7 @@ fn edits_after_a_rename_in_another_window_can_be_undone(cx: &mut TestAppContext)
             let mut other = v.storage.load_room("sheet");
             other.names.insert("a".into(), "X".into());
             other.schedule.rename_members(&[("MT".into(), "X".into())]);
-            v.storage.save_room("sheet", &other);
+            v.storage.save_room("sheet", &other).unwrap();
             let (seats, placed) = (v.plan.members.clone(), v.plan.placements.len());
             match what {
                 "削除" => v.remove_member("m2", cx),
@@ -396,7 +396,7 @@ fn a_first_sync_in_another_window_keeps_the_swap(cx: &mut TestAppContext) {
             other.people = vec![person("a", "MT", "暗黒騎士"), person("b", "H1", "白魔道士"), person("c", "D1", "忍者")];
             let mut there = v.plan.clone();
             there.follow_people(&other.people);
-            v.storage.save_room("sheet", &other);
+            v.storage.save_room("sheet", &other).unwrap();
             v.storage.save_plan_file(&v.plan_id, &there).unwrap();
             match what {
                 "交代" => v.replace_member("m1", &person("", "D1", "忍者"), cx),

@@ -3,8 +3,8 @@
 use super::*;
 
 /// コメント欄の入力の使い道
-#[derive(Clone, PartialEq, Debug)]
-enum CommentMode {
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) enum CommentMode {
     New,
     /// このコメントに返信する
     Reply(String),
@@ -23,6 +23,15 @@ impl CommentMode {
     }
 }
 
+/// 書きかけ（プランの ID と対象、使い道、本文）
+pub(super) type Draft = ((String, CommentTarget), CommentMode, String);
+
+/// 前に閉じたときの書きかけ。消した軽減表のものは除く
+pub(super) fn kept_drafts(storage: &raid_room_store::Storage) -> Vec<Draft> {
+    let all: Vec<Draft> = storage.comment_drafts().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    all.into_iter().filter(|d| storage.plan_file_text(&d.0.0).is_some()).collect()
+}
+
 /// コメントの入力欄と、ほかの対象に書きかけたもの
 pub(super) struct CommentBox {
     pub(super) input: Entity<InputState>,
@@ -30,19 +39,21 @@ pub(super) struct CommentBox {
     mode: CommentMode,
     /// 入力がどれのものか（プランの ID と対象）。選び直したら入れ替える
     owner: (String, CommentTarget),
-    drafts: Vec<((String, CommentTarget), CommentMode, String)>,
+    drafts: Vec<Draft>,
+    /// 起動したときに読んだ書きかけ（ほかのウィンドウが足したものと見分ける）
+    loaded: Vec<Draft>,
     _sub: Subscription,
 }
 
 impl CommentBox {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
+    pub(super) fn new(loaded: Vec<Draft>, window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(CommentMode::New.placeholder()));
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = ev {
                 this.submit_comment(window, cx);
             }
         });
-        Self { input, mode: CommentMode::New, owner: (String::new(), CommentTarget::Plan), drafts: Vec::new(), _sub: sub }
+        Self { input, mode: CommentMode::New, owner: (String::new(), CommentTarget::Plan), drafts: loaded.clone(), loaded, _sub: sub }
     }
 }
 
@@ -80,8 +91,8 @@ impl PlannerView {
         moved
     }
 
-    /// 入力欄の書きかけを取っておく。手を付けていない書き直しは、元の本文と同じなので取っておかない
-    fn stash_comment(&mut self, cx: &App) {
+    /// 入力欄の書きかけ。手を付けていない書き直しは、元の本文と同じなので数えない
+    fn draft_now(&self, cx: &App) -> Option<Draft> {
         let body = self.comments.input.read(cx).value().to_string();
         let untouched = match &self.comments.mode {
             // プランを切り替えた直後は、元の本文がもう手元にない
@@ -90,9 +101,26 @@ impl PlannerView {
             }
             _ => false,
         };
-        if !body.trim().is_empty() && !untouched {
-            self.comments.drafts.push((self.comments.owner.clone(), self.comments.mode.clone(), body));
+        (!body.trim().is_empty() && !untouched).then(|| (self.comments.owner.clone(), self.comments.mode.clone(), body))
+    }
+
+    /// 入力欄の書きかけを取っておく
+    fn stash_comment(&mut self, cx: &App) {
+        let draft = self.draft_now(cx);
+        self.comments.drafts.extend(draft);
+    }
+
+    /// 閉じる前に、書きかけを保存する。次に開いたとき、同じところに続きが出る
+    pub(super) fn keep_drafts(&mut self, cx: &App) {
+        let mine: Vec<Draft> = self.comments.drafts.iter().cloned().chain(self.draft_now(cx)).collect();
+        // ほかのウィンドウが、このウィンドウを開いたあとに残したもの
+        let mut all = kept_drafts(&self.storage);
+        all.retain(|d| !self.comments.loaded.contains(d) && !mine.contains(d));
+        all.extend(mine.iter().cloned());
+        if let Ok(text) = serde_json::to_string(&all) {
+            self.storage.save_comment_drafts(&text);
         }
+        self.comments.loaded = mine;
     }
 
     /// 返信か書き直しを始める。それまでの書きかけは取っておき、前に同じことをしかけていれば続きから

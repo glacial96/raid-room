@@ -62,6 +62,17 @@ impl PlannerView {
     /// 片方しか残せなかった・保存できなかったときは、1度は閉じずに知らせる
     pub(super) fn ready_to_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.commit_inputs(cx);
+        self.keep_drafts(cx);
+        if self.room_unsaved {
+            let told = self.close_told;
+            self.save_room();
+            self.close_told = self.room_unsaved;
+            if self.room_unsaved && !told {
+                self.status = format!("{}\n閉じると消えます。それでもよければ、もう一度閉じてください", self.status).into();
+                cx.notify();
+                return false;
+            }
+        }
         if !self.unsaved {
             return true;
         }

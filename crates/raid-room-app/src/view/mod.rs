@@ -207,6 +207,8 @@ pub struct PlannerView {
     disk_changed: bool,
     /// このウィンドウの編集が、まだファイルに入っていない（ほかのウィンドウとのぶつかり、書き込みの失敗）
     unsaved: bool,
+    /// 部屋（日程・メンバー）の変更を、ファイルに書けていない
+    room_unsaved: bool,
     /// 保存できていないことを、閉じる前にもう知らせた（編集すると、また知らせる）
     close_told: bool,
     /// 開いている軽減表の、計算した結果と見ている位置
@@ -414,6 +416,7 @@ impl PlannerView {
             disk_text: storage.plan_file_text(&plan_id),
             disk_changed: false,
             unsaved: false,
+            room_unsaved: false,
             close_told: false,
             board: board::Board::new(),
             selection: Selection::None,
@@ -422,7 +425,7 @@ impl PlannerView {
             hbar_drag: None,
             icons_ready: HashSet::new(),
             update_available: None,
-            comments: side_comments::CommentBox::new(window, cx),
+            comments: side_comments::CommentBox::new(side_comments::kept_drafts(&storage), window, cx),
             event_name: bound::BoundInput::new(event_name_input),
             time_input: time_input::TimeInput::new(window, cx),
             days,
