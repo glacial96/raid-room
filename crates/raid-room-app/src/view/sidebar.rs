@@ -406,8 +406,6 @@ impl PlannerView {
         let input = self.room_name.input.clone();
         let name = self.room_title().to_string();
         let rooms = self.other_rooms();
-        let told = !self.sheets.warnings.is_empty() || self.sheets.confirm.is_some();
-        let panel_label = if told { "同期の知らせ" } else { "Google のログイン" };
         Popover::new("room-menu")
             .anchor(Anchor::TopLeft)
             .trigger(
@@ -435,7 +433,7 @@ impl PlannerView {
                         view.clone(),
                         Input::new(&input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())),
                     ))
-                    .child(menu_item("room-panel", Ic::RefreshCw, panel_label).on_click(menu.act(|this, _, cx| {
+                    .child(menu_item("room-panel", Ic::RefreshCw, "部屋の同期").on_click(menu.act(|this, _, cx| {
                         this.selection = Selection::Sheets;
                         cx.notify();
                     })))

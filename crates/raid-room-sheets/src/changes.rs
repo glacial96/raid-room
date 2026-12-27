@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use raid_room_core::schedule::day_label;
 use raid_room_core::{Attend, BossEvent, Comment, CommentTarget, Person, Placement, Plan, Schedule, Session, SkillBook, format_time};
 use serde_json::Value;
 
@@ -568,7 +569,12 @@ pub fn schedule_changes(before: &Schedule, after: &Schedule) -> Vec<Change> {
             continue;
         };
         if s.label() != now.label() || (&s.date, &s.start, &s.end) != (&now.date, &now.start, &now.end) {
-            out.push(Change::new("日時", "").values(s.label(), now.label()));
+            let day = day_label(&now.date);
+            let time = |s: &Session| or_none(s.label().trim_start_matches(day.as_str()).trim());
+            out.push(match s.date == now.date {
+                true => Change::new("日時", day.as_str()).values(time(s), time(now)),
+                false => Change::new("日時", "").values(s.label(), now.label()),
+            });
         }
         if s.memo != now.memo {
             out.push(Change::new("メモ", now.label()).values(or_none(&s.memo), or_none(&now.memo)));

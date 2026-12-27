@@ -190,7 +190,7 @@ impl PlannerView {
     /// 見出しごとの行。`all` でなければ畳む
     fn render_changes(&self, changes: &[Told], all: bool) -> Vec<Div> {
         let groups = groups(changes, self.my_name());
-        // 自分に関わるものは、どの軽減表のことか分からないので、いくつもあれば添える
+        // 自分に関わるものは、どの軽減表のことか分からないので、いくつもあれば、変わるところに添える
         let several = changes.iter().any(|t| t.place != changes[0].place);
         let mut out = Vec::new();
         for (title, rows) in groups {
@@ -198,7 +198,10 @@ impl PlannerView {
             let shown = if all { rows.len() } else { rows.len().min(folded(title)) };
             out.push(
                 div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).child(title.to_string())).children(
-                    rows[..shown].iter().map(|t| self.change_row(&t.change, mine, (mine && several).then_some(t.place.as_str()))),
+                    rows[..shown].iter().enumerate().map(|(i, t)| {
+                        let same = i > 0 && rows[i - 1].place == t.place;
+                        self.change_row(&t.change, mine, (mine && several && !same).then_some(t.place.as_str()))
+                    }),
                 ),
             );
         }
@@ -207,7 +210,9 @@ impl PlannerView {
 
     /// 1行: 何が（薄く） だれの何が 前 → 後（添え書き）
     fn change_row(&self, c: &Change, mine: bool, place: Option<&str>) -> Div {
-        let dim = |s: &str| div().text_color(text_dim()).child(s.to_string());
+        // 長い文は、パネルの幅で折り返す
+        let text = |s: &str| div().min_w_0().max_w_full().child(s.to_string());
+        let dim = |s: &str| text(s).text_color(text_dim());
         let skill = c.skill.as_ref().filter(|_| mine).and_then(|id| self.skills.latest().get(id));
         let subject = if c.owner.is_empty() || (mine && self.my_name() == Some(c.owner.as_str())) {
             c.subject.clone()
@@ -223,12 +228,12 @@ impl PlannerView {
             .items_center()
             .gap_x_1p5()
             .when_some(skill, |d, s| d.child(self.icon(s, 16.0)))
-            .when(!subject.is_empty(), |d| d.child(div().child(subject)))
+            .when(!subject.is_empty(), |d| d.child(text(&subject)))
             .when_some(c.from.as_ref(), |d, s| d.child(dim(s)))
             .when(arrow, |d| d.child(dim("→")))
-            .when_some(c.to.as_ref(), |d, s| d.child(div().child(s.clone())))
+            .when_some(c.to.as_ref(), |d, s| d.child(text(s)))
             .when(!c.detail.is_empty(), |d| d.child(dim(&c.detail)))
-            .when_some(place, |d, p| d.child(div().text_color(text_faint()).child(p.to_string())));
+            .when_some(place, |d, p| d.child(dim(p)));
         div().flex().items_start().gap_2().text_xs().child(dim(&c.what).flex_none().min_w(px(28.0))).child(body)
     }
 }

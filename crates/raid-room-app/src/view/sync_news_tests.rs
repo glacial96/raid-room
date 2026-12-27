@@ -179,3 +179,27 @@ fn the_same_attack_in_two_plans_stays_with_each(cx: &mut TestAppContext) {
         assert_eq!(told(v).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["テスト", "2層"], "{:?}", told(v));
     });
 }
+
+/// ぶつかりを選ぶために止まった同期の続きでは、止まる前に取り込んだ分も一覧に残る
+#[gpui_kit::test]
+fn the_list_continues_after_choosing(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        in_room(v);
+        let send = |v: &PlannerView| vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true }];
+        let report = |v: &PlannerView, name: &str, stop| {
+            let mut plan = v.plan.clone();
+            plan.add_event(name, 200.0, raid_room_core::DamageType::Magic);
+            let plans = vec![TakenPlan { key: Some(v.plan_id.clone()), report: plan_report("a", &plan) }];
+            RoomReport { title: "固定A".into(), plans, stop, ..Default::default() }
+        };
+        let stop = raid_room_sheets::RoomStop::Conflicts { key: "b".into(), conflicts: Vec::new() };
+        let first = report(v, "先", Some(stop));
+        synced(v, "sheet", send(v), first, cx);
+        v.sheets.start_sync();
+        let next = report(v, "続き", None);
+        synced(v, "sheet", send(v), next, cx);
+        let texts: Vec<String> = told(v).into_iter().map(|t| t.1).collect();
+        assert_eq!(texts, ["追加 先 3:20", "追加 続き 3:20"]);
+    });
+}

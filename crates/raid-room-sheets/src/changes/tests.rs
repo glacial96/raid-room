@@ -123,6 +123,17 @@ fn a_moved_buster_concerns_its_takers() {
     assert!(rows.len() == 1 && rows[0].who.contains(&"MT".to_string()) && !rows[0].who.contains(&"H1".to_string()), "{rows:?}");
 }
 
+/// 自分に向けた軽減は、使うのがほかの人でも、自分に関わるもの
+#[test]
+fn a_skill_aimed_at_someone_concerns_them() {
+    let a = plan();
+    let mut b = a.clone();
+    let id = b.add_placement("m2", "whm_aquaveil", 100.0);
+    b.placement_mut(&id).unwrap().target = Some("m1".into());
+    let rows = plan_changes(&a, &b, SkillLibrary::bundled().latest());
+    assert!(rows[0].owner == "H1" && rows[0].who.contains(&"MT".to_string()), "{rows:?}");
+}
+
 /// チェックを別の行に付け替える（消えて足される）と「移動」の1行。いくつもあれば、近いものどうし
 #[test]
 fn a_check_put_on_another_row_reads_as_a_move() {
@@ -184,7 +195,7 @@ fn days_and_answers_are_told() {
         [
             "メモ 1/8（金） 21:00〜 なし → 2層から",
             "出欠 H2 1/8（金） 21:00〜 未回答 → ○",
-            "日時 1/9（土） 21:00〜 → 1/9（土） 22:00〜",
+            "日時 1/9（土） 21:00〜 → 22:00〜",
             "追加 1/15（金） 21:00〜 ○ MT  × D1",
         ]
     );
