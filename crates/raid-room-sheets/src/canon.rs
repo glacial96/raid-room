@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Member, Phase, Placement, Plan, SlotRole};
+use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Logged, Member, Phase, Placement, Plan, SlotRole};
 
 use crate::layout::{Grid, cell_str};
 
@@ -36,7 +36,7 @@ pub const TABS: [(&str, &[&str]); 11] = [
     (META, &["key", "value"]),
     (PLANS, &["id", "title", "short", "order", "next_id", "game_version"]),
     (MEMBERS, &["plan", "id", "order", "name", "job", "slot_role", "max_hp", "person", "own_job"]),
-    (PHASES, &["plan", "id", "name", "start"]),
+    (PHASES, &["plan", "id", "name", "start", "log_name"]),
     (
         EVENTS,
         &[
@@ -53,6 +53,11 @@ pub const TABS: [(&str, &[&str]); 11] = [
             "party_damage",
             "tank_damage",
             "takers",
+            "log_name",
+            "log_damage_type",
+            "log_raidwide",
+            "log_tankbuster",
+            "log_added",
         ],
     ),
     (PLACEMENTS, &["plan", "id", "member", "skill", "time", "target", "event"]),
@@ -237,7 +242,10 @@ impl Canon {
         plan.members = members.into_iter().map(|(_, m)| m).collect();
         for r in mine(PHASES) {
             match f(&r, "start") {
-                Some(start) => plan.phases.push(Phase { id: g(&r, "id"), name: g(&r, "name"), start }),
+                Some(start) => {
+                    let logged = Some(g(&r, "log_name")).filter(|s| !s.is_empty());
+                    plan.phases.push(Phase { id: g(&r, "id"), name: g(&r, "name"), start, logged })
+                }
                 None => bad(PHASES, &r),
             }
         }
@@ -259,6 +267,14 @@ impl Canon {
                 party_damage: u(&r, "party_damage"),
                 tank_damage: u(&r, "tank_damage"),
                 takers: g(&r, "takers").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
+                // 控えがあるかは種類で見る
+                logged: from_key(&g(&r, "log_damage_type")).map(|damage_type| Logged {
+                    name: g(&r, "log_name"),
+                    damage_type,
+                    raidwide: b(&r, "log_raidwide"),
+                    tankbuster: b(&r, "log_tankbuster"),
+                    added: b(&r, "log_added"),
+                }),
             });
         }
         // 結び付きの列を持つ前の版が書いた行
@@ -356,13 +372,25 @@ impl Canon {
             })
             .collect();
         self.put(MEMBERS, Some("plan"), plan_id, &["id"], members);
-        let phases =
-            plan.phases.iter().map(|ph| rec(&[p(), ("id", ph.id.clone()), ("name", ph.name.clone()), ("start", num(ph.start))])).collect();
+        let phases = plan
+            .phases
+            .iter()
+            .map(|ph| {
+                rec(&[
+                    p(),
+                    ("id", ph.id.clone()),
+                    ("name", ph.name.clone()),
+                    ("start", num(ph.start)),
+                    ("log_name", ph.logged.clone().unwrap_or_default()),
+                ])
+            })
+            .collect();
         self.put(PHASES, Some("plan"), plan_id, &["id"], phases);
         let events = plan
             .events
             .iter()
             .map(|e| {
+                let log = e.logged.as_ref();
                 rec(&[
                     p(),
                     ("id", e.id.clone()),
@@ -377,6 +405,11 @@ impl Canon {
                     ("party_damage", opt(e.party_damage)),
                     ("tank_damage", opt(e.tank_damage)),
                     ("takers", e.takers.join(",")),
+                    ("log_name", log.map(|l| l.name.clone()).unwrap_or_default()),
+                    ("log_damage_type", log.map(|l| key_of(&l.damage_type)).unwrap_or_default()),
+                    ("log_raidwide", log.map(|l| flag(l.raidwide)).unwrap_or_default()),
+                    ("log_tankbuster", log.map(|l| flag(l.tankbuster)).unwrap_or_default()),
+                    ("log_added", log.map(|l| flag(l.added)).unwrap_or_default()),
                 ])
             })
             .collect();
@@ -671,7 +704,7 @@ mod tests {
         p.members.push(Member::with_job("m1", "MT", "PLD"));
         p.members.push(Member { max_hp: Some(200_000), ..Member::with_job("m2", "H1", "") });
         p.members[1].slot_role = Some(SlotRole::Healer);
-        p.phases.push(Phase { id: "ph1".into(), name: "P1".into(), start: 0.0 });
+        p.phases.push(Phase { id: "ph1".into(), name: "P1".into(), start: 0.0, logged: None });
         let e = p.add_event("全体攻撃", 20.5, DamageType::Magic);
         p.event_mut(&e).unwrap().raidwide = true;
         p.event_mut(&e).unwrap().party_damage = Some(90_000);
@@ -686,6 +719,23 @@ mod tests {
         p.barriers.insert("pld_divine_veil".into(), 30_000);
         p.sort();
         p
+    }
+
+    /// ログの値の控えも往復する。人が足してからログと結べたことも残る。控えのないものは、ないまま
+    #[test]
+    fn logged_values_round_trip() {
+        let mut p = sample();
+        p.phases[0].logged = Some("P1".into());
+        p.phases.push(Phase { id: "ph2".into(), name: "足した".into(), start: 9.0, logged: None });
+        p.events[0].mark_logged();
+        p.events[0].name = "直した名前".into();
+        let own = p.add_event("足した", 30.0, DamageType::Unknown);
+        p.event_mut(&own).unwrap().logged = Some(Logged { name: "ログの名前".into(), added: true, ..Default::default() });
+        p.add_event("足しただけ", 40.0, DamageType::Unknown);
+        let mut c = Canon::default();
+        c.write_plan("pa", &p, "");
+        let q = c.read_plan("pa", &mut Vec::new()).unwrap();
+        assert_eq!((q.events, q.phases), (p.events, p.phases));
     }
 
     /// `event` の列がない・空なら前後1秒の決まりで付け、「なし」（`-`）は、なしのまま

@@ -21,6 +21,8 @@ pub use review::*;
 pub use survival::*;
 
 #[cfg(test)]
+mod replace_tests;
+#[cfg(test)]
 mod tests;
 
 const EPS: f32 = 0.05;

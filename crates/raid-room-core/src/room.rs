@@ -249,7 +249,7 @@ mod tests {
             p.add_event("攻撃", 10.0, crate::DamageType::Magic);
             p.add_placement("m1", "reprisal", 9.0);
             let id = p.new_id("ph");
-            p.phases.push(crate::Phase { id, name: "P1".into(), start: 0.0 });
+            p.phases.push(crate::Phase { id, name: "P1".into(), start: 0.0, logged: None });
             p
         };
         let ids = |p: &Plan| [p.events[0].id.clone(), p.placements[0].id.clone(), p.phases[0].id.clone()];

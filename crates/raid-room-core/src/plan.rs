@@ -6,12 +6,13 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DamageType {
     Physical,
     Magic,
     Unique,
+    #[default]
     Unknown,
 }
 
@@ -154,6 +155,9 @@ pub struct Phase {
     pub name: String,
     /// 開始時刻（通し秒）
     pub start: f32,
+    /// ログでの名前。None は、人が足したもの（この項目を持つ前に保存したものも）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logged: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,6 +192,9 @@ pub struct BossEvent {
     /// 判定には、いないメンバーなどを除く [`Plan::takers`] を使う（docs/specs/tankbuster-takers.md）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub takers: Vec<String>,
+    /// ログから取り込んだときの値。今の値と違えば、人が直したもの（`logged.rs`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logged: Option<crate::logged::Logged>,
 }
 
 impl BossEvent {
@@ -535,6 +542,7 @@ impl Plan {
             party_damage: None,
             tank_damage: None,
             takers: Vec::new(),
+            logged: None,
         });
         self.sort();
         id

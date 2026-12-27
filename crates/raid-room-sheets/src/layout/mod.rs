@@ -523,6 +523,7 @@ mod tests {
             party_damage: None,
             tank_damage: None,
             takers: Vec::new(),
+            logged: None,
         });
         p.events.push(BossEvent {
             id: "e2".into(),
@@ -537,6 +538,7 @@ mod tests {
             party_damage: None,
             tank_damage: None,
             takers: Vec::new(),
+            logged: None,
         });
         p.add_placement("m1", "rampart", 18.0);
         p.add_placement("m1", "rampart", 120.0);
@@ -1016,8 +1018,8 @@ mod tests {
     fn phase_edits_are_applied() {
         let mut p = plan();
         p.add_event("攻撃C", 80.0, DamageType::Magic);
-        p.phases.push(Phase { id: "x1".into(), name: "P1".into(), start: 0.0 });
-        p.phases.push(Phase { id: "x2".into(), name: "P2".into(), start: 45.0 });
+        p.phases.push(Phase { id: "x1".into(), name: "P1".into(), start: 0.0, logged: None });
+        p.phases.push(Phase { id: "x2".into(), name: "P2".into(), start: 45.0, logged: None });
         let book = SkillBook::bundled();
         let t = build_table(&p, &book);
         // 行: 0 = 戦闘前、1 = 20秒、2 = 50秒、3 = 80秒、4 = 120秒のランパート
@@ -1059,7 +1061,7 @@ mod tests {
     #[test]
     fn phases_on_new_rows_and_old_snapshots() {
         let mut p = plan();
-        p.phases.push(Phase { id: "x1".into(), name: "P1".into(), start: 0.0 });
+        p.phases.push(Phase { id: "x1".into(), name: "P1".into(), start: 0.0, logged: None });
         let book = SkillBook::bundled();
         let t = build_table(&p, &book);
         let mut grid = to_grid(&t);
