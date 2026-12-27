@@ -281,7 +281,7 @@ impl Table<'_> {
             )
     }
 
-    /// 区間の名前を出す高さ。始まりから下へ、攻撃の行に重ならないところ。区間の中に空きがなければ出さない（帯だけにする）
+    /// 区間の名前を出す高さ。始まりから下へ、攻撃の行に重ならないところ。区間の終わりの1行下までに空きがなければ出さない（帯だけにする）
     fn autos_label_y(&self, ev: &BossEvent, rows: &[(f32, Vec<&BossEvent>)]) -> Option<f32> {
         const ROW: f32 = 17.0;
         let (start, end) = (self.y_of(ev.time), self.y_of(ev.end()));
@@ -289,7 +289,7 @@ impl Table<'_> {
         while let Some(hit) = rows.iter().map(|r| r.0).filter(|r| (r - y).abs() < ROW).reduce(f32::max) {
             y = hit + ROW;
         }
-        (y == start || y <= end).then_some(y)
+        (y <= end + ROW).then_some(y)
     }
 
     /// 時刻へのコメントの印と、攻撃がまだないプランの最初の一歩

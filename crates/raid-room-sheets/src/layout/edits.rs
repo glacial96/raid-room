@@ -11,9 +11,6 @@ use super::phase_edits::{PhaseEdits, apply_phase_edits};
 use super::unsort::{FIXED, is_odd, unsort};
 use super::*;
 
-/// 区間の書き方の案内
-const AUTOS_FORM: &str = "「オートアタック（〜2:01、12回）」の形で書いてください";
-
 /// 区分の欄を読む。「T」は、オートアタックの区間の行（`run`）だけ
 fn read_tag(s: &str, run: bool) -> Option<(bool, bool)> {
     if run && s.trim() == TAG_AUTOS { Some((false, false)) } else { parse_tag(s) }
@@ -375,8 +372,8 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
                         let mut autos = None;
                         if tag == (false, false) {
                             let was = was.map(|e| e.name.as_str());
-                            if let Some(why) = unreadable_autos(&name, from.is_some(), was, t) {
-                                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、長さは読みませんでした。{AUTOS_FORM}")));
+                            if let Some((why, form)) = unreadable_autos(&name, from.is_some(), was, t) {
+                                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、長さは読みませんでした。{form}")));
                             }
                             (name, autos) = typed_name(&name, from, was, t);
                         }
@@ -566,17 +563,17 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
             // 区間の名前の欄が読めなければ、書いたものを残して知らせる
             if (es.tag == TAG_AUTOS || es.tag.is_empty())
                 && let Some(text) = edit.name.clone()
-                && let Some(why) = unreadable_autos(&text, es.tag == TAG_AUTOS, Some(&es.name), edit.time.unwrap_or(es.time))
+                && let Some((why, form)) = unreadable_autos(&text, es.tag == TAG_AUTOS, Some(&es.name), edit.time.unwrap_or(es.time))
             {
                 edit.name = None;
-                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、変えませんでした。{AUTOS_FORM}")));
+                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、変えませんでした。{form}")));
                 out.kept.push(Kept::Cell {
                     tab: IN_MITIGATION,
                     row: Some(ri),
                     row_id: id.clone(),
                     key: FIXED_KEYS[COL_NAME].into(),
                     value: text,
-                    reason: format!("{why}、変えませんでした。{AUTOS_FORM}"),
+                    reason: format!("{why}、変えませんでした。{form}"),
                 });
             }
             edit.was.clone_from(&es.name);
@@ -626,8 +623,8 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
             add_at = Some(At::NewEvent(ri));
             named_rows.push((ri, snap.cells.values().map(|c| c.placement.clone()).collect()));
             let tag = read_tag(&text(row, c_tag), run_label(&name, false).is_some()).unwrap_or_default();
-            if let Some(why) = unreadable_autos(&name, false, None, t).filter(|_| tag == (false, false)) {
-                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、長さは読みませんでした。{AUTOS_FORM}")));
+            if let Some((why, form)) = unreadable_autos(&name, false, None, t).filter(|_| tag == (false, false)) {
+                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、長さは読みませんでした。{form}")));
             }
             let (name, autos) = if tag == (false, false) { typed_name(&name, None, None, t) } else { (name, None) };
             new_events.push((

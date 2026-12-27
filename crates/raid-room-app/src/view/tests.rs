@@ -3091,6 +3091,9 @@ fn autos_are_shown_as_a_band(cx: &mut TestAppContext) {
         (e.autos, e.takers) = (Some(raid_room_core::Autos { secs, count: 12 }), vec!["m1".into()]);
         plan.events.push(e);
     }
+    let mut next = plan.events[0].clone();
+    (next.id, next.time, next.name) = ("next".into(), 62.5, "続く全体攻撃".into());
+    plan.events.push(next);
     let (window, view) = open(cx, plan);
     frame(cx, window);
     let label = |id: &str| ElementId::Name(format!("ev-{id}").into());

@@ -53,15 +53,16 @@ pub(super) fn shown_autos(was: &EventSnap) -> Option<Autos> {
     Some(Autos { secs: l.end.map_or(0.0, |end| tenth(end - was.time.floor()).max(0.0)), count: l.count })
 }
 
-/// 区間として書いた（`run`: もう区間の行）名前の欄 `text` が読めないときの理由。区間として読む所は、どこも先にこれを通す。`was` は書き出したときの欄、`start` は区間の始まり
-pub(super) fn unreadable_autos(text: &str, run: bool, was: Option<&str>, start: f32) -> Option<&'static str> {
+/// 区間として書いた（`run`: もう区間の行）名前の欄 `text` が読めないときの、理由と直し方。区間として読む所は、どこも先にこれを通す。`was` は書き出したときの欄、`start` は区間の始まり
+pub(super) fn unreadable_autos(text: &str, run: bool, was: Option<&str>, start: f32) -> Option<(&'static str, &'static str)> {
     match run_label(text, run) {
         Some(l) => {
             let same = l.end == was.and_then(parse_label).and_then(|w| w.end);
-            l.end.is_some_and(|end| !same && end < start.floor()).then_some("終わりが始まりより前なので")
+            l.end.is_some_and(|end| !same && end < start.floor()).then_some(("終わりが始まりより前なので", ""))
         }
         // 名前だけに直したものは、名前の直し
-        None => ((run || text.starts_with(AUTO_ATTACK)) && text.contains(['〜', '～', '~', '回'])).then_some("終わりと回数が読めないので"),
+        None => ((run || text.starts_with(AUTO_ATTACK)) && text.contains(['〜', '～', '~', '回']))
+            .then_some(("終わりと回数が読めないので", "「オートアタック（〜2:01、12回）」の形で書いてください")),
     }
 }
 

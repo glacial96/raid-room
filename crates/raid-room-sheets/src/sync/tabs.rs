@@ -523,7 +523,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
     // 列幅・行の高さ・非表示
     reqs.push(col_width(sheet, COL_PHASE, COL_PHASE + 1, 60));
     reqs.push(col_width(sheet, COL_TIME, COL_TIME + 1, 48));
-    reqs.push(col_width(sheet, COL_NAME, COL_NAME + 1, 200));
+    reqs.push(col_width(sheet, COL_NAME, COL_NAME + 1, 220));
     reqs.push(col_width(sheet, COL_TYPE_ICON, COL_TYPE_ICON + 1, 34));
     reqs.push(col_width(sheet, COL_TYPE, COL_TYPE + 1, 48));
     reqs.push(col_width(sheet, COL_TAG, COL_TAG + 1, 56));
