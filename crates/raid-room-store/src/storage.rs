@@ -212,10 +212,28 @@ impl Storage {
         }
     }
 
-    pub fn save_room(&self, id: &str, room: &Room) {
-        if let Ok(json) = serde_json::to_string_pretty(room) {
-            let _ = self.store.write(Area::Data, &room_key(id), json.as_bytes());
+    pub fn save_room(&self, id: &str, room: &Room) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(room).map_err(|e| e.to_string())?;
+        self.store.write(Area::Data, &room_key(id), json.as_bytes())
+    }
+
+    /// 閉じたときに書きかけだったコメント（1件ずつの形は画面の側で決める）。
+    /// ファイルごと読めないときは、次の保存で消えないよう、別の名前に写しておく
+    pub fn comment_drafts(&self) -> Vec<serde_json::Value> {
+        let Some(text) = self.store.read_text(Area::Data, DRAFTS_KEY) else { return Vec::new() };
+        serde_json::from_str(&text).unwrap_or_else(|_| {
+            let _ = self.store.write(Area::Data, &format!("{DRAFTS_KEY}.unreadable"), text.as_bytes());
+            Vec::new()
+        })
+    }
+
+    /// 書きかけを保存する。変わっていなければ書かない
+    pub fn save_comment_drafts(&self, drafts: &[serde_json::Value]) -> Result<(), String> {
+        if self.comment_drafts() == drafts {
+            return Ok(());
         }
+        let text = serde_json::to_string(drafts).map_err(|e| e.to_string())?;
+        self.store.write(Area::Data, DRAFTS_KEY, text.as_bytes())
     }
 }
 
@@ -316,6 +334,7 @@ struct FflogsConfig {
     client_secret: Option<String>,
 }
 
+const DRAFTS_KEY: &str = "drafts.json";
 const FFLOGS_KEY: &str = "fflogs.toml";
 
 /// 画面の設定（テーマ・表示モード）。
@@ -543,7 +562,7 @@ mod tests {
         let s = Storage::memory();
         assert!(s.read_room("r").is_none());
         s.store.write(Area::Data, &room_key("r"), b"{ broken").unwrap();
-        s.save_room("r", &s.load_room("r"));
+        s.save_room("r", &s.load_room("r")).unwrap();
         assert_eq!(s.store.read_text(Area::Data, "rooms/r.json.unreadable").as_deref(), Some("{ broken"));
     }
 

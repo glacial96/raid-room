@@ -30,7 +30,8 @@ pub(super) fn first_room(storage: &Storage, ui: &mut UiSettings, plans: &[raid_r
         if ui.current_room != LOCAL_ROOM {
             let mut room = storage.load_room(&ui.current_room);
             room.left_behind = storage.load_room(LOCAL_ROOM).schedule;
-            storage.save_room(&ui.current_room, &room);
+            // 書けなければ、次に開いたときにもう1度ここを通る
+            storage.save_room(&ui.current_room, &room).ok();
         }
         storage.save_ui_settings(ui);
     }
@@ -173,7 +174,8 @@ impl PlannerView {
 
     /// 作ったばかりの部屋に入り、招いた人が開いて使えるように、最初の軽減表を書き込む
     fn enter_new_room(&mut self, id: &str, title: String, cx: &mut Context<Self>) {
-        self.storage.save_room(id, &raid_room_store::Room { title, ..Default::default() });
+        // 書けないときは、同期の結果を保存するところで知らせる
+        self.storage.save_room(id, &raid_room_store::Room { title, ..Default::default() }).ok();
         if self.enter_room(id, cx) {
             self.room_sync(cx);
         }

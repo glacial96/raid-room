@@ -152,6 +152,7 @@ impl PlannerView {
             from.rename_members(&people_renames(&seen, &now));
             theirs.rename_members(&people_renames(&there, &now));
             self.room.schedule.rename_members(&mine);
+            let was = self.room.schedule.clone();
             let (schedule, notes) = raid_room_sheets::rebase_schedule(&from, &self.room.schedule, &theirs);
             self.room.schedule = schedule;
             if !mine.is_empty() {
@@ -161,6 +162,7 @@ impl PlannerView {
                 }
                 self.follow_room();
             }
+            self.days.history.synced(&self.room_id, &was, &self.room.schedule);
             self.gather_people();
             // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかのウィンドウの分を古い文で上書きしないように）
             self.days.inputs_stale();
@@ -196,8 +198,18 @@ impl PlannerView {
                 self.status = notes.join(" / ").into();
             }
         }
-        self.storage.save_room(&self.room_id, &self.room);
-        self.room_seen = self.room.clone();
+        match self.storage.save_room(&self.room_id, &self.room) {
+            Ok(()) => {
+                self.room_seen = self.room.clone();
+                self.room_unsaved = false;
+            }
+            // ファイルは前のままなので、`room_seen` も変えない（次に保存するとき、前の中身をほかの人の変更と取り違えないように）
+            Err(e) => {
+                self.room_unsaved = true;
+                self.close_told = false;
+                self.status = format!("日程とメンバーを保存できませんでした: {e}").into();
+            }
+        }
         self.days.history.drop_done(&self.room_id, &self.room.schedule);
     }
 

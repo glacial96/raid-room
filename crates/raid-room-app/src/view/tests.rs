@@ -1518,7 +1518,7 @@ fn sessions_made_before_connecting_can_be_brought_along(cx: &mut TestAppContext)
         v.room.schedule.get_mut(&same).unwrap().memo = "新年会".into();
         v.room.schedule.add("2020-01-08", "21:00", "", "t"); // 過ぎた
         v.save_room();
-        v.storage.save_room("sheet", &raid_room_store::Room { schedule: in_sheet.clone(), ..Default::default() });
+        v.storage.save_room("sheet", &raid_room_store::Room { schedule: in_sheet.clone(), ..Default::default() }).unwrap();
         assert!(v.enter_room("sheet", cx));
         assert_eq!(v.room.schedule, in_sheet, "聞くまでは足さない");
         assert!(v.status.contains("練習日 2件"), "{}", v.status);
@@ -1858,7 +1858,7 @@ pub(super) fn in_room(v: &mut PlannerView) {
     }
     v.meta.room = Some("sheet".into());
     v.storage.save_meta(&v.plan_id, &v.meta);
-    v.storage.save_room("sheet", &raid_room_store::Room { title: "固定A".into(), ..v.room.clone() });
+    v.storage.save_room("sheet", &raid_room_store::Room { title: "固定A".into(), ..v.room.clone() }).unwrap();
     v.open_room("sheet".into());
     v.ui.entered("sheet");
     v.refresh_plan_list();
@@ -2055,7 +2055,7 @@ fn session_inputs_follow_the_other_window(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| {
         let mut disk = v.storage.load_room(&v.room_id);
         disk.schedule.get_mut(&day).unwrap().memo = "集合は20時".into();
-        v.storage.save_room(&v.room_id, &disk);
+        v.storage.save_room(&v.room_id, &disk).unwrap();
         v.cycle_reply(&day, "MT", cx);
     });
     frame(cx, window);
@@ -2074,7 +2074,7 @@ fn schedule_edits_in_two_windows_are_merged(cx: &mut TestAppContext) {
         let mut disk = v.storage.load_room(&v.room_id);
         disk.schedule.set_reply(&day, "H1", Some(Attend::No));
         disk.schedule.add("2030-01-01", "21:00", "", "w");
-        v.storage.save_room(&v.room_id, &disk);
+        v.storage.save_room(&v.room_id, &disk).unwrap();
         v.cycle_reply(&day, "MT", cx);
         let saved = v.storage.load_room(&v.room_id).schedule;
         assert_eq!(saved, v.room.schedule);
@@ -2754,5 +2754,203 @@ fn leaving_a_plan_saves_the_edits_of_both_windows(cx: &mut TestAppContext) {
         v.changed(cx);
         v.delete_plan(cx);
         assert!(v.plan_id == first && v.storage.load_plan(&gone).is_err());
+    });
+}
+
+/// 書き込めなくできる保存先
+#[derive(Default)]
+struct FailingStore {
+    inner: raid_room_store::MemoryStore,
+    broken: std::sync::atomic::AtomicBool,
+}
+
+impl raid_room_store::Store for FailingStore {
+    fn read(&self, area: raid_room_store::Area, key: &str) -> Option<Vec<u8>> {
+        self.inner.read(area, key)
+    }
+    fn write(&self, area: raid_room_store::Area, key: &str, data: &[u8]) -> Result<(), String> {
+        if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
+            Err("空きがありません".into())
+        } else {
+            self.inner.write(area, key, data)
+        }
+    }
+    fn delete(&self, area: raid_room_store::Area, key: &str) {
+        self.inner.delete(area, key)
+    }
+    fn list(&self, area: raid_room_store::Area, dir: &str) -> Vec<raid_room_store::Entry> {
+        self.inner.list(area, dir)
+    }
+}
+
+/// 保存できなければ、日程でも、元に戻すでも知らせる。閉じる前にも1度止め、書けるようになれば保存する
+#[gpui_kit::test]
+fn a_failed_save_is_told(cx: &mut TestAppContext) {
+    let store = std::sync::Arc::new(FailingStore::default());
+    let mut start = Startup::offline(small_plan());
+    start.storage = raid_room_store::Storage::new(store.clone());
+    start.storage.save_plan_file("test", &small_plan()).unwrap();
+    let (_window, view) = open_with(cx, start);
+    let broken = |on: bool| store.broken.store(on, std::sync::atomic::Ordering::Relaxed);
+    view.update(cx, |v, cx| {
+        add_day(v, cx);
+        broken(true);
+        let id = v.room.schedule.sessions[0].id.clone();
+        v.cycle_reply(&id, "MT", cx);
+        assert!(v.status.contains("保存できませんでした"), "{}", v.status);
+        v.undo_schedule(cx);
+        assert!(v.status.contains("保存できませんでした"), "{}", v.status);
+        v.redo_schedule(cx);
+        assert!(!v.ready_to_close(cx) && v.status.contains("もう一度閉じて"), "{}", v.status);
+        assert!(v.ready_to_close(cx));
+        broken(false);
+        assert!(v.ready_to_close(cx));
+        assert_eq!(v.storage.load_room(&v.room_id).schedule, v.room.schedule);
+        assert!(v.room.schedule.sessions[0].replies.contains_key("MT"), "前の中身に戻らない");
+        // 軽減表の元に戻す
+        v.plan.title = "直した".into();
+        v.changed(cx);
+        broken(true);
+        v.undo(cx);
+        assert!(v.status.contains("保存に失敗"), "{}", v.status);
+        // 日程と軽減表が両方だめなら、両方を1度に知らせる
+        v.cycle_reply(&v.room.schedule.sessions[0].id.clone(), "MT", cx);
+        assert!(!v.ready_to_close(cx));
+        assert!(v.status.contains("軽減表をまだ保存できていません") && v.status.contains("日程とメンバーを"), "{}", v.status);
+        assert!(v.ready_to_close(cx));
+        broken(false);
+        assert!(v.ready_to_close(cx) && !v.unsaved && !v.room_unsaved);
+    });
+}
+
+/// 書きかけのファイルに読めないものがあっても、ほかの書きかけは戻り、読めないものもそのまま残る。
+/// 書きかけを保存できないときは、1度は閉じずに知らせる
+#[gpui_kit::test]
+fn unreadable_drafts_are_kept(cx: &mut TestAppContext) {
+    use raid_room_store::{Area, Store as _};
+    let store = std::sync::Arc::new(FailingStore::default());
+    let mut start = Startup::offline(small_plan());
+    start.storage = raid_room_store::Storage::new(store.clone());
+    let again = || Startup { storage: raid_room_store::Storage::new(store.clone()), ..Startup::offline(small_plan()) };
+    start.storage.save_plan_file("test", &small_plan()).unwrap();
+    let known = serde_json::json!({"plan": "test", "target": {"type": "event", "id": "e1"}, "mode": "new", "body": "散開は"});
+    let newer = serde_json::json!({"plan": "test", "target": {"type": "phase", "id": "p1"}, "mode": "new", "body": "先の版"});
+    start.storage.save_comment_drafts(&[newer.clone(), known.clone()]).unwrap();
+    let (window, view) = open_with(cx, start);
+    view.update(cx, |v, _| v.selection = Selection::Event("e1".into()));
+    frame(cx, window);
+    let value = |v: &PlannerView, cx: &gpui::App| v.comments.input.read(cx).value().to_string();
+    assert_eq!(view.read_with(cx, |v, cx| value(v, cx)), "散開は");
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value("散開は北", w, cx)));
+    })
+    .unwrap();
+    view.update(cx, |v, cx| {
+        store.broken.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(!v.ready_to_close(cx) && v.status.contains("書きかけのコメントを保存できませんでした"), "{}", v.status);
+        store.broken.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(v.ready_to_close(cx));
+        let mut now = known.clone();
+        now["body"] = "散開は北".into();
+        assert_eq!(v.storage.comment_drafts(), [newer.clone(), now]);
+    });
+    // ファイルごと読めないときは、写しを残す
+    store.write(Area::Data, "drafts.json", "[{".as_bytes()).unwrap();
+    let (_window, view) = open_with(cx, again());
+    assert!(view.update(cx, |v, cx| v.ready_to_close(cx)));
+    assert_eq!(store.read(Area::Data, "drafts.json.unreadable").as_deref(), Some("[{".as_bytes()));
+}
+
+/// 攻撃を消すと、付いていたコメントの数を知らせる。付いていなければ何も出さない
+#[gpui_kit::test]
+fn comments_removed_with_an_attack_are_told(cx: &mut TestAppContext) {
+    use raid_room_core::CommentTarget;
+    let mut plan = small_plan();
+    plan.add_comment(CommentTarget::Event("e1".into()), "ST", "ここは無敵");
+    let (_window, view) = open(cx, plan);
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        v.delete_selected(cx);
+        assert!(v.status.contains("コメント 1 件"), "{}", v.status);
+        v.undo(cx);
+        assert!(v.plan.comments.len() == 1 && v.status.is_empty());
+        v.selection = Selection::Event("e2".into());
+        v.delete_selected(cx);
+        assert!(v.status.is_empty());
+    });
+}
+
+/// 書きかけのコメントは、閉じて開き直しても、同じところに続きが出る。2つのウィンドウの分も残る
+#[gpui_kit::test]
+fn an_unfinished_comment_survives_a_restart(cx: &mut TestAppContext) {
+    let start = Startup::offline(small_plan());
+    let storage = start.storage.clone();
+    let again = || Startup { storage: storage.clone(), ..Startup::offline(small_plan()) };
+    let write = |cx: &mut TestAppContext, (window, view): &(WindowHandle<Root>, Entity<PlannerView>), id: &str, text: &'static str| {
+        view.update(cx, |v, cx| {
+            v.selection = Selection::Event(id.into());
+            cx.notify();
+        });
+        frame(cx, *window);
+        cx.update_window((*window).into(), |_, w, cx| {
+            view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value(text, w, cx)));
+        })
+        .unwrap();
+    };
+    let shown = |cx: &mut TestAppContext, (window, view): &(WindowHandle<Root>, Entity<PlannerView>), id: &str| {
+        view.update(cx, |v, cx| {
+            v.selection = Selection::Event(id.into());
+            cx.notify();
+        });
+        frame(cx, *window);
+        view.read_with(cx, |v, cx| v.comments.input.read(cx).value().to_string())
+    };
+    let (a, b) = (open_with(cx, start), open_with(cx, again()));
+    write(cx, &a, "e1", "散開は");
+    write(cx, &b, "e2", "無敵で");
+    for w in [&a, &b] {
+        assert!(w.1.update(cx, |v, cx| v.ready_to_close(cx)));
+    }
+    let c = open_with(cx, again());
+    assert_eq!((shown(cx, &c, "e1").as_str(), shown(cx, &c, "e2").as_str()), ("散開は", "無敵で"));
+    // 送ったものは、次に開いたときには出ない
+    shown(cx, &c, "e1");
+    cx.update_window(c.0.into(), |_, w, cx| c.1.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
+    assert!(c.1.update(cx, |v, cx| v.ready_to_close(cx)));
+    let d = open_with(cx, again());
+    assert_eq!((shown(cx, &d, "e1").as_str(), shown(cx, &d, "e2").as_str()), ("", "無敵で"));
+}
+
+/// 練習日の欄を開いたまま同期しても、欄は新しい中身になり、書き足してもほかの人の直しを消さない。
+/// ほかの人が直したところは、元に戻すでも戻さず、知らせる
+#[gpui_kit::test]
+fn an_open_day_follows_the_sync(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        in_room(v);
+        add_day(v, cx);
+        let id = v.room.schedule.sessions[0].id.clone();
+        for memo in ["1回目", "2回目"] {
+            v.edit_schedule(cx, |s, _| s.get_mut(&id).unwrap().memo = memo.into());
+        }
+        v.mode = super::Mode::Schedule;
+        v.selection = Selection::Session(id);
+        cx.notify();
+    });
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        let mut there = v.room.schedule.clone();
+        there.sessions[0].memo = "1回目".into();
+        let report = raid_room_sheets::RoomReport { title: "固定A".into(), schedule: Some(there), ..Default::default() };
+        super::room_tests::synced(v, &v.room_id.clone(), Vec::new(), report, cx);
+    });
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        assert_eq!(v.days.inputs[3].input.read(cx).value(), "1回目");
+        for _ in 0..2 {
+            v.undo_schedule(cx);
+            assert_eq!(v.room.schedule.sessions[0].memo, "1回目");
+            assert_eq!(v.status, super::history::KEPT);
+        }
     });
 }

@@ -379,20 +379,28 @@ impl PlannerView {
             base.rename_members(&renames.sent);
             room.schedule.rename_members(&renames.here);
             self.days.history.rename_members(&sent.sheet, &renames.all);
+            let mut was = room.schedule.clone();
             let (schedule, notes) = raid_room_sheets::rebase_schedule(&base, &room.schedule, &there);
             taken.warn("", notes);
             (room.schedule, room.synced_schedule) = (schedule, Some(there));
             room.schedule.rename_members(&renames.waiting);
+            was.rename_members(&renames.waiting);
+            self.days.history.synced(&sent.sheet, &was, &room.schedule);
         }
         if here {
             self.room = room;
+            // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかの人の直しを古い文で上書きしないように）
+            self.days.inputs_stale();
             self.save_room();
             let me = self.my_name().and_then(|me| renames.all.iter().find(|r| r.0 == me)).cloned();
             if let Some((old, new)) = me {
                 self.rename_me(&old, &new);
             }
         } else {
-            self.storage.save_room(&sent.sheet, &room);
+            // 書けなければ、次の同期でもう1度取り込む
+            if let Err(e) = self.storage.save_room(&sent.sheet, &room) {
+                taken.warn("", [format!("日程とメンバーを保存できませんでした: {e}")]);
+            }
         }
         self.follow_in_files(&sent.sheet, &shown);
         if self.follow_room() {
