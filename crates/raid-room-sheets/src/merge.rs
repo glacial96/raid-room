@@ -84,7 +84,7 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn field_label(field: &str) -> &str {
+pub(crate) fn field_label(field: &str) -> &str {
     match field {
         "name" => "名前",
         "job" => "ジョブ",

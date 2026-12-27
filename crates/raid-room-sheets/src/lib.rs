@@ -6,6 +6,7 @@
 pub mod api;
 pub mod auth;
 pub mod canon;
+pub mod changes;
 #[cfg(feature = "desktop")]
 pub mod desktop_login;
 pub mod layout;
@@ -20,6 +21,7 @@ pub mod sync;
 pub use api::{Sheets, spreadsheet_id};
 pub use auth::{ClientSecret, ServiceAccount, StaticToken, TokenSource};
 pub use canon::PlanSummary;
+pub use changes::{Change, people_changes, plan_changes, schedule_changes};
 #[cfg(feature = "desktop")]
 pub use desktop_login::{InstalledApp, PendingLogin};
 pub use layout::{SheetEdits, notice_texts};
