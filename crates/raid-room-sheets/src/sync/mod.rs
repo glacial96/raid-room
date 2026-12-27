@@ -7,6 +7,8 @@
 
 mod align;
 #[cfg(test)]
+mod changes_tests;
+#[cfg(test)]
 mod fake;
 #[cfg(test)]
 mod fold_tests;

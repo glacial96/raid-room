@@ -54,6 +54,7 @@ mod side_event;
 mod side_member;
 mod sidebar;
 mod start;
+mod sync_news;
 mod time_input;
 mod timeline;
 mod toolbar;
@@ -64,6 +65,8 @@ mod comment_tests;
 mod people_tests;
 #[cfg(test)]
 mod room_tests;
+#[cfg(test)]
+mod sync_news_tests;
 #[cfg(test)]
 mod tests;
 
