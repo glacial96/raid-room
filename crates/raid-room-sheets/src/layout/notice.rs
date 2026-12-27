@@ -29,6 +29,11 @@ impl Notice {
         Self { spot: Some(Spot { tab, row: Some(row), col: None }), why: why.into() }
     }
 
+    /// タブのこと（なくなった行・列に書かれていたものなど、場所を言えないもの）
+    pub(crate) fn tab(tab: &'static str, why: impl Into<String>) -> Self {
+        Self { spot: Some(Spot { tab, row: None, col: None }), why: why.into() }
+    }
+
     /// 1つのセルのこと
     pub fn cell(tab: &'static str, row: usize, col: usize, why: impl Into<String>) -> Self {
         Self { spot: Some(Spot { tab, row: Some(row), col: Some(col) }), why: why.into() }

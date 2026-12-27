@@ -33,7 +33,7 @@ pub use comments::*;
 pub use edits::*;
 pub use heads::{ADD_KEY, ADD_LABEL, HeadEdit, head_edits};
 use kept::merge_rows;
-pub(crate) use kept::rescue_cells;
+pub(crate) use kept::{Written, rescue_cells};
 pub use memo::{Memo, MemoSnap, memo_owner, note_key};
 pub use notice::{Notice, notice_texts};
 pub(crate) use unsort::{Columns, Restored, Unsorted};

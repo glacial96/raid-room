@@ -447,7 +447,8 @@ fn a_session_deleted_on_one_side_keeps_the_answers_of_the_other() {
         assert_eq!(kept.replies["MT"].status, Attend::Yes);
         assert_eq!(kept.replies.contains_key("ST"), !edit_time);
         assert_eq!(kept.start, if edit_time { "22:00" } else { "21:00" });
-        assert_eq!(r.notes.iter().filter(|n| n.contains("残しました")).count(), 1, "{:?}", r.notes);
+        let told = notice_texts(&r.sheet_edits.notes);
+        assert_eq!(told.iter().filter(|n| n.starts_with("日程: ") && n.contains("残しました")).count(), 1, "{told:?}");
         assert_settled(&s, &mut b);
     }
 }

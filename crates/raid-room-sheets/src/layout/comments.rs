@@ -244,7 +244,7 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
                     let value = get(row, now);
                     if !value.is_empty() && value != get(hidden, was) {
                         let reason = format!("{}ので、変えていません。{}", reason.0, reason.1);
-                        out.kept.push(Kept::Cell { row_id: id.clone(), key: key.into(), value, reason });
+                        out.kept.push(Kept::Cell { tab: IN_COMMENTS, row: Some(ri), row_id: id.clone(), key: key.into(), value, reason });
                     }
                 }
                 None
