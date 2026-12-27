@@ -57,6 +57,7 @@ pub const TABS: [(&str, &[&str]); 11] = [
             "log_damage_type",
             "log_raidwide",
             "log_tankbuster",
+            "log_added",
         ],
     ),
     (PLACEMENTS, &["plan", "id", "member", "skill", "time", "target", "event"]),
@@ -266,12 +267,13 @@ impl Canon {
                 party_damage: u(&r, "party_damage"),
                 tank_damage: u(&r, "tank_damage"),
                 takers: g(&r, "takers").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
-                // 名前の控えは空のことがある（人が足した攻撃）ので、控えがあるかは種類で見る
+                // 控えがあるかは種類で見る
                 logged: from_key(&g(&r, "log_damage_type")).map(|damage_type| Logged {
                     name: g(&r, "log_name"),
                     damage_type,
                     raidwide: b(&r, "log_raidwide"),
                     tankbuster: b(&r, "log_tankbuster"),
+                    added: b(&r, "log_added"),
                 }),
             });
         }
@@ -407,6 +409,7 @@ impl Canon {
                     ("log_damage_type", log.map(|l| key_of(&l.damage_type)).unwrap_or_default()),
                     ("log_raidwide", log.map(|l| flag(l.raidwide)).unwrap_or_default()),
                     ("log_tankbuster", log.map(|l| flag(l.tankbuster)).unwrap_or_default()),
+                    ("log_added", log.map(|l| flag(l.added)).unwrap_or_default()),
                 ])
             })
             .collect();
@@ -718,7 +721,7 @@ mod tests {
         p
     }
 
-    /// ログの値の控えも往復する。人が足してからログと結べた攻撃は、名前の控えが空。控えのないものは、ないまま
+    /// ログの値の控えも往復する。人が足してからログと結べたことも残る。控えのないものは、ないまま
     #[test]
     fn logged_values_round_trip() {
         let mut p = sample();
@@ -727,7 +730,7 @@ mod tests {
         p.events[0].mark_logged();
         p.events[0].name = "直した名前".into();
         let own = p.add_event("足した", 30.0, DamageType::Unknown);
-        p.event_mut(&own).unwrap().logged = Some(Logged::default());
+        p.event_mut(&own).unwrap().logged = Some(Logged { name: "ログの名前".into(), added: true, ..Default::default() });
         p.add_event("足しただけ", 40.0, DamageType::Unknown);
         let mut c = Canon::default();
         c.write_plan("pa", &p, "");

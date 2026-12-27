@@ -7,21 +7,29 @@ use serde::{Deserialize, Serialize};
 
 use crate::{BossEvent, DamageType, Phase};
 
-/// ログから取り込んだときの値。
-/// 人が足した攻撃がログの攻撃と結べたときは、名前を空にして控える（ログにあったことと、人が足したことの両方が分かる）
+/// ログから取り込んだときの値
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Logged {
+    /// ログでの名前
     pub name: String,
     pub damage_type: DamageType,
     pub raidwide: bool,
     pub tankbuster: bool,
+    /// 人が足した攻撃が、あとからログの攻撃と結べたもの
+    #[serde(default)]
+    pub added: bool,
 }
 
 impl BossEvent {
     /// 今の値を、ログから取り込んだ値として控える（取り込んだ直後に呼ぶ）
     pub fn mark_logged(&mut self) {
-        self.logged =
-            Some(Logged { name: self.name.clone(), damage_type: self.damage_type, raidwide: self.raidwide, tankbuster: self.tankbuster });
+        self.logged = Some(Logged {
+            name: self.name.clone(),
+            damage_type: self.damage_type,
+            raidwide: self.raidwide,
+            tankbuster: self.tankbuster,
+            added: false,
+        });
     }
 
     /// 今の名前か、ログでの名前が `name` か（名前を直しても、ログの同じ攻撃と結べるように）
@@ -31,7 +39,7 @@ impl BossEvent {
 
     /// 人が足した攻撃か。控えを持つ前に取り込んだものは、命中した人数があるのでログのものと分かる
     pub fn added_by_hand(&self) -> bool {
-        self.logged.as_ref().map_or(self.hits.is_none(), |l| l.name.is_empty())
+        self.logged.as_ref().map_or(self.hits.is_none(), |l| l.added)
     }
 
     /// 人が足したか、名前・種類・印を直したか、メモを書いた攻撃か
@@ -44,26 +52,25 @@ impl BossEvent {
 
     /// ログの同じ攻撃 `log` の値に入れ替える。人が直した名前・種類・印と、メモは残す。受ける人は呼ぶ側が決める
     pub(crate) fn take_from_log(&mut self, log: BossEvent) {
-        // 控えがなければ、人が足したものは「何も決めていない」から、前に取り込んだものはログの値から直したとみなす
+        // 控えがなければ、人が足したものは「種類も印も決めていない」から、前に取り込んだものはログの値から直したとみなす
         let mut was = self.logged.take().unwrap_or_else(|| {
+            let name = log.name.clone();
             if self.hits.is_none() {
-                Logged::default()
+                Logged { name, added: true, ..Default::default() }
             } else {
-                Logged { name: log.name.clone(), damage_type: log.damage_type, raidwide: log.raidwide, tankbuster: log.tankbuster }
+                Logged { name, damage_type: log.damage_type, raidwide: log.raidwide, tankbuster: log.tankbuster, added: false }
             }
         });
-        let mut marks = (self.raidwide, self.tankbuster);
-        let mut marks_were = (was.raidwide, was.tankbuster);
         settle(&mut self.name, &mut was.name, &log.name);
         settle(&mut self.damage_type, &mut was.damage_type, &log.damage_type);
-        settle(&mut marks, &mut marks_were, &(log.raidwide, log.tankbuster));
-        (was.raidwide, was.tankbuster) = marks_were;
+        settle(&mut self.raidwide, &mut was.raidwide, &log.raidwide);
+        settle(&mut self.tankbuster, &mut was.tankbuster, &log.tankbuster);
         *self = BossEvent {
             id: std::mem::take(&mut self.id),
             name: std::mem::take(&mut self.name),
             damage_type: self.damage_type,
-            raidwide: marks.0,
-            tankbuster: marks.1,
+            raidwide: self.raidwide,
+            tankbuster: self.tankbuster,
             memo: std::mem::take(&mut self.memo),
             logged: Some(was),
             ..log

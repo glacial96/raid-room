@@ -93,6 +93,36 @@ fn an_added_attack_found_in_one_log_survives_the_next() {
     assert!(p.event(&own).is_some());
 }
 
+/// 手で並べた表にログを当て、そのあと名前を直しても、同じ攻撃と分かる（二重にならず、違うボスとも言わない）
+#[test]
+fn added_attacks_renamed_after_a_swap_are_still_matched() {
+    let mut p = Plan::default();
+    THREE.iter().for_each(|(name, t, _)| {
+        p.add_event(name, *t, DamageType::Magic);
+    });
+    swap(&mut p, log(&THREE));
+    for (i, e) in p.events.iter_mut().enumerate() {
+        e.name = format!("直した{i}");
+    }
+    assert_ne!(same_boss(&p, &late()), Some(false));
+    for log in [log(&THREE), late()] {
+        assert_eq!(swap(&mut p, log), Replaced::default());
+        assert_eq!(p.events.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["直した0", "直した1", "直した2"]);
+    }
+    assert_eq!(swap(&mut p, log(&THREE[..1])).kept, 2, "足したものなのも忘れない");
+}
+
+/// 片方の印だけ直したら、もう片方は新しいログの値になる
+#[test]
+fn each_mark_is_kept_on_its_own() {
+    let mut p = log(&THREE);
+    p.events[1].tankbuster = true;
+    let mut raidwide = THREE;
+    raidwide[1].2 = true;
+    swap(&mut p, log(&raidwide));
+    assert_eq!((p.events[1].raidwide, p.events[1].tankbuster), (true, true));
+}
+
 /// 控えを持つ前に取り込んだ軽減表は、どこを直したか分からないので、軽減表の値を残す
 #[test]
 fn plans_from_before_the_record_keep_their_values() {
