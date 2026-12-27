@@ -12,8 +12,8 @@ use super::*;
 pub(super) const ROOM: &str = "部屋";
 pub(super) const MEMBERS: &str = "メンバー";
 const MINE: &str = "自分に関わるもの";
-/// 畳んでいるときに出す行の数
-const FOLDED: usize = 8;
+/// 畳んでいるときに、見出しごとに出す行の数（自分に関わるもの、ほか）。変わったところが多い軽減表があっても、日程まで見えるように
+const FOLDED: (usize, usize) = (8, 4);
 
 /// 変わったもの1つと、どこのことか（軽減表の名前・「日程」・「メンバー」・「部屋」）
 #[derive(Clone, PartialEq)]
@@ -94,17 +94,16 @@ pub(super) fn gather(changes: Vec<Told>) -> Vec<Told> {
     let twice = |t: &Told| {
         let same = |x: &&Told| {
             let (a, b) = (&x.change, &t.change);
-            x.place != t.place && (&a.what, &a.subject, &a.from, &a.to) == (&b.what, &b.subject, &b.from, &b.to)
+            x.place != t.place && a == b
         };
-        t.change.skill.is_none() && !t.change.who.is_empty() && changes.iter().any(|x| same(&x))
+        t.change.member && changes.iter().any(|x| same(&x))
     };
     let mut out: Vec<Told> = Vec::new();
     let mut people: Vec<Told> = Vec::new();
     for t in &changes {
         let t = if t.place == MEMBERS || twice(t) { Told { place: MEMBERS.into(), ..t.clone() } } else { t.clone() };
         let list = if t.place == MEMBERS { &mut people } else { &mut out };
-        let key = |c: &Change| (c.what.clone(), c.subject.clone(), c.from.clone(), c.to.clone());
-        if t.place != MEMBERS || list.iter().all(|x| key(&x.change) != key(&t.change)) {
+        if t.place != MEMBERS || list.iter().all(|x| x.change != t.change) {
             list.push(t);
         }
     }
@@ -129,8 +128,13 @@ fn groups<'a>(changes: &'a [Told], me: Option<&str>) -> Vec<(&'a str, Vec<&'a To
     out
 }
 
+/// 畳むときに、見出しに出す行の数
+fn folded(title: &str) -> usize {
+    if title == MINE { FOLDED.0 } else { FOLDED.1 }
+}
+
 /// 気をつけること。1行目は起きたこと、2行目からはなくなったメモなどの中身
-pub(super) fn warning_row(text: &str) -> Div {
+fn warning_row(text: &str) -> Div {
     let mut lines = text.lines().map(str::to_string);
     let text = div().flex_1().min_w_0().flex().flex_col().gap_0p5().child(lines.next().unwrap_or_default());
     div()
@@ -143,11 +147,11 @@ pub(super) fn warning_row(text: &str) -> Div {
 }
 
 impl PlannerView {
-    /// 変わったものの一覧と、前の同期の知らせ
+    /// 気をつけること、変わったものの一覧、前の同期の知らせ
     pub(super) fn render_news(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let news = &self.sheets.news;
-        let limit = if news.all { usize::MAX } else { FOLDED };
-        let hidden = news.changes.len().saturating_sub(limit);
+        let more = groups(&news.changes, self.my_name()).iter().map(|g| g.1.len().saturating_sub(folded(g.0))).sum::<usize>();
+        let hidden = if news.all { 0 } else { more };
         // 毎回出る知らせ（読めない書き込みなど）は、今の知らせにもあれば繰り返さない
         let past_warnings: Vec<&String> = news.past_warnings.iter().filter(|w| !self.sheets.warnings.contains(w)).collect();
         let past = self.sheets.busy.is_none() && !(news.past.is_empty() && past_warnings.is_empty());
@@ -155,7 +159,8 @@ impl PlannerView {
             .flex()
             .flex_col()
             .gap_3()
-            .children(self.render_changes(&news.changes, limit))
+            .children(self.sheets.warnings.iter().map(|w| warning_row(w)))
+            .children(self.render_changes(&news.changes, news.all))
             .when(hidden > 0, |d| {
                 d.child(
                     link("news-all", format!("ほか {hidden}件を見る"))
@@ -178,24 +183,19 @@ impl PlannerView {
                 )
             })
             .when(past && news.past_open, |d| {
-                d.children(past_warnings.into_iter().map(|w| warning_row(w))).children(self.render_changes(&news.past, usize::MAX))
+                d.children(past_warnings.into_iter().map(|w| warning_row(w))).children(self.render_changes(&news.past, true))
             })
     }
 
-    /// 見出しごとの行。`limit` 行まで
-    fn render_changes(&self, changes: &[Told], limit: usize) -> Vec<Div> {
+    /// 見出しごとの行。`all` でなければ畳む
+    fn render_changes(&self, changes: &[Told], all: bool) -> Vec<Div> {
         let groups = groups(changes, self.my_name());
         // 自分に関わるものは、どの軽減表のことか分からないので、いくつもあれば添える
         let several = changes.iter().any(|t| t.place != changes[0].place);
-        let mut left = limit;
         let mut out = Vec::new();
         for (title, rows) in groups {
-            if left == 0 {
-                break;
-            }
             let mine = title == MINE;
-            let shown = rows.len().min(left);
-            left -= shown;
+            let shown = if all { rows.len() } else { rows.len().min(folded(title)) };
             out.push(
                 div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).child(title.to_string())).children(
                     rows[..shown].iter().map(|t| self.change_row(&t.change, mine, (mine && several).then_some(t.place.as_str()))),
@@ -209,7 +209,11 @@ impl PlannerView {
     fn change_row(&self, c: &Change, mine: bool, place: Option<&str>) -> Div {
         let dim = |s: &str| div().text_color(text_dim()).child(s.to_string());
         let skill = c.skill.as_ref().filter(|_| mine).and_then(|id| self.skills.latest().get(id));
-        let subject = if mine || c.owner.is_empty() { c.subject.clone() } else { format!("{} {}", c.owner, c.subject) };
+        let subject = if c.owner.is_empty() || (mine && self.my_name() == Some(c.owner.as_str())) {
+            c.subject.clone()
+        } else {
+            format!("{} {}", c.owner, c.subject)
+        };
         let arrow = c.from.is_some() && c.to.is_some();
         let body = div()
             .flex_1()

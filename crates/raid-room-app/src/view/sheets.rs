@@ -1,6 +1,6 @@
 //! 部屋（Google スプレッドシート）の同期と、そのパネル。部屋に入る・作るのは [`super::room`]
 
-use super::sync_news::{MEMBERS, News, ROOM, Told, warning_row};
+use super::sync_news::{MEMBERS, News, ROOM, Told};
 use super::*;
 
 /// スプレッドシートの処理中の操作
@@ -62,7 +62,10 @@ impl SheetPanel {
     /// 同期を始める。今の知らせは「前の同期の知らせ」にして、読み返せるようにする
     pub(super) fn start_sync(&mut self) {
         self.msg = None;
-        self.news.shelve(std::mem::take(&mut self.warnings));
+        // 選んでもらうために止まっていた同期の続きなら、済んだ分の知らせに足す
+        if !matches!(self.confirm, Some(SheetConfirm::Conflicts { .. })) {
+            self.news.shelve(std::mem::take(&mut self.warnings));
+        }
         self.unread = false;
     }
 
@@ -74,8 +77,10 @@ impl SheetPanel {
 
     /// 別の部屋に移った: 前の部屋の同期についてのものを何も残さない
     pub(super) fn forget(&mut self) {
-        self.start_sync();
+        self.msg = None;
+        self.warnings.clear();
         self.news = News::default();
+        self.unread = false;
         self.clear_confirm();
     }
 }
@@ -108,6 +113,8 @@ struct Taken {
     /// 変わったもの（場所の名前と一緒に）
     changes: Vec<Told>,
     warnings: Vec<String>,
+    /// 同期に出したときの、部屋の人（アプリで直した名前で）
+    seen: Vec<raid_room_core::Person>,
     /// 同期のあとの部屋の人
     people: Vec<raid_room_core::Person>,
     late: people::Late,
@@ -336,7 +343,9 @@ impl PlannerView {
         // 打ちかけの名前や時刻などを、取り込みで入れ直して消さないように
         self.commit_inputs(cx);
         let here = sent.sheet == self.room_id;
-        let mut taken = Taken { people: r.people.clone().unwrap_or_default(), ..Default::default() };
+        let then = if here { self.room.people.clone() } else { self.storage.load_room(&sent.sheet).people };
+        let seen = raid_room_core::with_names(&then, &sent.names);
+        let mut taken = Taken { people: r.people.clone().unwrap_or_default(), seen, ..Default::default() };
         let several = sent.plans.len().max(r.plans.len()) > 1;
         let (mut ok, joined) = (true, sent.plans.is_empty());
         let got_plans = !r.plans.is_empty();
@@ -358,13 +367,11 @@ impl PlannerView {
         let old_people = if here { self.shown_people() } else { Vec::new() };
         let mut room = if here { std::mem::take(&mut self.room) } else { self.storage.load_room(&sent.sheet) };
         room.removed.retain(|x| !r.removed.contains(&x.id) && !r.kept.iter().any(|k| k.0 == x.id));
-        if room.new_title.as_ref() == Some(&r.title) {
-            room.new_title = None;
-        }
+        let my_title = room.new_title.take_if(|t| *t == r.title).is_some();
         if let Some(theirs) = r.replaced_title.filter(|t| *t != room.title && *t != r.title) {
             taken.warn("", [format!("部屋の名前は、ほかの人が「{theirs}」に変えていました。「{}」にそろえました", r.title)]);
         }
-        if room.new_title.is_none() && !room.title.is_empty() && room.title != r.title {
+        if !my_title && room.new_title.is_none() && !room.title.is_empty() && room.title != r.title {
             taken.tell(ROOM, vec![sync_news::renamed(&room.title, &r.title)]);
         }
         room.title = r.title;
@@ -442,8 +449,13 @@ impl PlannerView {
         }
 
         // 初めて入った部屋は、全部が新しいので並べない
-        self.sheets.news.changes = if joined { Vec::new() } else { sync_news::gather(taken.changes) };
-        self.sheets.warnings = taken.warnings;
+        let told = std::mem::take(&mut self.sheets.news.changes);
+        self.sheets.news.changes = if joined { Vec::new() } else { sync_news::gather([told, taken.changes].concat()) };
+        for w in taken.warnings {
+            if !self.sheets.warnings.contains(&w) {
+                self.sheets.warnings.push(w);
+            }
+        }
         if ok && r.stop.is_none() {
             self.sheets.msg = Some("同期しました。".into());
         }
@@ -525,7 +537,10 @@ impl PlannerView {
         let mut was = None;
         let merged = match (sent, self.storage.load_plan_file(&id)) {
             (Some(s), Some(mut now)) => {
-                was = Some(now.clone());
+                // 開いていない軽減表の名前は、アプリで直しても、同期するまで前のまま
+                let mut before = now.clone();
+                before.follow_people(&taken.seen);
+                was = Some(before);
                 let mut from = s.plan.clone();
                 taken.late.give_ids(&mut from, &mut now, &r.plan, &taken.people);
                 raid_room_sheets::rebase_plan(&self.skills, &from, &now, &r.plan)
@@ -613,9 +628,9 @@ impl PlannerView {
         // 1. ログイン（必要なときだけ）
         match auth_ui {
             AuthUi::Missing(label) => {
-                return panel.child(div().text_xs().text_color(text_dim()).child(label));
+                return panel.child(div().text_xs().text_color(text_dim()).child(label)).child(self.render_news(cx));
             }
-            AuthUi::LoggedIn(false) => return panel.child(self.render_google_login(cx)),
+            AuthUi::LoggedIn(false) => return panel.child(self.render_google_login(cx)).child(self.render_news(cx)),
             AuthUi::LoggedIn(true) | AuthUi::NoLogin => {}
         }
         let syncing = busy == Some(SheetBusy::Sync);
@@ -648,7 +663,7 @@ impl PlannerView {
         if self.room_dirty() && !syncing && self.sheets.confirm.is_none() {
             panel = panel.child(div().text_xs().text_color(warn()).child("まだ同期していない変更があります"));
         }
-        panel.children(self.sheets.warnings.iter().map(|w| warning_row(w))).child(self.render_news(cx))
+        panel.child(self.render_news(cx))
     }
 }
 

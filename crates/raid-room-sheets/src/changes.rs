@@ -27,6 +27,8 @@ pub struct Change {
     pub skill: Option<String>,
     /// 関わる人の名前（「自分に関わるもの」を先に出すため）
     pub who: Vec<String>,
+    /// 部屋の人のこと（名前・ジョブなど）。どの軽減表でも同じなら、1つにまとめてよい
+    pub member: bool,
 }
 
 impl Change {
@@ -86,7 +88,7 @@ pub fn plan_changes(before: &Plan, after: &Plan, book: &SkillBook) -> Vec<Change
     let before = &with_ids_of(before, after);
     let cx = Diff { before, after, book };
     let mut out = cx.plan();
-    out.extend(cx.members());
+    out.extend(cx.members().into_iter().map(|c| Change { member: true, ..c }));
     out.extend(cx.phases());
     let (placements, along) = cx.placements();
     out.extend(cx.events(&along));
@@ -306,6 +308,7 @@ impl Diff<'_> {
     fn events(&self, along: &HashMap<String, Along>) -> Vec<Change> {
         let mut out = Vec::new();
         let none = Along::default();
+        let people = |names: &[String]| names.iter().collect::<BTreeSet<_>>().into_iter().cloned().collect::<Vec<_>>().join("・");
         let kind = |e: &BossEvent| match (e.raidwide, e.tankbuster) {
             (true, true) => "全体・T強",
             (true, false) => "全体",
@@ -335,7 +338,7 @@ impl Diff<'_> {
             };
             let row = |what: &str| Change::new(what, event_place(now)).who(who());
             if !same_time(e.time, now.time) {
-                let with_it = if with.moved.is_empty() { String::new() } else { format!("軽減 {}件も一緒に", with.moved.len()) };
+                let with_it = if with.moved.is_empty() { String::new() } else { format!("{} の軽減も一緒に", people(&with.moved)) };
                 let row = Change { subject: event_name(now), ..row("時刻") }.values(format_time(e.time), format_time(now.time));
                 out.push(row.detail(with_it).who(with.moved.iter().cloned()));
             }
@@ -376,7 +379,10 @@ impl Diff<'_> {
             ];
             out.extend(self.rest(json(e), json(now), &told, &row("")));
         }
-        out.extend(self.after.events.iter().filter(|e| self.before.event(&e.id).is_none()).map(|e| Change::new(ADDED, event_place(e))));
+        for e in self.after.events.iter().filter(|e| self.before.event(&e.id).is_none()) {
+            let to = e.takers.iter().map(|t| self.name(t));
+            out.push(Change::new(ADDED, event_place(e)).who(to));
+        }
         out
     }
 
@@ -391,7 +397,7 @@ impl Diff<'_> {
         let row = |what: &str, p: &Placement| Change {
             owner: self.name(&p.member_id),
             skill: Some(p.skill_id.clone()),
-            who: self.names(&p.member_id),
+            who: std::iter::once(&p.member_id).chain(&p.target).flat_map(|m| self.names(m)).collect(),
             ..Change::new(what, self.skill(&p.skill_id))
         };
         for p in &self.before.placements {
@@ -444,7 +450,8 @@ impl Diff<'_> {
             }
         }
         for p in self.after.placements.iter().filter(|p| self.before.placement(&p.id).is_none()) {
-            out.push((p.time, Change { to: Some(place(self.after, p)), ..row(ADDED, p) }));
+            let aim = p.target.as_ref().filter(|t| **t != p.member_id).map_or_else(String::new, |t| format!("対象 {}", self.name(t)));
+            out.push((p.time, Change { to: Some(place(self.after, p)), ..row(ADDED, p) }.detail(aim)));
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         (out.into_iter().map(|x| x.1).collect(), along)
@@ -602,6 +609,7 @@ pub fn people_changes(before: &[Person], after: &[Person]) -> Vec<Change> {
     for p in after.iter().filter(|p| !p.is_blank() && find(before, p).is_none()) {
         out.push(Change::new(ADDED, &p.name).detail(&p.job).who([p.name.clone()]));
     }
+    out.iter_mut().for_each(|c| c.member = true);
     out
 }
 

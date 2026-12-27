@@ -89,7 +89,7 @@ fn every_field_that_changes_is_told() {
     }
 }
 
-/// 攻撃を動かすと1行。一緒に動いた軽減は件数だけで、使う人には「自分に関わるもの」になる
+/// 攻撃を動かすと1行。一緒に動いた軽減は使う人だけで、使う人には「自分に関わるもの」になる
 #[test]
 fn a_skill_that_only_followed_its_attack_is_counted() {
     let mut a = plan();
@@ -98,7 +98,7 @@ fn a_skill_that_only_followed_its_attack_is_counted() {
     a.add_placement("m2", "whm_temperance", 97.0);
     let mut b = a.clone();
     b.move_event(&big, 115.0);
-    assert_eq!(texts(&a, &b), ["時刻 大技 1:45 → 1:55 軽減 1件も一緒に"]);
+    assert_eq!(texts(&a, &b), ["時刻 大技 1:45 → 1:55 MT の軽減も一緒に"]);
     assert_eq!(plan_changes(&a, &b, SkillLibrary::bundled().latest())[0].who, ["MT"]);
     // 攻撃だけが動いて軽減が残ったら、軽減も1行
     let mut c = a.clone();
