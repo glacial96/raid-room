@@ -70,6 +70,22 @@ impl Plan {
         self.replace_member_ids(&|id| ids.get(id).cloned());
     }
 
+    /// 取り込んだばかりのプランの、攻撃・割り当て・フェーズの ID を付け直す（取り込みは毎回 `e1` から数える）。
+    /// 置き換える前のプランと同じ ID が残ると、同期が「同じ攻撃を直した」と読み、メンバーのメモが違う攻撃に付く。
+    /// 呼ぶ前に、`id_salt` を取り込みごとに違うものにする（「元に戻す」で `next_id` が戻っても、前の取り込みと重ならないように）。
+    /// コメントの付け先は直さない（取り込んだばかりのプランにはない）
+    pub fn renew_items(&mut self) {
+        for i in 0..self.events.len() {
+            self.events[i].id = self.new_id("e");
+        }
+        for i in 0..self.placements.len() {
+            self.placements[i].id = self.new_id("p");
+        }
+        for i in 0..self.phases.len() {
+            self.phases[i].id = self.new_id("ph");
+        }
+    }
+
     /// 枠の名前を、入っている部屋の人の今の名前にそろえる。変えたら true。
     /// 枠に入っているのがだれかは ID で決まり、名前は部屋の人のもの（軽減表の枠の名前は、その写し）。
     /// まだ ID のない枠（同期する前に足した枠）は、同じ名前の人がいて、ほかの枠に入っていなければ、その人にする
@@ -222,6 +238,26 @@ mod tests {
 
     fn s(list: &[(&str, &str)]) -> Vec<(String, String)> {
         list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    #[test]
+    fn an_imported_plan_gets_ids_of_its_own() {
+        let imported = || {
+            let mut p = blank_plan(4, "7.0");
+            p.add_event("攻撃", 10.0, crate::DamageType::Magic);
+            p.add_placement("m1", "reprisal", 9.0);
+            let id = p.new_id("ph");
+            p.phases.push(crate::Phase { id, name: "P1".into(), start: 0.0 });
+            p
+        };
+        let ids = |p: &Plan| [p.events[0].id.clone(), p.placements[0].id.clone(), p.phases[0].id.clone()];
+        let (old, mut a, mut b) = (imported(), imported().with_id_salt("a"), imported().with_id_salt("b"));
+        a.renew_items();
+        b.renew_items();
+        for (x, y) in [(&old, &a), (&old, &b), (&a, &b)] {
+            assert!(ids(x).iter().all(|id| !ids(y).contains(id)), "{:?} {:?}", ids(x), ids(y));
+        }
+        assert_eq!((a.events[0].name.as_str(), a.placements[0].member_id.as_str()), ("攻撃", "m1"));
     }
 
     #[test]
