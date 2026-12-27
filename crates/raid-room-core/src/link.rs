@@ -9,7 +9,7 @@ use crate::skill::{Skill, SkillBook};
 /// 攻撃に重ねて置いたとみなす秒数（前後とも）
 const OVERLAP: f32 = 1.0;
 /// 攻撃に合わせて足すとき、攻撃の何秒前に置くか
-const LEAD: f32 = 1.0;
+pub const LEAD: f32 = 1.0;
 /// 時刻を同じとみなす幅
 const EPS: f32 = 0.05;
 

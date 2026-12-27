@@ -185,8 +185,14 @@ impl PlannerView {
     pub(super) fn move_by(&mut self, what: &Selection, delta: f32, cx: &mut Context<Self>) {
         match what.clone() {
             Selection::Placement(id) => {
-                let Some(time) = self.plan.placement(&id).map(|p| p.time + delta) else { return };
-                self.plan.move_placement(&self.book, &id, time);
+                let Some((time, link)) = self.plan.placement(&id).map(|p| (p.time, p.event.clone())) else { return };
+                let going = self.nudge.take().filter(|n| n.id == id && n.after == (time, link.clone()));
+                let start = going.map_or(link, |n| n.start).filter(|e| self.plan.event(e).is_some());
+                if let Some(p) = self.plan.placement_mut(&id) {
+                    p.event = start.clone();
+                }
+                self.plan.move_placement(&self.book, &id, time + delta);
+                self.nudge = self.plan.placement(&id).map(|p| Nudge { id, start, after: (p.time, p.event.clone()) });
                 self.changed(cx);
             }
             Selection::Event(id) => {

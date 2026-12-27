@@ -193,6 +193,15 @@ struct Drag {
     moved: bool,
 }
 
+/// 矢印で動かしているスキル。1回押すごとに決め直すと、通っただけの攻撃に結び付くので、動かし始めの結び付きを覚えておく
+struct Nudge {
+    id: String,
+    /// 動かし始めの結び付き
+    start: Option<String>,
+    /// 前に押したあとの時刻と結び付き（ほかの操作で変わっていたら、動かし始めからにする）
+    after: (f32, Option<String>),
+}
+
 pub struct PlannerView {
     plan: Plan,
     /// スキル定義（パッチごと）
@@ -217,6 +226,7 @@ pub struct PlannerView {
     history: history::History,
     selection: Selection,
     drag: Option<Drag>,
+    nudge: Option<Nudge>,
     /// テーマ・表示モード（保存される）
     ui: UiSettings,
     /// 横スクロールバーをドラッグ中なら、つまみの左端からつかんだ位置までの幅
@@ -419,6 +429,7 @@ impl PlannerView {
             board: board::Board::new(),
             selection: Selection::None,
             drag: None,
+            nudge: None,
             ui,
             hbar_drag: None,
             icons_ready: HashSet::new(),

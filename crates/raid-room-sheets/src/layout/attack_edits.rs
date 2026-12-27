@@ -1,6 +1,7 @@
 //! 軽減表の攻撃の行と、足したチェックの、人の編集をプランに当てる（docs/specs/sheet-sync.md の 5.2）。
 
 use super::*;
+use raid_room_core::LEAD;
 
 /// 足す攻撃（書かれていた行, 名前, 時刻, 区分, 種類, 区分と種類の欄の写し, チェックもあるか）
 pub(super) type NewEvent = (usize, String, f32, (bool, bool), DamageType, Vec<(String, String)>, bool);
@@ -36,7 +37,7 @@ impl EventEdit {
 
 /// 消した攻撃の行に足したチェックを置く時刻（攻撃があるときは `Plan::lead_time`）
 pub(super) fn before(t: f32) -> f32 {
-    t - 1.0
+    t - LEAD
 }
 
 /// 攻撃の直しを当てる。動かした攻撃の時刻（前, 後）を `memo_moves` に足す
@@ -142,7 +143,8 @@ pub(super) fn add_checks(plan: &mut Plan, adds: Vec<Add>, row_events: &HashMap<u
         };
         // もう一度当てたときに二重に足さない（同じ攻撃に結び付けたものは、前の攻撃が動いて置く時刻が変わっていても同じもの）
         let event = event.map(|e| e.id.clone());
-        let same = |p: &raid_room_core::Placement| (p.time - t).abs() < if event.is_some() && p.event == event { 1.05 } else { 0.05 };
+        let same =
+            |p: &raid_room_core::Placement| (p.time - t).abs() < if event.is_some() && p.event == event { LEAD + 0.05 } else { 0.05 };
         if !plan.placements.iter().any(|p| p.member_id == m && p.skill_id == sk && same(p)) {
             let id = match &event {
                 Some(e) => plan.add_placement_for(&m, &sk, e).unwrap_or_default(),
