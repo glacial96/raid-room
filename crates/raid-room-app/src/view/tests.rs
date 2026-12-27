@@ -2574,16 +2574,17 @@ fn importing_does_not_write_typed_text_into_the_new_plan(cx: &mut TestAppContext
     })
     .unwrap();
     frame(cx, window);
-    let e1 = |cx: &mut TestAppContext| {
+    let first = |cx: &mut TestAppContext| {
         view.read_with(cx, |v, _| {
-            let e = v.plan.event("e1").unwrap();
+            let e = &v.plan.events[0];
             (e.name.clone(), e.time)
         })
     };
-    assert_eq!(e1(cx), ("別の攻撃".into(), 20.0));
+    assert_eq!(first(cx), ("別の攻撃".into(), 20.0));
     // 元に戻すと、書いたものは前のプランに入っている
     view.update(cx, |v, cx| v.undo(cx));
-    assert_eq!(e1(cx), ("書きかけ".into(), 44.0));
+    let e1 = view.read_with(cx, |v, _| v.plan.event("e1").map(|e| (e.name.clone(), e.time)));
+    assert_eq!(e1, Some(("書きかけ".into(), 44.0)));
 }
 
 /// 同期などでプランが入れ替わっても、同じ攻撃に打ちかけた時刻は残る
