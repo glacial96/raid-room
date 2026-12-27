@@ -2813,7 +2813,52 @@ fn a_failed_save_is_told(cx: &mut TestAppContext) {
         broken(true);
         v.undo(cx);
         assert!(v.status.contains("保存に失敗"), "{}", v.status);
+        // 日程と軽減表が両方だめなら、両方を1度に知らせる
+        v.cycle_reply(&v.room.schedule.sessions[0].id.clone(), "MT", cx);
+        assert!(!v.ready_to_close(cx));
+        assert!(v.status.contains("軽減表をまだ保存できていません") && v.status.contains("日程とメンバーを"), "{}", v.status);
+        assert!(v.ready_to_close(cx));
+        broken(false);
+        assert!(v.ready_to_close(cx) && !v.unsaved && !v.room_unsaved);
     });
+}
+
+/// 書きかけのファイルに読めないものがあっても、ほかの書きかけは戻り、読めないものもそのまま残る。
+/// 書きかけを保存できないときは、1度は閉じずに知らせる
+#[gpui_kit::test]
+fn unreadable_drafts_are_kept(cx: &mut TestAppContext) {
+    use raid_room_store::{Area, Store as _};
+    let store = std::sync::Arc::new(FailingStore::default());
+    let mut start = Startup::offline(small_plan());
+    start.storage = raid_room_store::Storage::new(store.clone());
+    let again = || Startup { storage: raid_room_store::Storage::new(store.clone()), ..Startup::offline(small_plan()) };
+    start.storage.save_plan_file("test", &small_plan()).unwrap();
+    let known = serde_json::json!({"plan": "test", "target": {"type": "event", "id": "e1"}, "mode": "new", "body": "散開は"});
+    let newer = serde_json::json!({"plan": "test", "target": {"type": "phase", "id": "p1"}, "mode": "new", "body": "先の版"});
+    start.storage.save_comment_drafts(&[newer.clone(), known.clone()]).unwrap();
+    let (window, view) = open_with(cx, start);
+    view.update(cx, |v, _| v.selection = Selection::Event("e1".into()));
+    frame(cx, window);
+    let value = |v: &PlannerView, cx: &gpui::App| v.comments.input.read(cx).value().to_string();
+    assert_eq!(view.read_with(cx, |v, cx| value(v, cx)), "散開は");
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value("散開は北", w, cx)));
+    })
+    .unwrap();
+    view.update(cx, |v, cx| {
+        store.broken.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(!v.ready_to_close(cx) && v.status.contains("書きかけのコメントを保存できませんでした"), "{}", v.status);
+        store.broken.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(v.ready_to_close(cx));
+        let mut now = known.clone();
+        now["body"] = "散開は北".into();
+        assert_eq!(v.storage.comment_drafts(), [newer.clone(), now]);
+    });
+    // ファイルごと読めないときは、写しを残す
+    store.write(Area::Data, "drafts.json", "[{".as_bytes()).unwrap();
+    let (_window, view) = open_with(cx, again());
+    assert!(view.update(cx, |v, cx| v.ready_to_close(cx)));
+    assert_eq!(store.read(Area::Data, "drafts.json.unreadable").as_deref(), Some("[{".as_bytes()));
 }
 
 /// 攻撃を消すと、付いていたコメントの数を知らせる。付いていなければ何も出さない

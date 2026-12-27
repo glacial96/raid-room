@@ -4,6 +4,7 @@ use super::*;
 
 /// コメント欄の入力の使い道
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum CommentMode {
     New,
     /// このコメントに返信する
@@ -23,13 +24,38 @@ impl CommentMode {
     }
 }
 
-/// 書きかけ（プランの ID と対象、使い道、本文）
-pub(super) type Draft = ((String, CommentTarget), CommentMode, String);
+/// 書きかけ。`drafts.json` に1件ずつ保存する（項目を足すときは `#[serde(default)]`）
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct Draft {
+    /// 軽減表の ID
+    plan: String,
+    target: CommentTarget,
+    mode: CommentMode,
+    body: String,
+}
+
+impl Draft {
+    fn is_for(&self, (plan, target): &(String, CommentTarget)) -> bool {
+        self.plan == *plan && self.target == *target
+    }
+}
 
 /// 前に閉じたときの書きかけ。消した軽減表のものは除く
 pub(super) fn kept_drafts(storage: &raid_room_store::Storage) -> Vec<Draft> {
-    let all: Vec<Draft> = storage.comment_drafts().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    all.into_iter().filter(|d| storage.plan_file_text(&d.0.0).is_some()).collect()
+    read_drafts(storage).0
+}
+
+/// 保存してある書きかけと、このアプリでは読めないもの（新しい版が書いたなど。保存し直すときに、そのまま残す）
+fn read_drafts(storage: &raid_room_store::Storage) -> (Vec<Draft>, Vec<serde_json::Value>) {
+    let (mut drafts, mut unknown) = (Vec::new(), Vec::new());
+    for v in storage.comment_drafts() {
+        match serde_json::from_value::<Draft>(v.clone()) {
+            Ok(d) if storage.plan_file_text(&d.plan).is_some() => drafts.push(d),
+            Ok(_) => {}
+            Err(_) => unknown.push(v),
+        }
+    }
+    (drafts, unknown)
 }
 
 /// コメントの入力欄と、ほかの対象に書きかけたもの
@@ -73,13 +99,14 @@ impl PlannerView {
     /// 同期で付ける先（枠・スキル・攻撃）がなくなった書きかけを、プラン全体のコメントの書きかけに移す。移した数を返す
     pub(super) fn rehome_drafts(&mut self, cx: &App) -> usize {
         let plan = &self.plan;
-        let gone = |(id, target): &(String, CommentTarget)| *id == self.plan_id && !plan.has_target(target);
+        let gone = |id: &str, target: &CommentTarget| *id == self.plan_id && !plan.has_target(target);
         let mut moved = 0;
         let writing = !self.comments.input.read(cx).value().trim().is_empty();
-        let now = std::iter::once((&mut self.comments.owner, &mut self.comments.mode, writing));
-        for (owner, mode, written) in now.chain(self.comments.drafts.iter_mut().map(|(o, m, _)| (o, m, true))) {
-            if written && gone(owner) {
-                owner.1 = CommentTarget::Plan;
+        let (id, target) = &mut self.comments.owner;
+        let now = std::iter::once((&*id, target, &mut self.comments.mode, writing));
+        for (id, target, mode, written) in now.chain(self.comments.drafts.iter_mut().map(|d| (&d.plan, &mut d.target, &mut d.mode, true))) {
+            if written && gone(id, target) {
+                *target = CommentTarget::Plan;
                 *mode = CommentMode::New;
                 moved += 1;
             }
@@ -101,7 +128,8 @@ impl PlannerView {
             }
             _ => false,
         };
-        (!body.trim().is_empty() && !untouched).then(|| (self.comments.owner.clone(), self.comments.mode.clone(), body))
+        let (plan, target) = self.comments.owner.clone();
+        (!body.trim().is_empty() && !untouched).then(|| Draft { plan, target, mode: self.comments.mode.clone(), body })
     }
 
     /// 入力欄の書きかけを取っておく
@@ -110,26 +138,28 @@ impl PlannerView {
         self.comments.drafts.extend(draft);
     }
 
-    /// 閉じる前に、書きかけを保存する。次に開いたとき、同じところに続きが出る
-    pub(super) fn keep_drafts(&mut self, cx: &App) {
+    /// 閉じる前に、書きかけを保存する。次に開いたとき、同じところに続きが出る。書けなければ理由
+    pub(super) fn keep_drafts(&mut self, cx: &App) -> Result<(), String> {
         let mine: Vec<Draft> = self.comments.drafts.iter().cloned().chain(self.draft_now(cx)).collect();
         // ほかのウィンドウが、このウィンドウを開いたあとに残したもの
-        let mut all = kept_drafts(&self.storage);
+        let (mut all, mut values) = read_drafts(&self.storage);
         all.retain(|d| !self.comments.loaded.contains(d) && !mine.contains(d));
         all.extend(mine.iter().cloned());
-        if let Ok(text) = serde_json::to_string(&all) {
-            self.storage.save_comment_drafts(&text);
+        for d in &all {
+            values.push(serde_json::to_value(d).map_err(|e| e.to_string())?);
         }
+        self.storage.save_comment_drafts(&values)?;
         self.comments.loaded = mine;
+        Ok(())
     }
 
     /// 返信か書き直しを始める。それまでの書きかけは取っておき、前に同じことをしかけていれば続きから
     fn start_comment(&mut self, mode: CommentMode, window: &mut Window, cx: &mut Context<Self>) {
         if self.effective_comment_mode() != mode {
             self.stash_comment(cx);
-            let kept = self.comments.drafts.iter().rposition(|d| d.0 == self.comments.owner && d.1 == mode);
+            let kept = self.comments.drafts.iter().rposition(|d| d.is_for(&self.comments.owner) && d.mode == mode);
             let body = match (kept, &mode) {
-                (Some(i), _) => self.comments.drafts.remove(i).2,
+                (Some(i), _) => self.comments.drafts.remove(i).body,
                 (None, CommentMode::Edit(id)) => {
                     self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default()
                 }
@@ -143,9 +173,9 @@ impl PlannerView {
 
     /// 今の入力を終えて（送った・やめた・対象が変わった）、今の対象でいちばん新しい書きかけに戻る
     fn resume_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (mode, body) = match self.comments.drafts.iter().rposition(|d| d.0 == self.comments.owner) {
+        let (mode, body) = match self.comments.drafts.iter().rposition(|d| d.is_for(&self.comments.owner)) {
             Some(i) => {
-                let (_, mode, body) = self.comments.drafts.remove(i);
+                let Draft { mode, body, .. } = self.comments.drafts.remove(i);
                 (mode, body)
             }
             None => (CommentMode::New, String::new()),

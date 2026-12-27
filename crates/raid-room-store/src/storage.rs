@@ -217,13 +217,23 @@ impl Storage {
         self.store.write(Area::Data, &room_key(id), json.as_bytes())
     }
 
-    /// 閉じたときに書きかけだったコメント（形は画面の側で決める）
-    pub fn comment_drafts(&self) -> Option<String> {
-        self.store.read_text(Area::Data, DRAFTS_KEY)
+    /// 閉じたときに書きかけだったコメント（1件ずつの形は画面の側で決める）。
+    /// ファイルごと読めないときは、次の保存で消えないよう、別の名前に写しておく
+    pub fn comment_drafts(&self) -> Vec<serde_json::Value> {
+        let Some(text) = self.store.read_text(Area::Data, DRAFTS_KEY) else { return Vec::new() };
+        serde_json::from_str(&text).unwrap_or_else(|_| {
+            let _ = self.store.write(Area::Data, &format!("{DRAFTS_KEY}.unreadable"), text.as_bytes());
+            Vec::new()
+        })
     }
 
-    pub fn save_comment_drafts(&self, text: &str) {
-        let _ = self.store.write(Area::Data, DRAFTS_KEY, text.as_bytes());
+    /// 書きかけを保存する。変わっていなければ書かない
+    pub fn save_comment_drafts(&self, drafts: &[serde_json::Value]) -> Result<(), String> {
+        if self.comment_drafts() == drafts {
+            return Ok(());
+        }
+        let text = serde_json::to_string(drafts).map_err(|e| e.to_string())?;
+        self.store.write(Area::Data, DRAFTS_KEY, text.as_bytes())
     }
 }
 
