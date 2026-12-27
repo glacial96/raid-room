@@ -50,13 +50,13 @@ pub fn reply_text(r: &Reply) -> String {
 }
 
 /// 答えのセルを読む。空なら Some(None)、読めなければ None。
-/// 英字の o・x は、英単語の頭文字（「OK」「OFF」）なら印とみなさない（「OFF」が参加になり、文字も欠けるため）
+/// 英字の o・x は、あとに英字があれば印とみなさない（「OFF」「O.K.」「X'mas」が参加・不参加になり、文字も欠けるため）
 pub fn parse_reply(s: &str) -> Option<Option<Reply>> {
     let s = s.trim();
     let Some(first) = s.chars().next() else { return Some(None) };
     let status = Attend::from_mark(&first.to_string())?;
     let rest = &s[first.len_utf8()..];
-    if first.is_ascii_alphabetic() && rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+    if first.is_ascii_alphabetic() && rest.contains(|c: char| c.is_ascii_alphabetic()) {
         return None;
     }
     Some(Some(Reply { status, note: rest.trim().to_string() }))
@@ -473,7 +473,7 @@ mod tests {
     #[test]
     fn an_english_word_is_not_read_as_a_mark() {
         // 「OFF」を参加、「OK」を「○ K」と読まない
-        for s in ["OFF", "off", "OK", "ok！", "OK牧場", "xmas"] {
+        for s in ["OFF", "off", "OK", "ok！", "OK牧場", "xmas", "O.K.", "o k", "X'mas", "X JAPANのライブ"] {
             assert_eq!(parse_reply(s), None, "{s}");
         }
         let read = |s| parse_reply(s).flatten().map(|r| (r.status, r.note));
