@@ -159,7 +159,7 @@ pub(super) fn tell_moved(tab: &'static str, shape: &Shape, now: &Tab, grid: &Gri
         let head = grid.iter().take(shape.head).filter_map(|r| r.get(*c)).map(cell_str).find(|t| !t.is_empty());
         let head = head.map(|t| format!("「{t}」")).unwrap_or_default();
         let to = now.col_now(*c).map(a1_col).unwrap_or_default();
-        out.push(about(tab, format!("途中に足した列{head}を、右の {to}列 に移しました。合計などの式は直してください")));
+        out.push(about(tab, format!("足された列{head}を、右の {to}列 に移しました。合計などの式は直してください")));
     }
     let key = |c: usize| grid.get(shape.key_row).and_then(|r| r.get(c)).map(cell_str).unwrap_or_default();
     let lost = |(r, c, text): &(usize, usize, String)| {
