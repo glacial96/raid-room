@@ -248,12 +248,14 @@ impl PlannerView {
         }
         match mode {
             ImportMode::Replace => {
-                let mut imported = imported;
+                // 前の取り込みと同じ ID にならないように、取り込みごとに違う文字列を付ける
+                let mut imported = imported.with_id_salt(platform::random_token(6));
                 if self.room_sheet().is_some() && self.plan_is_in_room() {
                     // ログの人は、部屋の人の改名でも、部屋から外した人の代わりでもない
                     raid_room_core::name_after_people(&mut imported, &self.room_roster());
                     imported.renew_members(&self.plan);
                 }
+                imported.renew_items();
                 self.review_log = None;
                 self.plan = imported;
                 self.selection = Selection::Import;

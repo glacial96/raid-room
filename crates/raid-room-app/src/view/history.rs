@@ -84,8 +84,10 @@ impl History {
     /// 操作の片側（`from`）からもう片側（`to`）へ移る。`from` には、戻ってくるときのために今のプランを覚える
     fn go(&mut self, from: &mut Rc<Plan>, to: &Rc<Plan>, blocked: bool, now: &Plan) -> Moved {
         *from = Rc::new(now.clone());
-        self.committed = to.clone();
-        Moved { plan: Plan::clone(to), blocked }
+        // ID の番号は戻さない。戻すと、次に足した攻撃が、消えた攻撃と同じ ID になり、そこに書かれたメモが付く
+        let plan = Plan { next_id: to.next_id.max(now.next_id), ..Plan::clone(to) };
+        self.committed = Rc::new(plan.clone());
+        Moved { plan, blocked }
     }
 
     /// 同期でほかの人の変更が入って `now` になった。操作としては積まず、覚えている操作を `now` から順に当て直す。
@@ -183,6 +185,19 @@ mod tests {
         h.undo(&titled("b"));
         h.record(&titled("c"));
         assert!(!h.can_redo(), "新しく変えたら、やり直しは消える");
+    }
+
+    /// 戻したあとに足したものは、消えたものと違う ID になる。戻しただけでは、操作は積まれない
+    #[test]
+    fn ids_are_not_used_again_after_an_undo() {
+        let mut h = History::new(&titled("a"));
+        let mut now = titled("a");
+        let gone = now.add_event("消える攻撃", 10.0, raid_room_core::DamageType::Magic);
+        h.record(&now);
+        now = h.undo(&now).unwrap().plan;
+        h.record(&now);
+        assert!(!h.can_undo() && h.can_redo());
+        assert_ne!(now.add_event("次の攻撃", 10.0, raid_room_core::DamageType::Magic), gone);
     }
 
     /// 同期でほかの人の変更が入ったら、自分の操作で変えたところだけを戻す

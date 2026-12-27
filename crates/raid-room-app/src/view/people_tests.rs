@@ -122,6 +122,33 @@ fn a_log_that_replaces_the_plan_keeps_the_people(cx: &mut TestAppContext) {
     });
 }
 
+/// ログを取り込み直しても、メンバーが前の攻撃に書いたメモは、同じ番号の別の攻撃に付かない
+#[gpui_kit::test]
+fn a_memo_does_not_move_to_another_attack_when_a_log_is_imported_again(cx: &mut TestAppContext) {
+    use raid_room_core::CommentTarget;
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        room_of_three(v);
+        v.apply_import(small_plan(), super::ImportMode::Replace, cx);
+        let before = v.plan.clone();
+        // メンバーが攻撃にメモを書くあいだに、別のログを取り込む
+        let mut theirs = before.clone().with_id_salt("s");
+        theirs.add_comment(CommentTarget::Event(before.events[0].id.clone()), "H1", "散開");
+        let mut log = small_plan();
+        log.events[0].name = "別の攻撃".into();
+        v.apply_import(log.clone(), super::ImportMode::Replace, cx);
+        let (merged, _) = raid_room_sheets::rebase_plan(&v.skills, &before, &v.plan, &theirs).unwrap();
+        assert_eq!(merged.events.len(), log.events.len());
+        assert_eq!(merged.comments.iter().map(|c| (c.body.as_str(), &c.target)).collect::<Vec<_>>(), [("散開", &CommentTarget::Plan)]);
+        // 「元に戻す」のあとに取り込み直しても、前の取り込みと同じ番号にならない
+        let ids = |v: &PlannerView| v.plan.events.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        let second = ids(v);
+        v.undo(cx);
+        v.apply_import(log, super::ImportMode::Replace, cx);
+        assert!(ids(v).iter().all(|id| !second.contains(id)));
+    });
+}
+
 /// 同期を待つあいだに直した「自分」の名前は、取り込んだあとも直したまま。次の同期で書く
 #[gpui_kit::test]
 fn a_name_changed_during_a_sync_is_kept(cx: &mut TestAppContext) {
