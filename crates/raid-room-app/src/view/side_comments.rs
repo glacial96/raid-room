@@ -32,6 +32,9 @@ pub(super) struct Draft {
     target: CommentTarget,
     mode: CommentMode,
     body: String,
+    /// 書き直しで、最後に見た元の本文（`CommentBox::base` と同じ）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
 }
 
 impl Draft {
@@ -63,6 +66,9 @@ pub(super) struct CommentBox {
     pub(super) input: Entity<InputState>,
     /// 入力が、新しいコメント・返信・書き直しのどれか
     mode: CommentMode,
+    /// 書き直しで、最後に見た元の本文。今の本文と違えば、書いているあいだにほかで直されている。
+    /// None は分からない（前の版の書きかけ）
+    base: Option<String>,
     /// 入力がどれのものか（プランの ID と対象）。選び直したら入れ替える
     owner: (String, CommentTarget),
     drafts: Vec<Draft>,
@@ -79,7 +85,15 @@ impl CommentBox {
                 this.submit_comment(window, cx);
             }
         });
-        Self { input, mode: CommentMode::New, owner: (String::new(), CommentTarget::Plan), drafts: loaded.clone(), loaded, _sub: sub }
+        Self {
+            input,
+            mode: CommentMode::New,
+            base: None,
+            owner: (String::new(), CommentTarget::Plan),
+            drafts: loaded.clone(),
+            loaded,
+            _sub: sub,
+        }
     }
 }
 
@@ -101,7 +115,7 @@ impl PlannerView {
         let plan = &self.plan;
         let gone = |id: &str, target: &CommentTarget| *id == self.plan_id && !plan.has_target(target);
         let mut moved = 0;
-        let writing = !self.comments.input.read(cx).value().trim().is_empty();
+        let writing = self.draft_now(cx).is_some();
         let (id, target) = &mut self.comments.owner;
         let now = std::iter::once((&*id, target, &mut self.comments.mode, writing));
         for (id, target, mode, written) in now.chain(self.comments.drafts.iter_mut().map(|d| (&d.plan, &mut d.target, &mut d.mode, true))) {
@@ -121,15 +135,10 @@ impl PlannerView {
     /// 入力欄の書きかけ。手を付けていない書き直しは、元の本文と同じなので数えない
     fn draft_now(&self, cx: &App) -> Option<Draft> {
         let body = self.comments.input.read(cx).value().to_string();
-        let untouched = match &self.comments.mode {
-            // プランを切り替えた直後は、元の本文がもう手元にない
-            CommentMode::Edit(id) if self.comments.owner.0 == self.plan_id => {
-                self.plan.comments.iter().any(|c| &c.id == id && c.body == body)
-            }
-            _ => false,
-        };
+        let base = matches!(self.comments.mode, CommentMode::Edit(_)).then(|| self.comments.base.clone()).flatten();
+        let untouched = base.as_ref() == Some(&body);
         let (plan, target) = self.comments.owner.clone();
-        (!body.trim().is_empty() && !untouched).then(|| Draft { plan, target, mode: self.comments.mode.clone(), body })
+        (!body.trim().is_empty() && !untouched).then(|| Draft { plan, target, mode: self.comments.mode.clone(), body, base })
     }
 
     /// 入力欄の書きかけを取っておく
@@ -158,14 +167,18 @@ impl PlannerView {
         if self.effective_comment_mode() != mode {
             self.stash_comment(cx);
             let kept = self.comments.drafts.iter().rposition(|d| d.is_for(&self.comments.owner) && d.mode == mode);
-            let body = match (kept, &mode) {
-                (Some(i), _) => self.comments.drafts.remove(i).body,
-                (None, CommentMode::Edit(id)) => {
-                    self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default()
+            let (body, base) = match (kept, &mode) {
+                (Some(i), _) => {
+                    let Draft { body, base, .. } = self.comments.drafts.remove(i);
+                    (body, base)
                 }
-                (None, _) => String::new(),
+                (None, CommentMode::Edit(id)) => {
+                    let body = self.plan.comments.iter().find(|c| &c.id == id).map(|c| c.body.clone()).unwrap_or_default();
+                    (body.clone(), Some(body))
+                }
+                (None, _) => (String::new(), None),
             };
-            self.show_comment_input(mode, body, window, cx);
+            self.show_comment_input(mode, body, base, window, cx);
         }
         self.comments.input.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
@@ -173,19 +186,29 @@ impl PlannerView {
 
     /// 今の入力を終えて（送った・やめた・対象が変わった）、今の対象でいちばん新しい書きかけに戻る
     fn resume_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (mode, body) = match self.comments.drafts.iter().rposition(|d| d.is_for(&self.comments.owner)) {
+        let (mode, body, base) = match self.comments.drafts.iter().rposition(|d| d.is_for(&self.comments.owner)) {
             Some(i) => {
-                let Draft { mode, body, .. } = self.comments.drafts.remove(i);
-                (mode, body)
+                let Draft { mode, body, base, .. } = self.comments.drafts.remove(i);
+                (mode, body, base)
             }
-            None => (CommentMode::New, String::new()),
+            None => (CommentMode::New, String::new(), None),
         };
-        self.show_comment_input(mode, body, window, cx);
+        self.show_comment_input(mode, body, base, window, cx);
         cx.notify();
     }
 
-    fn show_comment_input(&mut self, mode: CommentMode, body: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// `resume_comment` をして、前の書きかけが戻ったら、入力欄から離れる。勢いで Enter を押しても、その書きかけまで送らないように。
+    /// 表にも移らない（続けて押した Backspace で、選んでいるスキルが消えないように）
+    fn resume_unfocused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.resume_comment(window, cx);
+        if !self.comments.input.read(cx).value().is_empty() {
+            window.blur(cx);
+        }
+    }
+
+    fn show_comment_input(&mut self, mode: CommentMode, body: String, base: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = mode.placeholder();
+        self.comments.base = base;
         self.comments.mode = mode;
         self.comments.input.update(cx, |s, cx| {
             s.set_placeholder(placeholder, window, cx);
@@ -193,20 +216,59 @@ impl PlannerView {
         });
     }
 
-    /// コメント欄の入力を、選んでいるものに合わせて入れ替える（描画の最初と、送る前に呼ぶ）。
+    /// コメント欄の入力を、選んでいるものと、同期などで変わった元の本文に合わせる（描画の最初と、送る前に呼ぶ）。
     /// 書きかけは対象ごとに取っておく。別の攻撃や別のプランに付かないように、また、戻ってきたら続きを書けるように
     pub(super) fn sync_comment_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = (self.plan_id.clone(), self.comment_target());
-        if self.comments.owner == now {
-            return;
+        if self.comments.owner != now {
+            self.stash_comment(cx);
+            self.comments.owner = now;
+            self.resume_comment(window, cx);
         }
-        self.stash_comment(cx);
-        self.comments.owner = now;
-        self.resume_comment(window, cx);
+        self.follow_edited_comment(window, cx);
+    }
+
+    /// 書き直しているコメントがほかで直された・消されたとき、手を付けていなければ欄を合わせる。
+    /// 手を付けていれば欄はそのままにし、確定の前に聞く（`edited_under`）
+    fn follow_edited_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let CommentMode::Edit(id) = &self.comments.mode else { return };
+        let text = self.comments.input.read(cx).value().to_string();
+        let untouched = self.comments.base.as_ref() == Some(&text);
+        match self.plan.comments.iter().find(|c| &c.id == id && !c.is_removed()).map(|c| c.body.clone()) {
+            // 消された。元の文を新しいコメントとして書き戻さない
+            None if untouched => self.resume_unfocused(window, cx),
+            Some(body) if self.comments.base.as_ref() != Some(&body) => {
+                if untouched {
+                    self.comments.input.update(cx, |s, cx| s.set_value(body.clone(), window, cx));
+                }
+                if untouched || self.comments.base.is_none() || text.trim() == body {
+                    self.comments.base = Some(body);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 書き直しているあいだに、元のコメントがほかで直されていれば、その本文
+    fn edited_under(&self) -> Option<String> {
+        let CommentMode::Edit(id) = self.effective_comment_mode() else { return None };
+        self.plan.comments.iter().find(|c| c.id == id).map(|c| c.body.clone()).filter(|body| self.comments.base.as_ref() != Some(body))
+    }
+
+    /// ほかで直された本文 `seen` を見たうえで、書き直した文で置き換える
+    fn replace_comment(&mut self, seen: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.comments.base = Some(seen);
+        self.submit_comment(window, cx);
     }
 
     pub(super) fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.comments.mode.clone();
         self.sync_comment_draft(window, cx);
+        // 書き直しが終わって前の書きかけが戻った（まだ見ていないので送らない）か、ほかの人の直しを消してしまう
+        if (matches!(was, CommentMode::Edit(_)) && was != self.comments.mode) || self.edited_under().is_some() {
+            cx.notify();
+            return;
+        }
         let body = self.comments.input.read(cx).value().trim().to_string();
         let mode = self.effective_comment_mode();
         if body.is_empty() && !matches!(mode, CommentMode::Edit(_)) {
@@ -230,12 +292,7 @@ impl PlannerView {
                 }
             }
         }
-        self.resume_comment(window, cx);
-        // 前の書きかけが戻ったら、入力欄から離れる。勢いで Enter を2度押しても、その書きかけまで送らないように。
-        // 表にも移らない（続けて押した Backspace で、選んでいるスキルが消えないように）
-        if !self.comments.input.read(cx).value().is_empty() {
-            window.blur(cx);
-        }
+        self.resume_unfocused(window, cx);
         self.changed(cx);
     }
 
@@ -304,6 +361,8 @@ impl PlannerView {
                 ),
             );
         }
+        let under = self.edited_under();
+        let asking = under.is_some();
         // 返信・書き直しのときは、何をしているかを入力欄の上に出す（×でやめる）
         let banner = match &mode {
             CommentMode::New => None,
@@ -312,6 +371,7 @@ impl PlannerView {
                 let who = to.map(|c| if c.is_removed() { c.body.clone() } else { c.author.clone() }).unwrap_or_default();
                 Some((Ic::Reply, format!("{who} への返信")))
             }
+            CommentMode::Edit(_) if asking => Some((Ic::Pencil, "上の文が直されました".to_string())),
             CommentMode::Edit(_) => Some((Ic::Pencil, "書き直し中（Enter で確定）".to_string())),
         };
         div()
@@ -326,9 +386,17 @@ impl PlannerView {
                         .items_center()
                         .gap_1()
                         .text_xs()
-                        .text_color(text_dim())
+                        .text_color(if asking { warn() } else { text_dim() })
                         .child(Icon::new(icon).size(px(12.0)))
-                        .child(div().flex_1().child(text))
+                        .child(div().flex_1().min_w_0().child(text))
+                        .when_some(under, |d, seen| {
+                            d.child(
+                                Button::new("comment-replace")
+                                    .xsmall()
+                                    .label("この文に置き換える")
+                                    .on_click(cx.listener(move |this, _, window, cx| this.replace_comment(seen.clone(), window, cx))),
+                            )
+                        })
                         .child(
                             Button::new("comment-mode-cancel")
                                 .xsmall()
@@ -348,6 +416,7 @@ impl PlannerView {
                             .xsmall()
                             .ghost()
                             .icon(Ic::CornerDownLeft)
+                            .disabled(asking)
                             .tooltip(match mode {
                                 CommentMode::New => "追加（Enter）",
                                 CommentMode::Reply(_) => "返信する（Enter）",

@@ -1836,7 +1836,7 @@ fn time_comments_show_a_mark(cx: &mut TestAppContext) {
 }
 
 /// 同期の結果（シートで直されたものが入ったもの）を、アプリに渡す
-fn finish_sync(
+pub(super) fn finish_sync(
     v: &mut PlannerView,
     sent: &Plan,
     base: Option<&Plan>,
