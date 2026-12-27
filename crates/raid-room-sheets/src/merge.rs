@@ -252,6 +252,9 @@ impl Ctx<'_> {
                 lv
             } else if lv == bv {
                 rv
+            } else if f == "logged" {
+                // ログの値の控えは人が書いたものではないので、選んでもらわない
+                lv
             } else {
                 let key = conflict_key(key_prefix, f, lv, rv);
                 match self.choices.get(&key) {
@@ -971,6 +974,19 @@ mod tests {
         let (p, _, _) = m(&b, &l, &r);
         assert!(p.member("m2").is_some());
         assert_eq!(p.events[0].takers, vec!["m1", "m2"]);
+    }
+
+    /// 2人が違うログで差し替えても、ログの値の控えのことは聞かない
+    #[test]
+    fn logged_values_never_ask() {
+        let mut b = base();
+        b.events[0].mark_logged();
+        let (mut l, mut r) = (b.clone(), b.clone());
+        l.events[0].logged.as_mut().unwrap().raidwide = !b.events[0].raidwide;
+        r.events[0].logged.as_mut().unwrap().name = "別の名前".into();
+        let (p, c, _) = m(&b, &l, &r);
+        assert!(c.is_empty());
+        assert_eq!(p.events[0].logged, l.events[0].logged);
     }
 
     #[test]

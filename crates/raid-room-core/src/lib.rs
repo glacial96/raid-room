@@ -3,6 +3,7 @@
 pub mod analysis;
 pub mod job;
 mod link;
+mod logged;
 pub mod patch;
 pub mod plan;
 pub mod room;
@@ -17,6 +18,7 @@ pub use analysis::{
     replace_events, same_attack, same_boss, shortfalls, suggest_times, summarize_practice, survival, worst_of, worst_survival,
 };
 pub use link::{LEAD, shifted};
+pub use logged::Logged;
 pub use patch::{PatchChange, change_version, preview_change};
 pub use plan::{
     BossEvent, Comment, CommentTarget, DamageType, FORMAT_VERSION, Member, Phase, Placement, Plan, SlotRole, blank_plan, format_time,

@@ -51,7 +51,7 @@ pub(super) fn apply_phase_edits(plan: &mut Plan, edits: PhaseEdits, out: &mut Sh
             out.notes.push(format!("軽減表の足した行から、フェーズ「{name}」を {} から始めました", format_time(start)).into());
         }
         let id = plan.new_id("ph");
-        plan.phases.push(Phase { id, name, start });
+        plan.phases.push(Phase { id, name, start, logged: None });
     }
     for p in &plan.phases {
         match before.iter().find(|b| b.id == p.id) {

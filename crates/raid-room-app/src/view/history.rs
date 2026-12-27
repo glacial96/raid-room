@@ -207,7 +207,7 @@ mod tests {
         h.record(&titled("b"));
         h.record(&titled("c"));
         let mut now = titled("c");
-        now.phases.push(raid_room_core::Phase { id: "p".into(), name: "ほかの人".into(), start: 0.0 });
+        now.phases.push(raid_room_core::Phase { id: "p".into(), name: "ほかの人".into(), start: 0.0, logged: None });
         h.synced(&skills(), &[], &now);
         assert!(!h.can_redo());
         for want in ["b", "a"] {
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn undo_and_redo_come_back_to_the_same_plan() {
         let of = |title: &str, phase: &str| {
-            let phases = vec![raid_room_core::Phase { id: "p".into(), name: phase.into(), start: 0.0 }];
+            let phases = vec![raid_room_core::Phase { id: "p".into(), name: phase.into(), start: 0.0, logged: None }];
             Plan { phases, ..titled(title) }
         };
         let mut h = History::new(&of("a", "x"));

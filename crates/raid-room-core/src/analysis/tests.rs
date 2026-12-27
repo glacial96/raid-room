@@ -55,6 +55,7 @@ fn candidates_offer_usable_skills_not_already_active() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        logged: None,
     });
     let ev = p.events[0].clone();
     let ids = |p: &Plan| candidates(p, &book, &ev).into_iter().map(|c| c.skill_id).collect::<Vec<_>>();
@@ -89,18 +90,20 @@ fn replacing_events_moves_assignments_with_their_attack() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        logged: None,
     };
     let mut p = Plan::default();
     p.members.push(Member::with_job("m1", "MT", "PLD"));
     p.events.push(ev("e1", "全体A", 20.0));
     p.events.push(ev("e2", "全体B", 60.0));
+    p.events.iter_mut().for_each(|e| e.mark_logged());
     let a = p.add_placement("m1", "reprisal", 18.0); // 全体A の2秒前
     let b = p.add_placement("m1", "rampart", 59.0); // 全体B の1秒前
     // 取り直したログ: 全体A は2秒遅く、全体B はなくなった
     let mut new = Plan::default();
     new.events.push(ev("x1", "全体A", 22.0));
     let done = replace_events(&mut p, &book, new);
-    assert_eq!(done, Replaced { moved: 1, orphaned: 1, lost_comments: 0 });
+    assert_eq!(done, Replaced { moved: 1, orphaned: 1, ..Default::default() });
     assert_eq!(p.placement(&a).unwrap().time, 20.0, "ずれ（-2秒）を保って動く");
     assert_eq!(p.placement(&b).unwrap().time, 61.0, "攻撃が消えた割り当ては、近くの攻撃と同じだけ動く");
     assert_eq!(p.events.len(), 1);
@@ -117,9 +120,10 @@ fn replaced_attacks_line_up_with_the_same_log() {
             let id = p.add_event(name, *t, DamageType::Magic);
             p.event_mut(&id).unwrap().raidwide = true;
         }
+        p.events.iter_mut().for_each(|e| e.mark_logged());
         p.phases = vec![
-            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0 },
-            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: phase },
+            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0, logged: None },
+            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: phase, logged: None },
         ];
         for t in uses {
             p.add_placement("m1", "reprisal", *t);
@@ -148,6 +152,7 @@ fn repeated_attacks_are_matched_in_order() {
         for t in times {
             p.add_event("連撃", t, DamageType::Magic);
         }
+        p.events.iter_mut().for_each(|e| e.mark_logged());
         p.add_placement("m1", "reprisal", times[0] - 1.0);
         p
     };
@@ -156,12 +161,12 @@ fn repeated_attacks_are_matched_in_order() {
     p.add_comment(crate::plan::CommentTarget::Event(last.clone()), "MT", "ここで無敵");
     let log = plan_at([10.0, 13.0, 16.0]);
     assert!(compare_with_log(&p, &log).deviations.is_empty());
-    // なくなった攻撃のコメントは消えるので、数を返す
+    // コメントを付けた攻撃は、ログになくても残す
     let mut gone = p.clone();
     let mut short = log.clone();
     short.events.iter_mut().for_each(|e| e.name = "別の攻撃".into());
-    assert_eq!(replace_events(&mut gone, &book, short).lost_comments, 1);
-    assert_eq!(replace_events(&mut p, &book, log), Replaced { moved: 1, orphaned: 0, lost_comments: 0 });
+    assert_eq!(replace_events(&mut gone, &book, short), Replaced { kept: 1, orphaned: 1, ..Default::default() });
+    assert_eq!(replace_events(&mut p, &book, log), Replaced { moved: 1, ..Default::default() });
     assert_eq!(p.event(&last).unwrap().time, 16.0);
 }
 
@@ -172,8 +177,8 @@ fn a_late_phase_keeps_all_its_attacks() {
     let plan_at = |late: f32| {
         let mut p = plan_with("PLD");
         p.phases = vec![
-            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0 },
-            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: 100.0 + late },
+            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0, logged: None },
+            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: 100.0 + late, logged: None },
         ];
         for i in 0..5 {
             p.add_event(&format!("前{i}"), 10.0 + 15.0 * i as f32, DamageType::Magic);
@@ -198,8 +203,8 @@ fn repeats_across_a_phase_change_keep_their_partners() {
     let plan_at = |late: f32| {
         let mut p = plan_with("PLD");
         p.phases = vec![
-            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0 },
-            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: 98.0 + late },
+            crate::plan::Phase { id: "a".into(), name: "P1".into(), start: 0.0, logged: None },
+            crate::plan::Phase { id: "b".into(), name: "P2".into(), start: 98.0 + late, logged: None },
         ];
         for i in 0..8 {
             p.add_event("波", 80.0 + 5.0 * i as f32 + if i < 4 { 0.0 } else { late }, DamageType::Magic);
@@ -250,6 +255,7 @@ fn replacing_events_anchors_to_the_attack_the_skill_was_placed_for() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        logged: None,
     };
     let mut p = Plan::default();
     p.members.push(Member::with_job("m1", "MT", "PLD"));
@@ -283,6 +289,7 @@ fn shortfalls_find_weak_raidwides_and_busters() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        logged: None,
     };
     p.events.push(ev("rw", 20.0, true, false));
     p.events.push(ev("tb", 60.0, false, true));
@@ -322,6 +329,7 @@ fn survival_counts_mitigation_barriers_and_invulns() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        logged: None,
     };
     p.events.push(ev("rw", 20.0, true, false, Some(120_000)));
     p.events.push(ev("tb", 60.0, false, true, Some(300_000)));
@@ -671,6 +679,7 @@ fn attack(id: &str, time: f32, raidwide: bool, damage: Option<u64>) -> BossEvent
         party_damage: damage,
         tank_damage: damage,
         takers: Vec::new(),
+        logged: None,
     }
 }
 
