@@ -8,7 +8,7 @@ fn plan() -> Plan {
     let mut p = Plan { title: "1層".into(), game_version: "7.5".into(), ..Default::default() };
     p.members.push(Member::with_job("m1", "MT", "PLD"));
     p.members.push(Member::with_job("m2", "H1", "WHM"));
-    p.phases.push(Phase { id: "ph1".into(), name: "前半".into(), start: 0.0 });
+    p.phases.push(Phase { id: "ph1".into(), name: "前半".into(), start: 0.0, logged: None });
     for (name, t) in [("小技", 95.0), ("大技", 105.0), ("連撃", 125.0)] {
         p.add_event(name, t, DamageType::Magic);
     }
