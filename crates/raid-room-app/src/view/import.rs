@@ -48,11 +48,15 @@ impl<T: Into<String>> From<T> for Note {
 
 /// 「攻撃だけ差し替え」でなくなったもの
 fn lost_note(done: &raid_room_core::Replaced) -> Option<String> {
-    let parts: Vec<String> = [("攻撃がなくなった割り当て", done.orphaned), ("消えたコメント", done.lost_comments)]
-        .into_iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(what, n)| format!("{what} {n}件"))
-        .collect();
+    let parts: Vec<String> = [
+        ("攻撃がなくなった割り当て", done.orphaned),
+        ("消えたコメント", done.lost_comments),
+        ("消えた、自分たちで直した・足した攻撃とフェーズ", done.lost_edits),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(what, n)| format!("{what} {n}件"))
+    .collect();
     (!parts.is_empty()).then(|| format!("{}（Ctrl+Z で戻せます）", parts.join("・")))
 }
 
@@ -215,7 +219,7 @@ impl PlannerView {
             .gap_1()
             .text_xs()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(label.to_string()))
-            .child(warn_line("軽減表と攻撃が合いません。違うボスのログかもしれません。差し替えると、合わない攻撃とコメントが消えます"))
+            .child(warn_line("軽減表と攻撃が合いません。違うボスのログかもしれません。差し替えると、合わない攻撃は、直したものや足したものも、コメントごと消えます"))
             .child(div().flex().child(Button::new("swap-anyway").xsmall().danger().label("このまま差し替える").on_click(cx.listener(
                 |this, _, window, cx| {
                     if let Some(Ask::OtherBoss { log, .. }) = this.import_ask.take() {
@@ -233,8 +237,14 @@ impl PlannerView {
     fn swap_events(&mut self, log: Plan, cx: &mut Context<Self>) {
         // 待つ間に書いたものを、差し替える前のプランに確定する
         self.commit_inputs(cx);
-        let text = format!("攻撃を差し替えました（{}件）", log.events.len());
+        let count = log.events.len();
         let done = raid_room_core::replace_events(&mut self.plan, &self.book, log);
+        let kept = if done.kept > 0 {
+            format!("。ログにない、足した攻撃とフェーズ {}件は残しました", done.kept)
+        } else {
+            String::new()
+        };
+        let text = format!("攻撃を差し替えました（{count}件）{kept}");
         self.names_stale();
         self.changed(cx);
         self.import_msg = Some(Note { text, lost: lost_note(&done) });
@@ -349,7 +359,7 @@ impl PlannerView {
                 let modes = [
                     (ImportMode::NewPlan, "新しい軽減表", "新しい軽減表として開きます（今の軽減表はそのまま残ります）"),
                     (ImportMode::Replace, "置き換え", "今の軽減表を、取り込んだ内容で置き換えます"),
-                    (ImportMode::EventsOnly, "攻撃だけ差し替え", "攻撃のタイムラインだけ差し替えます（メンバーと割り当ては残ります。同じ名前で時刻が近い攻撃へのコメントも残ります）"),
+                    (ImportMode::EventsOnly, "攻撃だけ差し替え", "攻撃のタイムラインだけ差し替えます（メンバーと割り当て、直した名前や印、足した攻撃は残ります。同じ名前で時刻が近い攻撃へのコメントも残ります）"),
                 ];
                 let mut group = ButtonGroup::new("imp-mode").small();
                 for (m, label, tip) in modes {

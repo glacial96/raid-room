@@ -44,8 +44,8 @@ Apps Script での反映は凍結（2026-12-20。理由は末尾）。反映は�
 | `_plans` | `id` `title` `short` `order` `next_id` `game_version`（スキル定義のパッチ） |
 | `_members` | `plan` `id` `order` `name` `job` `slot_role` `max_hp` `person`（`_people` の ID） `own_job`（ふだんと違うジョブで参加している） |
 | `_people` | `id` `order` `name` `job`（部屋に1つなので `plan` 列はない。行の順が並び順） |
-| `_phases` | `plan` `id` `name` `start` |
-| `_events` | `plan` `id` `time` `name` `damage_type` `raidwide` `tankbuster` `memo` `hits` `max_damage` `party_damage` `tank_damage` |
+| `_phases` | `plan` `id` `name` `start` `log_name`（ログでの名前の控え。空は人が足したもの） |
+| `_events` | `plan` `id` `time` `name` `damage_type` `raidwide` `tankbuster` `memo` `hits` `max_damage` `party_damage` `tank_damage` `takers` `log_name` `log_damage_type` `log_raidwide` `log_tankbuster`（ログの値の控え。[practice-review.md](practice-review.md) の「攻撃だけ差し替え」。`log_damage_type` が空なら控えなし、`log_name` だけが空なら、人が足してからログと結べた攻撃） |
 | `_placements` | `plan` `id` `member` `skill` `time` `target` `event`（一緒に動く攻撃。なしは `-`。空は、この列を持つ前の版が書いた行。[links.md](links.md)） |
 | `_comments` | `plan` `id` `target_type` `target` `member` `time` `author` `body` `reply_to` |
 | `_barriers` | `plan` `skill` `amount` |

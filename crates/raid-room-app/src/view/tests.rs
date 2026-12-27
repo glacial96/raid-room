@@ -29,6 +29,7 @@ pub(super) fn small_plan() -> Plan {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        logged: None,
     });
     p.events.push(BossEvent {
         id: "e2".into(),
@@ -43,6 +44,7 @@ pub(super) fn small_plan() -> Plan {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        logged: None,
     });
     p.add_placement("m1", "rampart", 58.0);
     p
@@ -462,7 +464,10 @@ fn new_and_duplicated_plans_start_fresh(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn importing_only_attacks_keeps_members_and_assignments(cx: &mut TestAppContext) {
-    let (window, view) = open(cx, small_plan());
+    // 前のログから取り込んだ軽減表（人が足した攻撃は、ログになくても残る）
+    let mut plan = small_plan();
+    plan.events.iter_mut().for_each(|e| e.mark_logged());
+    let (window, view) = open(cx, plan);
     let mut imported = small_plan();
     imported.events.retain(|e| e.id == "e2");
     imported.events[0].time = 61.0;
@@ -541,6 +546,7 @@ fn replacing_attacks_keeps_comments_on_matching_attacks(cx: &mut TestAppContext)
     let mut plan = small_plan();
     plan.add_comment(raid_room_core::CommentTarget::Event("e1".into()), "A", "散開");
     plan.add_comment(raid_room_core::CommentTarget::Event("e2".into()), "A", "無敵");
+    plan.events.iter_mut().for_each(|e| e.mark_logged());
     let mut imported = small_plan();
     imported.events.retain(|e| e.id == "e1");
     imported.events[0].id = "x9".into();
@@ -789,6 +795,28 @@ fn swapping_attacks_from_another_boss_asks_first(cx: &mut TestAppContext) {
         assert_eq!((v.plan.comments.len(), v.import_msg.is_none()), (1, true));
     });
     view.read_with(cx, |v, _| assert_eq!(v.plan.event(&first).unwrap().name, "書きかけ"));
+}
+
+/// 攻撃だけ差し替えても、直した名前・印と足した攻撃は残る。残したものと、ログになくて消えた直しを知らせる
+#[gpui_kit::test]
+fn swapping_attacks_keeps_edits_and_tells_what_vanished(cx: &mut TestAppContext) {
+    let mut log = small_plan();
+    log.events.iter_mut().for_each(|e| e.mark_logged());
+    let (e1, e2) = (log.events[0].id.clone(), log.events[1].id.clone());
+    let mut plan = log.clone();
+    plan.event_mut(&e1).unwrap().name = "集合".into();
+    plan.event_mut(&e2).unwrap().name = "交代".into();
+    let own = plan.add_event("散開", 5.0, DamageType::Unknown);
+    let (window, view) = open_import(cx, plan);
+    log.events.retain(|e| e.id == e1);
+    import_done(cx, window, &view, super::ImportMode::EventsOnly, Ok(raid_room_fflogs::Fetched::Done(log)));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.plan.event(&e1).unwrap().name, "集合");
+        assert!(v.plan.event(&own).is_some() && v.plan.event(&e2).is_none());
+        let msg = v.import_msg.as_ref().unwrap();
+        assert!(msg.text.contains("足した攻撃とフェーズ 1件は残しました"), "{}", msg.text);
+        assert!(msg.lost.as_ref().unwrap().contains("直した・足した攻撃とフェーズ 1件"), "{:?}", msg.lost);
+    });
 }
 
 /// 取り込みを押したら、Ctrl+Z は URL の欄ではなくプランに効く

@@ -133,7 +133,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
     for (id, ts) in &raw.phase_transitions {
         let name = phase_name.get(id).map(|n| n.split(':').next().unwrap_or(n).trim().to_string()).unwrap_or_else(|| format!("P{id}"));
         let pid = plan.new_id("ph");
-        plan.phases.push(Phase { id: pid, name, start: rel(*ts) });
+        plan.phases.push(Phase { id: pid, name, start: rel(*ts), logged: None });
     }
 
     // ─── ボスの攻撃（被弾をまとめる） ───
@@ -211,6 +211,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
                 .filter(|m| tankbuster && c.targets.iter().any(|t| member_of.get(t) == Some(&m.id)))
                 .map(|m| m.id.clone())
                 .collect(),
+            logged: None,
         });
     }
 
@@ -250,6 +251,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
                 party_damage: None,
                 tank_damage: None,
                 takers: Vec::new(),
+                logged: None,
             });
         }
     }
@@ -371,6 +373,9 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
         plan.barriers.insert(id, v[v.len() / 2]);
     }
 
+    // 人があとで直したものを見分けられるように、ログの値を控える
+    plan.events.iter_mut().for_each(|e| e.mark_logged());
+    plan.phases.iter_mut().for_each(|p| p.mark_logged());
     plan.sort();
     Report { plan, matched_casts: matched, downs }
 }
@@ -477,6 +482,7 @@ mod tests {
         let p = &r.plan;
         assert_eq!(p.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["MT", "ST", "H1", "H2", "D1", "D2", "D3", "D4"]);
         assert_eq!(p.phases.iter().map(|ph| (ph.name.as_str(), ph.start)).collect::<Vec<_>>(), [("P1", 0.0), ("P2", 30.0)]);
+        assert!(p.events.iter().all(|e| e.logged.is_some() && !e.touched()) && p.phases.iter().all(|x| !x.touched()), "ログの値を控える");
         // AA（攻撃）は除外、全体攻撃は1件にまとまる
         let rw = p.events.iter().find(|e| e.name == "全体攻撃" && e.time == 10.0).unwrap();
         assert!(rw.raidwide && rw.damage_type == DamageType::Magic);

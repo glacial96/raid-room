@@ -158,7 +158,7 @@ pub(super) fn match_events(plan: &Plan, actual: &Plan) -> Vec<(usize, usize, f32
         let pairs = bases.into_iter().flatten().find_map(|base| {
             let near = |t: f32| run.iter().any(|r| (r.1 - t - base).abs() <= ALIGN_SEC);
             let cands: Vec<(usize, f32)> =
-                planned.iter().filter(|(i, p)| !used[*i] && p.name == e.name && near(p.time)).map(|(i, p)| (*i, p.time)).collect();
+                planned.iter().filter(|(i, p)| !used[*i] && p.called(&e.name) && near(p.time)).map(|(i, p)| (*i, p.time)).collect();
             let pairs = pair_run(&run, &cands, base);
             (!pairs.is_empty()).then_some(pairs)
         });
@@ -210,15 +210,15 @@ fn pair_run(log: &[(usize, f32)], plan: &[(usize, f32)], base: f32) -> Vec<(usiz
 /// ログのその時刻のフェーズの始まりと、プランの同じ名前のフェーズの始まりとの差
 fn phase_shift(plan: &Plan, actual: &Plan, t: f32) -> Option<(f32, f32)> {
     let ph = actual.phases.iter().filter(|p| p.start <= t).max_by(|a, b| a.start.total_cmp(&b.start))?;
-    let planned = plan.phases.iter().find(|p| p.name == ph.name)?;
+    let planned = plan.phases.iter().find(|p| p.called(&ph.name))?;
     Some((ph.start, ph.start - planned.start))
 }
 
 /// 前後に同じ名前の攻撃が、ログとプランで同じ数だけあるか。数が違う（人の立ち位置で当たる回数が変わるものなど）と、
 /// どれとどれが同じか決められず、ずれを測る手がかりにならない
 fn same_count(plan: &Plan, actual: &Plan, planned: &BossEvent, logged: &BossEvent) -> bool {
-    let near = |p: &Plan, e: &BossEvent| p.events.iter().filter(|o| o.name == e.name && (o.time - e.time).abs() <= ALIGN_SEC).count();
-    near(plan, planned) == near(actual, logged)
+    let near = |p: &Plan, t: f32| p.events.iter().filter(|o| o.called(&logged.name) && (o.time - t).abs() <= ALIGN_SEC).count();
+    near(plan, planned.time) == near(actual, logged.time)
 }
 
 /// ある攻撃での、プランとログの時刻のずれ

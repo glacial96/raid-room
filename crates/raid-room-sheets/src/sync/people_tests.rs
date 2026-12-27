@@ -352,7 +352,7 @@ fn sorting_only_the_visible_columns_changes_nothing() {
             a.plan.event_mut(&id).unwrap().raidwide = i % 2 == 0;
         }
         a.plan.add_placement("m2", "reprisal", 129.0);
-        a.plan.phases.push(raid_room_core::Phase { id: "ph1".into(), name: "P2".into(), start: 100.0 });
+        a.plan.phases.push(raid_room_core::Phase { id: "ph1".into(), name: "P2".into(), start: 100.0, logged: None });
         for (m, t) in [("m1", 30.0), ("m2", 10.0)] {
             a.plan.add_comment(raid_room_core::CommentTarget::Member { member: m.into(), time: t }, "app", &format!("{m}へ"));
         }

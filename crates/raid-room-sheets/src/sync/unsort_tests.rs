@@ -28,7 +28,7 @@ fn busy() -> (FakeSheets, App) {
     ] {
         a.plan.add_placement(m, skill, t);
     }
-    a.plan.phases.push(raid_room_core::Phase { id: "ph1".into(), name: "P2".into(), start: 160.0 });
+    a.plan.phases.push(raid_room_core::Phase { id: "ph1".into(), name: "P2".into(), start: 160.0, logged: None });
     a.sync(&s);
     row_of(&mut s.book(), "1層", crate::layout::FREE_LABEL);
     (s, a)
