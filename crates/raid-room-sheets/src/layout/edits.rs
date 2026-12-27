@@ -373,9 +373,9 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
                         });
                         let marks = marks().collect();
                         let mut autos = None;
-                        if run && tag == (false, false) {
+                        if tag == (false, false) {
                             let was = was.map(|e| e.name.as_str());
-                            if let Some(why) = unreadable_autos(&name, was, t) {
+                            if let Some(why) = unreadable_autos(&name, from.is_some(), was, t) {
                                 out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、長さは読みませんでした。{AUTOS_FORM}")));
                             }
                             (name, autos) = typed_name(&name, from, was, t);
@@ -564,9 +564,9 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
                 }
             }
             // 区間の名前の欄が読めなければ、書いたものを残して知らせる
-            if es.tag == TAG_AUTOS
+            if (es.tag == TAG_AUTOS || es.tag.is_empty())
                 && let Some(text) = edit.name.clone()
-                && let Some(why) = unreadable_autos(&text, Some(&es.name), edit.time.unwrap_or(es.time))
+                && let Some(why) = unreadable_autos(&text, es.tag == TAG_AUTOS, Some(&es.name), edit.time.unwrap_or(es.time))
             {
                 edit.name = None;
                 out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、変えませんでした。{AUTOS_FORM}")));
@@ -626,6 +626,9 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
             add_at = Some(At::NewEvent(ri));
             named_rows.push((ri, snap.cells.values().map(|c| c.placement.clone()).collect()));
             let tag = read_tag(&text(row, c_tag), run_label(&name, false).is_some()).unwrap_or_default();
+            if let Some(why) = unreadable_autos(&name, false, None, t).filter(|_| tag == (false, false)) {
+                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、長さは読みませんでした。{AUTOS_FORM}")));
+            }
             let (name, autos) = if tag == (false, false) { typed_name(&name, None, None, t) } else { (name, None) };
             new_events.push((
                 ri,

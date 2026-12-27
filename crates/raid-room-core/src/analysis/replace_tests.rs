@@ -295,6 +295,20 @@ fn merged_autos_stay_where_they_are() {
     }
 }
 
+/// 延ばした区間が次の区間に届いていても、次の区間は消えない
+#[test]
+fn a_longer_run_does_not_take_the_next_one() {
+    let runs = [(22.0, 24.0), (42.0, 78.0)];
+    let mut p = with_autos(0.0, &runs);
+    let id = p.events.iter().find(|e| e.is_autos()).unwrap().id.clone();
+    p.event_mut(&id).unwrap().autos = Some(crate::Autos { secs: 26.0, count: 9 });
+    for _ in 0..2 {
+        swap(&mut p, with_autos(0.0, &runs));
+        assert_eq!(autos(&p), [(22.0, 48.0), (42.0, 78.0)]);
+        assert_eq!(p.event(&id).unwrap().time, 22.0);
+    }
+}
+
 /// 区間は、照合・ボスの見分け・ずれの測り方に入らない
 #[test]
 fn autos_do_not_change_the_comparison() {

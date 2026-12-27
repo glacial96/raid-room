@@ -136,11 +136,13 @@ fn anchor<'a>(plan: &'a Plan, book: &SkillBook, p: &crate::plan::Placement) -> O
 }
 
 /// オートアタックの区間どうしの重なり（秒）。`old` は前の時刻なので、`moves` で新しい時刻に直して比べる。
+/// 人が長さを直した区間は、ログでの長さで比べる（延ばした先にある、別の区間と結ばないように）。
 /// 離れていれば None。短い区間でも、近ければ同じとみなせるように、前後に少し広げる
 fn autos_overlap(moves: &Moves, old: &BossEvent, new: &BossEvent) -> Option<f32> {
     const NEAR_SEC: f32 = 2.0;
     let start = moves.at(old.time);
-    let len = (start + old.end() - old.time).min(new.end()) - start.max(new.time) + NEAR_SEC;
+    let secs = old.logged.as_ref().and_then(|l| l.autos).or(old.autos).map_or(0.0, |a| a.secs);
+    let len = (start + secs).min(new.end()) - start.max(new.time) + NEAR_SEC;
     (len > 0.0).then_some(len)
 }
 

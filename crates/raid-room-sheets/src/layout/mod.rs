@@ -733,6 +733,18 @@ mod tests {
             assert_eq!((q.to_json(), e.warnings.len()), (p.to_json(), 1), "{text}");
             assert!(matches!(&e.kept[..], [Kept::Cell { value, .. }] if value == text), "{:?}", e.kept);
         }
+        // ふつうの攻撃の行・時刻だけの行を区間に書き換えたときも、読めない終わりを黙って捨てない
+        let mut free = p.clone();
+        let on = free.add_placement("m1", "pld_guardian", 40.0);
+        free.placement_mut(&on).unwrap().event = Some(run.clone());
+        let t2 = build_table(&free, &book);
+        for (id, text) in ["e2", "t:40"].iter().flat_map(|id| [(id, "オートアタック（〜0:10、12回）"), (id, "オートアタック（〜0:55）")])
+        {
+            let mut grid = to_grid(&t2);
+            grid[HEADER_ROWS + t2.rows.iter().position(|r| r.id == *id).unwrap()][COL_NAME] = json!(text);
+            let e = apply_grid_edits(&mut free.clone(), &book, &grid).unwrap();
+            assert_eq!(e.warnings.len(), 1, "{id} {text}");
+        }
         // ふつうの攻撃の「（2回）」は名前のまま。「T」は区間だけの区分
         let other = HEADER_ROWS + t.rows.iter().position(|r| r.id == "e1").unwrap();
         let mut grid = to_grid(&t);
