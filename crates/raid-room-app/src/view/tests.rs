@@ -853,13 +853,8 @@ fn comments_reply_edit_delete(cx: &mut TestAppContext) {
     frame(cx, window);
     click(cx, window, ElementId::Name(format!("edit-{c}").into()));
     view.read_with(cx, |v, cx| assert_eq!(v.comments.input.read(cx).value(), "散開は南"));
-    cx.update_window(window.into(), |_, w, cx| {
-        view.update(cx, |v, cx| {
-            v.comments.input.update(cx, |s, cx| s.set_value("散開は北", w, cx));
-            v.submit_comment(w, cx);
-        })
-    })
-    .unwrap();
+    type_comment(cx, window, &view, "散開は北");
+    cx.simulate_keystrokes(window.into(), "enter");
     view.read_with(cx, |v, _| {
         assert_eq!(v.plan.comments.len(), 2);
         assert!(v.plan.comments.iter().any(|x| x.body == "散開は北"));
@@ -1669,12 +1664,7 @@ fn comment_drafts_survive_replying_and_editing(cx: &mut TestAppContext) {
         click(cx, window, ElementId::Name(format!("{kind}-{id}").into()));
         frame(cx, window);
     };
-    let set = |cx: &mut TestAppContext, text: &str| {
-        cx.update_window(window.into(), |_, w, cx| {
-            view.update(cx, |v, cx| v.comments.input.update(cx, |s, cx| s.set_value(text.to_string(), w, cx)))
-        })
-        .unwrap()
-    };
+    let set = |cx: &mut TestAppContext, text: &str| type_comment(cx, window, &view, text);
     let submit = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
         frame(cx, window);
@@ -1760,9 +1750,7 @@ fn undoing_the_edited_comment_keeps_the_draft(cx: &mut TestAppContext) {
         cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| f(v, w, cx))).unwrap();
         frame(cx, window);
     };
-    let set = |cx: &mut TestAppContext, text: &'static str| {
-        with(cx, &mut |v, w, cx| v.comments.input.update(cx, |s, cx| s.set_value(text, w, cx)))
-    };
+    let set = |cx: &mut TestAppContext, text: &str| type_comment(cx, window, &view, text);
     set(cx, "一つ目");
     with(cx, &mut |v, w, cx| v.submit_comment(w, cx));
     let id = view.read_with(cx, |v, _| v.plan.comments[0].id.clone());
@@ -1835,8 +1823,23 @@ fn time_comments_show_a_mark(cx: &mut TestAppContext) {
     assert!(has(cx, window, format!("time-comment-{near}")));
 }
 
+/// コメントの欄に打ち込む（`set_value` と違い、人が打ったことになる）
+pub(super) fn type_comment(cx: &mut TestAppContext, window: WindowHandle<Root>, view: &Entity<PlannerView>, text: &str) {
+    cx.update_window(window.into(), |_, w, cx| {
+        view.update(cx, |v, cx| {
+            v.comments.input.update(cx, |s, cx| {
+                s.set_value("", w, cx);
+                s.focus(w, cx);
+            })
+        })
+    })
+    .unwrap();
+    cx.simulate_input(window.into(), text);
+    frame(cx, window);
+}
+
 /// 同期の結果（シートで直されたものが入ったもの）を、アプリに渡す
-fn finish_sync(
+pub(super) fn finish_sync(
     v: &mut PlannerView,
     sent: &Plan,
     base: Option<&Plan>,
