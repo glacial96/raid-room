@@ -355,6 +355,9 @@ impl PlannerView {
             let name = self.plan.member(&id).map(|m| m.name.clone()).unwrap_or_default();
             self.member_name.bind(id, name, window, cx);
         }
+        if self.nudge.as_ref().is_some_and(|n| self.selection != Selection::Placement(n.id.clone())) {
+            self.nudge = None;
+        }
         self.sync_time_input(window, cx);
         self.sync_session_inputs(window, cx);
         self.sync_comment_draft(window, cx);

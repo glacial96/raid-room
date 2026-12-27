@@ -47,7 +47,7 @@ fn in_effect(times: &str, now: &str, dur: &str) -> String {
 /// 行の時刻より何秒前に使ったものとして数えるか。攻撃の行のチェックは攻撃の少し前に使う（`Plan::lead_time`）ので、
 /// 効果もそのぶん早く切れる。時刻だけの行は、その時刻ちょうど。`names` は攻撃の名前の欄
 fn used_before(names: &str) -> String {
-    format!("({names}<>\"\")*({names}<>\"{FREE_LABEL}\")*({names}<>\"{PREPULL_LABEL}\")*{LEAD:.0}")
+    format!("({names}<>\"\")*({names}<>\"{FREE_LABEL}\")*({names}<>\"{PREPULL_LABEL}\")*{LEAD}")
 }
 
 /// 軽減率の式（その行の攻撃に、効果中の軽減を掛け合わせる。先頭の `=` は付けない）。

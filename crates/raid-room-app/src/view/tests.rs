@@ -210,7 +210,7 @@ fn a_dragged_skill_is_linked_where_it_is_dropped(cx: &mut TestAppContext) {
 /// 矢印で1秒ずつ動かしても、通っただけの攻撃には付かない（ドラッグと同じ）。選び直したら、そこから
 #[gpui_kit::test]
 fn a_skill_moved_by_arrows_keeps_its_attack_past_others(cx: &mut TestAppContext) {
-    let (_, view) = open(cx, small_plan());
+    let (window, view) = open(cx, small_plan());
     let id = view.read_with(cx, |v, _| v.plan.placements[0].id.clone());
     let press = |cx: &mut TestAppContext, times: usize, delta: f32| {
         view.update(cx, |v, cx| {
@@ -230,7 +230,18 @@ fn a_skill_moved_by_arrows_keeps_its_attack_past_others(cx: &mut TestAppContext)
     assert_eq!(press(cx, 2, -1.0), (50.0, Some("e2".into())), "通り過ぎたら、動かし始めの攻撃");
     // 途中で自分で選んだら、それを残す
     view.update(cx, |v, _| v.plan.placement_mut(&id).unwrap().event = Some(small.clone()));
-    assert_eq!(press(cx, 1, -1.0), (49.0, Some(small)));
+    assert_eq!(press(cx, 1, -1.0), (49.0, Some(small.clone())));
+    // 小技に重ねて止め、ほかを選んでから戻ったら、小技が動かし始め
+    view.update(cx, |v, _| v.plan.placement_mut(&id).unwrap().event = Some("e2".into()));
+    assert_eq!(press(cx, 3, 1.0), (52.0, Some(small.clone())));
+    for sel in [Selection::None, Selection::Placement(id.clone())] {
+        view.update(cx, |v, cx| {
+            v.selection = sel;
+            cx.notify();
+        });
+        frame(cx, window);
+    }
+    assert_eq!(press(cx, 2, -1.0), (50.0, Some(small)));
 }
 
 #[gpui_kit::test]

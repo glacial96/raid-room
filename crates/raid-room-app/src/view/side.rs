@@ -191,6 +191,7 @@ impl PlannerView {
                                 if let Some(p) = this.plan.placement_mut(&pid) {
                                     p.event.clone_from(&event);
                                 }
+                                this.nudge = None;
                                 this.changed(cx);
                             })),
                     );
