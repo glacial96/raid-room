@@ -58,6 +58,16 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
     }
     let commented: HashSet<String> =
         plan.comments.iter().filter_map(|c| if let CommentTarget::Event(id) = &c.target { Some(id.clone()) } else { None }).collect();
+    // 人が長さを決めた区間（ID と、差し替えたあとの始まり・終わり）。ログの区間に始まりだけを合わせると、違う時間へ動いてしまう
+    let own: Vec<(String, f32, f32)> = plan
+        .events
+        .iter()
+        .filter(|e| keep && e.own_length())
+        .map(|e| {
+            let start = moves.at(e.time);
+            (e.id.clone(), start, start + e.end() - e.time)
+        })
+        .collect();
     for (li, mut e) in imported.events.into_iter().enumerate() {
         e.takers = to_plan_members(&members, &e.takers);
         match same.remove(&li).and_then(|id| plan.event_mut(&id)) {
@@ -66,7 +76,12 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
                     e.takers = takers;
                 }
                 o.take_from_log(e);
+                if let Some((_, start, _)) = own.iter().find(|(id, ..)| *id == o.id) {
+                    o.time = *start;
+                }
             }
+            // 人がまとめた区間の中にあるもの（足すと、同じ時間の区間が二重になる）
+            None if own.iter().any(|(_, from, to)| e.is_autos() && mostly_in(&e, *from, *to)) => {}
             None => {
                 e.id = plan.new_id("e");
                 e.mark_logged();
@@ -127,6 +142,12 @@ fn autos_overlap(moves: &Moves, old: &BossEvent, new: &BossEvent) -> Option<f32>
     let start = moves.at(old.time);
     let len = (start + old.end() - old.time).min(new.end()) - start.max(new.time) + NEAR_SEC;
     (len > 0.0).then_some(len)
+}
+
+/// 区間の半分以上が `from`〜`to` に入るか
+fn mostly_in(e: &BossEvent, from: f32, to: f32) -> bool {
+    let inside = e.end().min(to) - e.time.max(from);
+    inside >= 0.0 && inside * 2.0 >= e.end() - e.time
 }
 
 /// オートアタックの区間を、重なりの大きい順に1つずつ結ぶ（ログの番号, プランの番号）。

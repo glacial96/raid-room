@@ -2,12 +2,22 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::attack_edits::{Add, At, EventEdit, NewEvent, add_checks, add_events, apply_event_edits, before, new_name};
+use super::attack_edits::{
+    Add, At, EventEdit, NewEvent, add_checks, add_events, apply_event_edits, before, run_label, shown_autos, typed_name, unreadable_autos,
+};
 use super::cells::{MemoCol, ReadCol, plain_number, read_cell, unsorted_notice, written_cell};
 use super::memo::{MemoEdit, MemoPlace, apply_memo_edits, move_memos};
 use super::phase_edits::{PhaseEdits, apply_phase_edits};
 use super::unsort::{FIXED, is_odd, unsort};
 use super::*;
+
+/// 区間の書き方の案内
+const AUTOS_FORM: &str = "「オートアタック（〜2:01、12回）」の形で書いてください";
+
+/// 区分の欄を読む。「T」は、オートアタックの区間の行（`run`）だけ
+fn read_tag(s: &str, run: bool) -> Option<(bool, bool)> {
+    if run && s.trim() == TAG_AUTOS { Some((false, false)) } else { parse_tag(s) }
+}
 
 /// シートでの人の編集を当てた結果
 #[derive(Debug, Default, PartialEq)]
@@ -349,7 +359,11 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
                         phase_edits.typed.push((None, t, phase.clone()));
                     }
                     if !name.is_empty() {
-                        let tag = parse_tag(&text(row, c_tag)).unwrap_or_else(|| {
+                        // 「オートアタック（〜2:01、12回）」と書いてあれば区間。写した行なら、長さは元と同じ
+                        let was = snap.as_ref().and_then(|s| s.event.as_ref()).filter(|e| e.tag == TAG_AUTOS);
+                        let from = was.and_then(shown_autos);
+                        let run = run_label(&name, from.is_some()).is_some() || from.is_some();
+                        let tag = read_tag(&text(row, c_tag), run).unwrap_or_else(|| {
                             out.warnings.push(warn(c_tag.unwrap_or(0), "区分が読めないので、区分なしで足しました"));
                             (false, false)
                         });
@@ -357,11 +371,15 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
                             out.warnings.push(warn(c_type.unwrap_or(0), "種類が読めないので、種類なしで足しました"));
                             DamageType::Unknown
                         });
-                        // 「オートアタック（〜2:01、12回）」と書いてあれば区間。写した行の時間だけを直したなら、長さは元と同じ
-                        let from = snap.as_ref().and_then(|s| s.event.as_ref()).filter(|e| e.name == name).map_or(t, |e| e.time.floor());
                         let marks = marks().collect();
-                        let autos;
-                        (name, autos) = new_name(&name, tag, from);
+                        let mut autos = None;
+                        if run && tag == (false, false) {
+                            let was = was.map(|e| e.name.as_str());
+                            if let Some(why) = unreadable_autos(&name, was, t) {
+                                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、長さは読みませんでした。{AUTOS_FORM}")));
+                            }
+                            (name, autos) = typed_name(&name, from, was, t);
+                        }
                         new_events.push((ri, name.clone(), t, autos, tag, ty, marks, on(&checks)));
                     }
                     // コピーした行の名前か時間を直したなら、別の攻撃。写ったメモも、その攻撃のものとして足す
@@ -545,6 +563,23 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
                     }
                 }
             }
+            // 区間の名前の欄が読めなければ、書いたものを残して知らせる
+            if es.tag == TAG_AUTOS
+                && let Some(text) = edit.name.clone()
+                && let Some(why) = unreadable_autos(&text, Some(&es.name), edit.time.unwrap_or(es.time))
+            {
+                edit.name = None;
+                out.warnings.push(warn(c_name.unwrap_or(0), &format!("{why}、変えませんでした。{AUTOS_FORM}")));
+                out.kept.push(Kept::Cell {
+                    tab: IN_MITIGATION,
+                    row: Some(ri),
+                    row_id: id.clone(),
+                    key: FIXED_KEYS[COL_NAME].into(),
+                    value: text,
+                    reason: format!("{why}、変えませんでした。{AUTOS_FORM}"),
+                });
+            }
+            edit.was.clone_from(&es.name);
             if let Some(t) = edit.time {
                 row_time = Some(t);
             }
@@ -567,7 +602,7 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
         }
         if let Some(time) = row_time.or(free_time).or(time_cell) {
             let event = snap.event.is_some().then(|| id.clone());
-            let place = MemoPlace { event, name: new_name(&name, (false, false), time).0, time, top: ri == top };
+            let place = MemoPlace { event, name: typed_name(&name, None, None, time).0, time, top: ri == top };
             for (c, now) in &memos {
                 let was = snap.memos.get(&c.key);
                 if was.map_or("", |m| &m.text) != now {
@@ -590,8 +625,8 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
         {
             add_at = Some(At::NewEvent(ri));
             named_rows.push((ri, snap.cells.values().map(|c| c.placement.clone()).collect()));
-            let tag = parse_tag(&text(row, c_tag)).unwrap_or_default();
-            let (name, autos) = new_name(&name, tag, t);
+            let tag = read_tag(&text(row, c_tag), run_label(&name, false).is_some()).unwrap_or_default();
+            let (name, autos) = if tag == (false, false) { typed_name(&name, None, None, t) } else { (name, None) };
             new_events.push((
                 ri,
                 name,

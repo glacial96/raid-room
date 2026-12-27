@@ -23,6 +23,8 @@ pub(super) enum At {
 #[derive(Debug, Default)]
 pub(super) struct EventEdit {
     pub name: Option<String>,
+    /// 書き出したときの名前の欄
+    pub was: String,
     pub time: Option<f32>,
     pub tag: Option<(bool, bool)>,
     pub damage_type: Option<DamageType>,
@@ -39,26 +41,40 @@ pub(super) fn before(t: f32) -> f32 {
     t - LEAD
 }
 
-/// 足す攻撃の、名前の欄の文字を、名前と区間の長さ・回数に。`from` は、書いてある終わりまでの長さを測る始まり
-pub(super) fn new_name(text: &str, tag: (bool, bool), from: f32) -> (String, Option<Autos>) {
-    match parse_label(text).filter(|_| tag == (false, false)) {
-        Some(l) => (l.name, Some(Autos { secs: l.end.map_or(0.0, |end| tenth(end - from).max(0.0)), count: l.count })),
-        None => (text.to_string(), None),
+/// 名前の欄を、オートアタックの区間として読む。`run` は、もう区間の行（写した行を含む）か。
+/// ふつうの攻撃は、終わりがあるか「オートアタック」のときだけ（「ノックバック（2回）」は攻撃の名前）
+pub(super) fn run_label(text: &str, run: bool) -> Option<AutosLabel> {
+    parse_label(text).filter(|l| run || l.end.is_some() || l.name == AUTO_ATTACK)
+}
+
+/// 書き出したときの欄が区間なら、その長さと回数（写した行の長さに使う）
+pub(super) fn shown_autos(was: &EventSnap) -> Option<Autos> {
+    let l = parse_label(&was.name).filter(|_| was.tag == TAG_AUTOS)?;
+    Some(Autos { secs: l.end.map_or(0.0, |end| tenth(end - was.time.floor()).max(0.0)), count: l.count })
+}
+
+/// 区間の名前の欄 `text` が読めないときの理由。`was` は書き出したときの欄、`start` は区間の始まり
+pub(super) fn unreadable_autos(text: &str, was: Option<&str>, start: f32) -> Option<&'static str> {
+    match parse_label(text) {
+        Some(l) => {
+            let same = l.end == was.and_then(parse_label).and_then(|w| w.end);
+            l.end.is_some_and(|end| !same && end < start.floor()).then_some("終わりが始まりより前なので")
+        }
+        // 名前だけに直したものは、名前の直し
+        None => text.contains(['〜', '～', '~', '回']).then_some("終わりと回数が読めないので"),
     }
 }
 
-/// 名前の欄に書いた文字を、名前と区間の長さ・回数に。`ev` は今の攻撃（時刻は直したあと）。
-/// 長さを変えるのは、書いた終わりが、欄に出している今の終わりと違うときだけ（欄には秒より下を出さないので、読むと縮む）
-fn typed_name(text: &str, ev: &BossEvent) -> (String, Option<Autos>) {
-    match parse_label(text).filter(|_| !(ev.raidwide || ev.tankbuster)) {
-        Some(l) => {
-            let now = ev.autos.map_or(0.0, |a| a.secs);
-            let typed = l.end.filter(|end| *end != ev.end().floor()).map(|end| tenth(end - ev.time)).filter(|s| *s >= 0.0);
-            (l.name, Some(Autos { secs: typed.unwrap_or(now), count: l.count }))
-        }
-        // 「（〜2:01、12回）」を消して名前だけにしても、区間のまま
-        None => (text.to_string(), ev.autos),
-    }
+/// 名前の欄に書いた文字を、名前と区間の長さ・回数に。`now` は今の長さと回数、`was` は書き出したときの欄、`start` は区間の始まり。
+/// 長さを変えるのは、終わりを書き直したときだけ（欄には秒より下を出さないので、いつも読むと縮む。時間を直したときは、区間ごと動く）
+pub(super) fn typed_name(text: &str, now: Option<Autos>, was: Option<&str>, start: f32) -> (String, Option<Autos>) {
+    // 「（〜2:01、12回）」を消して名前だけにしても、区間のまま
+    let Some(l) = run_label(text, now.is_some()) else { return (text.to_string(), now) };
+    let secs = now.map_or(0.0, |a| a.secs);
+    let shown = was.and_then(parse_label).and_then(|w| w.end);
+    let typed = l.end.filter(|end| Some(*end) != shown && (now.is_none() || *end != (start + secs).floor()));
+    let secs = typed.map(|end| tenth(end - start)).filter(|s| *s >= 0.0).unwrap_or(secs);
+    (l.name, Some(Autos { secs, count: l.count }))
 }
 
 /// 攻撃の直しを当てる。動かした攻撃の時刻（前, 後）を `memo_moves` に足す
@@ -79,7 +95,10 @@ pub(super) fn apply_event_edits(plan: &mut Plan, edits: Vec<(String, EventEdit)>
         }
         if let Some(ev) = plan.event_mut(&id) {
             if let Some(n) = edit.name.filter(|n| *n != ev.label()) {
-                (ev.name, ev.autos) = typed_name(&n, ev);
+                (ev.name, ev.autos) = match ev.raidwide || ev.tankbuster {
+                    true => (n, None),
+                    false => typed_name(&n, ev.autos, Some(&edit.was), ev.time),
+                };
                 changed = true;
             }
             if let Some((rw, tb)) = edit.tag

@@ -55,7 +55,8 @@ fn comment_target(plan: &Plan, time_text: &str, time: Option<f32>, member: &str)
         (Some(_), None) => {
             return Err(("時刻がない".into(), "1:23 のように書いてください"));
         }
-        (None, Some(t)) => match plan.events.iter().find(|e| (e.time - t).abs() < 0.6) {
+        // オートアタックの区間が近くにあっても、ふつうの攻撃を先に選ぶ
+        (None, Some(t)) => match plan.events.iter().filter(|e| (e.time - t).abs() < 0.6).min_by_key(|e| e.is_autos()) {
             Some(e) => CommentTarget::Event(e.id.clone()),
             None => CommentTarget::Time(t),
         },

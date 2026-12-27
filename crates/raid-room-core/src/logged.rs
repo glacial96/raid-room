@@ -55,6 +55,12 @@ impl BossEvent {
         self.added_by_hand() || !self.memo.is_empty() || self.logged.as_ref().is_some_and(edited)
     }
 
+    /// 人が長さを決めたオートアタックの区間か（足したもの・長さを直したもの）
+    pub(crate) fn own_length(&self) -> bool {
+        let logged = self.logged.as_ref().and_then(|l| l.autos);
+        self.autos.is_some_and(|a| logged.is_none_or(|l| l.secs != a.secs))
+    }
+
     /// ログの同じ攻撃 `log` の値に入れ替える。人が直した名前・種類・印・区間の長さと、メモは残す。受ける人は呼ぶ側が決める
     pub(crate) fn take_from_log(&mut self, log: BossEvent) {
         // 控えがなければ、人が足したものは「種類も印も決めていない」から、前に取り込んだものはログの値から直したとみなす

@@ -13,8 +13,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use raid_room_core::job::Role;
-use raid_room_core::parse_label;
 pub use raid_room_core::parse_time;
+use raid_room_core::{AUTO_ATTACK, AutosLabel, parse_label};
 use raid_room_core::{
     Autos, BossEvent, Comment, CommentTarget, DamageType, Kind, LEAD, Phase, Plan, Skill, SkillBook, Target, format_time,
 };
@@ -277,7 +277,7 @@ pub fn event_tag(e: &BossEvent) -> &'static str {
 pub fn parse_tag(s: &str) -> Option<(bool, bool)> {
     let s = s.trim();
     match s {
-        "" | TAG_AUTOS => Some((false, false)),
+        "" => Some((false, false)),
         _ if s == TAG_BOTH || s == "T強・全体" => Some((true, true)),
         _ if s == TAG_RAIDWIDE => Some((true, false)),
         _ if s == TAG_TANKBUSTER => Some((false, true)),
@@ -312,12 +312,12 @@ fn event_snap(e: &BossEvent) -> EventSnap {
 
 /// 配置を書く行（使い始める行）を決める。
 ///
-/// シートは、攻撃の行のチェックを攻撃の `LEAD` 秒前に使ったものとして、効果が続く行を塗り、軽減率を計算する（`sync/tabs.rs` の `in_effect`）。
+/// シートは、攻撃の行のチェックを攻撃の `LEAD` 秒前に使ったものとして（`used_before`）、効果が続く行を塗り、軽減率を計算する（`sync/tabs.rs` の `in_effect`）。
 /// そこで、**効果がかかる全体攻撃・T強の組がアプリと同じになる行**を選ぶ（シートの軽減率がアプリと一致する）。
 /// 候補は順に、結び付けた攻撃の行、使った直後（`CAST_SNAP` 秒以内）の攻撃の行、効果が届く次の攻撃の行、使う直前（同じ秒数以内）の攻撃の行。
 /// どれも組が変わってしまう・近くに攻撃がないときは None（その時刻だけの行を作る）。効果の届かない離れた攻撃の行には書かない。
 /// 軽減率に入らないスキル（バリアなど）は、結び付けた攻撃の行に出しても率は変わらないので、いつもそこに書く。
-/// オートアタックの区間に結び付けたものは、始まりのころ（`CAST_SNAP` 秒以内）に使うものだけをその行に、途中で使うものは
+/// オートアタックの区間に結び付けたものは、（始まりちょうどに使ったものとして数える）、始まりのころ（`CAST_SNAP` 秒以内）に使うものだけをその行に、途中で使うものは
 /// 時刻だけの行に書く（始まりの行に書くと、違う時刻に使うように見える）。結び付けていないものは、区間の行には書かない
 fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], p: &raid_room_core::plan::Placement, skill: &Skill) -> Option<&'a BossEvent> {
     let t = p.time;
@@ -329,7 +329,7 @@ fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], p: &raid_room_core::pl
     let actual = covered(t, t + reach);
     let linked = events.iter().find(|e| p.event.as_ref() == Some(&e.id));
     if let Some(e) = linked.filter(|e| e.is_autos()) {
-        let same = !counted(skill) || covered(e.time, e.time - LEAD + reach) == actual;
+        let same = !counted(skill) || covered(e.time, e.time + reach) == actual;
         return ((e.time - t).abs() <= CAST_SNAP && same).then_some(*e);
     }
     if !counted(skill) && linked.is_some() {
@@ -706,7 +706,10 @@ mod tests {
             ("AA（〜0:45、13回）", None, ("AA", 25.4, 20.3, 13)),
             ("通常攻撃", None, ("通常攻撃", 25.4, 20.3, 12)),
             ("オートアタック（〜0:45、12回）", Some(30.0), ("オートアタック", 30.0, 20.3, 12)),
-            ("オートアタック（〜0:10、12回）", None, ("オートアタック", 25.4, 20.3, 12)),
+            // 時間と回数を一緒に直しても、終わりを直していなければ長さは同じ
+            ("オートアタック（〜0:45、13回）", Some(30.0), ("オートアタック", 30.0, 20.3, 13)),
+            ("オートアタック（〜0:50、13回）", Some(30.0), ("オートアタック", 30.0, 20.3, 13)),
+            ("オートアタック（〜0:55、13回）", Some(30.0), ("オートアタック", 30.0, 25.0, 13)),
         ] {
             let mut grid = to_grid(&t);
             grid[ri][COL_NAME] = json!(text);
@@ -720,6 +723,30 @@ mod tests {
             assert_eq!((e.name.as_str(), e.time, a.secs, a.count), want, "{text}");
             unchanged(&q);
         }
+        // 読めないもの・始まりより前の終わりは、変えずに、書いたものを残して知らせる
+        for text in ["オートアタック（〜0:10、12回）", "オートアタック 2回 〜1:58まで", "オートアタック（〜0:50）"]
+        {
+            let mut grid = to_grid(&t);
+            grid[ri][COL_NAME] = json!(text);
+            let mut q = p.clone();
+            let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
+            assert_eq!((q.to_json(), e.warnings.len()), (p.to_json(), 1), "{text}");
+            assert!(matches!(&e.kept[..], [Kept::Cell { value, .. }] if value == text), "{:?}", e.kept);
+        }
+        // ふつうの攻撃の「（2回）」は名前のまま。「T」は区間だけの区分
+        let other = HEADER_ROWS + t.rows.iter().position(|r| r.id == "e1").unwrap();
+        let mut grid = to_grid(&t);
+        grid[other][COL_TAG] = json!("");
+        grid[other][COL_NAME] = json!("ノックバック（2回）");
+        let mut q = p.clone();
+        apply_grid_edits(&mut q, &book, &grid).unwrap();
+        let e = q.event("e1").unwrap();
+        assert_eq!((e.name.as_str(), e.is_autos()), ("ノックバック（2回）", false));
+        grid[other][COL_TAG] = json!(TAG_AUTOS);
+        let mut q = p.clone();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
+        let tag = |p: &Plan| p.event("e1").map(|e| (e.raidwide, e.tankbuster));
+        assert_eq!((tag(&q), e.warnings.len()), (tag(&p), 1));
         // 区分は変えられない
         let mut grid = to_grid(&t);
         grid[ri][COL_TAG] = json!(TAG_TANKBUSTER);
@@ -741,12 +768,29 @@ mod tests {
         typed[COL_MEMO] = json!("ST から");
         let mut copy = grid[HEADER_ROWS + t.rows.iter().position(|r| r.id == run).unwrap()].clone();
         copy[COL_TIME] = json!(180.0 / 1440.0);
-        grid.extend([typed, copy]);
+        // 写して、時間と回数を直した行。終わりを始まりより前に書いた行は、足して知らせる
+        let mut both = copy.clone();
+        both[COL_TIME] = json!(240.0 / 1440.0);
+        both[COL_NAME] = json!("オートアタック（〜0:45、10回）");
+        let mut early = typed.clone();
+        early[COL_TIME] = json!(300.0 / 1440.0);
+        early[COL_MEMO] = json!("");
+        grid.extend([typed, copy, both, early]);
         let mut q = p.clone();
         for _ in 0..2 {
-            apply_grid_edits(&mut q, &book, &grid).unwrap();
+            let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
+            assert!(e.warnings.iter().any(|w| format!("{w:?}").contains("始まりより前")), "{:?}", e.warnings);
             let runs: Vec<_> = q.events.iter().filter(|e| e.is_autos()).map(|e| (e.name.as_str(), e.time, e.autos.unwrap().secs)).collect();
-            assert_eq!(runs, [("オートアタック", 25.4, 20.3), ("オートアタック", 81.0, 40.0), ("オートアタック", 180.0, 20.0)]);
+            assert_eq!(
+                runs,
+                [
+                    ("オートアタック", 25.4, 20.3),
+                    ("オートアタック", 81.0, 40.0),
+                    ("オートアタック", 180.0, 20.0),
+                    ("オートアタック", 240.0, 20.0),
+                    ("オートアタック", 300.0, 0.0)
+                ]
+            );
         }
         let to = CommentTarget::Event(q.events.iter().find(|e| e.time == 81.0).unwrap().id.clone());
         assert_eq!(q.comments.iter().map(|c| (&c.target, c.body.as_str())).collect::<Vec<_>>(), [(&to, "ST から")]);

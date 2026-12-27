@@ -248,12 +248,12 @@ fn autos_are_not_doubled_when_a_log_splits_them_differently() {
     let left = p.events.iter().find(|e| e.is_autos()).unwrap().id.clone();
     assert!(p.comments.len() == 2 && p.comments.iter().all(|c| c.target == CommentTarget::Event(left.clone())));
     let s = p.placement(&skill).unwrap();
-    assert_eq!((s.time, s.event.as_ref()), (43.0, Some(&left)), "区間の始まりではなく、まわりの攻撃と同じだけ動く");
+    assert_eq!((s.time, s.event.as_ref()), (44.0, Some(&left)), "区間の始まりではなく、まわりの攻撃と同じだけ動く");
     // 1つが2つに。もう一度同じログでも増えない
     for _ in 0..2 {
         swap(&mut p, with_autos(0.0, &two));
         assert_eq!(autos(&p), two);
-        assert_eq!((p.comments.len(), p.placement(&skill).unwrap().time), (2, 41.0));
+        assert_eq!((p.comments.len(), p.placement(&skill).unwrap().time), (2, 42.0));
     }
 }
 
@@ -263,9 +263,10 @@ fn edited_autos_stay_and_do_not_leave_a_twin() {
     let id = p.events.iter().find(|e| e.is_autos()).unwrap().id.clone();
     let e = p.event_mut(&id).unwrap();
     (e.name, e.autos) = ("通常攻撃".into(), Some(crate::Autos { secs: 20.0, count: 9 }));
-    for (runs, start) in [([(23.0, 47.0)], 23.0), ([(21.0, 49.0)], 21.0)] {
+    // 長さを直した区間は、始まりもログの区間に合わせない（まわりの攻撃と動く）
+    for runs in [[(23.0, 47.0)], [(21.0, 49.0)]] {
         swap(&mut p, with_autos(0.0, &runs));
-        assert_eq!(autos(&p), [(start, start + 20.0)]);
+        assert_eq!(autos(&p), [(22.0, 42.0)]);
         let e = p.event(&id).unwrap();
         assert_eq!((e.name.as_str(), e.autos.unwrap().count), ("通常攻撃", 9));
     }
@@ -273,6 +274,25 @@ fn edited_autos_stay_and_do_not_leave_a_twin() {
     let mut p = log(&THREE);
     swap(&mut p, with_autos(0.0, &[(22.0, 48.0)]));
     assert_eq!((autos(&p), p.events.len()), (vec![(22.0, 48.0)], 4));
+}
+
+/// 人が2つを1つにまとめた・長さを直した区間は、ログの切れ目がどう違っても動かず、中にある区間は足されない
+#[test]
+fn merged_autos_stay_where_they_are() {
+    for logged in [vec![(22.0, 33.0), (42.0, 50.0)], vec![(22.0, 33.0), (42.0, 56.0)], vec![(22.0, 30.0), (39.0, 50.0)], vec![(40.0, 40.0)]]
+    {
+        let mut p = with_autos(0.0, &[(22.0, 48.0)]);
+        let id = p.events.iter().find(|e| e.is_autos()).unwrap().id.clone();
+        p.event_mut(&id).unwrap().autos = Some(crate::Autos { secs: 34.0, count: 12 });
+        for late in [0.0, 3.0] {
+            let runs: Vec<_> = logged.iter().map(|(a, b)| (a + late, b + late)).collect();
+            swap(&mut p, with_autos(late, &runs));
+            assert_eq!(autos(&p), [(22.0 + late, 56.0 + late)], "{logged:?}");
+        }
+        // 離れた区間は、足される
+        swap(&mut p, with_autos(3.0, &[(25.0, 59.0), (70.0, 75.0)]));
+        assert_eq!(autos(&p).len(), 2);
+    }
 }
 
 /// 区間は、照合・ボスの見分け・ずれの測り方に入らない

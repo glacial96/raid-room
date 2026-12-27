@@ -45,9 +45,10 @@ fn in_effect(times: &str, now: &str, dur: &str) -> String {
 }
 
 /// 行の時刻より何秒前に使ったものとして数えるか。攻撃の行のチェックは攻撃の少し前に使う（`Plan::lead_time`）ので、
-/// 効果もそのぶん早く切れる。時刻だけの行は、その時刻ちょうど。`names` は攻撃の名前の欄
-fn used_before(names: &str) -> String {
-    format!("({names}<>\"\")*({names}<>\"{FREE_LABEL}\")*({names}<>\"{PREPULL_LABEL}\")*{LEAD}")
+/// 効果もそのぶん早く切れる。時刻だけの行とオートアタックの区間は、その時刻ちょうど。`cells` は列の番号から番地を作る
+fn used_before(cells: impl Fn(usize) -> String) -> String {
+    let (names, tags) = (cells(COL_NAME), cells(COL_TAG));
+    format!("({tags}<>\"{TAG_AUTOS}\")*({names}<>\"\")*({names}<>\"{FREE_LABEL}\")*({names}<>\"{PREPULL_LABEL}\")*{LEAD}")
 }
 
 /// 軽減率の式（その行の攻撃に、効果中の軽減を掛け合わせる。先頭の `=` は付けない）。
@@ -79,7 +80,7 @@ pub(super) fn mitigation_formula(r: usize, end: usize, first: &str, last: &str, 
         times = shown_time(|c| format!("${c}${d0}:${c}${end}"), "-1"),
         cur = shown_time(|c| format!("${c}{r}"), "-1"),
         near = in_effect("all", "cur", &format!("MAX({first}$5:{last}$5)")),
-        early = used_before(&format!("${0}${d0}:${0}${end}", col_name(COL_NAME))),
+        early = used_before(|c| format!("${0}${d0}:${0}${end}", col_name(c))),
         active = in_effect("times", "cur", "dur-early"),
     )
 }
@@ -104,7 +105,7 @@ fn use_colors(c: &str, d0: usize, end: usize, names: Option<&Vec<raid_room_core:
     let light = format!(
         "=AND(${time}{d0}&${was}{d0}<>\"\",OR({cell}=\"\",{cell}=FALSE),SUMPRODUCT({hit}*{active})>0)",
         hit = used(&format!("{c}${d0}:{c}${end}")),
-        active = in_effect(&times, &now, &format!("{c}$5-{}", used_before(&format!("${0}${d0}:${0}${end}", col_name(COL_NAME))))),
+        active = in_effect(&times, &now, &format!("{c}$5-{}", used_before(|c| format!("${0}${d0}:${0}${end}", col_name(c))))),
     );
     (format!("={}", used(&cell)), light)
 }

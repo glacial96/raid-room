@@ -144,6 +144,7 @@
 | `import.rs`・`fflogs_login.rs`・`review.rs` | FF Logs: 取り込み、ログイン、練習のログとの照合 |
 | `room.rs`・`sidebar.rs`・`start.rs` | 部屋に入る・作る・移る、左の列、初めの画面 |
 | `sheets.rs`・`google_login.rs` | 部屋の同期とそのパネル、Google のログインとシートを選ぶところ |
+| `sync_news.rs` | 同期で変わったものの一覧（集め方と見せ方。比べるのは sheets の `changes.rs`） |
 | `plans.rs` | プランを開く・足す・複製・部屋に出す・削除 |
 | `schedule.rs` | 日程の画面と練習日のパネル |
 | `calendar.rs` | 日付を選ぶカレンダー（練習日をまとめて足す、日付を直す） |

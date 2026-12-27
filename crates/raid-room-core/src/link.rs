@@ -61,8 +61,12 @@ impl Plan {
     }
 
     /// 攻撃に合わせて足すスキルの時刻: 攻撃の1秒前。1秒以内に前の攻撃があれば、その直後（前の攻撃に使ったことにならないように）。
-    /// オートアタックの区間は、前の攻撃に数えない
+    /// オートアタックの区間は、前の攻撃に数えない。区間に合わせるときは、始まりちょうど（全体攻撃のすぐあとに始まることが多く、
+    /// 前にずらすと、その攻撃にも使ったことになる）
     pub fn lead_time(&self, ev: &BossEvent) -> f32 {
+        if ev.is_autos() {
+            return ev.time;
+        }
         let start = ev.time - LEAD;
         let before = self.events.iter().filter(|e| !e.is_autos()).map(|e| e.time).filter(|t| *t >= start - EPS && *t < ev.time - EPS);
         match before.reduce(f32::max) {
