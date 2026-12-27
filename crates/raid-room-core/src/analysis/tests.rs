@@ -161,11 +161,11 @@ fn repeated_attacks_are_matched_in_order() {
     p.add_comment(crate::plan::CommentTarget::Event(last.clone()), "MT", "ここで無敵");
     let log = plan_at([10.0, 13.0, 16.0]);
     assert!(compare_with_log(&p, &log).deviations.is_empty());
-    // なくなった攻撃のコメントは消えるので、数を返す
+    // コメントを付けた攻撃は、ログになくても残す
     let mut gone = p.clone();
     let mut short = log.clone();
     short.events.iter_mut().for_each(|e| e.name = "別の攻撃".into());
-    assert_eq!(replace_events(&mut gone, &book, short).lost_comments, 1);
+    assert_eq!(replace_events(&mut gone, &book, short), Replaced { kept: 1, orphaned: 1, ..Default::default() });
     assert_eq!(replace_events(&mut p, &book, log), Replaced { moved: 1, ..Default::default() });
     assert_eq!(p.event(&last).unwrap().time, 16.0);
 }

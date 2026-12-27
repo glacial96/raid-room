@@ -137,12 +137,29 @@ fn plans_from_before_the_record_keep_their_values() {
     assert!(p.events[1].tankbuster);
 }
 
-/// 直した攻撃がログになければ消えるが、数を返す。直していないものは数えない
+/// 直した・コメントを付けた攻撃は、ログにない日も残り、次のログで元どおり結べる。手の入っていないものは消えて、次に戻る
 #[test]
-fn edits_that_vanish_are_counted() {
+fn attacks_people_touched_outlive_a_log_without_them() {
     let mut p = log(&THREE);
     p.events[1].name = "タンク交代".into();
-    assert_eq!(swap(&mut p, log(&THREE[..1])), Replaced { lost_edits: 1, ..Default::default() });
+    let last = p.events[2].id.clone();
+    p.add_comment(CommentTarget::Event(last.clone()), "MT", "忘れがち");
+    assert_eq!(swap(&mut p, log(&THREE[..1])), Replaced { kept: 2, ..Default::default() });
+    assert_eq!(swap(&mut p, late()), Replaced::default());
+    assert_eq!(
+        p.events.iter().map(|e| (e.name.as_str(), e.time)).collect::<Vec<_>>(),
+        [("嵐", 22.0), ("タンク交代", 52.0), ("終わり", 82.0)]
+    );
+    assert_eq!(p.comments[0].target, CommentTarget::Event(last));
+}
+
+/// 攻撃に合わせて足したフェーズは、まわりと違う動き方をした攻撃とも一緒に動く
+#[test]
+fn an_added_phase_starts_with_its_attack() {
+    let mut p = log(&THREE);
+    p.phases = vec![phase("a", "中盤", 50.0, None)];
+    swap(&mut p, log(&[("嵐", 23.0, true), ("連撃", 50.0, false), ("終わり", 83.0, true)]));
+    assert_eq!(p.phases[0].start, 50.0);
 }
 
 /// 時刻と人に付けたコメントも、攻撃と一緒に動く
@@ -169,7 +186,7 @@ fn renamed_and_added_phases_stay() {
     assert_eq!(got[..3], [("a", "前半", 0.0), ("b", "散開から", 50.0), ("c", "P2", 72.0)]);
     assert_eq!((got[3].1, got.len()), ("P3", 4));
     assert!(!["a", "b", "c"].contains(&got[3].0), "ID は重ならない");
-    // 次のログが P1 で終われば P2・P3 は消える（直していないので数えない）
+    // 次のログが P1 で終われば、手の入っていない P2・P3 は消える
     let mut short = log(&THREE[..1]);
     short.phases = vec![phase("a", "P1", 0.0, None)];
     assert_eq!(swap(&mut p, short).lost_edits, 0);

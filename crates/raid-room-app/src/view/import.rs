@@ -240,7 +240,7 @@ impl PlannerView {
         let count = log.events.len();
         let done = raid_room_core::replace_events(&mut self.plan, &self.book, log);
         let kept = if done.kept > 0 {
-            format!("。ログにない攻撃とフェーズ {}件は残しました", done.kept)
+            format!("。ログにない攻撃とフェーズ {}件は、直してあるので残しました", done.kept)
         } else {
             String::new()
         };
@@ -359,7 +359,7 @@ impl PlannerView {
                 let modes = [
                     (ImportMode::NewPlan, "新しい軽減表", "新しい軽減表として開きます（今の軽減表はそのまま残ります）"),
                     (ImportMode::Replace, "置き換え", "今の軽減表を、取り込んだ内容で置き換えます"),
-                    (ImportMode::EventsOnly, "攻撃だけ差し替え", "攻撃のタイムラインだけ差し替えます（メンバーと割り当て、直した名前や印、足した攻撃は残ります。同じ名前で時刻が近い攻撃へのコメントも残ります）"),
+                    (ImportMode::EventsOnly, "攻撃だけ差し替え", "攻撃のタイムラインだけ差し替えます（メンバー・割り当て・コメントと、直した攻撃・足した攻撃は残ります）"),
                 ];
                 let mut group = ButtonGroup::new("imp-mode").small();
                 for (m, label, tip) in modes {
@@ -432,9 +432,8 @@ impl PlannerView {
                     // データが置き換わるときだけ、文字で警告する（ボタンの下に折り返す）
                     .when_some(
                         match self.import_mode {
-                            ImportMode::NewPlan | ImportMode::Compare => None,
+                            ImportMode::EventsOnly | ImportMode::NewPlan | ImportMode::Compare => None,
                             ImportMode::Replace => Some("今の軽減表は置き換わります（Ctrl+Z で戻せます）"),
-                            ImportMode::EventsOnly => Some("なくなった攻撃のコメントは消えます"),
                         },
                         |d, warning| {
                             d.child(

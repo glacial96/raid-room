@@ -11,11 +11,11 @@ pub struct Replaced {
     pub moved: usize,
     /// 受けていた攻撃がなくなった割り当ての数（いちばん近い攻撃と同じだけ動かす）
     pub orphaned: usize,
-    /// 攻撃がなくなって、いっしょに消えたコメントの数
+    /// 違うボスのログなので、攻撃といっしょに消えたコメントの数
     pub lost_comments: usize,
-    /// ログにないので消えた、人が直した・足した攻撃とフェーズの数
+    /// 違うボスのログなので消えた、人が直した・足した攻撃とフェーズの数
     pub lost_edits: usize,
-    /// ログにないが残した、人が足した攻撃とフェーズの数
+    /// ログにないが残した、人の手が入った（足した・直した・コメントを付けた）攻撃とフェーズの数
     pub kept: usize,
 }
 
@@ -28,17 +28,16 @@ const SAME_PHASE_SEC: f32 = 6.0;
 ///   人が直した名前・種類・印も残す（`BossEvent::take_from_log`）
 /// - T強を受ける人は、プランで決めてあればそのまま。なければログで受けていた人を、照合と同じ結び方でプランの枠に直す
 /// - 割り当ては、受けていた攻撃（attack_for）からのずれを保ったまま、攻撃の新しい時刻に合わせて動かす
-/// - 人が足した攻撃は、ログになくても残し、いちばん近い攻撃と同じだけ動かす。時刻に付けたコメントも動かす
-/// - ほかの、対応する攻撃がない古い攻撃はコメントごと消える。その攻撃を受けていた割り当てと、どの攻撃も受けていなかった割り当ては、
+/// - 人の手が入った攻撃（足した・直した・コメントを付けた）は、ログになくても残し、まわりの攻撃と一緒に動かす。
+///   立ち位置などで出たり出なかったりする攻撃があり、消すと、次のログで戻っても直した名前は戻らない
+/// - ほかの、対応する攻撃がない古い攻撃は消える。その攻撃を受けていた割り当てと、どの攻撃も受けていなかった割り当ては、
 ///   いちばん近い攻撃と同じだけ動かす（古い時刻に残すと、まわりの攻撃とずれていく）
-/// - 違うボスのログなら（`same_boss`。アプリは先に確かめる）、人が足したものも、合わなければ消す
+/// - 違うボスのログなら（`same_boss`。アプリは先に確かめる）、人の手が入ったものも、合わなければ消す
 pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Replaced {
-    let keep_added = same_boss(plan, &imported) != Some(false);
+    let keep = same_boss(plan, &imported) != Some(false);
     // 差し替える前に、各割り当てが受けていた攻撃とずれを覚える
     let anchors: Vec<(String, Option<(String, f32)>)> =
         plan.placements.iter().map(|p| (p.id.clone(), attack_for(plan, book, p).map(|e| (e.id.clone(), p.time - e.time)))).collect();
-    // コメントを付けた時刻も、重なる攻撃があれば、その攻撃からのずれで覚える
-    let pinned: Vec<Option<(String, f32)>> = plan.comments.iter().map(|c| pin(plan, comment_time(&c.target)?)).collect();
     let pairs = match_events(plan, &imported);
     let shifts = shifts(plan, &imported, &pairs);
     let mut same: HashMap<usize, String> = pairs.iter().map(|(li, pi, _)| (*li, plan.events[*pi].id.clone())).collect();
@@ -48,14 +47,14 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
     let mut chosen: HashMap<String, Vec<String>> =
         plan.events.iter().filter(|e| plan.chosen_takers(e).is_some()).map(|e| (e.id.clone(), e.takers.clone())).collect();
 
-    // コメントは、攻撃と一緒に消える前に動かす
-    let times: HashMap<String, f32> = same.iter().map(|(li, id)| (id.clone(), imported.events[*li].time)).collect();
-    for (c, pin) in plan.comments.iter_mut().zip(pinned) {
+    let moves = Moves { attacks: pairs.iter().map(|(li, pi, _)| (plan.events[*pi].time, imported.events[*li].time)).collect(), shifts };
+    for c in &mut plan.comments {
         if let CommentTarget::Time(t) | CommentTarget::Member { time: t, .. } = &mut c.target {
-            let new = pin.and_then(|(id, offset)| Some(times.get(&id)? + offset));
-            *t = tenth(new.unwrap_or_else(|| to_log_time(&shifts, *t)));
+            *t = moves.at(*t);
         }
     }
+    let commented: HashSet<String> =
+        plan.comments.iter().filter_map(|c| if let CommentTarget::Event(id) = &c.target { Some(id.clone()) } else { None }).collect();
     for (li, mut e) in imported.events.into_iter().enumerate() {
         e.takers = to_plan_members(&members, &e.takers);
         match same.remove(&li).and_then(|id| plan.event_mut(&id)) {
@@ -76,8 +75,8 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
     let comments = plan.comments.len();
     for id in &unmatched {
         let Some(e) = plan.event_mut(id) else { continue };
-        if keep_added && e.added_by_hand() {
-            e.time = tenth(to_log_time(&shifts, e.time));
+        if keep && (e.touched() || commented.contains(id)) {
+            e.time = moves.at(e.time);
             done.kept += 1;
         } else {
             done.lost_edits += usize::from(e.touched());
@@ -85,7 +84,7 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
         }
     }
     done.lost_comments = comments - plan.comments.len();
-    replace_phases(plan, imported.phases, &shifts, keep_added, &mut done);
+    replace_phases(plan, imported.phases, &moves, keep, &mut done);
     plan.sort();
     take_hp_from_log(plan, &imported.members, imported.barriers);
     for (pid, anchor) in anchors {
@@ -93,7 +92,7 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
         let lost = anchor.is_some() && attack.is_none();
         done.orphaned += usize::from(lost);
         let Some(p) = plan.placement_mut(&pid) else { continue };
-        let new = tenth(attack.unwrap_or_else(|| to_log_time(&shifts, p.time)));
+        let new = attack.map_or_else(|| moves.at(p.time), tenth);
         if (new - p.time).abs() > 0.05 {
             p.time = new;
             done.moved += usize::from(!lost);
@@ -102,26 +101,27 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
     done
 }
 
-/// 時刻に付けたコメントの時刻
-fn comment_time(target: &CommentTarget) -> Option<f32> {
-    match target {
-        CommentTarget::Time(t) | CommentTarget::Member { time: t, .. } => Some(*t),
-        CommentTarget::Event(_) | CommentTarget::Placement(_) | CommentTarget::Plan => None,
+/// プランの時刻を、差し替えたあとの時刻に直すもの。攻撃に合わせて書いたもの（コメント・フェーズの始まりなど）が、
+/// 攻撃とずれないように、重なる攻撃（前後1秒）があればそれと、なければ近くの攻撃と同じだけ動かす
+struct Moves {
+    /// 結べた攻撃の（前の時刻, 新しい時刻）
+    attacks: Vec<(f32, f32)>,
+    shifts: Vec<Shift>,
+}
+
+impl Moves {
+    fn at(&self, t: f32) -> f32 {
+        let gap = |a: &&(f32, f32)| (a.0 - t).abs();
+        let on = self.attacks.iter().filter(|a| gap(a) <= 1.0 + EPS).min_by(|a, b| gap(a).total_cmp(&gap(b)));
+        tenth(on.map_or_else(|| to_log_time(&self.shifts, t), |(old, new)| t + new - old))
     }
 }
 
-/// 時刻 `t` に重なる攻撃（前後1秒）と、そこからのずれ
-fn pin(plan: &Plan, t: f32) -> Option<(String, f32)> {
-    let id = plan.event_at(t)?;
-    let offset = t - plan.event(&id)?.time;
-    Some((id, offset))
-}
-
 /// フェーズを差し替える。同じフェーズ（名前か、ログでの名前が同じもの。控えがなければ、始まりが近いものも）は、
-/// ID と人が直した名前を残して、始まりだけをログに合わせる。人が足したフェーズは、ログになくても残す
-fn replace_phases(plan: &mut Plan, logged: Vec<Phase>, shifts: &[Shift], keep_added: bool, done: &mut Replaced) {
+/// ID と人が直した名前を残して、始まりだけをログに合わせる。人が足した・名前を直したフェーズは、ログになくても残す
+fn replace_phases(plan: &mut Plan, logged: Vec<Phase>, moves: &Moves, keep: bool, done: &mut Replaced) {
     let mut old = std::mem::take(&mut plan.phases);
-    old.iter_mut().for_each(|p| p.start = tenth(to_log_time(shifts, p.start)));
+    old.iter_mut().for_each(|p| p.start = moves.at(p.start));
     let mut rest = Vec::new();
     for mut new in logged {
         match old.iter().position(|p| p.called(&new.name)) {
@@ -134,7 +134,7 @@ fn replace_phases(plan: &mut Plan, logged: Vec<Phase>, shifts: &[Shift], keep_ad
     }
     for new in rest {
         let gap = |p: &Phase| (p.start - new.start).abs();
-        let near = old.iter().enumerate().filter(|(_, p)| keep_added && p.logged.is_none() && gap(p) <= SAME_PHASE_SEC);
+        let near = old.iter().enumerate().filter(|(_, p)| keep && p.logged.is_none() && gap(p) <= SAME_PHASE_SEC);
         match near.min_by(|a, b| gap(a.1).total_cmp(&gap(b.1))).map(|(i, _)| i) {
             Some(i) => plan.phases.push(same_phase(old.remove(i), new)),
             None => {
@@ -144,7 +144,7 @@ fn replace_phases(plan: &mut Plan, logged: Vec<Phase>, shifts: &[Shift], keep_ad
         }
     }
     for p in old {
-        if keep_added && p.logged.is_none() {
+        if keep && p.touched() {
             done.kept += 1;
             plan.phases.push(p);
         } else {

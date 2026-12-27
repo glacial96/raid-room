@@ -553,11 +553,10 @@ fn replacing_attacks_keeps_comments_on_matching_attacks(cx: &mut TestAppContext)
     imported.events[0].time = 21.5; // 同じ名前で 1.5秒ずれた攻撃 → 同じ攻撃とみなす
     let mut plan2 = plan.clone();
     raid_room_core::replace_events(&mut plan2, &raid_room_core::SkillBook::bundled(), imported);
-    assert_eq!(plan2.events.len(), 1);
     assert_eq!(plan2.events[0].id, "e1");
     assert_eq!(plan2.events[0].time, 21.5);
     let bodies: Vec<_> = plan2.comments.iter().map(|c| c.body.clone()).collect();
-    assert_eq!(bodies, vec!["散開".to_string()], "対応する攻撃のコメントは残り、消えた攻撃のコメントは消える");
+    assert_eq!(bodies, vec!["散開".to_string(), "無敵".to_string()], "ログにない攻撃も、コメントがあれば残る");
     let _ = (cx, plan);
 }
 
@@ -797,9 +796,9 @@ fn swapping_attacks_from_another_boss_asks_first(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.plan.event(&first).unwrap().name, "書きかけ"));
 }
 
-/// 攻撃だけ差し替えても、直した名前・印と足した攻撃は残る。残したものと、ログになくて消えた直しを知らせる
+/// 攻撃だけ差し替えても、直した攻撃と足した攻撃は、ログになくても残り、残したことを知らせる
 #[gpui_kit::test]
-fn swapping_attacks_keeps_edits_and_tells_what_vanished(cx: &mut TestAppContext) {
+fn swapping_attacks_keeps_edits_and_tells_what_was_kept(cx: &mut TestAppContext) {
     let mut log = small_plan();
     log.events.iter_mut().for_each(|e| e.mark_logged());
     let (e1, e2) = (log.events[0].id.clone(), log.events[1].id.clone());
@@ -812,10 +811,9 @@ fn swapping_attacks_keeps_edits_and_tells_what_vanished(cx: &mut TestAppContext)
     import_done(cx, window, &view, super::ImportMode::EventsOnly, Ok(raid_room_fflogs::Fetched::Done(log)));
     view.read_with(cx, |v, _| {
         assert_eq!(v.plan.event(&e1).unwrap().name, "集合");
-        assert!(v.plan.event(&own).is_some() && v.plan.event(&e2).is_none());
+        assert!(v.plan.event(&own).is_some() && v.plan.event(&e2).is_some());
         let msg = v.import_msg.as_ref().unwrap();
-        assert!(msg.text.contains("ログにない攻撃とフェーズ 1件は残しました"), "{}", msg.text);
-        assert!(msg.lost.as_ref().unwrap().contains("直した・足した攻撃とフェーズ 1件"), "{:?}", msg.lost);
+        assert!(msg.text.contains("ログにない攻撃とフェーズ 2件は、直してあるので残しました") && msg.lost.is_none(), "{}", msg.text);
     });
 }
 
