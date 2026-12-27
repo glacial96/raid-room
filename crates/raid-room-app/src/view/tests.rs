@@ -813,7 +813,7 @@ fn swapping_attacks_keeps_edits_and_tells_what_was_kept(cx: &mut TestAppContext)
         assert_eq!(v.plan.event(&e1).unwrap().name, "集合");
         assert!(v.plan.event(&own).is_some() && v.plan.event(&e2).is_some());
         let msg = v.import_msg.as_ref().unwrap();
-        assert!(msg.text.contains("ログにない攻撃とフェーズ 2件は、直してあるので残しました") && msg.lost.is_none(), "{}", msg.text);
+        assert!(msg.text.contains("ログにない攻撃とフェーズ 2件は残しました") && msg.lost.is_none(), "{}", msg.text);
     });
 }
 

@@ -240,7 +240,7 @@ impl PlannerView {
         let count = log.events.len();
         let done = raid_room_core::replace_events(&mut self.plan, &self.book, log);
         let kept = if done.kept > 0 {
-            format!("。ログにない攻撃とフェーズ {}件は、直してあるので残しました", done.kept)
+            format!("。ログにない攻撃とフェーズ {}件は残しました", done.kept)
         } else {
             String::new()
         };
