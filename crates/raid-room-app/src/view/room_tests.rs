@@ -96,7 +96,7 @@ fn rooms_are_found_from_the_plans_of_the_older_version(cx: &mut TestAppContext) 
     let (_, view) = start(cx, |s| {
         for (id, room) in [("a", "r1"), ("b", "r2")] {
             put_synced(s, id, room, id);
-            s.save_room(room, &Room { title: format!("部屋{room}"), ..Default::default() });
+            s.save_room(room, &Room { title: format!("部屋{room}"), ..Default::default() }).unwrap();
         }
         s.save_ui_settings(&UiSettings { current_plan: "a".into(), ..Default::default() });
     });
@@ -159,7 +159,7 @@ fn joining_brings_every_plan_of_the_room(cx: &mut TestAppContext) {
 /// 部屋には、いつも軽減表がある（作ったばかりの部屋も、すぐ同期できる）
 #[gpui_kit::test]
 fn a_new_room_starts_with_a_plan(cx: &mut TestAppContext) {
-    let (window, view) = start(cx, |s| s.save_room("new", &Room { title: "火曜固定".into(), ..Default::default() }));
+    let (window, view) = start(cx, |s| s.save_room("new", &Room { title: "火曜固定".into(), ..Default::default() }).unwrap());
     view.update(cx, |v, cx| assert!(v.enter_room("new", cx)));
     frame(cx, window);
     assert!(has(cx, window, "room-invite") && has(cx, window, "room-sync"));
@@ -282,7 +282,7 @@ fn sessions_kept_outside_the_room_are_offered_after_the_upgrade(cx: &mut TestApp
     put_synced(&storage, "a", "r1", "1層");
     let mut local = Room::default();
     local.schedule.add("2090-01-08", "21:00", "", "t");
-    storage.save_room(LOCAL_ROOM, &local);
+    storage.save_room(LOCAL_ROOM, &local).unwrap();
     storage.save_ui_settings(&UiSettings { current_plan: "a".into(), ..Default::default() });
     Startup::load(storage.clone());
     let (window, view) = open_with(cx, Startup { offline: true, ..Startup::load(storage) });
@@ -304,7 +304,7 @@ fn removals_from_two_windows_add_up(cx: &mut TestAppContext) {
         let r = |id: &str| raid_room_store::RemovedPlan { id: id.into(), plan_json: String::new() };
         let mut other = v.room.clone();
         other.removed.push(r("x"));
-        v.storage.save_room("sheet", &other);
+        v.storage.save_room("sheet", &other).unwrap();
         v.room.removed.push(r("y"));
         v.save_room();
         assert_eq!(v.storage.load_room("sheet").removed, [r("x"), r("y")]);
@@ -426,7 +426,7 @@ fn the_order_is_shared_between_windows(cx: &mut TestAppContext) {
         let write = |v: &PlannerView, id: &str, changed: bool| {
             let mut other = v.storage.load_room("sheet");
             set(&mut other, id, changed);
-            v.storage.save_room("sheet", &other);
+            v.storage.save_room("sheet", &other).unwrap();
         };
         write(v, "a", true);
         v.save_room();

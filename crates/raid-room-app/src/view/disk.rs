@@ -62,17 +62,36 @@ impl PlannerView {
     /// 片方しか残せなかった・保存できなかったときは、1度は閉じずに知らせる
     pub(super) fn ready_to_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.commit_inputs(cx);
-        if !self.unsaved {
+        let told = self.close_told;
+        // 空きがないときなどは、いくつも同時に失敗する。全部試してから、まとめて1度だけ知らせる
+        let (mut notes, mut lost) = (Vec::new(), Vec::new());
+        if self.unsaved {
+            match self.merge_disk(cx) {
+                Ok(n) => notes = n,
+                Err(e) => lost.push(format!("軽減表をまだ保存できていません: {e}")),
+            }
+        }
+        if self.room_unsaved {
+            self.save_room();
+            if self.room_unsaved {
+                lost.push(self.status.to_string());
+            }
+        }
+        if let Err(e) = self.keep_drafts(cx) {
+            lost.push(format!("書きかけのコメントを保存できませんでした: {e}"));
+        }
+        self.close_told = !lost.is_empty();
+        if notes.is_empty() && (lost.is_empty() || told) {
             return true;
         }
-        let close = match self.merge_disk(cx) {
-            Ok(notes) => notes.is_empty(),
-            Err(_) => std::mem::replace(&mut self.close_told, true),
+        let ask = if lost.is_empty() {
+            "確かめたら、もう一度閉じてください"
+        } else {
+            "閉じると消えます。それでもよければ、もう一度閉じてください"
         };
-        if !close {
-            self.status = format!("{}\n確かめたら、もう一度閉じてください", self.status).into();
-        }
-        close
+        self.status = notes.into_iter().chain(lost).chain([ask.to_string()]).collect::<Vec<_>>().join("\n").into();
+        cx.notify();
+        false
     }
 
     /// ほかのプランへ移る前に、保存していない編集を保存する。元のプランに合わせられなければ、別のプランとして残す。

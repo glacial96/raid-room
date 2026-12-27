@@ -43,7 +43,9 @@ impl PlannerView {
             match self.storage.save_plan_checked(&self.plan_id, &self.plan, self.disk_text.as_deref()) {
                 Ok(text) => {
                     self.disk_text = Some(text);
-                    self.status = SharedString::default();
+                    if !self.room_unsaved {
+                        self.status = SharedString::default();
+                    }
                     saved = true;
                 }
                 Err(raid_room_store::SaveError::ChangedElsewhere) => self.disk_changed = true,
@@ -94,8 +96,8 @@ impl PlannerView {
         self.people_moved(&before, redo);
         self.board.lanes.clear();
         self.names_stale();
-        if self.persist(cx) {
-            self.status = if blocked { history::KEPT.into() } else { SharedString::default() };
+        if self.persist(cx) && blocked {
+            self.status = history::KEPT.into();
         }
     }
 
@@ -225,7 +227,9 @@ impl PlannerView {
         }
     }
 
+    /// 選んでいるスキル・攻撃を消す。付いていたコメント（ほかの人のものも）も消えるので、知らせる
     pub(super) fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        let comments = self.plan.comments.len();
         match self.selection.clone() {
             Selection::Placement(id) => {
                 self.plan.remove_placement(&id);
@@ -235,8 +239,11 @@ impl PlannerView {
             }
             _ => return,
         }
+        let gone = comments - self.plan.comments.len();
         self.selection = Selection::None;
-        self.changed(cx);
+        if self.changed(cx) && gone > 0 {
+            self.status = format!("付いていたコメント {gone} 件も消えました（元に戻すで戻せます）").into();
+        }
     }
 
     /// 攻撃の名前の入力を確定する（Enter か、入力欄から離れたとき、別の攻撃を選んだとき）。

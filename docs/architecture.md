@@ -81,6 +81,7 @@
 | プラン | `%LOCALAPPDATA%\RaidRoom\plans\<ID>.json` と `.meta.json` | 編集のたびに自動保存 |
 | 部屋（日程） | `%LOCALAPPDATA%\RaidRoom\rooms\<シートの ID>.json`（部屋に入っていなければ `local.json`） | 編集のたびに自動保存 |
 | 練習日の控え | `%LOCALAPPDATA%\RaidRoom\practice\<プランの ID>.json` | 「まとめて照合」のたびに保存。共有しない（`specs/practice-review.md`） |
+| 書きかけのコメント | `%LOCALAPPDATA%\RaidRoom\drafts.json` | 閉じるときに保存。共有しない |
 | 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後にいた部屋と開いたプラン、入ったことのある部屋、部屋ごとの「自分」の名前 |
 | FF Logs のログイン | `%APPDATA%\RaidRoom\fflogs.toml`（自分のクライアントの ID）と `fflogs_token.json` | ログインしたときに保存。ログアウトするとトークンだけ消す |
 | Google のトークン | `%APPDATA%\RaidRoom\google_token.json` | リフレッシュトークンとスコープ |
