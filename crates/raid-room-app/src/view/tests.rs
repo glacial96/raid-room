@@ -224,6 +224,7 @@ fn a_skill_moved_by_arrows_keeps_its_attack_past_others(cx: &mut TestAppContext)
     view.update(cx, |v, _| {
         v.plan.add_event("小技", 52.0, raid_room_core::DamageType::Magic);
         v.plan.placement_mut(&id).unwrap().event = Some("e2".into());
+        v.selection = Selection::Placement(id.clone());
     });
     let small = view.read_with(cx, |v, _| v.plan.events.iter().find(|e| e.name == "小技").unwrap().id.clone());
     assert_eq!(press(cx, 6, -1.0), (52.0, Some(small.clone())), "重なっているあいだは、その攻撃");
