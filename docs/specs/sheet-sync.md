@@ -45,7 +45,7 @@ Apps Script での反映は凍結（2026-12-20。理由は末尾）。反映は�
 | `_members` | `plan` `id` `order` `name` `job` `slot_role` `max_hp` `person`（`_people` の ID） `own_job`（ふだんと違うジョブで参加している） |
 | `_people` | `id` `order` `name` `job`（部屋に1つなので `plan` 列はない。行の順が並び順） |
 | `_phases` | `plan` `id` `name` `start` `log_name`（ログでの名前の控え。空は人が足したもの） |
-| `_events` | `plan` `id` `time` `name` `damage_type` `raidwide` `tankbuster` `memo` `hits` `max_damage` `party_damage` `tank_damage` `takers` `log_name` `log_damage_type` `log_raidwide` `log_tankbuster` `log_added`（ログの値の控え。[practice-review.md](practice-review.md) の「攻撃だけ差し替え」。`log_damage_type` が空なら控えなし。`log_added` は、人が足してからログと結べた攻撃） |
+| `_events` | `plan` `id` `time` `name` `damage_type` `raidwide` `tankbuster` `memo` `hits` `max_damage` `party_damage` `tank_damage` `takers` `autos_secs` `autos_count`（オートアタックの区間の長さと回数。ほかの攻撃は空） `log_name` `log_damage_type` `log_raidwide` `log_tankbuster` `log_autos_secs` `log_autos_count` `log_added`（ログの値の控え。[practice-review.md](practice-review.md) の「攻撃だけ差し替え」。`log_damage_type` が空なら控えなし。`log_added` は、人が足してからログと結べた攻撃） |
 | `_placements` | `plan` `id` `member` `skill` `time` `target` `event`（一緒に動く攻撃。なしは `-`。空は、この列を持つ前の版が書いた行。[links.md](links.md)） |
 | `_comments` | `plan` `id` `target_type` `target` `member` `time` `author` `body` `reply_to` |
 | `_barriers` | `plan` `skill` `amount` |
@@ -127,7 +127,7 @@ Apps Script での反映は凍結（2026-12-20。理由は末尾）。反映は�
 | チェックが別の行に移った | 消して足す（秒単位の時刻は、移した行の時刻になる。シートで秒を入れられないのは許容済み） |
 | 時刻だけの行を足した | その行のチェックを、その時刻の配置として足す |
 | 対象を選び直した | 配置の対象を付け直す（書き出したときの対象と比べる） |
-| 攻撃の名前・種類・区分を直した | 攻撃を直す |
+| 攻撃の名前・種類・区分を直した | 攻撃を直す。オートアタックの区間は、名前の欄の終わりと回数も読む（[auto-attacks.md](auto-attacks.md)） |
 | 攻撃の時間を直した | 攻撃を動かし、結び付けたスキルも同じだけ動かす（アプリで攻撃を動かしたときと同じ。[links.md](links.md)）。同じ行に出ていても、結び付いていないスキルは動かさない。もう動いていれば何もしない |
 | 攻撃の名前を消した | 攻撃を消す（その行のスキルは残る。攻撃へのコメントは消える。アプリで消したときと同じ） |
 | 空いている行に時間と名前を書いた | その時刻に攻撃を足す（種類・区分も選べる）。チェックは攻撃の行と同じように置く。同じ名前・時刻の攻撃がもうあれば足さず、行を残して知らせる（チェックは取り込む） |

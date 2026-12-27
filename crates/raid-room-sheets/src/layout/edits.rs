@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::attack_edits::{Add, At, EventEdit, NewEvent, add_checks, add_events, apply_event_edits, before};
+use super::attack_edits::{Add, At, EventEdit, NewEvent, add_checks, add_events, apply_event_edits, before, new_name};
 use super::cells::{MemoCol, ReadCol, plain_number, read_cell, unsorted_notice, written_cell};
 use super::memo::{MemoEdit, MemoPlace, apply_memo_edits, move_memos};
 use super::phase_edits::{PhaseEdits, apply_phase_edits};
@@ -357,7 +357,12 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
                             out.warnings.push(warn(c_type.unwrap_or(0), "種類が読めないので、種類なしで足しました"));
                             DamageType::Unknown
                         });
-                        new_events.push((ri, name.clone(), t, tag, ty, marks().collect(), on(&checks)));
+                        // 「オートアタック（〜2:01、12回）」と書いてあれば区間。写した行の時間だけを直したなら、長さは元と同じ
+                        let from = snap.as_ref().and_then(|s| s.event.as_ref()).filter(|e| e.name == name).map_or(t, |e| e.time.floor());
+                        let marks = marks().collect();
+                        let autos;
+                        (name, autos) = new_name(&name, tag, from);
+                        new_events.push((ri, name.clone(), t, autos, tag, ty, marks, on(&checks)));
                     }
                     // コピーした行の名前か時間を直したなら、別の攻撃。写ったメモも、その攻撃のものとして足す
                     // （どちらも同じ行は、上で足さずに知らせている）。ただし1人のメモは時刻に付くので、同じ時刻なら写っただけのものは足さない
@@ -426,7 +431,7 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
             out.kept.push(Kept::Row {
                 row: ri,
                 time_text: String::new(),
-                name: Some(name).filter(|n| plan.event(&id).is_none_or(|e| e.name != *n)).unwrap_or_default(),
+                name: Some(name).filter(|n| plan.event(&id).is_none_or(|e| e.label() != *n)).unwrap_or_default(),
                 phase: String::new(),
                 cells: copy(&checks, &odd),
                 reason: format!(
@@ -503,8 +508,10 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
             if let Some(c) = c_tag {
                 let tag = text(row, Some(c));
                 if tag != es.tag {
-                    match parse_tag(&tag) {
+                    let autos = es.tag == TAG_AUTOS;
+                    match parse_tag(&tag).filter(|v| !autos || *v == (false, false)) {
                         Some(v) => edit.tag = Some(v),
+                        None if autos => out.warnings.push(warn(c, "オートアタックの区分は変えられません")),
                         None => {
                             out.warnings.push(warn(c, "区分が読めないので、区分は変えませんでした"));
                             out.kept.push(Kept::Cell {
@@ -560,7 +567,7 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
         }
         if let Some(time) = row_time.or(free_time).or(time_cell) {
             let event = snap.event.is_some().then(|| id.clone());
-            let place = MemoPlace { event, name: name.clone(), time, top: ri == top };
+            let place = MemoPlace { event, name: new_name(&name, (false, false), time).0, time, top: ri == top };
             for (c, now) in &memos {
                 let was = snap.memos.get(&c.key);
                 if was.map_or("", |m| &m.text) != now {
@@ -583,11 +590,14 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
         {
             add_at = Some(At::NewEvent(ri));
             named_rows.push((ri, snap.cells.values().map(|c| c.placement.clone()).collect()));
+            let tag = parse_tag(&text(row, c_tag)).unwrap_or_default();
+            let (name, autos) = new_name(&name, tag, t);
             new_events.push((
                 ri,
-                name.clone(),
+                name,
                 t,
-                parse_tag(&text(row, c_tag)).unwrap_or_default(),
+                autos,
+                tag,
                 parse_damage_type(&text(row, c_type)).unwrap_or(DamageType::Unknown),
                 marks().collect(),
                 on(&checks),

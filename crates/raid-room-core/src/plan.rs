@@ -192,6 +192,9 @@ pub struct BossEvent {
     /// 判定には、いないメンバーなどを除く [`Plan::takers`] を使う（docs/specs/tankbuster-takers.md）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub takers: Vec<String>,
+    /// オートアタックの続いている区間なら、その長さと回数（`autos.rs`）。`time` は区間の始まり
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autos: Option<crate::autos::Autos>,
     /// ログから取り込んだときの値。今の値と違えば、人が直したもの（`logged.rs`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logged: Option<crate::logged::Logged>,
@@ -542,6 +545,7 @@ impl Plan {
             party_damage: None,
             tank_damage: None,
             takers: Vec::new(),
+            autos: None,
             logged: None,
         });
         self.sort();
@@ -672,7 +676,7 @@ impl Plan {
 
     /// 戦闘の終わり（最後のイベント時刻）。
     pub fn end_time(&self) -> f32 {
-        let ev = self.events.iter().map(|e| e.time).fold(0.0, f32::max);
+        let ev = self.events.iter().map(BossEvent::end).fold(0.0, f32::max);
         let pl = self.placements.iter().map(|p| p.time).fold(0.0, f32::max);
         ev.max(pl)
     }

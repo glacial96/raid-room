@@ -215,3 +215,78 @@ fn another_boss_takes_everything() {
     assert_eq!(swap(&mut p, new), Replaced { lost_edits: 2, ..Default::default() });
     assert_eq!((p.events.len(), p.phases.len()), (2, 0));
 }
+
+/// 3つの攻撃と、オートアタックの区間（始まり, 終わり）
+fn with_autos(late: f32, runs: &[(f32, f32)]) -> Plan {
+    let mut p = log(&THREE.map(|(n, t, rw)| (n, t + late, rw)));
+    for (from, to) in runs {
+        let id = p.add_event(crate::AUTO_ATTACK, *from, DamageType::Physical);
+        let e = p.event_mut(&id).unwrap();
+        (e.autos, e.hits) = (Some(crate::Autos { secs: to - from, count: 5 }), Some(1));
+        e.mark_logged();
+    }
+    p
+}
+
+fn autos(p: &Plan) -> Vec<(f32, f32)> {
+    p.events.iter().filter(|e| e.is_autos()).map(|e| (e.time, e.end())).collect()
+}
+
+/// 区間の切れ目が違うログに差し替えても、同じ時間の区間が二重にならず、コメントと結び付きは重なる区間に移る
+#[test]
+fn autos_are_not_doubled_when_a_log_splits_them_differently() {
+    let (one, two) = ([(22.0, 48.0)], [(24.0, 33.0), (42.0, 50.0)]);
+    let mut p = with_autos(0.0, &two);
+    let ids: Vec<String> = p.events.iter().filter(|e| e.is_autos()).map(|e| e.id.clone()).collect();
+    for id in &ids {
+        p.add_comment(CommentTarget::Event(id.clone()), "ST", "ここで交代");
+    }
+    let skill = p.add_placement_for("m1", "rampart", &ids[1]).unwrap();
+    // 2つが1つに
+    assert_eq!(swap(&mut p, with_autos(2.0, &one)).kept, 0);
+    assert_eq!(autos(&p), one);
+    let left = p.events.iter().find(|e| e.is_autos()).unwrap().id.clone();
+    assert!(p.comments.len() == 2 && p.comments.iter().all(|c| c.target == CommentTarget::Event(left.clone())));
+    let s = p.placement(&skill).unwrap();
+    assert_eq!((s.time, s.event.as_ref()), (43.0, Some(&left)), "区間の始まりではなく、まわりの攻撃と同じだけ動く");
+    // 1つが2つに。もう一度同じログでも増えない
+    for _ in 0..2 {
+        swap(&mut p, with_autos(0.0, &two));
+        assert_eq!(autos(&p), two);
+        assert_eq!((p.comments.len(), p.placement(&skill).unwrap().time), (2, 41.0));
+    }
+}
+
+#[test]
+fn edited_autos_stay_and_do_not_leave_a_twin() {
+    let mut p = with_autos(0.0, &[(22.0, 48.0)]);
+    let id = p.events.iter().find(|e| e.is_autos()).unwrap().id.clone();
+    let e = p.event_mut(&id).unwrap();
+    (e.name, e.autos) = ("通常攻撃".into(), Some(crate::Autos { secs: 20.0, count: 9 }));
+    for (runs, start) in [([(23.0, 47.0)], 23.0), ([(21.0, 49.0)], 21.0)] {
+        swap(&mut p, with_autos(0.0, &runs));
+        assert_eq!(autos(&p), [(start, start + 20.0)]);
+        let e = p.event(&id).unwrap();
+        assert_eq!((e.name.as_str(), e.autos.unwrap().count), ("通常攻撃", 9));
+    }
+    // 区間を持たない前の版の軽減表には、足される
+    let mut p = log(&THREE);
+    swap(&mut p, with_autos(0.0, &[(22.0, 48.0)]));
+    assert_eq!((autos(&p), p.events.len()), (vec![(22.0, 48.0)], 4));
+}
+
+/// 区間は、照合・ボスの見分け・ずれの測り方に入らない
+#[test]
+fn autos_do_not_change_the_comparison() {
+    let (mut plan, mut pull) = (log(&THREE), late());
+    plan.add_placement("m1", "reprisal", 49.0);
+    pull.add_placement("m1", "reprisal", 51.0);
+    let plain = compare_with_log(&plan, &pull);
+    let (mut plan2, mut pull2) = (with_autos(0.0, &[(22.0, 48.0)]), with_autos(2.0, &[(30.0, 45.0), (84.0, 99.0)]));
+    plan2.add_placement("m1", "reprisal", 49.0);
+    pull2.add_placement("m1", "reprisal", 51.0);
+    let r = compare_with_log(&plan2, &pull2);
+    assert_eq!((r.deviations, r.until), (plain.deviations, plain.until));
+    assert_eq!(same_boss(&with_autos(0.0, &[(22.0, 48.0)]), &log(&[("別", 20.0, true), ("技", 80.0, true)])), Some(false));
+    assert!(shortfalls(&plan2, &SkillBook::bundled()).iter().all(|e| !e.is_autos()));
+}

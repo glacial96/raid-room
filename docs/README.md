@@ -26,6 +26,7 @@
 | [specs/rooms.md](specs/rooms.md) | 部屋に入る・作る・移る、左の列、初めの画面を変える |
 | [specs/schedule.md](specs/schedule.md) | 日程・出欠を変える、部屋に1つのデータを足す |
 | [specs/links.md](specs/links.md) | 軽減・攻撃の時刻を動かす処理、軽減がどの攻撃と一緒に動くかを変える |
+| [specs/auto-attacks.md](specs/auto-attacks.md) | オートアタックの区間の、取り込み・見せ方・差し替えを変える |
 | [specs/mine.md](specs/mine.md) | 「自分」の選び方・目立たせ方を変える |
 | [specs/party-slots.md](specs/party-slots.md) | 枠（ジョブ未定・空き・人数）を変える |
 | [specs/hp-check.md](specs/hp-check.md) | HP・バリアの判定を変える |

@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// 足す攻撃（書かれていた行, 名前, 時刻, 区分, 種類, 区分と種類の欄の写し, チェックもあるか）
-pub(super) type NewEvent = (usize, String, f32, (bool, bool), DamageType, Vec<(String, String)>, bool);
+/// 足す攻撃（書かれていた行, 名前, 時刻, 区間の長さと回数, 区分, 種類, 区分と種類の欄の写し, チェックもあるか）
+pub(super) type NewEvent = (usize, String, f32, Option<Autos>, (bool, bool), DamageType, Vec<(String, String)>, bool);
 
 /// 足す配置（メンバー, スキル, どこに, 対象）
 pub(super) type Add = (String, String, At, Option<String>);
@@ -39,6 +39,28 @@ pub(super) fn before(t: f32) -> f32 {
     t - LEAD
 }
 
+/// 足す攻撃の、名前の欄の文字を、名前と区間の長さ・回数に。`from` は、書いてある終わりまでの長さを測る始まり
+pub(super) fn new_name(text: &str, tag: (bool, bool), from: f32) -> (String, Option<Autos>) {
+    match parse_label(text).filter(|_| tag == (false, false)) {
+        Some(l) => (l.name, Some(Autos { secs: l.end.map_or(0.0, |end| tenth(end - from).max(0.0)), count: l.count })),
+        None => (text.to_string(), None),
+    }
+}
+
+/// 名前の欄に書いた文字を、名前と区間の長さ・回数に。`ev` は今の攻撃（時刻は直したあと）。
+/// 長さを変えるのは、書いた終わりが、欄に出している今の終わりと違うときだけ（欄には秒より下を出さないので、読むと縮む）
+fn typed_name(text: &str, ev: &BossEvent) -> (String, Option<Autos>) {
+    match parse_label(text).filter(|_| !(ev.raidwide || ev.tankbuster)) {
+        Some(l) => {
+            let now = ev.autos.map_or(0.0, |a| a.secs);
+            let typed = l.end.filter(|end| *end != ev.end().floor()).map(|end| tenth(end - ev.time)).filter(|s| *s >= 0.0);
+            (l.name, Some(Autos { secs: typed.unwrap_or(now), count: l.count }))
+        }
+        // 「（〜2:01、12回）」を消して名前だけにしても、区間のまま
+        None => (text.to_string(), ev.autos),
+    }
+}
+
 /// 攻撃の直しを当てる。動かした攻撃の時刻（前, 後）を `memo_moves` に足す
 pub(super) fn apply_event_edits(plan: &mut Plan, edits: Vec<(String, EventEdit)>, memo_moves: &mut Vec<(f32, f32)>, out: &mut SheetEdits) {
     for (id, edit) in edits {
@@ -56,8 +78,8 @@ pub(super) fn apply_event_edits(plan: &mut Plan, edits: Vec<(String, EventEdit)>
             changed = true;
         }
         if let Some(ev) = plan.event_mut(&id) {
-            if let Some(n) = edit.name.filter(|n| *n != ev.name) {
-                ev.name = n;
+            if let Some(n) = edit.name.filter(|n| *n != ev.label()) {
+                (ev.name, ev.autos) = typed_name(&n, ev);
                 changed = true;
             }
             if let Some((rw, tb)) = edit.tag
@@ -85,7 +107,7 @@ pub(super) fn add_events(
     out: &mut SheetEdits,
 ) -> HashMap<usize, String> {
     let mut row_events: HashMap<usize, String> = HashMap::new();
-    for (ri, name, t, (rw, tb), ty, marks, checked) in new_events {
+    for (ri, name, t, autos, (rw, tb), ty, marks, checked) in new_events {
         if let Some(same) = plan.events.iter().find(|e| e.name == name && (e.time - t).abs() < 0.05) {
             row_events.insert(ri, same.id.clone());
             let time = format_time(t);
@@ -110,6 +132,7 @@ pub(super) fn add_events(
         let id = plan.add_event(&name, t, ty);
         if let Some(e) = plan.event_mut(&id) {
             (e.raidwide, e.tankbuster) = (rw, tb);
+            e.autos = autos;
         }
         row_events.insert(ri, id.clone());
         out.adopted.push((IN_MITIGATION, ri, id));

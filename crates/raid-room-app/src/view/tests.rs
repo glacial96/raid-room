@@ -29,6 +29,7 @@ pub(super) fn small_plan() -> Plan {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        autos: None,
         logged: None,
     });
     p.events.push(BossEvent {
@@ -44,6 +45,7 @@ pub(super) fn small_plan() -> Plan {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        autos: None,
         logged: None,
     });
     p.add_placement("m1", "rampart", 58.0);
@@ -3077,4 +3079,26 @@ fn an_open_day_follows_the_sync(cx: &mut TestAppContext) {
             assert_eq!(v.status, super::history::KEPT);
         }
     });
+}
+
+/// オートアタックの区間: 帯を押すと選べ、終わりと回数を出す。区分は選ばせない。攻撃の行と重ならないところに名前を出す
+#[gpui_kit::test]
+fn autos_are_shown_as_a_band(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    for (id, time, secs) in [("a1", 20.5, 30.0), ("a2", 60.0, 1.0)] {
+        let mut e = plan.events[0].clone();
+        (e.id, e.time, e.name, e.raidwide) = (id.into(), time, raid_room_core::AUTO_ATTACK.into(), false);
+        (e.autos, e.takers) = (Some(raid_room_core::Autos { secs, count: 12 }), vec!["m1".into()]);
+        plan.events.push(e);
+    }
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    let label = |id: &str| ElementId::Name(format!("ev-{id}").into());
+    assert!(has(cx, window, label("a1")), "全体攻撃の下にずらして出す");
+    assert!(!has(cx, window, label("a2")), "空きがなければ帯だけ");
+    click(cx, window, ElementId::Name("autos-a2".into()));
+    assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Event("a2".into()));
+    frame(cx, window);
+    assert!(has(cx, window, "autos-facts"));
+    assert!(!has(cx, window, "ev-rw") && !has(cx, window, "ev-tb"));
 }

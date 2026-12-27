@@ -51,28 +51,23 @@ impl Table<'_> {
                 },
             ))
         };
-        let d = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div().flex().items_center().gap_1().child(self.app.bound_field(&self.app.event_name, cx).flex_1()).child(
-                    icon_btn("delete", Ic::Trash, "この攻撃を削除（Delete）")
-                        .danger()
-                        .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
-                ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(type_group)
-                    .child(div().flex_1())
-                    .child(flag("ev-rw", "全体", "全体攻撃（パーティ全体の軽減を見る）", ev.raidwide, |e, v| e.raidwide = v, cx))
-                    .child(flag("ev-tb", "T強", "タンク強攻撃（タンクごとの軽減を見る）", ev.tankbuster, |e, v| e.tankbuster = v, cx)),
-            )
-            .child(self.app.time_row(ev.time, cx));
+        let d =
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div().flex().items_center().gap_1().child(self.app.bound_field(&self.app.event_name, cx).flex_1()).child(
+                        icon_btn("delete", Ic::Trash, "この攻撃を削除（Delete）")
+                            .danger()
+                            .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
+                    ),
+                )
+                .child(div().flex().items_center().gap_2().child(type_group).child(div().flex_1()).when(!ev.is_autos(), |d| {
+                    d.child(flag("ev-rw", "全体", "全体攻撃（パーティ全体の軽減を見る）", ev.raidwide, |e, v| e.raidwide = v, cx))
+                        .child(flag("ev-tb", "T強", "タンク強攻撃（タンクごとの軽減を見る）", ev.tankbuster, |e, v| e.tankbuster = v, cx))
+                }))
+                .child(self.app.time_row(ev.time, cx));
         let d = self.event_facts(d, ev, cx);
         // この攻撃に使える軽減を、人ごとに並べる（押すと攻撃の1秒前に置く。続けて足せる）。足りているかは見出しの色だけで分ける
         let short = self.board.shortfalls.iter().chain(self.board.lethal.iter()).any(|s| s == id);
@@ -111,7 +106,18 @@ impl Table<'_> {
             })
             .when(!ev.memo.is_empty(), |d| d.child(div().text_xs().text_color(text_dim()).child(ev.memo.clone())));
 
-        if ev.tankbuster {
+        if let Some(a) = ev.autos {
+            // 軽減率は途中で変わるので出さない。どこに効いているかは、表の帯とスキルを見比べる
+            let end = if a.secs >= 1.0 { format!("〜{}　", format_time(ev.end())) } else { String::new() };
+            d = d.child(div().id("autos-facts").test_support().child(format!("{end}{}回", a.count)));
+            if let Some(takers) = self.plan.takers(ev) {
+                let mut row = div().flex().gap_2().child(div().text_color(text_dim()).child("受けた人"));
+                for m in takers {
+                    row = row.child(div().font_weight(FontWeight::SEMIBOLD).text_color(member_color(m)).child(m.name.clone()));
+                }
+                d = d.child(row.text_xs());
+            }
+        } else if ev.tankbuster {
             // タンクごと（自己・単体の軽減を含む）。T強だけの攻撃でタンクが2人以上なら、名前を押して受ける人を選べる
             let tanks: Vec<(String, (String, f32))> =
                 self.plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.clone(), self.row_name(m))).collect();

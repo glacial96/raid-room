@@ -11,8 +11,8 @@ use crate::canon::RawTab;
 use crate::layout::{
     ADD_KEY, ADD_LABEL, COL_DAMAGE, COL_ID, COL_MEMO, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TIME_WAS,
     COL_TYPE, COL_TYPE_ICON, Cell, FIXED_COLS, FIXED_KEYS, FREE_LABEL, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL,
-    KEY_ROW, Kept, PREPULL_LABEL, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
-    TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, damage_type_key, free_label, member_label, memo_owner, note_key, tag_text,
+    KEY_ROW, Kept, PREPULL_LABEL, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_AUTOS, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
+    TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, damage_type_key, event_tag, free_label, member_label, memo_owner, note_key,
 };
 use crate::member_view::{job_choices, role_of_label};
 use crate::roster::{R_ID, R_JOB, R_NAME, R_SNAP, ROSTER_HEADERS, Roster};
@@ -286,14 +286,17 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
         out[COL_TIME] = number(sheet_time(row.time), tfmt);
         match event {
             Some(e) => {
-                out[COL_NAME] = cell(&e.name, &Fmt { bold: strong, fg: if strong { None } else { Some(DIM_TEXT) }, ..base.clone() });
-                out[COL_TAG] = cell(tag_text(e.raidwide, e.tankbuster), &Fmt { center: true, size: Some(9), ..base.clone() });
-                let takers = plan.takers(e).filter(|_| e.tankbuster && !e.raidwide);
+                out[COL_NAME] = cell(&e.label(), &Fmt { bold: strong, fg: if strong { None } else { Some(DIM_TEXT) }, ..base.clone() });
+                out[COL_TAG] =
+                    cell(event_tag(e), &Fmt { center: true, size: Some(9), fg: e.is_autos().then_some(DIM_TEXT), ..base.clone() });
+                let takers = plan.takers(e).filter(|_| e.is_autos() || (e.tankbuster && !e.raidwide));
                 let taker_names = takers.as_ref().map(|t| t.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("・"));
                 let note: Vec<String> = [
                     Some(e.memo.clone()).filter(|m| !m.is_empty()),
                     e.log_summary(),
-                    taker_names.filter(|_| tanks.len() > 1).map(|n| format!("受ける人: {n}")),
+                    taker_names
+                        .filter(|_| tanks.len() > 1)
+                        .map(|n| if e.is_autos() { format!("受けた人: {n}") } else { format!("受ける人: {n}") }),
                 ]
                 .into_iter()
                 .flatten()
@@ -335,7 +338,10 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
                     if !strong {
                         mfmt["textFormat"] = json!({ "foregroundColor": rgb(DIM_TEXT) });
                     }
-                    out[COL_MITIGATION] = formula(&f, mfmt);
+                    // 区間の軽減率は途中で変わるので、1つの数字にしない
+                    if !e.is_autos() {
+                        out[COL_MITIGATION] = formula(&f, mfmt);
+                    }
                 }
                 if let Some(d) = e.max_damage {
                     let mut dfmt = json!({ "numberFormat": { "type": "NUMBER", "pattern": "#,##0" }, "verticalAlignment": "MIDDLE" });
@@ -505,6 +511,13 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
             "range": grid_range(sheet, HEADER_ROWS, end, col, col + 1),
             "rule": { "condition": { "type": "ONE_OF_LIST", "values": values.iter().map(|t| json!({ "userEnteredValue": t })).collect::<Vec<_>>() },
                       "strict": true, "showCustomUi": true } } }));
+    }
+    // オートアタックの区間の行の区分は、選び直せない。続く行は1つにまとめて頼む
+    let autos: Vec<usize> = (0..t.rows.len()).filter(|i| plan.event(&t.rows[*i].id).is_some_and(|e| e.is_autos())).collect();
+    for run in autos.chunk_by(|a, b| a + 1 == *b) {
+        reqs.push(json!({ "setDataValidation": {
+            "range": grid_range(sheet, HEADER_ROWS + run[0], HEADER_ROWS + run[run.len() - 1] + 1, COL_TAG, COL_TAG + 1),
+            "rule": { "condition": { "type": "ONE_OF_LIST", "values": [{ "userEnteredValue": TAG_AUTOS }] }, "strict": true, "showCustomUi": false } } }));
     }
     // 列幅・行の高さ・非表示
     reqs.push(col_width(sheet, COL_PHASE, COL_PHASE + 1, 60));

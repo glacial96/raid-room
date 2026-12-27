@@ -127,11 +127,13 @@ const ALIGN_SEC: f32 = 6.0;
 ///
 /// 時刻は、直前までのずれを引いて比べる。フェーズが変わるとずれが急に変わるので、同じフェーズで結べたもの、
 /// フェーズの始まりの差、フェーズをまたいだ直前までのもの、の順に試す。
-/// 続けて来る同じ名前の攻撃は、まとめて順番を保って結ぶ（`pair_run`）
+/// 続けて来る同じ名前の攻撃は、まとめて順番を保って結ぶ（`pair_run`）。
+/// オートアタックの区間は、始まりも切れ目も回ごとに違い、ずれを測る手がかりにならないので、ここでは結ばない
+/// （差し替えのときだけ、重なりで結ぶ。`replace.rs` の `match_autos`）
 pub(super) fn match_events(plan: &Plan, actual: &Plan) -> Vec<(usize, usize, f32)> {
-    let mut log: Vec<(usize, &BossEvent)> = actual.events.iter().enumerate().collect();
+    let mut log: Vec<(usize, &BossEvent)> = actual.events.iter().enumerate().filter(|(_, e)| !e.is_autos()).collect();
     log.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
-    let mut planned: Vec<(usize, &BossEvent)> = plan.events.iter().enumerate().collect();
+    let mut planned: Vec<(usize, &BossEvent)> = plan.events.iter().enumerate().filter(|(_, e)| !e.is_autos()).collect();
     planned.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
     let mut done = vec![false; actual.events.len()];
     let mut used = vec![false; plan.events.len()];
@@ -217,7 +219,8 @@ fn phase_shift(plan: &Plan, actual: &Plan, t: f32) -> Option<(f32, f32)> {
 /// 前後に同じ名前の攻撃が、ログとプランで同じ数だけあるか。数が違う（人の立ち位置で当たる回数が変わるものなど）と、
 /// どれとどれが同じか決められず、ずれを測る手がかりにならない
 fn same_count(plan: &Plan, actual: &Plan, planned: &BossEvent, logged: &BossEvent) -> bool {
-    let near = |p: &Plan, t: f32| p.events.iter().filter(|o| o.called(&logged.name) && (o.time - t).abs() <= ALIGN_SEC).count();
+    let near =
+        |p: &Plan, t: f32| p.events.iter().filter(|o| !o.is_autos() && o.called(&logged.name) && (o.time - t).abs() <= ALIGN_SEC).count();
     near(plan, planned.time) == near(actual, logged.time)
 }
 
@@ -458,7 +461,8 @@ pub fn fixed_since(plan: &Plan, before: &PracticeDay, now: &PracticeSummary) -> 
 /// スキルごとに、時刻の近いものから対応づけ、ずれが ON_TIME_SEC を超えたら早い・遅い、対応がなければ未使用・予定外。時刻順
 fn compare(plan: &Plan, actual: &Plan, downs: &[Down]) -> Review {
     let shifts = shifts(plan, actual, &match_events(plan, actual));
-    let until = actual.events.iter().map(|e| e.time).chain(actual.placements.iter().map(|p| p.time)).reduce(f32::max);
+    let until =
+        actual.events.iter().filter(|e| !e.is_autos()).map(|e| e.time).chain(actual.placements.iter().map(|p| p.time)).reduce(f32::max);
     let until = until.map(|t| to_plan_time(&shifts, t));
     let map = match_members(plan, actual);
     let unmatched_members: Vec<String> =

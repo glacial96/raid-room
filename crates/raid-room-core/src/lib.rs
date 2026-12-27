@@ -1,6 +1,7 @@
 //! FF14 軽減表のコアロジック（UI 非依存）。
 
 pub mod analysis;
+mod autos;
 pub mod job;
 mod link;
 mod logged;
@@ -17,6 +18,7 @@ pub use analysis::{
     lethal_events, match_members, member_coverage_at, member_max_hp, mit_value, previous_practice, pull_view, record_practice,
     replace_events, same_attack, same_boss, shortfalls, suggest_times, summarize_practice, survival, worst_of, worst_survival,
 };
+pub use autos::{AUTO_ATTACK, Autos, AutosLabel, parse_label};
 pub use link::{LEAD, shifted};
 pub use logged::Logged;
 pub use patch::{PatchChange, change_version, preview_change};

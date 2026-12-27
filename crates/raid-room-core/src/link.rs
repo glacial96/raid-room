@@ -22,16 +22,18 @@ pub fn shifted(time: f32, from: f32, to: f32) -> f32 {
     if (to - from).abs() < EPS { time } else { tenth(time + to - from) }
 }
 
-/// 時刻 `t` に使ったスキルが、その攻撃に届くか（短いものも3秒は届くとみなす。1秒前から）
+/// 時刻 `t` に使ったスキルが、その攻撃に届くか（短いものも3秒は届くとみなす。1秒前から）。
+/// オートアタックの区間は、どこかに届けばよい
 pub(crate) fn reaches(skill: &Skill, t: f32, e: &BossEvent) -> bool {
-    e.time >= t - OVERLAP - EPS && e.time <= t + skill.duration.max(3.0)
+    e.end() >= t - OVERLAP - EPS && e.time <= t + skill.duration.max(3.0)
 }
 
 impl Plan {
-    /// `t` に重なる攻撃（前後1秒でいちばん近いもの）。同じ近さなら `keep`、なければ早いもの（どの PC でも同じ答えになるように）
+    /// `t` に重なる攻撃（前後1秒でいちばん近いもの）。同じ近さなら `keep`、なければ早いもの（どの PC でも同じ答えになるように）。
+    /// オートアタックの区間は入れない（始まりのころに使ったものが、区間のためとは限らない。人が選んだときだけ結び付ける）
     fn overlapped(&self, t: f32, keep: Option<&str>) -> Option<&BossEvent> {
         let rank = |e: &&BossEvent| (((e.time - t).abs() * 100.0).round() as i64, keep != Some(e.id.as_str()));
-        let near = self.events.iter().filter(|e| (e.time - t).abs() <= OVERLAP + EPS);
+        let near = self.events.iter().filter(|e| !e.is_autos() && (e.time - t).abs() <= OVERLAP + EPS);
         near.min_by(|a, b| rank(a).cmp(&rank(b)).then(a.time.total_cmp(&b.time)).then_with(|| a.id.cmp(&b.id)))
     }
 
@@ -58,10 +60,11 @@ impl Plan {
         }
     }
 
-    /// 攻撃に合わせて足すスキルの時刻: 攻撃の1秒前。1秒以内に前の攻撃があれば、その直後（前の攻撃に使ったことにならないように）
+    /// 攻撃に合わせて足すスキルの時刻: 攻撃の1秒前。1秒以内に前の攻撃があれば、その直後（前の攻撃に使ったことにならないように）。
+    /// オートアタックの区間は、前の攻撃に数えない
     pub fn lead_time(&self, ev: &BossEvent) -> f32 {
         let start = ev.time - LEAD;
-        let before = self.events.iter().map(|e| e.time).filter(|t| *t >= start - EPS && *t < ev.time - EPS);
+        let before = self.events.iter().filter(|e| !e.is_autos()).map(|e| e.time).filter(|t| *t >= start - EPS && *t < ev.time - EPS);
         match before.reduce(f32::max) {
             Some(prev) => (((prev + EPS + 0.01) * 10.0).ceil() / 10.0).min(ev.time),
             None => tenth(start),
@@ -177,6 +180,28 @@ mod tests {
         // 外してあるものは、動かさなければ外れたまま
         p.placement_mut(&id).unwrap().event = None;
         assert!(!p.move_placement(&book, &id, 104.0));
+        assert_eq!(state(&p, &id).1, None);
+    }
+
+    /// オートアタックの区間: 重ねて置いても付かない。選べば結び付き、どこかに届くあいだ残る
+    #[test]
+    fn autos_are_linked_only_by_choice() {
+        let book = SkillBook::bundled();
+        let (mut p, small, _) = plan();
+        let run = p.add_event(crate::AUTO_ATTACK, 95.5, DamageType::Physical);
+        p.event_mut(&run).unwrap().autos = Some(crate::Autos { secs: 40.0, count: 12 });
+        assert_eq!(p.event_at(95.5), Some(small.clone()));
+        assert_eq!(p.event_at(96.4), None);
+        assert_eq!(p.lead_time(p.event(&small).unwrap()), 94.0);
+        let id = p.add_placement("m1", "rampart", 120.0);
+        assert_eq!(state(&p, &id).1, None);
+        assert!(p.linkable(&book, p.placement(&id).unwrap()).iter().any(|e| e.id == run));
+        p.placement_mut(&id).unwrap().event = Some(run.clone());
+        p.move_placement(&book, &id, 130.0);
+        assert_eq!(state(&p, &id).1, Some(run.clone()));
+        p.move_event(&run, 90.5);
+        assert_eq!(state(&p, &id).0, 125.0);
+        p.move_placement(&book, &id, 140.0);
         assert_eq!(state(&p, &id).1, None);
     }
 

@@ -55,6 +55,7 @@ fn candidates_offer_usable_skills_not_already_active() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        autos: None,
         logged: None,
     });
     let ev = p.events[0].clone();
@@ -90,6 +91,7 @@ fn replacing_events_moves_assignments_with_their_attack() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        autos: None,
         logged: None,
     };
     let mut p = Plan::default();
@@ -255,6 +257,7 @@ fn replacing_events_anchors_to_the_attack_the_skill_was_placed_for() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        autos: None,
         logged: None,
     };
     let mut p = Plan::default();
@@ -289,6 +292,7 @@ fn shortfalls_find_weak_raidwides_and_busters() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        autos: None,
         logged: None,
     };
     p.events.push(ev("rw", 20.0, true, false));
@@ -329,6 +333,7 @@ fn survival_counts_mitigation_barriers_and_invulns() {
         party_damage: None,
         tank_damage: None,
         takers: Vec::new(),
+        autos: None,
         logged: None,
     };
     p.events.push(ev("rw", 20.0, true, false, Some(120_000)));
@@ -679,6 +684,7 @@ fn attack(id: &str, time: f32, raidwide: bool, damage: Option<u64>) -> BossEvent
         party_damage: damage,
         tank_damage: damage,
         takers: Vec::new(),
+        autos: None,
         logged: None,
     }
 }
