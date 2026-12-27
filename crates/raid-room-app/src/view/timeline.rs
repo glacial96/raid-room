@@ -66,7 +66,7 @@ impl Table<'_> {
         content
     }
 
-    /// ボスの攻撃の行（左の攻撃の列と軽減率の列。近い攻撃はまとめる）
+    /// ボスの攻撃の行（左の攻撃の列と軽減率の列。近い攻撃はまとめる）と、オートアタックの区間の帯
     pub(super) fn paint_events(&self, mut content: Div, (vis_lo, vis_hi): (f32, f32), cx: &mut Context<PlannerView>) -> Div {
         let visible = |t: f32| t >= vis_lo && t <= vis_hi;
         // ボスの攻撃: 全体攻撃とタンク強攻撃だけ横線を引く
@@ -87,7 +87,7 @@ impl Table<'_> {
         let mut groups: Vec<Vec<&BossEvent>> = Vec::new();
         // 同じ名前の大技（全体・T強）の直後に来る、小さな同名の攻撃はその行にまとめる（同じ名前の行を繰り返さない）
         const FOLD_SEC: f32 = 8.0;
-        for ev in &self.plan.events {
+        for ev in self.plan.events.iter().filter(|e| !e.is_autos()) {
             let strong = ev.raidwide || ev.tankbuster;
             // ギミックなどの小さな行どうしは、間隔を広めにとってまとめる（詰まって読めなくならないように）
             let weak_gap = 30.0 / self.board.pps;
@@ -102,10 +102,20 @@ impl Table<'_> {
                 _ => groups.push(vec![ev]),
             }
         }
-        let starts: Vec<f32> = groups.iter().map(|g| g[0].time).collect();
-        for (gi, group) in groups.into_iter().enumerate().filter(|(_, g)| visible(g[0].time)) {
-            let y = self.y_of(group[0].time);
-            let room = starts.get(gi + 1).map_or(f32::MAX, |t| self.y_of(*t) - y);
+        let mut rows: Vec<(f32, Vec<&BossEvent>)> = groups.into_iter().map(|g| (self.y_of(g[0].time), g)).collect();
+        for ev in self.plan.events.iter().filter(|e| e.is_autos()) {
+            if ev.time <= vis_hi && ev.end() >= vis_lo {
+                content = content.child(self.autos_band(ev, selected_event == Some(ev.id.as_str()), cx));
+            }
+            if let Some(y) = self.autos_label_y(ev, &rows) {
+                rows.push((y, vec![ev]));
+            }
+        }
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let ys: Vec<f32> = rows.iter().map(|r| r.0).collect();
+        let (lo, hi) = (self.y_of(vis_lo), self.y_of(vis_hi));
+        for (i, (y, group)) in rows.into_iter().enumerate().filter(|(_, r)| r.0 >= lo && r.0 <= hi) {
+            let room = ys.get(i + 1).map_or(f32::MAX, |next| next - y);
             // 代表: 全体攻撃/タンク強攻撃を優先
             let lead = *group.iter().find(|e| e.raidwide || e.tankbuster).unwrap_or(&group[0]);
             let any_tb = group.iter().any(|e| e.tankbuster);
@@ -119,7 +129,7 @@ impl Table<'_> {
                 }
             }
             // 行には代表の名前だけを出し、ほかは「+N」に（名前を途中で切らない）
-            let label = lead.name.clone();
+            let label = lead.autos.map_or_else(|| lead.name.clone(), |a| format!("{} {}回", lead.name, a.count));
             let others = names.iter().filter(|n| **n != lead.name).count();
             let selected = group.iter().any(|e| selected_event == Some(e.id.as_str()));
             let n_comments: usize =
@@ -132,6 +142,7 @@ impl Table<'_> {
             content = content.child(
                 div()
                     .id(ElementId::Name(format!("ev-{}", lead.id).into()))
+                    .test_support()
                     .absolute()
                     .left(px(TIME_W))
                     .top(px(y - 8.0))
@@ -148,7 +159,7 @@ impl Table<'_> {
                     .cursor_pointer()
                     .bg(if selected { surface_hover() } else { bg() })
                     .hover(|d| d.bg(surface_hover()))
-                    .when(matches!(lead.damage_type, DamageType::Physical | DamageType::Magic), |d| {
+                    .when(!lead.is_autos() && matches!(lead.damage_type, DamageType::Physical | DamageType::Magic), |d| {
                         d.child(dmg_icon(lead.damage_type, 11.0).text_color(color.opacity(if strong { 1.0 } else { 0.5 })))
                     })
                     .when(any_tb, |d| d.child(tag("T強", danger())))
@@ -185,11 +196,7 @@ impl Table<'_> {
                         )
                     })
                     .tooltip({
-                        let tip = group
-                            .iter()
-                            .map(|e| format!("{}  {}（{}）", format_time(e.time), e.name, e.damage_type.label()))
-                            .collect::<Vec<_>>()
-                            .join("\n");
+                        let tip = group.iter().map(|e| event_tip(e)).collect::<Vec<_>>().join("\n");
                         move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
                     })
                     .on_mouse_down(
@@ -244,6 +251,45 @@ impl Table<'_> {
             }
         }
         content
+    }
+
+    /// オートアタックの区間の帯。時刻と攻撃の列の境目に出し、押すと選ぶ
+    fn autos_band(&self, ev: &BossEvent, selected: bool, cx: &mut Context<PlannerView>) -> impl IntoElement + use<> {
+        let (select, id, tip) = (self.event_selection(), ev.id.clone(), event_tip(ev));
+        let (top, bottom) = (self.y_of(ev.time), self.y_of(ev.end()));
+        div()
+            .id(ElementId::Name(format!("autos-{}", ev.id).into()))
+            .test_support()
+            .absolute()
+            .left(px(TIME_W - 9.0))
+            .top(px(top))
+            // 1発だけの区間も、点として見える高さに
+            .h(px((bottom - top).max(6.0)))
+            .w(px(9.0))
+            .px(px(2.5))
+            .cursor_pointer()
+            .child(div().size_full().rounded_full().bg(if selected { accent() } else { text_faint().opacity(0.55) }))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.selection = select(id.clone());
+                    this.focus.focus(window, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+    }
+
+    /// 区間の名前を出す高さ。始まりから下へ、攻撃の行に重ならないところ。区間の終わりの1行下までに空きがなければ出さない（帯だけにする）
+    fn autos_label_y(&self, ev: &BossEvent, rows: &[(f32, Vec<&BossEvent>)]) -> Option<f32> {
+        const ROW: f32 = 17.0;
+        let (start, end) = (self.y_of(ev.time), self.y_of(ev.end()));
+        let mut y = start;
+        while let Some(hit) = rows.iter().map(|r| r.0).filter(|r| (r - y).abs() < ROW).reduce(f32::max) {
+            y = hit + ROW;
+        }
+        (y <= end + ROW).then_some(y)
     }
 
     /// 時刻へのコメントの印と、攻撃がまだないプランの最初の一歩
@@ -355,17 +401,40 @@ impl Table<'_> {
             // その時点の全体軽減は軽減率の列に（攻撃名やチップに重ならないように。近くに攻撃の軽減率があるときは出さない）
             let near_pill = self.plan.events.iter().any(|e| (e.raidwide || e.tankbuster) && (self.y_of(e.time) - (y - 11.0)).abs() < 22.0);
             if !near_pill {
-                content = content.child(
-                    bubble_box()
-                        .left(px(TIME_W + EVENT_W + 2.0))
-                        .top(px(y - 20.0))
+                let at = bubble_box().left(px(TIME_W + EVENT_W + 2.0)).top(px(y - 20.0));
+                content = content.child(match self.autos_mitigation(t) {
+                    // オートアタックの区間の中では、受けるタンクの軽減（本人への軽減も含む）
+                    Some(text) => at.id("hover-autos").test_support().child(text).into_any_element(),
+                    None => at
                         .child(dmg_icon(DamageType::Physical, 11.0).text_color(on_bubble()))
                         .child(format!("{:.0}%", cov.physical * 100.0))
                         .child(dmg_icon(DamageType::Magic, 11.0).text_color(on_bubble()))
-                        .child(format!("{:.0}%", cov.magic * 100.0)),
-                );
+                        .child(format!("{:.0}%", cov.magic * 100.0))
+                        .into_any_element(),
+                });
             }
         }
         content
     }
+
+    /// 時刻 `t` がオートアタックの区間の中なら、受ける人ごとの軽減（「MT 20%  ST 無敵」）
+    fn autos_mitigation(&self, t: f32) -> Option<String> {
+        let run = self.plan.events.iter().find(|e| e.is_autos() && e.time <= t && t <= e.end())?;
+        let of = |id: &String| {
+            let cov = member_coverage_at(self.plan, self.book, id, t);
+            let value = if cov.invuln { "無敵".to_string() } else { format!("{:.0}%", cov.for_type(run.damage_type) * 100.0) };
+            Some(format!("{} {value}", self.plan.member(id)?.name))
+        };
+        Some(run.takers.iter().filter_map(of).collect::<Vec<_>>().join("  ")).filter(|s| !s.is_empty())
+    }
+}
+
+/// 攻撃の行のツールチップの1行
+fn event_tip(e: &BossEvent) -> String {
+    let time = match e.autos {
+        Some(a) if a.secs >= 1.0 => format!("{}〜{}", format_time(e.time), format_time(e.end())),
+        _ => format_time(e.time),
+    };
+    let count = e.autos.map(|a| format!(" {}回", a.count)).unwrap_or_default();
+    format!("{time}  {}{count}（{}）", e.name, e.damage_type.label())
 }

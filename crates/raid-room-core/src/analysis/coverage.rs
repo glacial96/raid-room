@@ -111,14 +111,14 @@ pub(super) fn attacks_covered<'a>(plan: &'a Plan, skill: &crate::skill::Skill, t
 }
 
 /// 配置したスキルで受ける攻撃: 結び付けた攻撃。なければ、スキルの効果中（短いものは3秒まで、置いた1秒前から）に来る最初の攻撃で、
-/// 全体攻撃・T強を優先する
+/// 全体攻撃・T強、ほかの攻撃、オートアタックの区間の順に選ぶ
 pub fn attack_for<'a>(plan: &'a Plan, book: &SkillBook, p: &crate::plan::Placement) -> Option<&'a BossEvent> {
     if let Some(e) = p.event.as_deref().and_then(|id| plan.event(id)) {
         return Some(e);
     }
     let skill = book.get(&p.skill_id)?;
     let in_window: Vec<&BossEvent> = plan.events.iter().filter(|e| crate::link::reaches(skill, p.time, e)).collect();
-    in_window.iter().find(|e| e.raidwide || e.tankbuster).or(in_window.first()).copied()
+    in_window.iter().find(|e| e.raidwide || e.tankbuster).or(in_window.iter().find(|e| !e.is_autos())).or(in_window.first()).copied()
 }
 
 /// これより低い軽減率は「足りない」とみなす（画面の赤色と同じ基準）

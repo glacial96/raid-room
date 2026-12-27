@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Logged, Member, Phase, Placement, Plan, SlotRole};
+use raid_room_core::{Autos, BossEvent, Comment, CommentTarget, DamageType, Logged, Member, Phase, Placement, Plan, SlotRole};
 
 use crate::layout::{Grid, cell_str};
 
@@ -53,10 +53,14 @@ pub const TABS: [(&str, &[&str]); 11] = [
             "party_damage",
             "tank_damage",
             "takers",
+            "autos_secs",
+            "autos_count",
             "log_name",
             "log_damage_type",
             "log_raidwide",
             "log_tankbuster",
+            "log_autos_secs",
+            "log_autos_count",
             "log_added",
         ],
     ),
@@ -249,6 +253,11 @@ impl Canon {
                 None => bad(PHASES, &r),
             }
         }
+        // オートアタックの区間（この列を持つ前の版が書いた行は、どれも区間ではない）
+        let autos = |r: &Record, of: &str| {
+            let (secs, count) = (f(r, &format!("{of}autos_secs"))?, u(r, &format!("{of}autos_count"))?);
+            Some(Autos { secs, count: count as u32 })
+        };
         for r in mine(EVENTS) {
             let Some(time) = f(&r, "time") else {
                 bad(EVENTS, &r);
@@ -267,12 +276,14 @@ impl Canon {
                 party_damage: u(&r, "party_damage"),
                 tank_damage: u(&r, "tank_damage"),
                 takers: g(&r, "takers").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
+                autos: autos(&r, ""),
                 // 控えがあるかは種類で見る
                 logged: from_key(&g(&r, "log_damage_type")).map(|damage_type| Logged {
                     name: g(&r, "log_name"),
                     damage_type,
                     raidwide: b(&r, "log_raidwide"),
                     tankbuster: b(&r, "log_tankbuster"),
+                    autos: autos(&r, "log_"),
                     added: b(&r, "log_added"),
                 }),
             });
@@ -405,10 +416,14 @@ impl Canon {
                     ("party_damage", opt(e.party_damage)),
                     ("tank_damage", opt(e.tank_damage)),
                     ("takers", e.takers.join(",")),
+                    ("autos_secs", e.autos.map(|a| num(a.secs)).unwrap_or_default()),
+                    ("autos_count", opt(e.autos.map(|a| a.count))),
                     ("log_name", log.map(|l| l.name.clone()).unwrap_or_default()),
                     ("log_damage_type", log.map(|l| key_of(&l.damage_type)).unwrap_or_default()),
                     ("log_raidwide", log.map(|l| flag(l.raidwide)).unwrap_or_default()),
                     ("log_tankbuster", log.map(|l| flag(l.tankbuster)).unwrap_or_default()),
+                    ("log_autos_secs", log.and_then(|l| l.autos).map(|a| num(a.secs)).unwrap_or_default()),
+                    ("log_autos_count", opt(log.and_then(|l| l.autos).map(|a| a.count))),
                     ("log_added", log.map(|l| flag(l.added)).unwrap_or_default()),
                 ])
             })
@@ -728,6 +743,8 @@ mod tests {
         p.phases[0].logged = Some("P1".into());
         p.phases.push(Phase { id: "ph2".into(), name: "足した".into(), start: 9.0, logged: None });
         p.events[0].mark_logged();
+        p.events[0].autos = Some(Autos { secs: 40.3, count: 12 });
+        p.events[0].logged.as_mut().unwrap().autos = Some(Autos { secs: 38.0, count: 11 });
         p.events[0].name = "直した名前".into();
         let own = p.add_event("足した", 30.0, DamageType::Unknown);
         p.event_mut(&own).unwrap().logged = Some(Logged { name: "ログの名前".into(), added: true, ..Default::default() });

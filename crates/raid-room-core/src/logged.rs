@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BossEvent, DamageType, Phase};
+use crate::{Autos, BossEvent, DamageType, Phase};
 
 /// ログから取り込んだときの値
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -15,6 +15,9 @@ pub struct Logged {
     pub damage_type: DamageType,
     pub raidwide: bool,
     pub tankbuster: bool,
+    /// オートアタックの区間の長さと回数
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autos: Option<Autos>,
     /// 人が足した攻撃が、あとからログの攻撃と結べたもの
     #[serde(default)]
     pub added: bool,
@@ -28,6 +31,7 @@ impl BossEvent {
             damage_type: self.damage_type,
             raidwide: self.raidwide,
             tankbuster: self.tankbuster,
+            autos: self.autos,
             added: false,
         });
     }
@@ -42,15 +46,22 @@ impl BossEvent {
         self.logged.as_ref().map_or(self.hits.is_none(), |l| l.added)
     }
 
-    /// 人が足したか、名前・種類・印を直したか、メモを書いた攻撃か
+    /// 人が足したか、名前・種類・印・区間の長さや回数を直したか、メモを書いた攻撃か
     pub fn touched(&self) -> bool {
         let edited = |l: &Logged| {
-            (&l.name, l.damage_type, l.raidwide, l.tankbuster) != (&self.name, self.damage_type, self.raidwide, self.tankbuster)
+            (&l.name, l.damage_type, l.raidwide, l.tankbuster, l.autos)
+                != (&self.name, self.damage_type, self.raidwide, self.tankbuster, self.autos)
         };
         self.added_by_hand() || !self.memo.is_empty() || self.logged.as_ref().is_some_and(edited)
     }
 
-    /// ログの同じ攻撃 `log` の値に入れ替える。人が直した名前・種類・印と、メモは残す。受ける人は呼ぶ側が決める
+    /// 人が長さを決めたオートアタックの区間か（足したもの・長さを直したもの）
+    pub(crate) fn own_length(&self) -> bool {
+        let logged = self.logged.as_ref().and_then(|l| l.autos);
+        self.autos.is_some_and(|a| logged.is_none_or(|l| l.secs != a.secs))
+    }
+
+    /// ログの同じ攻撃 `log` の値に入れ替える。人が直した名前・種類・印・区間の長さと、メモは残す。受ける人は呼ぶ側が決める
     pub(crate) fn take_from_log(&mut self, log: BossEvent) {
         // 控えがなければ、人が足したものは「種類も印も決めていない」から、前に取り込んだものはログの値から直したとみなす
         let mut was = self.logged.take().unwrap_or_else(|| {
@@ -58,13 +69,21 @@ impl BossEvent {
             if self.hits.is_none() {
                 Logged { name, added: true, ..Default::default() }
             } else {
-                Logged { name, damage_type: log.damage_type, raidwide: log.raidwide, tankbuster: log.tankbuster, added: false }
+                Logged {
+                    name,
+                    damage_type: log.damage_type,
+                    raidwide: log.raidwide,
+                    tankbuster: log.tankbuster,
+                    autos: log.autos,
+                    added: false,
+                }
             }
         });
         settle(&mut self.name, &mut was.name, &log.name);
         settle(&mut self.damage_type, &mut was.damage_type, &log.damage_type);
         settle(&mut self.raidwide, &mut was.raidwide, &log.raidwide);
         settle(&mut self.tankbuster, &mut was.tankbuster, &log.tankbuster);
+        settle(&mut self.autos, &mut was.autos, &log.autos);
         *self = BossEvent {
             id: std::mem::take(&mut self.id),
             name: std::mem::take(&mut self.name),
@@ -72,6 +91,7 @@ impl BossEvent {
             raidwide: self.raidwide,
             tankbuster: self.tankbuster,
             memo: std::mem::take(&mut self.memo),
+            autos: self.autos,
             logged: Some(was),
             ..log
         };

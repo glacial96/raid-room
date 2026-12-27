@@ -14,7 +14,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use raid_room_core::job::Role;
 pub use raid_room_core::parse_time;
-use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Kind, LEAD, Phase, Plan, Skill, SkillBook, Target, format_time};
+use raid_room_core::{AUTO_ATTACK, AutosLabel, parse_label};
+use raid_room_core::{
+    Autos, BossEvent, Comment, CommentTarget, DamageType, Kind, LEAD, Phase, Plan, Skill, SkillBook, Target, format_time,
+};
 use serde::{Deserialize, Serialize};
 
 mod attack_edits;
@@ -87,6 +90,8 @@ pub fn free_label(time: f32) -> &'static str {
 pub const TAG_RAIDWIDE: &str = "全体";
 pub const TAG_TANKBUSTER: &str = "T強";
 pub const TAG_BOTH: &str = "全体・T強";
+/// オートアタックの区間の行だけに出す値（タンクが受けるもの。選び直せない）
+pub const TAG_AUTOS: &str = "T";
 pub const TAGS: [&str; 3] = [TAG_RAIDWIDE, TAG_TANKBUSTER, TAG_BOTH];
 /// 種類の欄の値（プルダウン）。空は未定
 pub const TYPE_PHYSICAL: &str = "物理";
@@ -192,6 +197,7 @@ pub struct CellSnap {
 pub struct EventSnap {
     #[serde(rename = "t")]
     pub time: f32,
+    /// 名前の欄に書いた値（オートアタックの区間なら、終わりと回数も付いている）
     #[serde(rename = "n")]
     pub name: String,
     /// 区分の欄に書いた値
@@ -262,6 +268,11 @@ pub fn tag_text(raidwide: bool, tankbuster: bool) -> &'static str {
     }
 }
 
+/// 攻撃の行の、区分の欄の値
+pub fn event_tag(e: &BossEvent) -> &'static str {
+    if e.is_autos() { TAG_AUTOS } else { tag_text(e.raidwide, e.tankbuster) }
+}
+
 /// 区分の欄の値を（全体, T強）に。読めなければ None
 pub fn parse_tag(s: &str) -> Option<(bool, bool)> {
     let s = s.trim();
@@ -296,21 +307,18 @@ pub fn parse_damage_type(s: &str) -> Option<DamageType> {
 }
 
 fn event_snap(e: &BossEvent) -> EventSnap {
-    EventSnap {
-        time: e.time,
-        name: e.name.clone(),
-        tag: tag_text(e.raidwide, e.tankbuster).into(),
-        damage_type: damage_type_key(e.damage_type).into(),
-    }
+    EventSnap { time: e.time, name: e.label(), tag: event_tag(e).into(), damage_type: damage_type_key(e.damage_type).into() }
 }
 
 /// 配置を書く行（使い始める行）を決める。
 ///
-/// シートは、攻撃の行のチェックを攻撃の `LEAD` 秒前に使ったものとして、効果が続く行を塗り、軽減率を計算する（`sync/tabs.rs` の `in_effect`）。
+/// シートは、攻撃の行のチェックを攻撃の `LEAD` 秒前に使ったものとして（`used_before`）、効果が続く行を塗り、軽減率を計算する（`sync/tabs.rs` の `in_effect`）。
 /// そこで、**効果がかかる全体攻撃・T強の組がアプリと同じになる行**を選ぶ（シートの軽減率がアプリと一致する）。
 /// 候補は順に、結び付けた攻撃の行、使った直後（`CAST_SNAP` 秒以内）の攻撃の行、効果が届く次の攻撃の行、使う直前（同じ秒数以内）の攻撃の行。
 /// どれも組が変わってしまう・近くに攻撃がないときは None（その時刻だけの行を作る）。効果の届かない離れた攻撃の行には書かない。
-/// 軽減率に入らないスキル（バリアなど）は、結び付けた攻撃の行に出しても率は変わらないので、いつもそこに書く
+/// 軽減率に入らないスキル（バリアなど）は、結び付けた攻撃の行に出しても率は変わらないので、いつもそこに書く。
+/// オートアタックの区間に結び付けたものは、（始まりちょうどに使ったものとして数える）、始まりのころ（`CAST_SNAP` 秒以内）に使うものだけをその行に、途中で使うものは
+/// 時刻だけの行に書く（始まりの行に書くと、違う時刻に使うように見える）。結び付けていないものは、区間の行には書かない
 fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], p: &raid_room_core::plan::Placement, skill: &Skill) -> Option<&'a BossEvent> {
     let t = p.time;
     let reach = skill.duration + raid_room_core::analysis::APPLY_DELAY;
@@ -320,13 +328,18 @@ fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], p: &raid_room_core::pl
     };
     let actual = covered(t, t + reach);
     let linked = events.iter().find(|e| p.event.as_ref() == Some(&e.id));
+    if let Some(e) = linked.filter(|e| e.is_autos()) {
+        let same = !counted(skill) || covered(e.time, e.time + reach) == actual;
+        return ((e.time - t).abs() <= CAST_SNAP && same).then_some(*e);
+    }
     if !counted(skill) && linked.is_some() {
         return linked.copied();
     }
-    let next = events.iter().find(|e| e.time >= t - 0.05);
+    let others = || events.iter().filter(|e| !e.is_autos());
+    let next = others().find(|e| e.time >= t - 0.05);
     let snap = next.filter(|e| e.time - t <= CAST_SNAP);
     let reached = next.filter(|e| e.time < t + reach);
-    let prev = events.iter().rev().find(|e| e.time <= t + 0.05).filter(|e| t - e.time <= CAST_SNAP);
+    let prev = others().rev().find(|e| e.time <= t + 0.05).filter(|e| t - e.time <= CAST_SNAP);
     [linked, snap, reached, prev].into_iter().flatten().find(|e| covered(e.time, e.time - LEAD + reach) == actual).copied()
 }
 
@@ -523,6 +536,7 @@ mod tests {
             party_damage: None,
             tank_damage: None,
             takers: Vec::new(),
+            autos: None,
             logged: None,
         });
         p.events.push(BossEvent {
@@ -538,6 +552,7 @@ mod tests {
             party_damage: None,
             tank_damage: None,
             takers: Vec::new(),
+            autos: None,
             logged: None,
         });
         p.add_placement("m1", "rampart", 18.0);
@@ -648,6 +663,149 @@ mod tests {
         let t = build_table(&p, &book);
         assert_eq!((t.placement_cell[&on].0.as_str(), t.placement_cell[&free].0.as_str()), ("e2", "t:48.8"));
         unchanged(&p);
+    }
+
+    /// 20秒の全体攻撃のあと、25.4〜45.7 秒のオートアタック（12回）
+    fn with_autos() -> (Plan, String) {
+        let mut p = plan();
+        let id = p.add_event(raid_room_core::AUTO_ATTACK, 25.4, DamageType::Physical);
+        p.event_mut(&id).unwrap().autos = Some(Autos { secs: 20.3, count: 12 });
+        (p, id)
+    }
+
+    /// 区間の行に出るのは、始まりに合わせて使うものだけ。途中で使うものは「時刻のみ」、ほかの攻撃のためのものはその攻撃の行
+    #[test]
+    fn autos_rows() {
+        let book = SkillBook::bundled();
+        let (mut p, run) = with_autos();
+        let on = p.add_placement_for("m1", "reprisal", &run).unwrap();
+        let later = p.add_placement("m1", "pld_guardian", 40.0);
+        let barrier = p.add_placement("m2", "whm_divine_caress", 38.0);
+        let next = p.add_placement("m1", "rampart", 43.0);
+        for id in [&later, &barrier] {
+            p.placement_mut(id).unwrap().event = Some(run.clone());
+        }
+        let t = build_table(&p, &book);
+        let row = |id: &String| t.placement_cell[id].0.clone();
+        assert_eq!([row(&on), row(&later), row(&barrier), row(&next)], [run.clone(), "t:40".into(), "t:38".into(), "e2".into()]);
+        let ri = t.rows.iter().position(|r| r.id == run).unwrap();
+        let e = parse_snapshot(&t.snapshots[ri]).unwrap().event.unwrap();
+        assert_eq!((e.name.as_str(), e.tag.as_str()), ("オートアタック（〜0:45、12回）", TAG_AUTOS));
+        unchanged(&p);
+    }
+
+    #[test]
+    fn autos_are_edited_in_the_name_cell() {
+        let book = SkillBook::bundled();
+        let (p, run) = with_autos();
+        let t = build_table(&p, &book);
+        let ri = HEADER_ROWS + t.rows.iter().position(|r| r.id == run).unwrap();
+        // 名前の欄, 時間（書き直すとき） → 名前, 始まり, 長さ, 回数
+        for (text, time, want) in [
+            ("オートアタック（〜0:50、12回）", None, ("オートアタック", 25.4, 24.6, 12)),
+            ("AA（〜0:45、13回）", None, ("AA", 25.4, 20.3, 13)),
+            ("通常攻撃", None, ("通常攻撃", 25.4, 20.3, 12)),
+            ("オートアタック（〜0:45、12回）", Some(30.0), ("オートアタック", 30.0, 20.3, 12)),
+            // 時間と回数を一緒に直しても、終わりを直していなければ長さは同じ
+            ("オートアタック（〜0:45、13回）", Some(30.0), ("オートアタック", 30.0, 20.3, 13)),
+            ("オートアタック（〜0:50、13回）", Some(30.0), ("オートアタック", 30.0, 20.3, 13)),
+            ("オートアタック（〜0:55、13回）", Some(30.0), ("オートアタック", 30.0, 25.0, 13)),
+        ] {
+            let mut grid = to_grid(&t);
+            grid[ri][COL_NAME] = json!(text);
+            if let Some(t) = time {
+                grid[ri][COL_TIME] = json!(t / 1440.0);
+            }
+            let mut q = p.clone();
+            apply_grid_edits(&mut q, &book, &grid).unwrap();
+            let e = q.event(&run).unwrap();
+            let a = e.autos.unwrap();
+            assert_eq!((e.name.as_str(), e.time, a.secs, a.count), want, "{text}");
+            unchanged(&q);
+        }
+        // 読めないもの・始まりより前の終わりは、変えずに、書いたものを残して知らせる
+        for text in ["オートアタック（〜0:10、12回）", "オートアタック 2回 〜1:58まで", "オートアタック（〜0:50）"]
+        {
+            let mut grid = to_grid(&t);
+            grid[ri][COL_NAME] = json!(text);
+            let mut q = p.clone();
+            let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
+            assert_eq!((q.to_json(), e.warnings.len()), (p.to_json(), 1), "{text}");
+            assert!(matches!(&e.kept[..], [Kept::Cell { value, .. }] if value == text), "{:?}", e.kept);
+        }
+        // ふつうの攻撃の行・時刻だけの行を区間に書き換えたときも、読めない終わりを黙って捨てない
+        let mut free = p.clone();
+        let on = free.add_placement("m1", "pld_guardian", 40.0);
+        free.placement_mut(&on).unwrap().event = Some(run.clone());
+        let t2 = build_table(&free, &book);
+        for (id, text) in ["e2", "t:40"].iter().flat_map(|id| [(id, "オートアタック（〜0:10、12回）"), (id, "オートアタック（〜0:55）")])
+        {
+            let mut grid = to_grid(&t2);
+            grid[HEADER_ROWS + t2.rows.iter().position(|r| r.id == *id).unwrap()][COL_NAME] = json!(text);
+            let e = apply_grid_edits(&mut free.clone(), &book, &grid).unwrap();
+            assert_eq!(e.warnings.len(), 1, "{id} {text}");
+        }
+        // ふつうの攻撃の「（2回）」は名前のまま。「T」は区間だけの区分
+        let other = HEADER_ROWS + t.rows.iter().position(|r| r.id == "e1").unwrap();
+        let mut grid = to_grid(&t);
+        grid[other][COL_TAG] = json!("");
+        grid[other][COL_NAME] = json!("ノックバック（2回）");
+        let mut q = p.clone();
+        apply_grid_edits(&mut q, &book, &grid).unwrap();
+        let e = q.event("e1").unwrap();
+        assert_eq!((e.name.as_str(), e.is_autos()), ("ノックバック（2回）", false));
+        grid[other][COL_TAG] = json!(TAG_AUTOS);
+        let mut q = p.clone();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
+        let tag = |p: &Plan| p.event("e1").map(|e| (e.raidwide, e.tankbuster));
+        assert_eq!((tag(&q), e.warnings.len()), (tag(&p), 1));
+        // 区分は変えられない
+        let mut grid = to_grid(&t);
+        grid[ri][COL_TAG] = json!(TAG_TANKBUSTER);
+        let mut q = p.clone();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
+        assert!(!q.event(&run).unwrap().tankbuster && e.warnings.len() == 1);
+    }
+
+    /// 手で書いた行・写して時間を直した行も、区間になる。もう一度当てても増えない
+    #[test]
+    fn autos_can_be_typed_and_copied() {
+        let book = SkillBook::bundled();
+        let (p, run) = with_autos();
+        let t = build_table(&p, &book);
+        let mut grid = to_grid(&t);
+        let mut typed = vec![json!(""); grid[0].len()];
+        typed[COL_TIME] = json!(81.0 / 1440.0);
+        typed[COL_NAME] = json!("オートアタック（〜2:01、12回）");
+        typed[COL_MEMO] = json!("ST から");
+        let mut copy = grid[HEADER_ROWS + t.rows.iter().position(|r| r.id == run).unwrap()].clone();
+        copy[COL_TIME] = json!(180.0 / 1440.0);
+        // 写して、時間と回数を直した行。終わりを始まりより前に書いた行は、足して知らせる
+        let mut both = copy.clone();
+        both[COL_TIME] = json!(240.0 / 1440.0);
+        both[COL_NAME] = json!("オートアタック（〜0:45、10回）");
+        let mut early = typed.clone();
+        early[COL_TIME] = json!(300.0 / 1440.0);
+        early[COL_MEMO] = json!("");
+        grid.extend([typed, copy, both, early]);
+        let mut q = p.clone();
+        for _ in 0..2 {
+            let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
+            assert!(e.warnings.iter().any(|w| format!("{w:?}").contains("始まりより前")), "{:?}", e.warnings);
+            let runs: Vec<_> = q.events.iter().filter(|e| e.is_autos()).map(|e| (e.name.as_str(), e.time, e.autos.unwrap().secs)).collect();
+            assert_eq!(
+                runs,
+                [
+                    ("オートアタック", 25.4, 20.3),
+                    ("オートアタック", 81.0, 40.0),
+                    ("オートアタック", 180.0, 20.0),
+                    ("オートアタック", 240.0, 20.0),
+                    ("オートアタック", 300.0, 0.0)
+                ]
+            );
+        }
+        let to = CommentTarget::Event(q.events.iter().find(|e| e.time == 81.0).unwrap().id.clone());
+        assert_eq!(q.comments.iter().map(|c| (&c.target, c.body.as_str())).collect::<Vec<_>>(), [(&to, "ST から")]);
     }
 
     #[test]

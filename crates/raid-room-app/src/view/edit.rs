@@ -102,7 +102,7 @@ impl PlannerView {
     }
 
     pub(super) fn snap(&self, t: f32) -> f32 {
-        let near = self.plan.events.iter().map(|e| e.time).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()));
+        let near = self.plan.events.iter().filter(|e| !e.is_autos()).map(|e| e.time).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()));
         match near {
             Some(e) if (e - t).abs() <= 1.0 => e,
             _ => t.round(),

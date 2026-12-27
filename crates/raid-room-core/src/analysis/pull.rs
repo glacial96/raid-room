@@ -112,7 +112,7 @@ pub fn same_attack<'a>(from: &Plan, id: &str, to: &'a Plan) -> Option<&'a BossEv
 /// 倒れている人がいるあいだに、起きている全員（4人以上）が受けたものと、ほかの場面で全体攻撃だった同じ名前の攻撃で、起きている人の多く（2人まで漏れてよい）が受けたもの
 fn with_late_raidwides(log: &Plan, downs: &[Down]) -> Plan {
     let mut out = log.clone();
-    for e in out.events.iter_mut().filter(|e| !strong(e)) {
+    for e in out.events.iter_mut().filter(|e| !strong(e) && !e.is_autos()) {
         let down = |m: &&Member| downs.iter().any(|d| d.member_id == m.id && down_at(d, e.time));
         let up = log.members.len() - log.members.iter().filter(down).count();
         // 全員が起きていれば、取り込みの判断のとおり

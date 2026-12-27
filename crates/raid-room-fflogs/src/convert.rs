@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use raid_room_core::job::{Role, job_from_fflogs, role_of};
-use raid_room_core::{BossEvent, DamageType, Member, Phase, Placement, Plan, SkillBook};
+use raid_room_core::{AUTO_ATTACK, Autos, BossEvent, DamageType, Member, Phase, Placement, Plan, SkillBook};
 use serde_json::Value;
 
 use crate::api::RawFight;
@@ -56,8 +56,18 @@ fn damage_type(ability_type: &str) -> DamageType {
     }
 }
 
+/// オートアタックか。ログでは、どのボスのものも「攻撃」という名前
+fn is_auto(name: &str) -> bool {
+    name == "攻撃"
+}
+
+/// これ以上あいたら、オートアタックの別の区間とみなす（ミリ秒）。公開ログ6本で、1戦闘 43〜181発が 8〜26 区間になった
+const AUTOS_GAP_MS: f64 = 8000.0;
+/// 同じ敵のこれより近い被弾は、1回の攻撃が何人かに当たったもの（ミリ秒）
+const SAME_SWING_MS: f64 = 300.0;
+
 fn ignored_name(name: &str) -> bool {
-    name.is_empty() || name == "攻撃" || name.starts_with("unknown_") || name.starts_with("Unknown") || name == "Combined DoTs"
+    name.is_empty() || is_auto(name) || name.starts_with("unknown_") || name.starts_with("Unknown") || name == "Combined DoTs"
 }
 
 fn round1(t: f64) -> f32 {
@@ -154,6 +164,8 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
         .filter(|e| !e["sourceID"].as_i64().and_then(|s| actors.get(&s)).is_some_and(|a| a.kind == "Player" || a.kind == "Pet"))
         .collect();
     hits.sort_by(|a, b| a["timestamp"].as_f64().unwrap_or(0.0).total_cmp(&b["timestamp"].as_f64().unwrap_or(0.0)));
+    let (autos, hits): (Vec<&Value>, Vec<&Value>) =
+        hits.into_iter().partition(|e| e["abilityGameID"].as_i64().and_then(|a| abilities.get(&a)).is_some_and(|(n, _)| is_auto(n)));
     let mut clusters: Vec<Cluster> = Vec::new();
     let mut open: HashMap<i64, usize> = HashMap::new();
     for e in hits {
@@ -163,8 +175,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
             continue;
         }
         let ts = e["timestamp"].as_f64().unwrap_or(0.0);
-        let dmg =
-            e["unmitigatedAmount"].as_f64().unwrap_or_else(|| e["amount"].as_f64().unwrap_or(0.0) + e["absorbed"].as_f64().unwrap_or(0.0));
+        let dmg = raw_damage(e);
         let target = e["targetID"].as_i64().unwrap_or(0);
         let i = match open.get(&ab) {
             Some(&i) if ts - clusters[i].start < 1000.0 => i,
@@ -204,6 +215,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
                 // T強は受けたタンクの最大、全体攻撃は小さい側（片方だけギミックで大きく受けたときに引っぱられないように）
                 if tankbuster { tank_hits.filter(|d| *d > 0.0).reduce(f64::max).map(|d| d.round() as u64) } else { lower_median(tank_hits) }
             },
+            autos: None,
             // T強を受けた人（枠の並び順）
             takers: plan
                 .members
@@ -211,6 +223,47 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
                 .filter(|m| tankbuster && c.targets.iter().any(|t| member_of.get(t) == Some(&m.id)))
                 .map(|m| m.id.clone())
                 .collect(),
+            logged: None,
+        });
+    }
+
+    // ─── オートアタック（続いている区間を1件に。docs/specs/auto-attacks.md） ───
+    let ts = |e: &Value| e["timestamp"].as_f64().unwrap_or(0.0);
+    for run in autos.chunk_by(|a, b| ts(b) - ts(a) < AUTOS_GAP_MS) {
+        let (start, end) = (ts(run[0]), ts(run[run.len() - 1]));
+        let mut last_swing: HashMap<Option<i64>, f64> = HashMap::new();
+        let mut count = 0;
+        for e in run {
+            let swing = last_swing.entry(e["sourceID"].as_i64()).or_insert(f64::MIN);
+            if ts(e) - *swing >= SAME_SWING_MS {
+                *swing = ts(e);
+                count += 1;
+            }
+        }
+        let targets: HashSet<i64> = run.iter().filter_map(|e| e["targetID"].as_i64()).collect();
+        let is_tank = |e: &Value| e["targetID"].as_i64().is_some_and(|t| tanks.contains(&t));
+        let (on_tanks, on_others): (Vec<&Value>, Vec<&Value>) = run.iter().copied().partition(|e| is_tank(e));
+        let usual = |hits: Vec<&Value>| lower_median(hits.into_iter().map(raw_damage));
+        let ty = run[0]["abilityGameID"].as_i64().and_then(|a| abilities.get(&a)).map_or("", |(_, ty)| ty);
+        let id = plan.new_id("e");
+        plan.events.push(BossEvent {
+            id,
+            time: rel(start),
+            name: AUTO_ATTACK.into(),
+            damage_type: damage_type(ty),
+            raidwide: false,
+            tankbuster: false,
+            memo: String::new(),
+            hits: Some(targets.len() as u32),
+            max_damage: run.iter().map(|e| raw_damage(e)).reduce(f64::max).map(|d| d.round().max(0.0) as u64),
+            party_damage: usual(on_others),
+            tank_damage: usual(on_tanks),
+            // 受けたタンク（枠の並び順）。途中で交代していれば2人
+            takers: (plan.members.iter())
+                .filter(|m| targets.iter().any(|t| tanks.contains(t) && member_of.get(t) == Some(&m.id)))
+                .map(|m| m.id.clone())
+                .collect(),
+            autos: Some(Autos { secs: round1((end - start) / 1000.0), count }),
             logged: None,
         });
     }
@@ -251,6 +304,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
                 party_damage: None,
                 tank_damage: None,
                 takers: Vec::new(),
+                autos: None,
                 logged: None,
             });
         }
@@ -380,6 +434,11 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
     Report { plan, matched_casts: matched, downs }
 }
 
+/// 軽減前のダメージ
+fn raw_damage(e: &Value) -> f64 {
+    e["unmitigatedAmount"].as_f64().unwrap_or_else(|| e["amount"].as_f64().unwrap_or(0.0) + e["absorbed"].as_f64().unwrap_or(0.0))
+}
+
 /// 中央値（数が偶数なら小さい側）。0（無敵などで受けていない）は除く。なければ None
 fn lower_median(v: impl Iterator<Item = f64>) -> Option<u64> {
     let mut v: Vec<f64> = v.filter(|d| *d > 0.0).collect();
@@ -483,7 +542,7 @@ mod tests {
         assert_eq!(p.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["MT", "ST", "H1", "H2", "D1", "D2", "D3", "D4"]);
         assert_eq!(p.phases.iter().map(|ph| (ph.name.as_str(), ph.start)).collect::<Vec<_>>(), [("P1", 0.0), ("P2", 30.0)]);
         assert!(p.events.iter().all(|e| e.logged.is_some() && !e.touched()) && p.phases.iter().all(|x| !x.touched()), "ログの値を控える");
-        // AA（攻撃）は除外、全体攻撃は1件にまとまる
+        // 全体攻撃は1件にまとまる
         let rw = p.events.iter().find(|e| e.name == "全体攻撃" && e.time == 10.0).unwrap();
         assert!(rw.raidwide && rw.damage_type == DamageType::Magic);
         let tb = p.events.iter().find(|e| e.name == "強攻撃").unwrap();
@@ -496,7 +555,7 @@ mod tests {
         assert_eq!(rw.tank_damage, Some(90_000));
         assert_eq!(tb.tank_damage, Some(600_000));
         assert_eq!(tb.party_damage, None);
-        assert!(!p.events.iter().any(|e| e.name == "攻撃"));
+        assert!(!p.events.iter().any(|e| e.name == "攻撃"), "オートアタックは区間にする");
         // 被弾のない詠唱
         assert!(p.events.iter().any(|e| e.time == 40.0 && e.damage_type == DamageType::Unknown));
         // ペットの使用は主人に、スプリントは対象外
@@ -510,6 +569,34 @@ mod tests {
         assert_eq!(p.members[1].max_hp, None, "被弾の記録に HP がなければ空");
         assert_eq!(p.barriers.get("sch_deployment"), Some(&25_000));
         assert_eq!(p.barriers.get("sge_panhaima"), Some(&12_000), "吸収した量から（使い切らなかった小さい値に引っぱられない）");
+    }
+
+    /// 続いているオートアタックは1件に。8秒あいたら分ける
+    #[test]
+    fn auto_attacks_become_runs() {
+        let mut r = raw();
+        r.damage_taken.retain(|e| e["abilityGameID"] != 3);
+        let hit = |t: i64, target: i64, source: i64, dmg: i64| json!({"timestamp": t, "type": "damage", "sourceID": source, "targetID": target, "abilityGameID": 3, "unmitigatedAmount": dmg});
+        // 3発（2発目は2人に当たる）、交代して1発。別の敵の同時の1発は別に数える。あいて1発
+        r.damage_taken.extend([
+            hit(21_000, 1, 99, 60_000),
+            hit(24_000, 1, 99, 80_000),
+            hit(24_050, 2, 99, 70_000),
+            hit(24_060, 1, 98, 10_000),
+            hit(27_000, 1, 99, 60_000),
+            hit(34_900, 2, 99, 90_000),
+            hit(43_000, 1, 99, 50_000),
+        ]);
+        let p = to_plan(&r, &SkillBook::bundled(), &Options { anonymize: true, include_casts: true }).plan;
+        let runs: Vec<_> = p.events.iter().filter(|e| e.is_autos()).collect();
+        assert_eq!(runs.iter().map(|e| e.label()).collect::<Vec<_>>(), ["オートアタック（〜0:34、5回）", "オートアタック（1回）"]);
+        let e = runs[0];
+        assert_eq!((e.time, e.damage_type, e.raidwide || e.tankbuster), (21.0, DamageType::Physical, false));
+        assert_eq!((e.max_damage, e.tank_damage, e.party_damage), (Some(90_000), Some(60_000), None));
+        let name = |id: &String| p.member(id).unwrap().name.clone();
+        assert_eq!(e.takers.iter().map(name).collect::<Vec<_>>(), ["MT", "ST"]);
+        assert_eq!(runs[1].takers.iter().map(name).collect::<Vec<_>>(), ["MT"]);
+        assert!(runs.iter().all(|e| !e.touched()));
     }
 
     #[test]

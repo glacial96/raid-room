@@ -37,6 +37,7 @@ fn every_field_that_changes_is_told() {
     let e = p.event_mut(&small).unwrap();
     (e.hits, e.max_damage, e.party_damage, e.tank_damage) = (Some(8), Some(1), Some(2), Some(3));
     (e.takers, e.memo) = (vec!["m1".into()], "散開".into());
+    e.autos = Some(raid_room_core::Autos { secs: 5.0, count: 3 });
     let c = p.add_comment(CommentTarget::Event(small), "MT", "北");
     let mut reply = p.comments[0].clone();
     (reply.id, reply.reply_to) = ("c9".into(), Some(c));
@@ -55,6 +56,7 @@ fn every_field_that_changes_is_told() {
         json!(false),
         json!(["m2"]),
         json!({ "type": "plan" }),
+        json!({ "secs": 9.0, "count": 4 }),
         json!({ "rampart": 5 }),
     ];
     let mut tried = 0;

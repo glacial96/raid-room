@@ -11,8 +11,8 @@ use crate::canon::RawTab;
 use crate::layout::{
     ADD_KEY, ADD_LABEL, COL_DAMAGE, COL_ID, COL_MEMO, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TIME_WAS,
     COL_TYPE, COL_TYPE_ICON, Cell, FIXED_COLS, FIXED_KEYS, FREE_LABEL, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL,
-    KEY_ROW, Kept, PREPULL_LABEL, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
-    TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, damage_type_key, free_label, member_label, memo_owner, note_key, tag_text,
+    KEY_ROW, Kept, PREPULL_LABEL, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_AUTOS, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
+    TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, damage_type_key, event_tag, free_label, member_label, memo_owner, note_key,
 };
 use crate::member_view::{job_choices, role_of_label};
 use crate::roster::{R_ID, R_JOB, R_NAME, R_SNAP, ROSTER_HEADERS, Roster};
@@ -45,9 +45,10 @@ fn in_effect(times: &str, now: &str, dur: &str) -> String {
 }
 
 /// 行の時刻より何秒前に使ったものとして数えるか。攻撃の行のチェックは攻撃の少し前に使う（`Plan::lead_time`）ので、
-/// 効果もそのぶん早く切れる。時刻だけの行は、その時刻ちょうど。`names` は攻撃の名前の欄
-fn used_before(names: &str) -> String {
-    format!("({names}<>\"\")*({names}<>\"{FREE_LABEL}\")*({names}<>\"{PREPULL_LABEL}\")*{LEAD}")
+/// 効果もそのぶん早く切れる。時刻だけの行とオートアタックの区間は、その時刻ちょうど。`cells` は列の番号から番地を作る
+fn used_before(cells: impl Fn(usize) -> String) -> String {
+    let (names, tags) = (cells(COL_NAME), cells(COL_TAG));
+    format!("({tags}<>\"{TAG_AUTOS}\")*({names}<>\"\")*({names}<>\"{FREE_LABEL}\")*({names}<>\"{PREPULL_LABEL}\")*{LEAD}")
 }
 
 /// 軽減率の式（その行の攻撃に、効果中の軽減を掛け合わせる。先頭の `=` は付けない）。
@@ -79,7 +80,7 @@ pub(super) fn mitigation_formula(r: usize, end: usize, first: &str, last: &str, 
         times = shown_time(|c| format!("${c}${d0}:${c}${end}"), "-1"),
         cur = shown_time(|c| format!("${c}{r}"), "-1"),
         near = in_effect("all", "cur", &format!("MAX({first}$5:{last}$5)")),
-        early = used_before(&format!("${0}${d0}:${0}${end}", col_name(COL_NAME))),
+        early = used_before(|c| format!("${0}${d0}:${0}${end}", col_name(c))),
         active = in_effect("times", "cur", "dur-early"),
     )
 }
@@ -104,7 +105,7 @@ fn use_colors(c: &str, d0: usize, end: usize, names: Option<&Vec<raid_room_core:
     let light = format!(
         "=AND(${time}{d0}&${was}{d0}<>\"\",OR({cell}=\"\",{cell}=FALSE),SUMPRODUCT({hit}*{active})>0)",
         hit = used(&format!("{c}${d0}:{c}${end}")),
-        active = in_effect(&times, &now, &format!("{c}$5-{}", used_before(&format!("${0}${d0}:${0}${end}", col_name(COL_NAME))))),
+        active = in_effect(&times, &now, &format!("{c}$5-{}", used_before(|c| format!("${0}${d0}:${0}${end}", col_name(c))))),
     );
     (format!("={}", used(&cell)), light)
 }
@@ -286,14 +287,17 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
         out[COL_TIME] = number(sheet_time(row.time), tfmt);
         match event {
             Some(e) => {
-                out[COL_NAME] = cell(&e.name, &Fmt { bold: strong, fg: if strong { None } else { Some(DIM_TEXT) }, ..base.clone() });
-                out[COL_TAG] = cell(tag_text(e.raidwide, e.tankbuster), &Fmt { center: true, size: Some(9), ..base.clone() });
-                let takers = plan.takers(e).filter(|_| e.tankbuster && !e.raidwide);
+                out[COL_NAME] = cell(&e.label(), &Fmt { bold: strong, fg: if strong { None } else { Some(DIM_TEXT) }, ..base.clone() });
+                out[COL_TAG] =
+                    cell(event_tag(e), &Fmt { center: true, size: Some(9), fg: e.is_autos().then_some(DIM_TEXT), ..base.clone() });
+                let takers = plan.takers(e).filter(|_| e.is_autos() || (e.tankbuster && !e.raidwide));
                 let taker_names = takers.as_ref().map(|t| t.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join("・"));
                 let note: Vec<String> = [
                     Some(e.memo.clone()).filter(|m| !m.is_empty()),
                     e.log_summary(),
-                    taker_names.filter(|_| tanks.len() > 1).map(|n| format!("受ける人: {n}")),
+                    taker_names
+                        .filter(|_| tanks.len() > 1)
+                        .map(|n| if e.is_autos() { format!("受けた人: {n}") } else { format!("受ける人: {n}") }),
                 ]
                 .into_iter()
                 .flatten()
@@ -335,7 +339,10 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
                     if !strong {
                         mfmt["textFormat"] = json!({ "foregroundColor": rgb(DIM_TEXT) });
                     }
-                    out[COL_MITIGATION] = formula(&f, mfmt);
+                    // 区間の軽減率は途中で変わるので、1つの数字にしない
+                    if !e.is_autos() {
+                        out[COL_MITIGATION] = formula(&f, mfmt);
+                    }
                 }
                 if let Some(d) = e.max_damage {
                     let mut dfmt = json!({ "numberFormat": { "type": "NUMBER", "pattern": "#,##0" }, "verticalAlignment": "MIDDLE" });
@@ -506,10 +513,17 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
             "rule": { "condition": { "type": "ONE_OF_LIST", "values": values.iter().map(|t| json!({ "userEnteredValue": t })).collect::<Vec<_>>() },
                       "strict": true, "showCustomUi": true } } }));
     }
+    // オートアタックの区間の行の区分は、選び直せない。続く行は1つにまとめて頼む
+    let autos: Vec<usize> = (0..t.rows.len()).filter(|i| plan.event(&t.rows[*i].id).is_some_and(|e| e.is_autos())).collect();
+    for run in autos.chunk_by(|a, b| a + 1 == *b) {
+        reqs.push(json!({ "setDataValidation": {
+            "range": grid_range(sheet, HEADER_ROWS + run[0], HEADER_ROWS + run[run.len() - 1] + 1, COL_TAG, COL_TAG + 1),
+            "rule": { "condition": { "type": "ONE_OF_LIST", "values": [{ "userEnteredValue": TAG_AUTOS }] }, "strict": true, "showCustomUi": false } } }));
+    }
     // 列幅・行の高さ・非表示
     reqs.push(col_width(sheet, COL_PHASE, COL_PHASE + 1, 60));
     reqs.push(col_width(sheet, COL_TIME, COL_TIME + 1, 48));
-    reqs.push(col_width(sheet, COL_NAME, COL_NAME + 1, 200));
+    reqs.push(col_width(sheet, COL_NAME, COL_NAME + 1, 220));
     reqs.push(col_width(sheet, COL_TYPE_ICON, COL_TYPE_ICON + 1, 34));
     reqs.push(col_width(sheet, COL_TYPE, COL_TYPE + 1, 48));
     reqs.push(col_width(sheet, COL_TAG, COL_TAG + 1, 56));

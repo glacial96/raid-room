@@ -32,22 +32,25 @@ const SAME_PHASE_SEC: f32 = 6.0;
 ///   立ち位置などで出たり出なかったりする攻撃があり、消すと、次のログで戻っても直した名前は戻らない
 /// - ほかの、対応する攻撃がない古い攻撃は消える。その攻撃を受けていた割り当てと、どの攻撃も受けていなかった割り当ては、
 ///   いちばん近い攻撃と同じだけ動かす（古い時刻に残すと、まわりの攻撃とずれていく）
+/// - オートアタックの区間は、重なりで結ぶ（`match_autos`）。ログによって切れ目が違うので、余った区間は重なる区間にまとめる
 /// - 違うボスのログなら（`same_boss`。アプリは先に確かめる）、人の手が入ったものも、合わなければ消す
 pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Replaced {
     let keep = same_boss(plan, &imported) != Some(false);
     // 差し替える前に、各割り当てが受けていた攻撃とずれを覚える
     let anchors: Vec<(String, Option<(String, f32)>)> =
-        plan.placements.iter().map(|p| (p.id.clone(), attack_for(plan, book, p).map(|e| (e.id.clone(), p.time - e.time)))).collect();
+        plan.placements.iter().map(|p| (p.id.clone(), anchor(plan, book, p).map(|e| (e.id.clone(), p.time - e.time)))).collect();
     let pairs = match_events(plan, &imported);
     let shifts = shifts(plan, &imported, &pairs);
-    let mut same: HashMap<usize, String> = pairs.iter().map(|(li, pi, _)| (*li, plan.events[*pi].id.clone())).collect();
+    let moves = Moves { attacks: pairs.iter().map(|(li, pi, _)| (plan.events[*pi].time, imported.events[*li].time)).collect(), shifts };
+    let autos = if keep { match_autos(plan, &imported, &moves) } else { Vec::new() };
+    let matched = pairs.iter().map(|(li, pi, _)| (*li, *pi)).chain(autos);
+    let mut same: HashMap<usize, String> = matched.map(|(li, pi)| (li, plan.events[pi].id.clone())).collect();
     let unmatched: Vec<String> = plan.events.iter().map(|e| e.id.clone()).filter(|id| !same.values().any(|s| s == id)).collect();
     let members = match_members(plan, &Plan { members: imported.members.clone(), ..Default::default() });
     // プランで決めてあり、いまも使えるものだけを残す（使えないものは、ログの値に直す）
     let mut chosen: HashMap<String, Vec<String>> =
-        plan.events.iter().filter(|e| plan.chosen_takers(e).is_some()).map(|e| (e.id.clone(), e.takers.clone())).collect();
+        plan.events.iter().filter(|e| !e.is_autos() && plan.chosen_takers(e).is_some()).map(|e| (e.id.clone(), e.takers.clone())).collect();
 
-    let moves = Moves { attacks: pairs.iter().map(|(li, pi, _)| (plan.events[*pi].time, imported.events[*li].time)).collect(), shifts };
     for c in &mut plan.comments {
         if let CommentTarget::Time(t) | CommentTarget::Member { time: t, .. } = &mut c.target {
             *t = moves.at(*t);
@@ -55,6 +58,16 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
     }
     let commented: HashSet<String> =
         plan.comments.iter().filter_map(|c| if let CommentTarget::Event(id) = &c.target { Some(id.clone()) } else { None }).collect();
+    // 人が長さを決めた区間（ID と、差し替えたあとの始まり・終わり）。ログの区間に始まりだけを合わせると、違う時間へ動いてしまう
+    let own: Vec<(String, f32, f32)> = plan
+        .events
+        .iter()
+        .filter(|e| keep && e.own_length())
+        .map(|e| {
+            let start = moves.at(e.time);
+            (e.id.clone(), start, start + e.end() - e.time)
+        })
+        .collect();
     for (li, mut e) in imported.events.into_iter().enumerate() {
         e.takers = to_plan_members(&members, &e.takers);
         match same.remove(&li).and_then(|id| plan.event_mut(&id)) {
@@ -63,7 +76,12 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
                     e.takers = takers;
                 }
                 o.take_from_log(e);
+                if let Some((_, start, _)) = own.iter().find(|(id, ..)| *id == o.id) {
+                    o.time = *start;
+                }
             }
+            // 人がまとめた区間の中にあるもの（足すと、同じ時間の区間が二重になる）
+            None if own.iter().any(|(_, from, to)| e.is_autos() && mostly_in(&e, *from, *to)) => {}
             None => {
                 e.id = plan.new_id("e");
                 e.mark_logged();
@@ -71,6 +89,8 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
             }
         }
     }
+    let old_ids = unmatched.clone();
+    let unmatched: Vec<String> = unmatched.into_iter().filter(|id| !keep || !fold_autos(plan, id, &old_ids, &moves)).collect();
     let mut done = Replaced::default();
     let comments = plan.comments.len();
     for id in &unmatched {
@@ -97,8 +117,78 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
             p.time = new;
             done.moved += usize::from(!lost);
         }
+        // 区間は回ごとに変わるので、動いた先で届かなくなった結び付きは外す
+        let Some(p) = plan.placement(&pid) else { continue };
+        let linked = p.event.as_deref().and_then(|id| plan.event(id)).filter(|e| e.is_autos());
+        let lost = linked.is_some_and(|e| book.get(&p.skill_id).is_some_and(|s| !crate::link::reaches(s, p.time, e)));
+        if let Some(p) = plan.placement_mut(&pid).filter(|_| lost) {
+            p.event = None;
+        }
     }
     done
+}
+
+/// 割り当てを合わせて動かす攻撃。オートアタックの区間は、始まりも切れ目も回ごとに違うので使わない
+/// （区間に結び付けた割り当ては、結び付けていないものと同じく、効果中に来るほかの攻撃と動かす）
+fn anchor<'a>(plan: &'a Plan, book: &SkillBook, p: &crate::plan::Placement) -> Option<&'a BossEvent> {
+    let event = p.event.clone().filter(|id| plan.event(id).is_some_and(|e| !e.is_autos()));
+    attack_for(plan, book, &crate::plan::Placement { event, ..p.clone() }).filter(|e| !e.is_autos())
+}
+
+/// オートアタックの区間どうしの重なり（秒）。`old` は前の時刻なので、`moves` で新しい時刻に直して比べる。
+/// 人が長さを直した区間は、ログでの長さで比べる（延ばした先にある、別の区間と結ばないように）。
+/// 離れていれば None。短い区間でも、近ければ同じとみなせるように、前後に少し広げる
+fn autos_overlap(moves: &Moves, old: &BossEvent, new: &BossEvent) -> Option<f32> {
+    const NEAR_SEC: f32 = 2.0;
+    let start = moves.at(old.time);
+    let secs = old.logged.as_ref().and_then(|l| l.autos).or(old.autos).map_or(0.0, |a| a.secs);
+    let len = (start + secs).min(new.end()) - start.max(new.time) + NEAR_SEC;
+    (len > 0.0).then_some(len)
+}
+
+/// 区間の半分以上が `from`〜`to` に入るか
+fn mostly_in(e: &BossEvent, from: f32, to: f32) -> bool {
+    let inside = e.end().min(to) - e.time.max(from);
+    inside >= 0.0 && inside * 2.0 >= e.end() - e.time
+}
+
+/// オートアタックの区間を、重なりの大きい順に1つずつ結ぶ（ログの番号, プランの番号）。
+/// 人が直した区間は、直したものが1つの区間に残るように先に結ぶ
+fn match_autos(plan: &Plan, log: &Plan, moves: &Moves) -> Vec<(usize, usize)> {
+    let of = |p: &Plan| -> Vec<usize> { (0..p.events.len()).filter(|i| p.events[*i].is_autos()).collect() };
+    let mut all: Vec<(bool, f32, usize, usize)> = Vec::new();
+    for pi in of(plan) {
+        for li in of(log) {
+            let old = &plan.events[pi];
+            all.extend(autos_overlap(moves, old, &log.events[li]).map(|len| (!old.touched(), len, li, pi)));
+        }
+    }
+    all.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then((a.2, a.3).cmp(&(b.2, b.3))));
+    let (mut logs, mut plans, mut out) = (HashSet::new(), HashSet::new(), Vec::new());
+    for (_, _, li, pi) in all {
+        if !logs.contains(&li) && !plans.contains(&pi) {
+            logs.insert(li);
+            plans.insert(pi);
+            out.push((li, pi));
+        }
+    }
+    out
+}
+
+/// 結べなかった古い区間 `id` を、重なる新しい区間にまとめる（ログによって1つの区間が2つに割れたり、つながったりするので、
+/// 残すと同じ時間の区間が二重になる）。コメントと結び付きは移す。人が直した区間と、重なる区間がないものは、まとめない
+fn fold_autos(plan: &mut Plan, id: &str, unmatched: &[String], moves: &Moves) -> bool {
+    let Some(old) = plan.event(id).filter(|e| e.is_autos() && !e.touched()) else { return false };
+    let new = plan.events.iter().filter(|e| e.is_autos() && !unmatched.contains(&e.id));
+    let best = new.filter_map(|e| Some((autos_overlap(moves, old, e)?, e.id.clone()))).max_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, to)) = best else { return false };
+    for c in plan.comments.iter_mut().filter(|c| c.target == CommentTarget::Event(id.to_string())) {
+        c.target = CommentTarget::Event(to.clone());
+    }
+    for p in plan.placements.iter_mut().filter(|p| p.event.as_deref() == Some(id)) {
+        p.event = Some(to.clone());
+    }
+    plan.remove_event(id)
 }
 
 /// プランの時刻を、差し替えたあとの時刻に直すもの。攻撃に合わせて書いたもの（コメント・フェーズの始まりなど）が、

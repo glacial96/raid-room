@@ -98,6 +98,7 @@ pub(crate) fn field_label(field: &str) -> &str {
         "raidwide" => "全体",
         "tankbuster" => "T強",
         "takers" => "受ける人",
+        "autos" => "長さと回数",
         "memo" => "メモ",
         "title" => "タイトル",
         "reply_to" => "返信先",
@@ -126,6 +127,10 @@ fn show(field: &str, v: Option<&Value>, names: &HashMap<String, String>) -> Stri
         }
         None | Some(Value::Null) => "（なし）".into(),
         Some(Value::Number(n)) if field == "time" || field == "start" => n.as_f64().map(|t| format_time(t as f32)).unwrap_or_default(),
+        Some(v) if field == "autos" => {
+            let shown = |a: raid_room_core::Autos| format!("{:.0}秒・{}回", a.secs, a.count);
+            serde_json::from_value(v.clone()).map(shown).unwrap_or_default()
+        }
         Some(v) if field == "answer" => {
             serde_json::from_value::<raid_room_core::Reply>(v.clone()).map(|r| crate::schedule_view::reply_text(&r)).unwrap_or_default()
         }

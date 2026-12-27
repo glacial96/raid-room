@@ -354,6 +354,10 @@ impl Diff<'_> {
             if kind(e) != kind(now) {
                 out.push(row("区分").values(kind(e), kind(now)));
             }
+            if e.autos != now.autos {
+                let span = |e: &BossEvent| e.label().strip_prefix(&e.name).unwrap_or_default().trim_matches(['（', '）']).to_string();
+                out.push(row("長さと回数").values(or_none(&span(e)), or_none(&span(now))));
+            }
             if e.takers != now.takers {
                 let list = |names: &[String]| if names.is_empty() { "未定".to_string() } else { names.join("・") };
                 out.push(row("受ける人").values(list(&was), list(&is)));
@@ -372,6 +376,7 @@ impl Diff<'_> {
                 "raidwide",
                 "tankbuster",
                 "takers",
+                "autos",
                 "memo",
                 "hits",
                 "max_damage",

@@ -61,7 +61,12 @@ impl PlannerView {
         log.before = raid_room_core::previous_practice(&days, night.start_ms).cloned();
         let ReviewResult::Night(summary) = &log.result else { return };
         // 別のボスのレポートを照合したときは残さない（次の日に、関係のない回数と比べてしまう）
-        let same_boss = log.pulls.iter().flat_map(|p| &p.plan.events).any(|e| self.plan.events.iter().any(|x| x.name == e.name));
+        let same_boss = log
+            .pulls
+            .iter()
+            .flat_map(|p| &p.plan.events)
+            .filter(|e| !e.is_autos())
+            .any(|e| self.plan.events.iter().any(|x| x.name == e.name));
         if same_boss && log.same_boss && !summary.counts.is_empty() {
             let day = raid_room_core::PracticeDay {
                 report: night.report,
