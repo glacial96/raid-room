@@ -4,7 +4,7 @@
 //! セルはチェックボックスで、**使い始める行**にチェックを入れる（効果が続く行はシートの条件付き書式で塗る）。
 //! 対象を選ぶスキル（インターベンションなど）の列は、チェックの代わりに対象のメンバーを選ぶ。
 //! シートでは秒単位の時刻は表せない。アプリで置いた時刻は、チェックの行が変わらない限りそのまま残す。
-//! 手で入れたチェックは、攻撃の行なら攻撃の1秒前、時刻だけの行ならその時刻に置く。
+//! 手で入れたチェックは、攻撃の行ならその攻撃に結び付けて少し前（`Plan::lead_time`）に、時刻だけの行ならその時刻に置く。
 //! 攻撃の名前・時刻・種類（物理 / 魔法）・区分（全体 / T強）もシートで直せる。行を足すと攻撃が増え、名前を消すと攻撃が消える。
 //! フェーズは、始まる行のフェーズの欄に名前を書く。
 //!
@@ -14,9 +14,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use raid_room_core::job::Role;
 pub use raid_room_core::parse_time;
-use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Kind, Phase, Plan, SkillBook, Target, format_time};
+use raid_room_core::{BossEvent, Comment, CommentTarget, DamageType, Kind, LEAD, Phase, Plan, Skill, SkillBook, Target, format_time};
 use serde::{Deserialize, Serialize};
 
+mod attack_edits;
 mod cells;
 mod comments;
 mod edits;
@@ -65,9 +66,7 @@ pub const COL_MEMO: usize = 11;
 /// 固定列の印（非表示の列キーの行に書く）。人が列を消したり動かしたりしても、印で列を見つける
 pub const FIXED_KEYS: [&str; FIXED_COLS] =
     ["key", "snap", "time_was", "phase", "time", "name", "type_icon", "type", "tag", "damage", "mitigation", "memo"];
-/// 手で入れたチェックを攻撃の何秒前に置くか
-pub const CHECK_LEAD: f32 = 1.0;
-/// 使った直後この秒数以内に攻撃があれば、その攻撃の行に書く
+/// 使った時刻とこの秒数以内の攻撃があれば、その攻撃の行に書く
 pub const CAST_SNAP: f32 = 1.5;
 /// 読み取れなかった行の写しに付ける印（フェーズの欄）
 pub const KEPT_ROW_LABEL: &str = "（読み取れなかった行）";
@@ -307,23 +306,33 @@ fn event_snap(e: &BossEvent) -> EventSnap {
 
 /// 配置を書く行（使い始める行）を決める。
 ///
-/// シートでは、チェックを入れた行の時刻に使ったものとして、効果が続く行を塗り、軽減率を計算する。
+/// シートは、攻撃の行のチェックを攻撃の `LEAD` 秒前に使ったものとして、効果が続く行を塗り、軽減率を計算する（`sync/tabs.rs` の `in_effect`）。
 /// そこで、**効果がかかる全体攻撃・T強の組がアプリと同じになる行**を選ぶ（シートの軽減率がアプリと一致する）。
-/// 候補は順に、使った直後（`CAST_SNAP` 秒以内）の攻撃の行、使った時刻より前の最後の攻撃の行、次の攻撃の行。
-/// どれも組が変わってしまうときは None（その時刻だけの行を作る）。
-fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], t: f32, duration: f32) -> Option<&'a BossEvent> {
-    let covered = |t0: f32| -> Vec<i64> {
-        strong
-            .iter()
-            .filter(|e| **e >= t0 - 0.05 && **e < t0 + duration + raid_room_core::analysis::APPLY_DELAY)
-            .map(|e| (e * 10.0).round() as i64)
-            .collect()
+/// 候補は順に、結び付けた攻撃の行、使った直後（`CAST_SNAP` 秒以内）の攻撃の行、効果が届く次の攻撃の行、使う直前（同じ秒数以内）の攻撃の行。
+/// どれも組が変わってしまう・近くに攻撃がないときは None（その時刻だけの行を作る）。効果の届かない離れた攻撃の行には書かない。
+/// 軽減率に入らないスキル（バリアなど）は、結び付けた攻撃の行に出しても率は変わらないので、いつもそこに書く
+fn cast_row<'a>(events: &[&'a BossEvent], strong: &[f32], p: &raid_room_core::plan::Placement, skill: &Skill) -> Option<&'a BossEvent> {
+    let t = p.time;
+    let reach = skill.duration + raid_room_core::analysis::APPLY_DELAY;
+    // `from` の行から、`until` より前まで
+    let covered = |from: f32, until: f32| -> Vec<i64> {
+        strong.iter().filter(|e| **e >= from - 0.05 && **e < until - 0.01).map(|e| (e * 10.0).round() as i64).collect()
     };
-    let actual = covered(t);
+    let actual = covered(t, t + reach);
+    let linked = events.iter().find(|e| p.event.as_ref() == Some(&e.id));
+    if !counted(skill) && linked.is_some() {
+        return linked.copied();
+    }
     let next = events.iter().find(|e| e.time >= t - 0.05);
-    let prev = events.iter().rev().find(|e| e.time <= t + 0.05);
     let snap = next.filter(|e| e.time - t <= CAST_SNAP);
-    [snap, prev, next].into_iter().flatten().find(|e| covered(e.time) == actual).copied()
+    let reached = next.filter(|e| e.time < t + reach);
+    let prev = events.iter().rev().find(|e| e.time <= t + 0.05).filter(|e| t - e.time <= CAST_SNAP);
+    [linked, snap, reached, prev].into_iter().flatten().find(|e| covered(e.time, e.time - LEAD + reach) == actual).copied()
+}
+
+/// シートの軽減率に入るスキルか（軽減と無敵。バリア・回復・バフは入らない）
+fn counted(skill: &Skill) -> bool {
+    skill.kind == Kind::Invuln || (skill.kind == Kind::Mit && skill.physical.max(skill.magic) > 0.0)
 }
 
 /// プランから表を作る。行は攻撃すべてと、攻撃に結びつかない使用の時刻。
@@ -377,15 +386,16 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
     let mut taken: HashMap<(String, String), &raid_room_core::plan::Placement> = HashMap::new();
     let mut placement_cell = HashMap::new();
     let mut placements: Vec<_> = plan.placements.iter().collect();
-    placements.sort_by(|a, b| a.time.total_cmp(&b.time));
+    // 結び付けたものを先に（同じ行に来たほかのスキルに、自分の攻撃の行を取られないように）
+    placements.sort_by(|a, b| a.event.is_none().cmp(&b.event.is_none()).then(a.time.total_cmp(&b.time)));
     for p in placements {
         let key = column_key(&p.member_id, &p.skill_id);
         if !col_index.contains_key(key.as_str()) {
             continue;
         }
-        let duration = book.get(&p.skill_id).map(|s| s.duration).unwrap_or(0.0);
+        let Some(skill) = book.get(&p.skill_id) else { continue };
         let on_event =
-            cast_row(&events, &strong, p.time, duration).map(|e| e.id.clone()).filter(|id| !taken.contains_key(&(id.clone(), key.clone())));
+            cast_row(&events, &strong, p, skill).map(|e| e.id.clone()).filter(|id| !taken.contains_key(&(id.clone(), key.clone())));
         let row_id = match on_event {
             Some(id) => id,
             None => {
@@ -576,7 +586,7 @@ mod tests {
     fn unchanged(p: &Plan) {
         let book = SkillBook::bundled();
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &to_grid(&build_table(p, &book))).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &to_grid(&build_table(p, &book))).unwrap();
         assert_eq!(e, SheetEdits::default());
         assert_eq!(q.to_json(), p.to_json());
     }
@@ -588,12 +598,12 @@ mod tests {
         let t = build_table(&p, &book);
         // 攻撃はすべて行になる（小技 e2 も）。
         // 18秒のランパート（20秒）は 20秒の全体攻撃にかかるので、その行に書いても同じ（次の攻撃の行）。
-        // 120秒のランパートは、前の攻撃（50秒）の行に書いても、かかる全体攻撃は同じ（なし）
+        // 120秒のランパートは、どの攻撃にも届かないので、その時刻だけの行（離れた攻撃の行には書かない）
         let ids: Vec<&str> = t.rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, vec!["t:-5", "e1", "e2"], "戦闘前の行が先頭に1つ");
+        assert_eq!(ids, vec!["t:-5", "e1", "e2", "t:120"], "戦闘前の行が先頭に1つ");
         let rampart = col(&t, "m1|rampart");
         assert!(t.cells[1][rampart].is_on());
-        assert!(t.cells[2][rampart].is_on());
+        assert!(!t.cells[2][rampart].is_on() && t.cells[3][rampart].is_on());
         assert!(t.cells[1][col(&t, "m2|whm_temperance")].is_on());
         let c = &t.columns[rampart];
         assert_eq!(c.duration, 20.0);
@@ -603,7 +613,7 @@ mod tests {
         let s0 = parse_snapshot(&t.snapshots[1]).unwrap();
         assert_eq!(s0.cells.len(), 2);
         assert_eq!(s0.event.unwrap().tag, TAG_RAIDWIDE);
-        let s1 = parse_snapshot(&t.snapshots[2]).unwrap();
+        let s1 = parse_snapshot(&t.snapshots[3]).unwrap();
         assert_eq!(s1.cells["m1|rampart"].placement, "p2");
         // JSON でない値は読めない
         assert!(parse_snapshot("m1|rampart=p2").is_none());
@@ -631,9 +641,10 @@ mod tests {
     fn second_use_in_the_same_cell_gets_its_own_row() {
         let mut p = plan();
         let book = SkillBook::bundled();
-        p.add_placement("m1", "rampart", 55.0); // 120秒と同じ行（50秒の攻撃の行）になる
+        // どちらも 50秒の攻撃の行に入れられる。結び付けたものが先
+        let (free, on) = (p.add_placement("m1", "rampart", 48.8), p.add_placement("m1", "rampart", 49.5));
         let t = build_table(&p, &book);
-        assert!(t.rows.iter().any(|r| r.id == "t:120" || r.id == "t:55"));
+        assert_eq!((t.placement_cell[&on].0.as_str(), t.placement_cell[&free].0.as_str()), ("e2", "t:48.8"));
         unchanged(&p);
     }
 
@@ -659,7 +670,7 @@ mod tests {
             vec![json!(false); grid[0].len()].into_iter().enumerate().map(|(i, v)| if i < FIXED_COLS { json!("") } else { v }).collect(),
         );
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert!(e.warnings.is_empty(), "{:?}", e.warnings);
         assert_eq!((e.added, e.removed), (2, 2));
         let times = |q: &Plan, s: &str| {
@@ -671,7 +682,7 @@ mod tests {
         assert_eq!(times(&q, "whm_temperance"), vec![49.0]);
         // 同じ表をもう一度当てても、何も変わらない（同期が途中で止まったとき）
         let before = q.to_json();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert_eq!((e.added, e.removed), (0, 0));
         assert_eq!(q.to_json(), before);
     }
@@ -688,7 +699,7 @@ mod tests {
             r.push(json!("メモ"));
         }
         let mut q = p.clone();
-        assert_eq!(apply_grid_edits(&mut q, &grid).unwrap(), SheetEdits::default());
+        assert_eq!(apply_grid_edits(&mut q, &book, &grid).unwrap(), SheetEdits::default());
         // スキルの列を消しても、外したとは数えない
         let rampart = FIXED_COLS + col(&t, "m1|rampart");
         let mut grid = to_grid(&t);
@@ -696,13 +707,13 @@ mod tests {
             r.remove(rampart);
         }
         let mut q = p.clone();
-        assert_eq!(apply_grid_edits(&mut q, &grid).unwrap().removed, 0);
+        assert_eq!(apply_grid_edits(&mut q, &book, &grid).unwrap().removed, 0);
         // 行ごとコピーして ID が2つ: 直していなければ、足さずに知らせる
         let mut grid = to_grid(&t);
         let dup = grid[HEADER_ROWS + 1].clone();
         grid.push(dup);
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert_eq!(e.warnings.len(), 1);
         assert_eq!(q.to_json(), p.to_json());
         // 隠し列を消した: 印が見つからず、タブごと読まない
@@ -710,11 +721,11 @@ mod tests {
         for r in grid.iter_mut() {
             r.remove(COL_SNAP);
         }
-        assert!(apply_grid_edits(&mut p.clone(), &grid).is_err());
+        assert!(apply_grid_edits(&mut p.clone(), &book, &grid).is_err());
         // チェックボックスでない値は読まずに知らせる
         let mut grid = to_grid(&t);
         grid[HEADER_ROWS + 2][rampart] = json!("-2");
-        let e = apply_grid_edits(&mut p.clone(), &grid).unwrap();
+        let e = apply_grid_edits(&mut p.clone(), &book, &grid).unwrap();
         assert_eq!(e.warnings.len(), 1);
         assert_eq!(e.removed, 0, "読めないセルは外したとは数えない");
     }
@@ -745,7 +756,7 @@ mod tests {
         let dup = grid[HEADER_ROWS + 1].clone();
         grid.push(dup);
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert_eq!(e.added, 1, "200秒のランパートだけ");
         assert_eq!(e.kept.len(), 4, "{:?}", e.kept);
         assert!(
@@ -788,7 +799,7 @@ mod tests {
         row[FIXED_COLS + c] = json!("MT");
         grid.push(row);
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert!(e.warnings.is_empty(), "{:?}", e.warnings);
         assert_eq!((e.added, e.removed, e.changed), (1, 1, 1));
         let aqs: Vec<(f32, Option<&str>)> =
@@ -796,12 +807,12 @@ mod tests {
         assert_eq!(aqs, vec![(19.0, Some(st.as_str())), (90.0, Some("m1"))]);
         // もう一度当てても同じ
         let before = q.to_json();
-        apply_grid_edits(&mut q, &grid).unwrap();
+        apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert_eq!(q.to_json(), before);
         // メンバーの名前でない値は読まずに残す
         let mut grid = to_grid(&t);
         grid[HEADER_ROWS + 1][FIXED_COLS + c] = json!("だれか");
-        let e = apply_grid_edits(&mut p.clone(), &grid).unwrap();
+        let e = apply_grid_edits(&mut p.clone(), &book, &grid).unwrap();
         assert_eq!((e.warnings.len(), e.removed, e.kept.len()), (1, 0, 1));
     }
 
@@ -812,7 +823,8 @@ mod tests {
         let book = SkillBook::bundled();
         let t = build_table(&p, &book);
         let mut grid = to_grid(&t);
-        // 全体攻撃A（20秒）: 名前と時刻（25秒）を直す。その行のランパート（18秒）・テンパランス（20秒）も 5秒動く
+        // 全体攻撃A（20秒）: 名前と時刻（25秒）を直す。重ねて置いたテンパランス（20秒）は 5秒動き、
+        // 同じ行に出ていても、結び付けていないランパート（18秒）は動かない
         grid[HEADER_ROWS + 1][COL_NAME] = json!("全体攻撃B");
         grid[HEADER_ROWS + 1][COL_TIME] = json!(25.0 / 1440.0);
         // 小技（50秒）: T強の魔法にする
@@ -828,7 +840,7 @@ mod tests {
         row[rampart] = json!(true);
         grid.push(row);
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert!(e.warnings.is_empty(), "{:?}", e.warnings);
         assert_eq!((e.added, e.removed, e.changed), (2, 0, 2));
         let a = q.event("e1").unwrap();
@@ -842,20 +854,114 @@ mod tests {
             v.sort_by(f32::total_cmp);
             v
         };
-        assert_eq!(times(&q, "rampart"), vec![23.0, 89.0, 120.0]);
+        assert_eq!(times(&q, "rampart"), vec![18.0, 89.0, 120.0]);
         assert_eq!(times(&q, "whm_temperance"), vec![25.0]);
+        let added = q.placements.iter().find(|x| x.time == 89.0).unwrap();
+        assert_eq!(added.event.as_ref(), Some(&n.id), "攻撃の行のチェックは、その攻撃に結び付く");
         // もう一度当てても同じ（同期が途中で止まったとき）
         let before = q.to_json();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert_eq!((e.added, e.removed, e.changed), (0, 0, 0));
         assert_eq!(q.to_json(), before);
         // 名前を消すと攻撃が消える。スキルは残る
         let mut grid = to_grid(&t);
         grid[HEADER_ROWS + 2][COL_NAME] = json!("");
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert_eq!(e.removed, 1);
         assert!(q.event("e2").is_none() && q.placements.len() == 3);
+        // 名前を消した行に足したチェックは、結び付かずに少し前の時刻に残る。もう一度当てても増えない
+        grid[HEADER_ROWS + 2][rampart] = json!(true);
+        for _ in 0..2 {
+            apply_grid_edits(&mut q, &book, &grid).unwrap();
+            assert!(q.placements.len() == 4 && q.placements[3].time == 49.0 && q.placements[3].event.is_none());
+        }
+    }
+
+    /// 小技 1:35・大技 1:45（全体）と、小技の行に出ていないリプライザル 1:37。行: 0 = 戦闘前、1 = 小技、2 = 大技
+    fn two_attacks() -> (Plan, [String; 3]) {
+        let mut p = Plan { members: plan().members, ..Default::default() };
+        let small = p.add_event("小技", 95.0, DamageType::Magic);
+        let big = p.add_event("大技", 105.0, DamageType::Magic);
+        p.event_mut(&big).unwrap().raidwide = true;
+        let id = p.add_placement("m1", "reprisal", 97.0);
+        (p, [small, big, id])
+    }
+
+    fn row_named(p: &Plan, id: &str) -> String {
+        let t = build_table(p, &SkillBook::bundled());
+        t.placement_cell[id].0.clone()
+    }
+
+    /// 結び付けていない軽減は、近くの攻撃の時刻をシートで直しても動かない。効く攻撃の行に出る
+    #[test]
+    fn unlinked_skills_stay_when_a_nearby_attack_moves() {
+        let book = SkillBook::bundled();
+        let (mut p, [small, big, id]) = two_attacks();
+        assert_eq!(row_named(&p, &id), big, "届かない小技の行には出ない");
+        let mut grid = to_grid(&build_table(&p, &book));
+        grid[HEADER_ROWS + 1][COL_TIME] = json!(85.0 / 1440.0);
+        apply_grid_edits(&mut p, &book, &grid).unwrap();
+        assert_eq!((p.event(&small).unwrap().time, p.placement(&id).unwrap().time), (85.0, 97.0));
+        assert_eq!(row_named(&p, &id), big);
+        assert!((raid_room_core::event_coverage(&p, &book, p.event(&big).unwrap()).0 - 0.1).abs() < 0.001);
+    }
+
+    /// 攻撃の行のチェックは、すぐ前に別の攻撃があっても、書いた行に残る（U236・U34）。足した攻撃・コピーした行でも
+    #[test]
+    fn checks_stay_on_the_row_they_were_made_in() {
+        let book = SkillBook::bundled();
+        let (mut p, [_, big, _]) = two_attacks();
+        let near = p.add_event("直前", 104.0, DamageType::Magic);
+        p.event_mut(&near).unwrap().raidwide = true;
+        let t = build_table(&p, &book);
+        let rampart = FIXED_COLS + col(&t, "m1|rampart");
+        let mut grid = to_grid(&t);
+        let r = t.rows.iter().position(|r| r.id == big).unwrap() + HEADER_ROWS;
+        grid[r][rampart] = json!(true);
+        // 大技の行を写して、名前と時間を直した行（チェックも写る）
+        let mut copy = grid[r].clone();
+        copy[COL_NAME] = json!("写し");
+        copy[COL_TIME] = json!("2:30");
+        grid.push(copy);
+        // 1:46 に足した攻撃の行のチェック
+        let mut row = vec![json!(""); grid[0].len()];
+        row[COL_NAME] = json!("足した攻撃");
+        row[COL_TIME] = json!("1:46");
+        row[FIXED_COLS + col(&t, "m2|whm_temperance")] = json!(true);
+        grid.push(row);
+        apply_grid_edits(&mut p, &book, &grid).unwrap();
+        let named = |n: &str| p.events.iter().find(|e| e.name == n).unwrap().id.clone();
+        let used = |skill: &str, e: &str| p.placements.iter().find(|x| x.skill_id == skill && x.event.as_deref() == Some(e)).unwrap();
+        for (skill, event, time) in
+            [("rampart", big.clone(), 104.1), ("rampart", named("写し"), 149.0), ("whm_temperance", named("足した攻撃"), 105.1)]
+        {
+            let x = used(skill, &event);
+            assert_eq!((x.time, row_named(&p, &x.id)), (time, event), "{skill}");
+        }
+        // 触っていないリプライザルも、行が変わらない
+        assert_eq!(p.placements.iter().filter(|x| x.time == 97.0).count(), 1);
+        // もう一度当てても同じ
+        let before = p.to_json();
+        apply_grid_edits(&mut p, &book, &grid).unwrap();
+        assert_eq!(p.to_json(), before);
+        unchanged(&p);
+    }
+
+    /// 空いた行に書いた時刻のスキルは、離れた攻撃の行に移らない（U34）
+    #[test]
+    fn times_written_by_hand_do_not_hop_to_a_far_attack() {
+        let book = SkillBook::bundled();
+        let (mut p, _) = two_attacks();
+        let t = build_table(&p, &book);
+        let mut grid = to_grid(&t);
+        let mut row = vec![json!(""); grid[0].len()];
+        row[COL_TIME] = json!("2:20");
+        row[FIXED_COLS + col(&t, "m1|rampart")] = json!(true);
+        grid.push(row);
+        apply_grid_edits(&mut p, &book, &grid).unwrap();
+        let id = &p.placements.last().unwrap().id;
+        assert_eq!((row_named(&p, id).as_str(), &p.placements.last().unwrap().event), ("t:140", &None));
     }
 
     /// 戦闘前の行: 戦闘前に使ったものがなくても1行出し、チェックすると戦闘前（-5秒）に使ったことになる
@@ -870,7 +976,7 @@ mod tests {
         let rampart = FIXED_COLS + col(&t, "m1|rampart");
         grid[HEADER_ROWS][rampart] = json!(true);
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert_eq!((e.added, e.removed, e.changed), (1, 0, 0), "見出しの文字は攻撃にならない");
         assert!(q.placements.iter().any(|x| x.skill_id == "rampart" && x.time == PREPULL_TIME));
         // 戦闘前に使ったものがあれば、その時刻の行だけ（空の -5秒の行は足さない）
@@ -886,7 +992,7 @@ mod tests {
     #[test]
     fn naming_a_time_only_row_adds_an_attack() {
         let mut p = plan();
-        p.add_placement("m1", "rampart", 55.0); // 120秒と同じセルになるので、どちらかが時刻だけの行に
+        p.add_placement("m1", "rampart", 55.0); // どの攻撃にも届かないので、時刻だけの行に
         let book = SkillBook::bundled();
         let t = build_table(&p, &book);
         let free = t.rows.iter().position(|r| r.kind == RowKind::Free && r.time >= 0.0).unwrap();
@@ -898,9 +1004,10 @@ mod tests {
         row[COL_NAME] = json!("名前だけ");
         grid.push(row);
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         assert_eq!(e.added, 1);
-        assert!(q.events.iter().any(|e| e.name == "ギミック" && e.time == free_time));
+        let named = q.events.iter().find(|e| e.name == "ギミック" && e.time == free_time).unwrap();
+        assert!(q.placements.iter().any(|x| x.time == free_time && x.event.as_ref() == Some(&named.id)), "その行のスキルは結び付く");
         assert!(matches!(&e.kept[0], Kept::Row { time_text, name, .. } if time_text == "あとで" && name == "名前だけ"));
     }
 
@@ -913,9 +1020,9 @@ mod tests {
         p.phases.push(Phase { id: "x2".into(), name: "P2".into(), start: 45.0 });
         let book = SkillBook::bundled();
         let t = build_table(&p, &book);
-        // 行: 0 = 戦闘前、1 = 20秒、2 = 50秒、3 = 80秒
+        // 行: 0 = 戦闘前、1 = 20秒、2 = 50秒、3 = 80秒、4 = 120秒のランパート
         let shown: Vec<&str> = t.phases.iter().map(|x| x.name.as_str()).collect();
-        assert_eq!(shown, ["", "P1", "P2", ""]);
+        assert_eq!(shown, ["", "P1", "P2", "", ""]);
         unchanged(&p);
         // 書いた内容を当てた結果（ID, 名前, 始まり）と件数。2回当てても同じことも確かめる
         let run = |edits: &[(usize, &str)]| {
@@ -924,10 +1031,10 @@ mod tests {
                 grid[HEADER_ROWS + r][COL_PHASE] = json!(v);
             }
             let mut q = p.clone();
-            let e = apply_grid_edits(&mut q, &grid).unwrap();
+            let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
             assert!(e.warnings.is_empty(), "{:?}", e.warnings);
             let once = q.to_json();
-            let again = apply_grid_edits(&mut q, &grid).unwrap();
+            let again = apply_grid_edits(&mut q, &book, &grid).unwrap();
             assert_eq!((again.added, again.removed, again.changed), (0, 0, 0));
             assert_eq!(q.to_json(), once);
             let v: Vec<(String, String, f32)> = q.phases.iter().map(|x| (x.id.clone(), x.name.clone(), x.start)).collect();
@@ -965,7 +1072,7 @@ mod tests {
             grid.push(row);
         }
         let mut q = p.clone();
-        let e = apply_grid_edits(&mut q, &grid).unwrap();
+        let e = apply_grid_edits(&mut q, &book, &grid).unwrap();
         let v: Vec<(&str, f32)> = q.phases.iter().map(|x| (x.name.as_str(), x.start)).collect();
         assert_eq!(v, [("P1", 0.0), ("P2", 55.0), ("P3", 120.0)]);
         assert!(matches!(&e.kept[..], [Kept::Row { phase, .. }, Kept::Row { time_text, .. }] if phase == "P4" && time_text == "3:00"));
@@ -978,7 +1085,7 @@ mod tests {
         }
         unchanged(&p);
         let mut q = p.clone();
-        assert_eq!(apply_grid_edits(&mut q, &grid).unwrap(), SheetEdits::default());
+        assert_eq!(apply_grid_edits(&mut q, &book, &grid).unwrap(), SheetEdits::default());
         assert_eq!(q.to_json(), p.to_json());
     }
 
@@ -1055,5 +1162,32 @@ mod tests {
         let reply = q.comments.iter().find(|c| c.body == "了解").unwrap();
         let parent = q.comments.iter().find(|c| Some(&c.id) == reply.reply_to.as_ref()).unwrap();
         assert!(parent.is_removed());
+    }
+
+    /// 攻撃の1秒前に置いたものは、効果がちょうど切れるころに次の攻撃があっても、その攻撃の行に出る
+    /// （前は、行の時刻に使ったものと数えていたので次の攻撃に届くことになり、時刻だけの行に分かれた）
+    #[test]
+    fn a_check_stays_on_its_attack_when_the_effect_just_misses_the_next() {
+        let book = SkillBook::bundled();
+        let mut p = Plan::default();
+        p.members.push(Member::with_job("m1", "H1", "WHM"));
+        p.members.push(Member::with_job("m2", "D2", "NIN"));
+        let mut attack = |name: &str, t: f32| {
+            let id = p.add_event(name, t, DamageType::Magic);
+            p.event_mut(&id).unwrap().raidwide = true;
+            id
+        };
+        let (first, _, before, after) = (attack("地走り", 40.0), attack("極光", 60.0), attack("落石", 170.0), attack("落石の後", 171.0));
+        let cast = p.add_placement_for("m1", "whm_temperance", &first).unwrap();
+        let row = |p: &Plan, id: &str| build_table(p, &book).placement_cell[id].0.clone();
+        assert_eq!((p.placement(&cast).unwrap().time, row(&p, &cast)), (39.0, first.clone()));
+        // 効果が次の攻撃に届くほど遅く使うなら、攻撃の行には出せない
+        p.placement_mut(&cast).unwrap().time = 40.0;
+        assert!(row(&p, &cast).starts_with(FREE_PREFIX));
+        // 軽減率に入らないスキルは、前の攻撃に重なっていても、結び付けた攻撃の行
+        let shade = p.add_placement("m2", "nin_shade_shift", 170.0);
+        assert_eq!(row(&p, &shade), before);
+        p.placement_mut(&shade).unwrap().event = Some(after.clone());
+        assert_eq!(row(&p, &shade), after);
     }
 }

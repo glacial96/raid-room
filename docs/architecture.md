@@ -52,7 +52,7 @@
 | `Plan` | タイトル、`members`、`phases`、`events`、`placements`、`comments`、ID 採番用の `next_id` |
 | `Member` | ID（`m1`…）、名前、ジョブ（`DRK` など） |
 | `BossEvent` | 時刻（秒）、名前、物理 / 魔法 / 特殊、全体・T強、T強を受けるタンク、被弾人数、最大ダメージ |
-| `Placement` | だれが（member）、どのスキルを（skill_id）、いつ（秒） |
+| `Placement` | だれが（member）、どのスキルを（skill_id）、いつ（秒）、一緒に動く攻撃（なくてもよい。[links.md](specs/links.md)） |
 | `Comment` | 対象（`CommentTarget`: 攻撃 / 配置 / メンバーと時刻 / 時刻 / プラン全体）、書いた人、本文、`reply_to`（返信のとき。対象は返信先と同じ）。返信の付いたコメントを消すと、本文が「（消されたコメント）」、書いた人が空になる（`is_removed`） |
 
 - 保存は JSON。先頭に保存形式の版（`format_version`。今は 1、ないものは 1 とみなす）を書く。読むときは `Plan::migrate` で古い版から今の形に移し、今のアプリより新しい版は読まない（知らない項目を落として保存し直すと壊すため）

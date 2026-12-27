@@ -243,9 +243,7 @@ impl PlannerView {
                             .tooltip(tip)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                if let Some(p) = this.plan.placement_mut(&r.placement_id) {
-                                    p.time = r.time;
-                                }
+                                this.plan.move_placement(&this.book, &r.placement_id, r.time);
                                 this.changed(cx);
                             })),
                     )

@@ -277,7 +277,7 @@ impl Table<'_> {
                 let gcd = if skill.gcd { "。GCD を使います" } else { "" };
                 let note = skill.note.as_ref().map(|n| format!("\n{n}")).unwrap_or_default();
                 let tip: SharedString = format!("押すと {} に置く（効果 {:.0}秒{gcd}）{note}", format_time(c.time), skill.duration).into();
-                let (mid, sid, t) = (c.member_id.clone(), c.skill_id.clone(), c.time);
+                let (mid, sid, eid) = (c.member_id.clone(), c.skill_id.clone(), ev.id.clone());
                 chips = chips.child(
                     self.app
                         .skill_chip(skill, skill.kind == Kind::Barrier)
@@ -292,7 +292,7 @@ impl Table<'_> {
                             if ev.click_count() > 1 {
                                 return;
                             }
-                            this.plan.add_placement(&mid, &sid, t);
+                            this.plan.add_placement_for(&mid, &sid, &eid);
                             this.changed(cx);
                         })),
                 );

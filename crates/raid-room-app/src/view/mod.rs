@@ -195,6 +195,15 @@ struct Drag {
     moved: bool,
 }
 
+/// 矢印で動かしているスキル。1回押すごとに決め直すと、通っただけの攻撃に結び付くので、動かし始めの結び付きを覚えておく
+struct Nudge {
+    id: String,
+    /// 動かし始めの結び付き
+    start: Option<String>,
+    /// 前に押したあとの時刻と結び付き（ほかの操作で変わっていたら、動かし始めからにする）
+    after: (f32, Option<String>),
+}
+
 pub struct PlannerView {
     plan: Plan,
     /// スキル定義（パッチごと）
@@ -219,6 +228,7 @@ pub struct PlannerView {
     history: history::History,
     selection: Selection,
     drag: Option<Drag>,
+    nudge: Option<Nudge>,
     /// テーマ・表示モード（保存される）
     ui: UiSettings,
     /// 横スクロールバーをドラッグ中なら、つまみの左端からつかんだ位置までの幅
@@ -252,8 +262,6 @@ pub struct PlannerView {
     mine: mine::Mine,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
     window_title: String,
-    /// 攻撃を動かすときに一緒に動かすスキル（最初に動かしたときに決めて、選び直すまで変えない）
-    event_move_group: Option<(String, Vec<String>)>,
     /// 選んでいるメンバーの名前
     member_name: bound::BoundInput,
     /// プランの名前（プランのメニューの中）
@@ -423,6 +431,7 @@ impl PlannerView {
             board: board::Board::new(),
             selection: Selection::None,
             drag: None,
+            nudge: None,
             ui,
             hbar_drag: None,
             icons_ready: HashSet::new(),
@@ -441,7 +450,6 @@ impl PlannerView {
             start: start::StartForm::new(window, cx),
             mine: mine::Mine::default(),
             window_title: String::new(),
-            event_move_group: None,
             member_name: bound::BoundInput::new(member_name_input),
             plan_title: bound::BoundInput::new(plan_title_input),
             plan_list: Vec::new(),

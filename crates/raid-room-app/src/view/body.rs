@@ -105,8 +105,7 @@ impl Table<'_> {
                 }
                 let Some(drag) = &this.drag else { return };
                 if ev.pressed_button != Some(MouseButton::Left) {
-                    this.drag = None;
-                    this.changed(cx);
+                    this.drop_drag(cx);
                     return;
                 }
                 let dy = f32::from(ev.position.y) - drag.start_y;
@@ -126,16 +125,7 @@ impl Table<'_> {
                     cx.notify();
                 }
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if let Some(drag) = this.drag.take()
-                        && drag.moved
-                    {
-                        this.changed(cx);
-                    }
-                }),
-            )
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.drop_drag(cx)))
     }
 
     /// 軽減率の欄（全体攻撃は全体軽減、タンク強攻撃はタンクごと）

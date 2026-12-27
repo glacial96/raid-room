@@ -153,7 +153,7 @@ fn checks_changed_with_the_sort_are_reported() {
     let plan = a.plan.to_json();
     s.edit(|b| {
         sort_attacks(b, COL_PHASE..COL_MITIGATION + 1, COL_TIME, true);
-        let (r, c) = (attack_row(b, "お"), skill_col(b, "m1|rampart"));
+        let (r, c) = (attack_row(b, "え"), skill_col(b, "m1|rampart"));
         b.tab("1層").put(r, c, json!(true));
         let (r, c) = (attack_row(b, "強攻撃"), skill_col(b, "m1|rampart"));
         b.tab("1層").put(r, c, json!(true));
@@ -162,7 +162,7 @@ fn checks_changed_with_the_sort_are_reported() {
     });
     let r = a.sync(&s);
     let texts = notice_texts(&r.sheet_edits.warnings);
-    assert!(texts[0].ends_with("入れ直してください）:\n1:00 強攻撃: MT ランパート\n4:10 お: MT ランパート"), "{texts:?}");
+    assert!(texts[0].ends_with("入れ直してください）:\n1:00 強攻撃: MT ランパート\n3:10 え: MT ランパート"), "{texts:?}");
     assert_eq!(a.plan.to_json(), plan);
     row_of(&mut s.book(), "1層", "たぶん");
 }

@@ -76,7 +76,9 @@ impl Plan {
     /// コメントの付け先は直さない（取り込んだばかりのプランにはない）
     pub fn renew_items(&mut self) {
         for i in 0..self.events.len() {
-            self.events[i].id = self.new_id("e");
+            let new = self.new_id("e");
+            let old = std::mem::replace(&mut self.events[i].id, new.clone());
+            self.placements.iter_mut().filter(|p| p.event.as_ref() == Some(&old)).for_each(|p| p.event = Some(new.clone()));
         }
         for i in 0..self.placements.len() {
             self.placements[i].id = self.new_id("p");

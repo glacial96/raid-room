@@ -513,3 +513,34 @@ fn nothing_written_is_lost_under_random_interleaving() {
         assert_eq!(bodies, all, "seed {seed}");
     }
 }
+
+/// 結び付きを持つ前の版のシート（列がない）でも、2台とも同じ結び付きになり、次の同期で何も変わらない。
+/// そのあと、片方がアプリで軽減を早め、もう片方がシートで攻撃を動かしても、軽減は攻撃に付いていく
+#[test]
+fn links_are_shared_and_follow_attacks_moved_in_the_sheet() {
+    let (s, mut a, mut b) = start();
+    s.edit(|b| {
+        let t = b.tab(crate::canon::PLACEMENTS);
+        let c = t.cells[0].iter().position(|v| v == "event").unwrap();
+        t.cells.iter_mut().filter(|r| r.len() > c).for_each(|r| drop(r.remove(c)));
+    });
+    let event = a.plan.events[0].id.clone();
+    for x in [&mut a, &mut b] {
+        x.sync(&s);
+        assert_eq!(x.plan.placements[0].event.as_ref(), Some(&event));
+        assert_settled(&s, x);
+    }
+    let id = a.plan.placements[0].id.clone();
+    a.plan.move_placement(&SkillBook::bundled(), &id, 15.0);
+    s.edit(|b| {
+        let r = attack_row(b, "全体攻撃");
+        b.tab("1層").put(r, COL_TIME, json!(30.0 / 1440.0));
+    });
+    a.sync(&s);
+    b.sync(&s);
+    for x in [&mut a, &mut b] {
+        let p = &x.plan.placements[0];
+        assert_eq!((x.plan.events[0].time, p.time, p.event.as_ref()), (30.0, 25.0, Some(&event)));
+        assert_settled(&s, x);
+    }
+}

@@ -286,7 +286,8 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
             None
         };
         let id = plan.new_id("p");
-        plan.placements.push(Placement { id, member_id: member_id.clone(), skill_id: skill.id.clone(), time: t, target });
+        let event = plan.event_at(t);
+        plan.placements.push(Placement { id, member_id: member_id.clone(), skill_id: skill.id.clone(), time: t, target, event });
         matched += 1;
     }
 

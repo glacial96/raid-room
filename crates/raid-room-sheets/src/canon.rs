@@ -55,13 +55,16 @@ pub const TABS: [(&str, &[&str]); 11] = [
             "takers",
         ],
     ),
-    (PLACEMENTS, &["plan", "id", "member", "skill", "time", "target"]),
+    (PLACEMENTS, &["plan", "id", "member", "skill", "time", "target", "event"]),
     (COMMENTS, &["plan", "id", "target_type", "target", "member", "time", "author", "body", "reply_to"]),
     (BARRIERS, &["plan", "skill", "amount"]),
     (SCHEDULE, &["id", "date", "start", "end", "memo"]),
     (ATTENDANCE, &["session", "member", "status", "note"]),
     (PEOPLE, &["id", "order", "name", "job"]),
 ];
+
+/// `_placements` の `event`: 一緒に動く攻撃が「なし」。空は、この列を持つ前の版が書いた行で、まだ決めていない
+const NO_EVENT: &str = "-";
 
 pub use raid_room_core::Person;
 
@@ -258,17 +261,24 @@ impl Canon {
                 takers: g(&r, "takers").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
             });
         }
+        // 結び付きの列を持つ前の版が書いた行
+        let mut unlinked = Vec::new();
         for r in mine(PLACEMENTS) {
             let Some(time) = f(&r, "time") else {
                 bad(PLACEMENTS, &r);
                 continue;
             };
+            let event = g(&r, "event");
+            if event.is_empty() {
+                unlinked.push(g(&r, "id"));
+            }
             plan.placements.push(Placement {
                 id: g(&r, "id"),
                 member_id: g(&r, "member"),
                 skill_id: g(&r, "skill"),
                 time,
                 target: Some(g(&r, "target")).filter(|s| !s.is_empty()),
+                event: Some(event).filter(|e| e != NO_EVENT && !e.is_empty()),
             });
         }
         for r in mine(COMMENTS) {
@@ -303,6 +313,8 @@ impl Canon {
             }
         }
         plan.sort();
+        plan.link_overlapped(unlinked.iter().map(String::as_str));
+        plan.clear_missing_links();
         Some(plan)
     }
 
@@ -380,6 +392,7 @@ impl Canon {
                     ("skill", x.skill_id.clone()),
                     ("time", num(x.time)),
                     ("target", x.target.clone().unwrap_or_default()),
+                    ("event", x.event.clone().unwrap_or_else(|| NO_EVENT.into())),
                 ])
             })
             .collect();
@@ -673,6 +686,33 @@ mod tests {
         p.barriers.insert("pld_divine_veil".into(), 30_000);
         p.sort();
         p
+    }
+
+    /// `event` の列がない・空なら前後1秒の決まりで付け、「なし」（`-`）は、なしのまま
+    #[test]
+    fn rows_without_links_get_them_on_read() {
+        let mut p = Plan::default();
+        p.members.push(Member::with_job("m1", "MT", "PLD"));
+        let e = p.add_event("攻撃", 20.0, DamageType::Magic);
+        let ids = [19.0, 40.0, 20.5].map(|t| p.add_placement("m1", "reprisal", t));
+        p.placement_mut(&ids[2]).unwrap().event = None;
+        let mut c = Canon::default();
+        c.write_plan("pa", &p, "");
+        let links = |c: &Canon| {
+            let q = c.read_plan("pa", &mut Vec::new()).unwrap();
+            ids.clone().map(|id| q.placement(&id).unwrap().event.clone())
+        };
+        assert_eq!(links(&c), [Some(e.clone()), None, None]);
+        // ほかの軽減表を先に同期して、列だけできている
+        let tab = c.tabs.get_mut(PLACEMENTS).unwrap();
+        let col = tab.headers.iter().position(|h| h == "event").unwrap();
+        tab.rows.iter_mut().for_each(|r| r[col].clear());
+        assert_eq!(links(&c), [Some(e.clone()), None, Some(e.clone())]);
+        // 前の版のシート（列がない）
+        let tab = c.tabs.get_mut(PLACEMENTS).unwrap();
+        tab.headers.remove(col);
+        tab.rows.iter_mut().for_each(|r| drop(r.remove(col)));
+        assert_eq!(links(&c), [Some(e.clone()), None, Some(e)]);
     }
 
     #[test]

@@ -22,19 +22,8 @@ pub struct Replaced {
 ///   いちばん近い攻撃と同じだけ動かす（古い時刻に残すと、まわりの攻撃とずれていく）
 pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Replaced {
     // 差し替える前に、各割り当てが受けていた攻撃とずれを覚える
-    // 前後1秒にいちばん近い攻撃があればそれ（攻撃に合わせて置いたもの）、なければ効果中に受ける攻撃
-    let anchors: Vec<(String, Option<(String, f32)>)> = plan
-        .placements
-        .iter()
-        .map(|p| {
-            let near = plan
-                .events
-                .iter()
-                .filter(|e| (e.time - p.time).abs() <= 1.05)
-                .min_by(|a, b| (a.time - p.time).abs().total_cmp(&(b.time - p.time).abs()));
-            (p.id.clone(), near.or_else(|| attack_for(plan, book, p)).map(|e| (e.id.clone(), p.time - e.time)))
-        })
-        .collect();
+    let anchors: Vec<(String, Option<(String, f32)>)> =
+        plan.placements.iter().map(|p| (p.id.clone(), attack_for(plan, book, p).map(|e| (e.id.clone(), p.time - e.time)))).collect();
     let pairs = match_events(plan, &imported);
     let shifts = shifts(plan, &imported, &pairs);
     let mut same: HashMap<usize, String> = pairs.iter().map(|(li, pi, _)| (*li, plan.events[*pi].id.clone())).collect();

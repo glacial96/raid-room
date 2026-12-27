@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use raid_room_core::{CommentTarget, Member, Plan, SkillBook, format_time};
+use raid_room_core::{CommentTarget, Member, Placement, Plan, SkillBook, format_time, shifted};
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
@@ -104,6 +104,7 @@ fn field_label(field: &str) -> &str {
         "max_hp" => "最大 HP",
         "member_id" => "メンバー",
         "skill_id" => "スキル",
+        "event" => "一緒に動く攻撃",
         "game_version" => "パッチ",
         "date" => "日付",
         "end" => "終了",
@@ -128,6 +129,7 @@ fn show(field: &str, v: Option<&Value>, names: &HashMap<String, String>) -> Stri
         Some(v) if field == "answer" => {
             serde_json::from_value::<raid_room_core::Reply>(v.clone()).map(|r| crate::schedule_view::reply_text(&r)).unwrap_or_default()
         }
+        Some(Value::String(id)) if field == "event" => names.get(id).unwrap_or(id).clone(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Bool(b)) => (if *b { "はい" } else { "いいえ" }).into(),
         Some(v) => v.to_string(),
@@ -153,11 +155,17 @@ fn describe(kind: &str, item: &Map<String, Value>, plan: &Plan, book: &SkillBook
 }
 
 struct Ctx<'a> {
-    /// メンバーの ID → 名前（ぶつかりの説明で、ID のまま見せないように）
+    /// メンバーと攻撃の ID → 名前（ぶつかりの説明で、ID のまま見せないように）
     names: HashMap<String, String>,
     choices: &'a HashMap<String, Choice>,
     conflicts: Vec<Conflict>,
     notes: MergeNotes,
+}
+
+/// ぶつかりの鍵（`Conflict::key`）
+fn conflict_key(prefix: &str, field: &str, l: Option<&Value>, r: Option<&Value>) -> String {
+    let text = |v: Option<&Value>| v.map(Value::to_string).unwrap_or_default();
+    format!("{prefix}:{field}:{}|{}", text(l), text(r))
 }
 
 /// 枠の項目のうち、入っている人のもの
@@ -213,6 +221,19 @@ impl Ctx<'_> {
         (b, l, r)
     }
 
+    /// 両方が配置を違う時刻に動かしていたら、一緒に動く攻撃は、選んだ時刻のほうのものにする
+    /// （項目ごとに合わせると、離れた攻撃に結び付く。聞くのも時刻だけでよい）
+    fn one_link(&self, key: &str, b: &Item, l: &Item, r: &Item) -> (Item, Item) {
+        let (mut l, mut r) = (l.clone(), r.clone());
+        let time = |x: &Item| x.get("time").cloned();
+        if time(&l) != time(&r) && time(&l) != time(b) && time(&r) != time(b) {
+            let picked = self.choices.get(&conflict_key(key, "time", l.get("time"), r.get("time")));
+            let (from, to) = if picked == Some(&Choice::Remote) { (&r, &mut l) } else { (&l, &mut r) };
+            to.insert("event".into(), from.get("event").cloned().unwrap_or(Value::Null));
+        }
+        (l, r)
+    }
+
     /// 1件を項目ごとに合わせる
     fn merge_item(
         &mut self,
@@ -232,8 +253,7 @@ impl Ctx<'_> {
             } else if lv == bv {
                 rv
             } else {
-                let text = |v: Option<&Value>| v.map(Value::to_string).unwrap_or_default();
-                let key = format!("{key_prefix}:{f}:{}|{}", text(lv), text(rv));
+                let key = conflict_key(key_prefix, f, lv, rv);
                 match self.choices.get(&key) {
                     Some(Choice::Local) => lv,
                     Some(Choice::Remote) => rv,
@@ -264,7 +284,11 @@ pub fn merge3(
     book: &SkillBook,
     choices: &HashMap<String, Choice>,
 ) -> (Plan, Vec<Conflict>, MergeNotes) {
-    let names = [base, remote, local].iter().flat_map(|p| &p.members).map(|m| (m.id.clone(), m.name.clone())).collect();
+    let mut names: HashMap<String, String> = HashMap::new();
+    for p in [base, remote, local] {
+        names.extend(p.members.iter().map(|m| (m.id.clone(), m.name.clone())));
+        names.extend(p.events.iter().map(|e| (e.id.clone(), format!("{}（{}）", e.name, format_time(e.time)))));
+    }
     let mut cx = Ctx { names, choices, conflicts: Vec::new(), notes: MergeNotes::default() };
     let (mine, theirs) = (keep_contents(base, local, remote), keep_contents(base, remote, local));
     let mut out = serde_json::to_value(remote).unwrap_or(Value::Null);
@@ -281,7 +305,13 @@ pub fn merge3(
     let json = |p: &Plan| serde_json::to_value(p).unwrap_or(Value::Null);
     let (base_json, mine_json, theirs_json) = (json(base), json(&mine), json(&theirs));
     for kind in KINDS {
-        let (b, l, r) = (items(&base_json, kind), items(&mine_json, kind), items(&theirs_json, kind));
+        let (mut b, mut l, mut r) = (items(&base_json, kind), items(&mine_json, kind), items(&theirs_json, kind));
+        if kind == "placements" {
+            // 攻撃は先に合わせてある。結び付いた配置は、攻撃からの差で比べる
+            for (list, side) in [(&mut b, base), (&mut l, local), (&mut r, remote)] {
+                follow_events(list, side, base, &out);
+            }
+        }
         let bm: HashMap<&str, &Map<String, Value>> = b.iter().map(|(k, v)| (k.as_str(), v)).collect();
         let lm: HashMap<&str, &Map<String, Value>> = l.iter().map(|(k, v)| (k.as_str(), v)).collect();
         let rm: HashMap<&str, &Map<String, Value>> = r.iter().map(|(k, v)| (k.as_str(), v)).collect();
@@ -334,7 +364,10 @@ pub fn merge3(
                 (Some(b), Some(l), Some(r)) => {
                     // 直す前の名前で説明する（両方が違う内容に変えているので）
                     let label = describe(kind, b, base, book);
-                    Some(cx.merge_item(&format!("{kind}:{id}"), &label, b, l, r))
+                    let key = format!("{kind}:{id}");
+                    let linked = (kind == "placements").then(|| cx.one_link(&key, b, l, r));
+                    let (l, r) = linked.as_ref().map_or((l, r), |(l, r)| (l, r));
+                    Some(cx.merge_item(&key, &label, b, l, r))
                 }
             };
             if let Some(i) = item {
@@ -371,6 +404,30 @@ pub fn merge3(
     plan.sort();
     tell_moved_takers(&plan, local, &mut cx.notes);
     (plan, cx.conflicts, cx.notes)
+}
+
+/// 結び付いた配置の時刻を、攻撃が合わせた結果（`out`）の時刻に動いたときのものにする。
+/// 片方が攻撃を動かしただけなら、どちらの配置も同じ時刻になり、「配置を動かした」とは数えない
+fn follow_events(list: &mut [(String, Item)], side: &Plan, base: &Plan, out: &Value) {
+    let times: HashMap<&str, f32> = (out["events"].as_array().into_iter().flatten())
+        .filter_map(|e| Some((e["id"].as_str()?, f32::deserialize(&e["time"]).ok()?)))
+        .collect();
+    for (_, item) in list {
+        let Some(id) = item.get("event").and_then(Value::as_str) else { continue };
+        let Some((was, now)) = side.event(id).or_else(|| base.event(id)).zip(times.get(id)) else { continue };
+        let Some(t) = item.get("time").and_then(|t| f32::deserialize(t).ok()) else { continue };
+        item.insert("time".into(), serde_json::to_value(shifted(t, was.time, *now)).unwrap_or_default());
+    }
+}
+
+/// 同じ使い方か。結び付いた攻撃と一緒に動いただけなら、同じ
+fn same_use((a, in_a): (&Placement, &Plan), (b, in_b): (&Placement, &Plan)) -> bool {
+    let event = |p: &Placement, plan: &Plan| p.event.as_deref().and_then(|id| plan.event(id)).map(|e| e.time);
+    let time = match (event(a, in_a), event(b, in_b)) {
+        (Some(from), Some(to)) if a.event == b.event => shifted(a.time, from, to),
+        _ => a.time,
+    };
+    Placement { time, ..a.clone() } == *b
 }
 
 /// 片方が消した（返信を残して本文を空けた）コメントで、もう片方の直した本文を選んだら、書いた人もそちらのものにする。
@@ -419,11 +476,17 @@ fn keep_contents(base: &Plan, gone: &Plan, other: &Plan) -> Plan {
     );
     // 枠ごとなくなるスキルは、残らない
     let stays = |member: &str| gone.member(member).is_some() || kept.contains(member);
-    let edited = |p: &&raid_room_core::Placement| {
-        gone.placement(&p.id).is_none() && stays(&p.member_id) && other.placement(&p.id).is_some_and(|x| x != *p)
+    let edited = |p: &&Placement| {
+        gone.placement(&p.id).is_none() && stays(&p.member_id) && other.placement(&p.id).is_some_and(|x| !same_use((p, base), (x, other)))
     };
     let placements: Vec<&str> = base.placements.iter().filter(edited).map(|p| p.id.as_str()).collect();
     kept.extend(placements);
+    // 残す攻撃に結び付いていたスキルは、結び付きも残す（攻撃を消したときに外れただけなので）
+    for p in out.placements.iter_mut().filter(|p| p.event.is_none()) {
+        if let Some(was) = base.placement(&p.id).filter(|b| b.time == p.time && b.event.as_deref().is_some_and(|e| kept.contains(e))) {
+            p.event.clone_from(&was.event);
+        }
+    }
     for c in &base.comments {
         let on = match &c.target {
             CommentTarget::Event(id) | CommentTarget::Placement(id) | CommentTarget::Member { member: id, .. } => {
@@ -456,7 +519,7 @@ fn count(skills: usize, memos: usize) -> Option<String> {
 }
 
 /// 人に見せる、スキルの場所（「H2 の アクアヴェール（0:50）」）。その枠がなければ None
-fn skill_place(p: &raid_room_core::Placement, plan: &Plan, book: &SkillBook) -> Option<String> {
+fn skill_place(p: &Placement, plan: &Plan, book: &SkillBook) -> Option<String> {
     let skill = book.get(&p.skill_id).map_or(p.skill_id.as_str(), |k| k.name.as_str());
     Some(format!("{} の {skill}（{}）", plan.member(&p.member_id)?.name, format_time(p.time)))
 }
@@ -481,6 +544,7 @@ fn drop_orphans(plan: &mut Plan, base: &Plan, local: &Plan, remote: &Plan, book:
         .partition(|p| plan.member(&p.member_id).is_some_and(|m| can_use(m, &p.skill_id, base, book)));
     plan.placements = stay;
     plan.clear_missing_targets();
+    plan.clear_missing_links();
     let dangling: Vec<bool> = plan.comments.iter().map(|c| !plan.has_target(&c.target)).collect();
     for (c, _) in plan.comments.iter_mut().zip(dangling).filter(|(_, d)| *d) {
         let place = [local, remote, base].iter().find_map(|p| place_of(&c.target, p, book)).unwrap_or_default();
@@ -503,7 +567,7 @@ fn drop_orphans(plan: &mut Plan, base: &Plan, local: &Plan, remote: &Plan, book:
             _ => false,
         });
         // この枠に向けていた、ほかの人のスキル（自分で消したときは、消した場で知らせている）
-        let to_them = |p: &&raid_room_core::Placement| p.target.as_ref() == Some(&m.id) && plan.placement(&p.id).is_some();
+        let to_them = |p: &&Placement| p.target.as_ref() == Some(&m.id) && plan.placement(&p.id).is_some();
         let aimed: Vec<String> = local.placements.iter().filter(to_them).filter_map(|p| skill_place(p, plan, book)).collect();
         let head = match count(theirs.len(), memos.len()) {
             Some(n) => format!("「{}」の枠が消え、{n}もなくなりました", m.name),
@@ -514,9 +578,8 @@ fn drop_orphans(plan: &mut Plan, base: &Plan, local: &Plan, remote: &Plan, book:
         notes.tell(head, memos.into_iter().chain(aimed));
     }
     // 相手がジョブを変えて、使えなくなったスキル
-    let unusable = |p: &raid_room_core::Placement| {
-        plan.placement(&p.id).is_none() && plan.member(&p.member_id).is_some_and(|m| !can_use(m, &p.skill_id, base, book))
-    };
+    let unusable =
+        |p: &Placement| plan.placement(&p.id).is_none() && plan.member(&p.member_id).is_some_and(|m| !can_use(m, &p.skill_id, base, book));
     for m in &plan.members {
         let theirs: BTreeSet<&str> =
             local.placements.iter().filter(|p| p.member_id == m.id && unusable(p)).map(|p| p.id.as_str()).collect();
@@ -952,6 +1015,97 @@ mod tests {
         // どちらも直していなければ、消したほうが通る
         let (p, _, notes) = m(&b, &b, &r);
         assert!(p.placement("p3").is_none() && notes.0.is_empty());
+    }
+
+    /// 攻撃 1:45 に結び付けたリプライザル 1:44
+    fn linked() -> (Plan, String, String) {
+        let mut b = Plan::default();
+        b.members.push(Member::with_job("m1", "MT", "PLD"));
+        let e = b.add_event("大技", 105.0, raid_room_core::DamageType::Magic);
+        let p = b.add_placement("m1", "reprisal", 104.0);
+        (b, e, p)
+    }
+
+    fn with<T>(b: &Plan, f: impl Fn(&mut Plan) -> T) -> Plan {
+        let mut p = b.clone();
+        f(&mut p);
+        p
+    }
+
+    /// 攻撃の時刻がぶつかったら、選んだほうに、結び付いた軽減も付いていく（U235）
+    #[test]
+    fn linked_skills_follow_the_chosen_attack_time() {
+        let (b, e, p) = linked();
+        let l = with(&b, |x| x.move_event(&e, 106.0));
+        let r = with(&b, |x| x.move_event(&e, 124.0));
+        let (_, c, _) = m(&b, &l, &r);
+        assert_eq!(c.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["攻撃「大技」の時刻"], "聞くのは攻撃の時刻だけ");
+        for (choice, time) in [(Choice::Local, 106.0), (Choice::Remote, 124.0)] {
+            let (q, c, _) = merge3(&b, &l, &r, &SkillBook::bundled(), &HashMap::from([(c[0].key.clone(), choice)]));
+            assert!(c.is_empty());
+            assert_eq!((q.event(&e).unwrap().time, q.placement(&p).unwrap().time), (time, time - 1.0));
+        }
+    }
+
+    /// 片方が攻撃を動かし、もう片方が結び付いた軽減を直した・足した・外した・消した。どちらがアプリでも同じ
+    #[test]
+    fn an_attack_moved_on_one_side_takes_the_other_sides_skills_along() {
+        let (b, e, p) = linked();
+        let book = SkillBook::bundled();
+        let moved = with(&b, |x| x.move_event(&e, 125.0));
+        let earlier = with(&b, |x| x.move_placement(&book, &p, 100.0));
+        let free = with(&b, |x| x.placement_mut(&p).unwrap().event = None);
+        let added = with(&b, |x| x.add_placement_for("m1", "rampart", &e));
+        let gone = with(&b, |x| x.remove_placement(&p));
+        for swap in [false, true] {
+            let run = |other: &Plan| {
+                let (q, c, notes) = if swap { m(&b, other, &moved) } else { m(&b, &moved, other) };
+                assert!(c.is_empty() && notes.0.is_empty(), "{c:?} {notes:?}");
+                assert_eq!(q.event(&e).unwrap().time, 125.0);
+                q
+            };
+            assert_eq!(run(&earlier).placement(&p).unwrap().time, 120.0, "4秒早めたことも残る");
+            let q = run(&free);
+            assert_eq!((q.placement(&p).unwrap().time, &q.placement(&p).unwrap().event), (104.0, &None), "外した軽減は動かない");
+            assert!(run(&added).placements.iter().all(|x| x.time == 124.0 && x.event.as_ref() == Some(&e)));
+            assert!(run(&gone).placements.is_empty(), "一緒に動いただけでは、直したことにならない");
+        }
+    }
+
+    /// 両方が軽減を別の攻撃へ動かしたら、聞くのは時刻だけで、結び付きは選んだほうのもの
+    #[test]
+    fn a_conflicting_move_keeps_time_and_link_together() {
+        let (mut b, _, p) = linked();
+        let (x, y) =
+            (b.add_event("X", 200.0, raid_room_core::DamageType::Magic), b.add_event("Y", 300.0, raid_room_core::DamageType::Magic));
+        let book = SkillBook::bundled();
+        let l = with(&b, |q| q.move_placement(&book, &p, 199.0));
+        let r = with(&b, |q| q.move_placement(&book, &p, 299.0));
+        let (_, c, _) = m(&b, &l, &r);
+        assert_eq!(c.len(), 1, "{c:?}");
+        for (choice, time, event) in [(Choice::Local, 199.0, &x), (Choice::Remote, 299.0, &y)] {
+            let (q, c, _) = merge3(&b, &l, &r, &book, &HashMap::from([(c[0].key.clone(), choice)]));
+            assert!(c.is_empty(), "{c:?}");
+            assert_eq!((q.placement(&p).unwrap().time, q.placement(&p).unwrap().event.as_ref()), (time, Some(event)));
+        }
+    }
+
+    /// 片方が消した攻撃: もう片方が動かしていれば、結び付きごと残る。そうでなければ、結び付きだけ外れる
+    #[test]
+    fn a_deleted_attack_keeps_or_drops_its_links() {
+        let (b, e, p) = linked();
+        let gone = with(&b, |x| x.remove_event(&e));
+        let moved = with(&b, |x| x.move_event(&e, 125.0));
+        let added = with(&b, |x| x.add_placement_for("m1", "rampart", &e));
+        for (l, r) in [(&gone, &moved), (&moved, &gone)] {
+            let (q, _, _) = m(&b, l, r);
+            assert_eq!((q.placement(&p).unwrap().time, q.placement(&p).unwrap().event.as_ref()), (124.0, Some(&e)));
+        }
+        for (l, r) in [(&gone, &added), (&added, &gone)] {
+            let (q, _, _) = m(&b, l, r);
+            assert!(q.events.is_empty() && q.placements.len() == 2);
+            assert!(q.placements.iter().all(|x| x.time == 104.0 && x.event.is_none()));
+        }
     }
 
     #[test]

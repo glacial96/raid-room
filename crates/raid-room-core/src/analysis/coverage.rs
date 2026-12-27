@@ -110,12 +110,14 @@ pub(super) fn attacks_covered<'a>(plan: &'a Plan, skill: &crate::skill::Skill, t
         .collect()
 }
 
-/// 配置したスキルで受ける攻撃: スキルの効果中（短いものは3秒まで、置いた1秒前から）に来る最初の攻撃。
+/// 配置したスキルで受ける攻撃: 結び付けた攻撃。なければ、スキルの効果中（短いものは3秒まで、置いた1秒前から）に来る最初の攻撃で、
 /// 全体攻撃・T強を優先する
 pub fn attack_for<'a>(plan: &'a Plan, book: &SkillBook, p: &crate::plan::Placement) -> Option<&'a BossEvent> {
+    if let Some(e) = p.event.as_deref().and_then(|id| plan.event(id)) {
+        return Some(e);
+    }
     let skill = book.get(&p.skill_id)?;
-    let until = p.time + skill.duration.max(3.0);
-    let in_window: Vec<&BossEvent> = plan.events.iter().filter(|e| e.time >= p.time - 1.0 && e.time <= until).collect();
+    let in_window: Vec<&BossEvent> = plan.events.iter().filter(|e| crate::link::reaches(skill, p.time, e)).collect();
     in_window.iter().find(|e| e.raidwide || e.tankbuster).or(in_window.first()).copied()
 }
 
@@ -173,7 +175,7 @@ pub(super) fn is_short(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> bool {
 pub struct Candidate {
     pub member_id: String,
     pub skill_id: String,
-    /// 置く時刻（攻撃の1秒前）
+    /// 置く時刻（`Plan::lead_time`）
     pub time: f32,
 }
 
@@ -197,7 +199,7 @@ pub fn mit_value(s: &crate::skill::Skill, t: DamageType) -> f32 {
 /// （受けないと分かっているタンクは、全体に効くものだけ）。
 /// その時刻に使えて（リキャストが間に合い、後ろの使用も崩さない）、まだ効いていないスキルだけ。効き目の大きい順
 pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidate> {
-    let time = ((ev.time - 1.0) * 10.0).round() / 10.0;
+    let time = plan.lead_time(ev);
     let tank_only = ev.tankbuster && !ev.raidwide;
     let takers = plan.takers(ev);
     let mut out: Vec<(Candidate, f32)> = Vec::new();

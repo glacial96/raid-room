@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::attack_edits::{Add, At, EventEdit, NewEvent, add_checks, add_events, apply_event_edits, before};
 use super::cells::{MemoCol, ReadCol, plain_number, read_cell, unsorted_notice, written_cell};
 use super::memo::{MemoEdit, MemoPlace, apply_memo_edits, move_memos};
 use super::phase_edits::{PhaseEdits, apply_phase_edits};
@@ -101,17 +102,11 @@ pub(crate) fn a1_col(mut c: usize) -> String {
     s
 }
 
-/// 足す攻撃（書かれていた行, 名前, 時刻, 区分, 種類, 区分と種類の欄の写し, チェックもあるか）
-type NewEvent = (usize, String, f32, (bool, bool), DamageType, Vec<(String, String)>, bool);
-
-/// 足す配置（メンバー, スキル, 時刻, 対象）
-type Add = (String, String, f32, Option<String>);
-
 /// 軽減表のタブの、人の編集を正本のプランに当てる（docs/specs/sheet-sync.md の 5.2・5.7）。
 ///
 /// 各行の今の値と「書き出したときの値」（隠し列）を比べる。
 /// - スキルの列: 増えたチェックは配置を足し、消えたチェックは配置を消し、変えた対象は付け直す
-/// - 攻撃の行: 名前・時刻・区分を直したら攻撃を直す（時刻を動かしたら、その行のスキルも一緒に動かす）。名前を消したら攻撃を消す
+/// - 攻撃の行: 名前・時刻・区分を直したら攻撃を直す（時刻を動かしたら、結び付けたスキルも一緒に動く）。名前を消したら攻撃を消す
 /// - 時刻だけの行: 時間を直したら、その行のスキルを動かす
 /// - メモの列: 1つのセルをコメント1件として、足す・直す・消す（[`apply_memo_edits`]）
 /// - フェーズの欄: 名前を直したらフェーズの名前を直し、消したら前のフェーズに含め、始まりでない行に書いたらそこから始める
@@ -122,7 +117,7 @@ type Add = (String, String, f32, Option<String>);
 ///
 /// 同じ編集を2回当てても結果は同じ（足すのは同じものがまだないときだけ、消すのはまだあるときだけ、直すのはまだ直っていないときだけ）。
 /// 列・行は位置ではなく隠した印と ID で探す。タブの形が壊れていて読めなければ Err（理由）
-pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, String> {
+pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Result<SheetEdits, String> {
     let mut out = SheetEdits::default();
     let empty = Vec::new();
     let key_row = grid.get(KEY_ROW).unwrap_or(&empty);
@@ -241,8 +236,10 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
     let mut removes: Vec<String> = Vec::new();
     let mut retargets: Vec<(String, Option<String>)> = Vec::new();
     // 攻撃の直し（行の ID → 当てる中身）と、足す攻撃
-    let mut event_edits: Vec<(String, EventEdit, Vec<String>)> = Vec::new();
+    let mut event_edits: Vec<(String, EventEdit)> = Vec::new();
     let mut new_events: Vec<NewEvent> = Vec::new();
+    // 名前を書いて攻撃にした、時刻だけの行（何行目か, もう入っていた配置）
+    let mut named_rows: Vec<(usize, Vec<String>)> = Vec::new();
     let mut phase_edits = PhaseEdits::default();
     let mut memo_edits: Vec<MemoEdit> = Vec::new();
     // 時間を直した行（前の時刻, 新しい時刻）
@@ -377,9 +374,11 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                         member: c.member.clone(),
                         place: place.clone(),
                     }));
-                    let use_at = if name.is_empty() { t } else { t - CHECK_LEAD };
+                    let use_at = if name.is_empty() { At::Time(t) } else { At::NewEvent(ri) };
                     adds.extend(
-                        checks.iter().filter_map(|(c, v)| v.clone().map(|target| (c.member.clone(), c.skill.clone(), use_at, target))),
+                        checks
+                            .iter()
+                            .filter_map(|(c, v)| v.clone().map(|target| (c.member.clone(), c.skill.clone(), use_at.clone(), target))),
                     );
                     // 読めた分は取り込み、読めない値だけを写しに残す
                     if !odd.is_empty() {
@@ -543,8 +542,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                 row_time = Some(t);
             }
             if !edit.is_empty() {
-                let row_placements = snap.cells.values().map(|c| c.placement.clone()).collect();
-                event_edits.push((id.clone(), edit, row_placements));
+                event_edits.push((id.clone(), edit));
             }
         }
         // フェーズの欄
@@ -570,10 +568,11 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
                 }
             }
         }
-        // チェックを足したときの時刻: 攻撃の行なら攻撃の1秒前、時刻だけの行ならその時刻
-        let add_time = match row_time {
-            Some(t) => Some(t - CHECK_LEAD),
-            None => free_time.or(time_cell.map(|t| t - CHECK_LEAD)),
+        // チェックを足すところ
+        let mut add_at = match row_time {
+            Some(t) => Some(At::Event(id.clone(), t)),
+            // 攻撃の行なのに、その攻撃がもうない（もう一度当てたとき）
+            None => free_time.or(time_cell.map(before)).map(At::Time),
         };
         // 時刻だけの行に名前を書いた: その時刻の攻撃を足す
         if snap.event.is_none()
@@ -582,6 +581,8 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             && name != PREPULL_LABEL
             && let Some(t) = free_time
         {
+            add_at = Some(At::NewEvent(ri));
+            named_rows.push((ri, snap.cells.values().map(|c| c.placement.clone()).collect()));
             new_events.push((
                 ri,
                 name.clone(),
@@ -594,8 +595,8 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
         }
         for (col, v) in &checks {
             match (v, snap.cells.get(&col.key)) {
-                (Some(target), None) => match add_time {
-                    Some(t) => adds.push((col.member.clone(), col.skill.clone(), t, target.clone())),
+                (Some(target), None) => match &add_at {
+                    Some(at) => adds.push((col.member.clone(), col.skill.clone(), at.clone(), target.clone())),
                     None => out.warnings.push(Notice::row(IN_MITIGATION, ri, "時刻が分からないので、足したチェックは読みませんでした")),
                 },
                 (None, Some(cs)) => removes.push(cs.placement.clone()),
@@ -611,89 +612,15 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             }
         }
     }
-    // 攻撃の直し
-    for (id, edit, row_placements) in event_edits {
-        let Some(e) = plan.event(&id).cloned() else { continue };
-        if edit.name.as_deref() == Some("") {
-            plan.remove_event(&id);
-            out.removed += 1;
-            continue;
-        }
-        let mut changed = false;
-        if let Some(t) = edit.time
-            && (e.time - t).abs() > 0.05
-        {
-            // その行に書いていたスキルも一緒に動かす（書き出したときの攻撃の時刻からの差）
-            let delta = t - e.time;
-            memo_moves.push((e.time, t));
-            for pid in &row_placements {
-                if let Some(p) = plan.placement_mut(pid) {
-                    p.time = tenth(p.time + delta);
-                }
-            }
-            if let Some(ev) = plan.event_mut(&id) {
-                ev.time = t;
-            }
-            changed = true;
-        }
-        if let Some(ev) = plan.event_mut(&id) {
-            if let Some(n) = edit.name.filter(|n| *n != ev.name) {
-                ev.name = n;
-                changed = true;
-            }
-            if let Some((rw, tb)) = edit.tag
-                && (ev.raidwide, ev.tankbuster) != (rw, tb)
-            {
-                (ev.raidwide, ev.tankbuster) = (rw, tb);
-                changed = true;
-            }
-            if let Some(t) = edit.damage_type.filter(|t| *t != ev.damage_type) {
-                ev.damage_type = t;
-                changed = true;
-            }
-        }
-        if changed {
-            out.changed += 1;
-        }
-    }
+    apply_event_edits(plan, event_edits, &mut memo_moves, &mut out);
     for (pids, t) in free_moves {
         let mut moved = false;
         for pid in &pids {
-            if let Some(p) = plan.placement_mut(pid).filter(|p| (p.time - t).abs() > 0.05) {
-                p.time = t;
-                moved = true;
-            }
+            moved |= plan.move_placement(book, pid, t);
         }
         out.changed += usize::from(moved);
     }
-    for (ri, name, t, (rw, tb), ty, marks, checked) in new_events {
-        if plan.events.iter().any(|e| e.name == name && (e.time - t).abs() < 0.05) {
-            let time = format_time(t);
-            out.warnings.push(Notice::row(
-                IN_MITIGATION,
-                ri,
-                format!("{time} に同じ名前の攻撃「{name}」がもうあるので、追加しませんでした"),
-            ));
-            out.kept.push(Kept::Row {
-                row: ri,
-                time_text: String::new(),
-                name,
-                phase: String::new(),
-                cells: marks,
-                reason: format!(
-                    "{time} に同じ攻撃があります{}。別の攻撃なら、名前を変えて時間を書いてください",
-                    if checked { "（チェックは取り込みました）" } else { "" }
-                ),
-            });
-            continue;
-        }
-        let id = plan.add_event(&name, t, ty);
-        if let Some(e) = plan.event_mut(&id) {
-            (e.raidwide, e.tankbuster) = (rw, tb);
-        }
-        out.adopted.push((IN_MITIGATION, ri, id));
-        out.added += 1;
-    }
+    let row_events = add_events(plan, new_events, named_rows, &mut out);
     apply_phase_edits(plan, phase_edits, &mut out);
     for pid in removes {
         if plan.placement(&pid).is_some() {
@@ -709,16 +636,7 @@ pub fn apply_grid_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, Stri
             out.changed += 1;
         }
     }
-    for (m, sk, t, target) in adds {
-        let t = tenth(t);
-        if !plan.placements.iter().any(|p| p.member_id == m && p.skill_id == sk && (p.time - t).abs() < 0.05) {
-            let id = plan.add_placement(&m, &sk, t);
-            if let Some(p) = plan.placement_mut(&id) {
-                p.target = target;
-            }
-            out.added += 1;
-        }
-    }
+    add_checks(plan, adds, &row_events, &mut out);
     for (from, to) in memo_moves {
         move_memos(plan, from, to);
     }
@@ -774,19 +692,4 @@ pub fn deleted_rows(plan: &Plan, book: &SkillBook, grid: &Grid) -> Vec<(&'static
             }
     };
     table.rows.iter().zip(&table.snapshots).filter(gone).map(|(r, _)| (IN_MITIGATION, r.id.clone())).collect()
-}
-
-/// 攻撃の行で人が直した項目
-#[derive(Debug, Default)]
-struct EventEdit {
-    name: Option<String>,
-    time: Option<f32>,
-    tag: Option<(bool, bool)>,
-    damage_type: Option<DamageType>,
-}
-
-impl EventEdit {
-    fn is_empty(&self) -> bool {
-        self.name.is_none() && self.time.is_none() && self.tag.is_none() && self.damage_type.is_none()
-    }
 }

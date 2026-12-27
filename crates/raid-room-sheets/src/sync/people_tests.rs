@@ -264,8 +264,8 @@ fn an_untouched_copy_is_added_once_it_gets_a_time() {
 #[test]
 fn copies_of_free_rows_and_copies_pasted_over_a_row() {
     let (s, mut a, _) = start();
-    // 攻撃の行は2つなので、3つ目は時刻だけの行になる
-    for t in [55.0, 57.0, 59.0] {
+    // 強攻撃の行に入るのは1つなので、ほかは時刻だけの行になる
+    for t in [19.0, 55.0, 57.0, 59.0] {
         a.plan.add_placement("m1", "rampart", t);
     }
     a.sync(&s);
@@ -285,7 +285,7 @@ fn copies_of_free_rows_and_copies_pasted_over_a_row() {
     let mut rampart: Vec<f32> = a.plan.placements.iter().filter(|p| p.skill_id == "rampart").map(|p| p.time).collect();
     rampart.sort_by(f32::total_cmp);
     // 上書きした行の写しは、チェックも写るので 199 秒に
-    assert_eq!(rampart, [55.0, 57.0, 59.0, 199.0, 250.0]);
+    assert_eq!(rampart, [19.0, 55.0, 57.0, 59.0, 199.0, 250.0]);
     assert_settled(&s, &mut a);
 }
 

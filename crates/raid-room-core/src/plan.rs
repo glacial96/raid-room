@@ -225,6 +225,10 @@ pub struct Placement {
     /// 単体スキルの対象メンバー（未設定なら使用者自身とみなす）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// 一緒に動く攻撃（`link.rs`）。None は「なし」で、正しい状態の1つ。
+    /// 「なし」も書き出す（項目がなければ、この項目を持つ前の保存ファイル。`Plan::from_json` が付ける）
+    #[serde(default)]
+    pub event: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -536,22 +540,26 @@ impl Plan {
         id
     }
 
-    /// 攻撃を消す。その攻撃へのコメントも消す
+    /// 攻撃を消す。その攻撃へのコメントも消え、結び付けていたスキルは時刻を変えずに残る
     pub fn remove_event(&mut self, id: &str) -> bool {
         let before = self.events.len();
         self.events.retain(|e| e.id != id);
         self.comments.retain(|c| c.target != CommentTarget::Event(id.to_string()));
+        self.clear_missing_links();
         self.events.len() != before
     }
 
+    /// スキルを置く。攻撃に重ねて置いたら（前後1秒）、その攻撃に結び付ける
     pub fn add_placement(&mut self, member_id: &str, skill_id: &str, time: f32) -> String {
         let id = self.new_id("p");
+        let event = self.event_at(time);
         self.placements.push(Placement {
             id: id.clone(),
             member_id: member_id.to_string(),
             skill_id: skill_id.to_string(),
             time,
             target: None,
+            event,
         });
         id
     }
@@ -688,7 +696,11 @@ impl Plan {
                 "新しい版のアプリで保存された軽減表です（保存形式 {version}、このアプリは {FORMAT_VERSION} まで）。アプリを新しい版にしてください"
             )));
         }
+        let unlinked = |p: &&serde_json::Value| p.get("event").is_none();
+        let unlinked = v["placements"].as_array().into_iter().flatten().filter(unlinked);
+        let unlinked: Vec<String> = unlinked.filter_map(|p| Some(p["id"].as_str()?.to_string())).collect();
         let mut plan: Self = serde_json::from_value(v)?;
+        plan.link_overlapped(unlinked.iter().map(String::as_str));
         plan.migrate(version);
         Ok(plan)
     }

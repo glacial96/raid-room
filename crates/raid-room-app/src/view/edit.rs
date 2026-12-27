@@ -181,50 +181,36 @@ impl PlannerView {
         self.move_by(&self.selection.clone(), delta, cx);
     }
 
-    /// 攻撃・スキルの時刻を動かす
+    /// 攻撃・スキルの時刻を動かす。攻撃なら、結び付けたスキルも一緒に動く
     pub(super) fn move_by(&mut self, what: &Selection, delta: f32, cx: &mut Context<Self>) {
         match what.clone() {
             Selection::Placement(id) => {
+                let Some((time, link)) = self.plan.placement(&id).map(|p| (p.time, p.event.clone())) else { return };
+                let going = self.nudge.take().filter(|n| n.id == id && n.after == (time, link.clone()));
+                let start = going.map_or(link, |n| n.start).filter(|e| self.plan.event(e).is_some());
                 if let Some(p) = self.plan.placement_mut(&id) {
-                    p.time = ((p.time + delta) * 10.0).round() / 10.0;
+                    p.event = start.clone();
                 }
+                self.plan.move_placement(&self.book, &id, time + delta);
+                self.nudge = self.plan.placement(&id).map(|p| Nudge { id, start, after: (p.time, p.event.clone()) });
                 self.changed(cx);
             }
             Selection::Event(id) => {
-                // 攻撃に合わせて置いたスキル（前後1秒にあって、いちばん近い攻撃がこの攻撃のもの）も一緒に動かす。
-                // どれを動かすかは最初に動かしたときに決める（動かすたびに拾い直すと、隣の攻撃のスキルまで巻き込むので）
-                let Some(old) = self.plan.event(&id).map(|e| e.time) else { return };
-                let group = match &self.event_move_group {
-                    Some((gid, ids)) if *gid == id => ids.clone(),
-                    _ => {
-                        let ids: Vec<String> = self
-                            .plan
-                            .placements
-                            .iter()
-                            .filter(|p| (p.time - old).abs() <= 1.05)
-                            .filter(|p| {
-                                let nearest =
-                                    self.plan.events.iter().min_by(|a, b| (a.time - p.time).abs().total_cmp(&(b.time - p.time).abs()));
-                                nearest.is_some_and(|e| e.id == id)
-                            })
-                            .map(|p| p.id.clone())
-                            .collect();
-                        self.event_move_group = Some((id.clone(), ids.clone()));
-                        ids
-                    }
-                };
-                let round = |t: f32| (t * 10.0).round() / 10.0;
-                for p in self.plan.placements.iter_mut().filter(|p| group.contains(&p.id)) {
-                    p.time = round(p.time + delta);
-                }
-                if let Some(e) = self.plan.event_mut(&id) {
-                    e.time = round(e.time + delta);
-                }
-                self.plan.sort();
+                let Some(time) = self.plan.event(&id).map(|e| e.time + delta) else { return };
+                self.plan.move_event(&id, time);
                 self.changed(cx);
             }
             _ => {}
         }
+    }
+
+    /// スキルのドラッグを終える。結び付きは、動かしている途中ではなく、離したところで決める
+    pub(super) fn drop_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take().filter(|d| d.moved) else { return };
+        if self.plan.placement(&drag.id).is_some_and(|p| p.time != drag.start_time) {
+            self.plan.settle_link(&self.book, &drag.id);
+        }
+        self.changed(cx);
     }
 
     /// 選んでいるスキル・攻撃を消す。付いていたコメント（ほかの人のものも）も消えるので、知らせる
@@ -355,10 +341,6 @@ impl PlannerView {
     /// 名前の入力欄を、選んでいるもの（攻撃・メンバー・プラン）に合わせる（描画の最初に呼ぶ）。
     /// 結び付け直す前に、打ちかけの内容を前の対象に確定する
     pub(super) fn sync_name_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 別のものを選んだら、攻撃と一緒に動かすスキルは決め直す
-        if self.event_move_group.as_ref().is_some_and(|(gid, _)| self.selection != Selection::Event(gid.clone())) {
-            self.event_move_group = None;
-        }
         if let Selection::Event(id) = self.selection.clone()
             && !self.event_name.is_bound_to(&id)
         {
@@ -372,6 +354,9 @@ impl PlannerView {
             self.commit_member_name(cx);
             let name = self.plan.member(&id).map(|m| m.name.clone()).unwrap_or_default();
             self.member_name.bind(id, name, window, cx);
+        }
+        if self.nudge.as_ref().is_some_and(|n| self.selection != Selection::Placement(n.id.clone())) {
+            self.nudge = None;
         }
         self.sync_time_input(window, cx);
         self.sync_session_inputs(window, cx);
@@ -406,7 +391,6 @@ impl PlannerView {
 
     /// プラン側が入れ替わった（元に戻す・やり直し・読み込み）ので、名前の入力欄を入れ直す
     pub(super) fn names_stale(&mut self) {
-        self.event_move_group = None;
         self.event_name.mark_stale();
         self.time_input.mark_stale();
         self.member_name.mark_stale();
