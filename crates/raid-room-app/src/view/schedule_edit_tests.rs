@@ -226,3 +226,74 @@ fn days_to_add_are_dragged_on_the_calendar(cx: &mut TestAppContext) {
         assert_eq!((v.room.schedule.sessions.len(), s.start.as_str(), s.end.as_str()), (3, "21:00", "23:00"));
     });
 }
+
+/// 重ねて出したものを閉じるために表を押しても、下にあるマスの答えは変わらない
+#[gpui_kit::test]
+fn closing_a_popup_does_not_change_a_reply(cx: &mut TestAppContext) {
+    let (window, view, ids) = days(cx, 12);
+    // 重なっていない、離れた行のマス
+    let far = format!("reply-{}-1", ids[11]);
+    let name = view.read_with(cx, |v, _| v.schedule_members()[1].clone());
+    for open in [format!("date-{}", ids[0]), format!("start-{}", ids[0]), "member-head-0".into(), "schedule-add".into()] {
+        click(cx, window, open.clone());
+        frame(cx, window);
+        // 追加のカレンダーは下の行に重なるので、上の行を押す
+        let cell = if open == "schedule-add" { format!("reply-{}-1", ids[0]) } else { far.clone() };
+        click(cx, window, cell.clone());
+        frame(cx, window);
+        assert_eq!(column(cx, &view, &name), "............", "{open}");
+        let shut = ["session-editor", "mark-yes", "new-sessions"].iter().all(|id| !has(cx, window, *id));
+        assert!(shut, "{open} が閉じていない");
+        // 閉じたあとは、いつもどおり
+        click(cx, window, cell);
+        assert!(column(cx, &view, &name).contains('○'), "{open}");
+        press(cx, window, "ctrl-z");
+    }
+    // 直している欄の中を押しても閉じない
+    click(cx, window, format!("start-{}", ids[0]));
+    frame(cx, window);
+    click(cx, window, format!("start-{}", ids[0]));
+    assert!(has(cx, window, "session-editor"));
+}
+
+/// 日付や開始を直して、ほかの練習日と同じ日・同じ開始にはできない
+#[gpui_kit::test]
+fn two_sessions_cannot_share_a_date_and_start(cx: &mut TestAppContext) {
+    let (window, view, ids) = days(cx, 2);
+    let shown = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.room.schedule.sessions.clone());
+    let before = shown(cx);
+    // カレンダーで
+    click(cx, window, format!("date-{}", ids[1]));
+    view.update(cx, |v, cx| {
+        v.days.calendar.show(&before[0].date);
+        cx.notify();
+    });
+    click(cx, window, format!("day-{}", before[0].date));
+    assert_eq!(shown(cx), before);
+    view.read_with(cx, |v, _| assert!(v.status.contains("もうあります"), "{}", v.status));
+    // 打ち込んで。Enter なら、欄を閉じずに理由を出す
+    click(cx, window, format!("date-{}", ids[1]));
+    frame(cx, window);
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |v, cx| v.days.inputs[0].input.update(cx, |s, cx| s.set_value(before[0].date.replace('-', "/"), window, cx)))
+    })
+    .unwrap();
+    press(cx, window, "enter");
+    assert!(has(cx, window, "session-refused"));
+    press(cx, window, "escape");
+    assert_eq!(shown(cx), before);
+    // 昼と夜の2回はよい。そのあと、開始を同じにはできない
+    click(cx, window, format!("start-{}", ids[1]));
+    click(cx, window, "time-20:30");
+    click(cx, window, format!("date-{}", ids[1]));
+    view.update(cx, |v, cx| {
+        v.days.calendar.show(&before[0].date);
+        cx.notify();
+    });
+    click(cx, window, format!("day-{}", before[0].date));
+    let two = shown(cx);
+    assert_eq!(two[0].date, two[1].date);
+    click(cx, window, format!("start-{}", ids[1]));
+    click(cx, window, "time-21:00");
+    assert_eq!(shown(cx), two);
+}

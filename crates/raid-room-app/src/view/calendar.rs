@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use raid_room_core::Session;
 use raid_room_core::schedule::{add_days, month_days, parse_clock, parse_date, shift_month};
 
+use super::schedule_edit::unchanged;
 use super::*;
 
 const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
@@ -209,6 +210,10 @@ impl PlannerView {
                 // 書きかけの日付は、いま選んだ日に変わる。書きかけの時刻やメモは先に入れる
                 self.days.inputs[0].discard(cx);
                 self.commit_session_inputs(cx);
+                if let Some(why) = self.clash(&id, Some(day), None) {
+                    self.status = unchanged(&why);
+                    return cx.notify();
+                }
                 self.edit_schedule(cx, |schedule, _| {
                     if let Some(s) = schedule.get_mut(&id) {
                         s.date = day.to_string();

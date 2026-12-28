@@ -71,6 +71,23 @@ fn overlay(content: impl IntoElement) -> impl IntoElement {
     deferred(anchored().snap_to_window_with_margin(px(8.0)).child(content)).with_priority(1)
 }
 
+/// 欄（大きさ `cell`）のすぐ下に重ねて出すもの。下に入らなければ上に出し、直している行を隠さない。
+/// 欄の左上に置いて使う
+fn beside(cell: Size<Pixels>, content: impl IntoElement) -> impl IntoElement {
+    let at = anchored()
+        .position_mode(AnchoredPositionMode::Local)
+        .attach(Bounds::new(Point::default(), cell), Anchor::BottomLeft)
+        .anchor(Anchor::TopLeft)
+        .offset(point(px(0.0), px(4.0)))
+        .snap_to_window_with_margin(px(8.0));
+    deferred(at.child(content)).with_priority(1)
+}
+
+/// 入れられない内容だったので、変えていないことの知らせ
+pub(super) fn unchanged(why: &str) -> SharedString {
+    format!("変えていません: {why}").into()
+}
+
 fn card() -> Div {
     div().bg(panel()).border_1().border_color(grid_major()).rounded_lg().shadow_lg().occlude()
 }
@@ -99,13 +116,13 @@ impl PlannerView {
         cx.notify();
     }
 
-    /// 直していた欄を確定して閉じる。読めない内容は、変えずに下の帯で知らせる
+    /// 直していた欄を確定して閉じる。入れられない内容は、変えずに下の帯で知らせる
     pub(super) fn close_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
         let Some((_, field)) = self.days.editing.take() else { return };
         let input = &mut self.days.inputs[field as usize];
-        if input.refusal(cx).is_some() {
-            self.status = format!("「{}」は読めないので、変えていません", input.input.read(cx).value().trim()).into();
+        if let Some(why) = input.refusal(cx) {
+            self.status = unchanged(&why);
             input.discard(cx);
         }
         self.focus.focus(window, cx);
@@ -123,6 +140,10 @@ impl PlannerView {
         let Some((id, field)) = self.days.editing.clone() else { return };
         self.days.inputs[field as usize].discard(cx);
         self.close_field(window, cx);
+        if let Some(why) = (field == Field::Start).then(|| self.clash(&id, None, Some(value))).flatten() {
+            self.status = unchanged(&why);
+            return;
+        }
         self.edit_schedule(cx, |schedule, _| {
             if let Some(s) = schedule.get_mut(&id) {
                 *(if field == Field::Start { &mut s.start } else { &mut s.end }) = value.to_string();
@@ -138,22 +159,29 @@ impl PlannerView {
             Field::Start => ("start", 56.0, s.start.clone()),
             _ => ("end", 56.0, s.end.clone()),
         };
-        let open = self.editing_field() == Some((s.id.as_str(), field));
         // 開始は、決めていないことが分かるように出す。終了は、書かない固定も多いので空けておく
         let unset = text.is_empty() && field == Field::Start;
-        let blank = text.is_empty() && !unset && !open;
+        let blank = text.is_empty() && !unset;
         let id = s.id.clone();
-        div()
+        let cell = div()
             .id(SharedString::from(format!("{name}-{}", s.id)))
             .test_support()
             .w(px(w))
-            .h(px(28.0))
+            .h(px(WHEN_H))
             .flex_none()
             .flex()
             .items_center()
             .rounded_md()
-            .text_sm()
-            .cursor_pointer()
+            .text_sm();
+        if self.editing_field() == Some((s.id.as_str(), field)) {
+            let input = Input::new(&self.days.inputs[field as usize].input).small().px_1();
+            return self
+                .escapes(cell.relative(), cx)
+                .capture_any_mouse_down(cx.listener(|this, _, _, _| this.days.in_field = true))
+                .child(input)
+                .child(div().absolute().top_0().left_0().child(beside(size(px(w), px(WHEN_H)), self.render_choices(s, field, cx))));
+        }
+        cell.cursor_pointer()
             .hover(|d| d.bg(surface_hover()))
             .map(|d| if field == Field::Date { d.pl_1() } else { d.justify_center() })
             .when(bold, |d| d.font_weight(FontWeight::BOLD))
@@ -165,39 +193,52 @@ impl PlannerView {
                     this.open_field(&id, field, window, cx);
                 }
             }))
-            .when(open, |d| d.relative().child(div().absolute().top_0().left_0().child(overlay(self.render_when_editor(s, field, cx)))))
     }
 
-    fn render_when_editor(&self, s: &Session, field: Field, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let b = &self.days.inputs[field as usize];
-        let below = if field == Field::Date {
+    /// 直している欄に重ねて出す、カレンダーか時刻の一覧。外を押すと確定する
+    fn render_choices(&self, s: &Session, field: Field, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let choices = if field == Field::Date {
             div().w(px(260.0)).child(self.render_date_calendar(s, cx)).into_any_element()
         } else {
             let (now, start) = if field == Field::Start { (&s.start, None) } else { (&s.end, Some(s.start.as_str())) };
             let start = start.filter(|s| !s.is_empty());
             self.render_times(now, start, cx, |this, value, window, cx| this.pick_time(value, window, cx)).into_any_element()
         };
-        self.editor(card().flex().flex_col().gap_2().p_2(), cx)
+        card()
             .id("session-editor")
             .test_support()
-            .child(div().w(px(if field == Field::Date { 120.0 } else { TIMES_W })).child(Input::new(&b.input).small()))
-            // 読めなかったら、書き直すまで理由を出す
-            .when_some(b.refusal(cx), |d, why| {
-                d.child(div().id("session-refused").test_support().max_w(px(240.0)).text_xs().text_color(danger()).child(why))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                if !std::mem::take(&mut this.days.in_field) {
+                    this.close_field(window, cx);
+                }
+            }))
+            // 確定できなかったら、書き直すまで理由を出す
+            .when_some(self.days.inputs[field as usize].refusal(cx), |d, why| {
+                let w = if field == Field::Date { 260.0 } else { TIMES_W };
+                d.child(div().id("session-refused").test_support().max_w(px(w)).text_xs().text_color(danger()).child(why))
             })
-            .child(below)
+            .child(choices)
     }
 
-    /// 欄を直しているところ。外を押すと確定し、Esc でやめる
-    fn editor(&self, d: Div, cx: &mut Context<Self>) -> Div {
-        d.on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_field(window, cx))).on_key_down(cx.listener(
-            |this, ev: &KeyDownEvent, window, cx| {
-                if ev.keystroke.key == "escape" {
-                    this.cancel_field(window, cx);
-                    cx.stop_propagation();
-                }
-            },
-        ))
+    /// Esc で、直しかけた内容を捨てて閉じる欄
+    fn escapes<E: InteractiveElement>(&self, d: E, cx: &mut Context<Self>) -> E {
+        d.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+            if ev.keystroke.key == "escape" {
+                this.cancel_field(window, cx);
+                cx.stop_propagation();
+            }
+        }))
+    }
+
+    /// 表のどこかを押した（下の要素より先に呼ばれる）
+    pub(super) fn press_begins(&mut self) {
+        let when = self.editing_field().is_some_and(|(_, field)| field != Field::Memo);
+        self.days.closed_popup = when || self.days.range.is_some() || self.selection == Selection::NewSessions;
+        self.days.in_field = false;
     }
 
     /// 30分きざみの時刻の一覧。`start` があれば終了の一覧で、長さも出す
@@ -244,7 +285,21 @@ impl PlannerView {
         let cell = div().flex_1().min_w(px(80.0));
         if self.editing_field() == Some((s.id.as_str(), Field::Memo)) {
             let input = Input::new(&self.days.inputs[Field::Memo as usize].input).small();
-            return self.editor(cell, cx).id("memo-editor").test_support().child(input).into_any_element();
+            // 狭い窓でも書いた文が見えるように、書いている間は左へ広げて、人数や出欠に重ねる
+            let wide = div()
+                .id("memo-editor")
+                .test_support()
+                .absolute()
+                .right_0()
+                .top_0()
+                .w_full()
+                .min_w(px(320.0))
+                .bg(panel())
+                .rounded_md()
+                .occlude()
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_field(window, cx)))
+                .child(input);
+            return self.escapes(cell.relative().h(px(24.0)), cx).child(wide).into_any_element();
         }
         let (id, memo) = (s.id.clone(), SharedString::from(s.memo.clone()));
         cell.id(SharedString::from(format!("memo-{id}")))
@@ -434,8 +489,10 @@ impl PlannerView {
                 this.days.range = None;
                 cx.notify();
             }));
-        div().absolute().top(px(ROW_H + 2.0)).left_0().child(overlay(bar))
+        div().absolute().top_0().left_0().child(beside(size(px(COL_W), px(ROW_H)), bar))
     }
 }
 
+/// 日付・時刻の欄の高さと、時刻の一覧の幅
+const WHEN_H: f32 = 28.0;
 const TIMES_W: f32 = 132.0;

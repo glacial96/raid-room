@@ -3,11 +3,11 @@
 //! 日程は部屋（スプレッドシート）に1つで、プランとは別に保存する（`raid_room_store::Room`）。
 //! 出欠のセルはクリックで ○ → △ → × → 空。日付・時刻・メモの編集と、出欠をまとめて付けるのは `schedule_edit.rs`。
 
-use raid_room_core::schedule::{parse_clock, parse_date, read_date, week_of};
+use raid_room_core::schedule::{day_label, parse_clock, parse_date, read_date, week_of};
 use raid_room_core::{Attend, Schedule, Session, people_renames, with_names};
 
 use super::calendar::Calendar;
-use super::schedule_edit::{Field, Picked, Range, attend_color};
+use super::schedule_edit::{Field, Picked, Range, attend_color, unchanged};
 use super::schedule_history::{Moved, ScheduleHistory};
 use super::*;
 
@@ -34,6 +34,10 @@ pub(super) struct Days {
     pub(super) shifted: Option<f64>,
     /// 直している練習日（ID）と欄
     pub(super) editing: Option<(String, Field)>,
+    /// いま押しているのは、重ねて出したものを閉じるためか（下にあるマスの答えは変えない）
+    pub(super) closed_popup: bool,
+    /// いま押しているのは、直している欄の中か（一覧の外でも閉じない）
+    pub(super) in_field: bool,
     /// 時刻の一覧の、出している位置
     pub(super) times: ScrollHandle,
     /// まとめて選んでいる出欠
@@ -47,7 +51,7 @@ pub(super) struct Days {
 
 impl Days {
     pub(super) fn new(window: &mut Window, cx: &mut Context<PlannerView>) -> Self {
-        let inputs = ["2027/1/8", "21:00", "24:00", "メモ"].map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
+        let inputs = ["2027/1/8", "21:00", "未定", "メモ"].map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
         // Enter か、ほかを押したら確定。Enter で確定できたら欄から離れる（続けて押した Ctrl+Z が、欄の中ではなく日程に効くように）
         let _subs = inputs.each_ref().map(|i| {
             cx.subscribe_in(i, window, |this, _, ev: &InputEvent, window, cx| match ev {
@@ -68,6 +72,8 @@ impl Days {
             edits: 0,
             shifted: None,
             editing: None,
+            closed_popup: false,
+            in_field: false,
             times: ScrollHandle::new(),
             range: None,
             dragging: false,
@@ -335,8 +341,8 @@ impl PlannerView {
         self.commit_session_inputs(cx);
         let Some(s) = self.room.schedule.get(&id).cloned() else { return };
         // ほかの練習日に移ると、読めなかった知らせが欄ごと見えなくなるので、下の帯に出す
-        if let Some(b) = self.days.inputs.iter().find(|b| !b.is_bound_to(&id) && b.refusal(cx).is_some()) {
-            self.status = format!("「{}」は読めないので、変えていません", b.input.read(cx).value().trim()).into();
+        if let Some(why) = self.days.inputs.iter().filter(|b| !b.is_bound_to(&id)).find_map(|b| b.refusal(cx)) {
+            self.status = unchanged(&why);
         }
         let date = parse_date(&s.date).map(|(y, m, d)| format!("{y}/{m}/{d}")).unwrap_or(s.date.clone());
         for (b, v) in self.days.inputs.iter_mut().zip([date, s.start, s.end, s.memo]) {
@@ -367,9 +373,19 @@ impl PlannerView {
                 _ => (Some(value.clone()), ""),
             };
             let Some(v) = v else {
+                let why = format!("「{value}」は読めません。{why}");
                 self.days.inputs[i].refuse(value, why);
                 continue;
             };
+            let clash = match i {
+                0 => self.clash(&id, Some(&v), None),
+                1 => self.clash(&id, None, Some(&v)),
+                _ => None,
+            };
+            if let Some(why) = clash {
+                self.days.inputs[i].refuse(value, why);
+                continue;
+            }
             read.push((i, id, v));
             self.days.inputs[i].committed(value);
             if i == 0 {
@@ -384,6 +400,16 @@ impl PlannerView {
             }
             schedule.sort();
         });
+    }
+
+    /// 練習日の日付か開始をこう変えると、ほかの練習日と同じ日・同じ開始になるなら、その理由。
+    /// 2行になると、どちらが本当の予定か分からず、出欠も割れる（足すときも、同じものは足さない）
+    pub(super) fn clash(&self, id: &str, date: Option<&str>, start: Option<&str>) -> Option<String> {
+        let schedule = &self.room.schedule;
+        let s = schedule.get(id)?;
+        let (date, start) = (date.unwrap_or(&s.date), start.unwrap_or(&s.start));
+        let same = (date, start) == (s.date.as_str(), s.start.as_str());
+        (!same && schedule.has(date, start)).then(|| format!("{} {start} の練習日は、もうあります", day_label(date)))
     }
 
     /// 日程の画面
@@ -467,6 +493,8 @@ impl PlannerView {
             })
             .when(!empty, |d| d.child(header).child(div().id("schedule-list").min_h_0().overflow_y_scroll().child(list)))
             .child(self.render_add_row(cx))
+            // 押すたびに、下の要素より先に呼ばれる
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.press_begins()))
             // 出欠のドラッグは、表のどこで離しても終わる
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_range(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_range(cx)))
@@ -560,7 +588,7 @@ impl PlannerView {
                     .tooltip("この練習日を消す")
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         // 続けて押した分が、下から上がってきた別の日に当たっても消さない
-                        if !this.days.is_leftover_click(ev) {
+                        if !this.days.is_leftover_click(ev) && !this.days.closed_popup {
                             this.delete_session(&del, cx);
                         }
                     })),
@@ -627,7 +655,7 @@ impl PlannerView {
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.start_range(down.clone(), cx)))
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| this.extend_range(&over, ev, cx)))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                if !this.days.is_leftover_click(ev) {
+                if !this.days.is_leftover_click(ev) && !this.days.closed_popup {
                     this.cycle_reply(&up.0, &up.1, cx);
                 }
             }))
