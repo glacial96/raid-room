@@ -1,5 +1,6 @@
 //! 右パネル: スキルを置く一覧、メンバーの編集、メンバーの使用順
 
+use super::jobs::{icon_cell, job_rows};
 use super::side::{skill_stats, stat};
 use super::side_event::hp_num;
 use super::*;
@@ -23,17 +24,17 @@ impl PlannerView {
             .child(
                 div()
                     .flex()
-                    .items_baseline()
+                    .items_center()
                     .gap_2()
                     .mb_1()
+                    .child(self.seat_icon(&member, 24.0))
                     .child(div().text_base().font_weight(FontWeight::BOLD).text_color(color).child(member.name.clone()))
-                    .child(div().text_xs().text_color(text_dim()).child(member.job_label()))
                     .child(div().flex_1())
                     .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(format_time(time))),
             )
             .when(ready.is_empty() && waiting.is_empty(), |d| {
                 d.child(div().text_xs().text_color(text_dim()).child(
-                    "この枠にはまだスキルを置けません。見出しを押して、ジョブかロール（タンク・近接・キャスターなど）を決めてください",
+                    "この列にはまだスキルを置けません。見出しを押して、ジョブかロール（タンク・近接・キャスターなど）を決めてください",
                 ))
             })
             .children(ready)
@@ -125,9 +126,8 @@ impl PlannerView {
             .into_any_element()
     }
 
-    /// メンバーの編集: 名前、ジョブ（ロールごとの格子）、並び順
+    /// 列の編集: ジョブ（ロールごとの格子）、並び順
     pub(super) fn render_member_edit(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        use raid_room_core::job::all_jobs;
         let m = self.plan.member(id)?;
         let idx = self.plan.members.iter().position(|x| x.id == id)?;
         let last = self.plan.members.len() - 1;
@@ -138,56 +138,39 @@ impl PlannerView {
                 this.changed(cx);
             }))
         };
-        let mut grid = div().flex().flex_col().gap_1p5();
+        let mut grid = div().flex().flex_col().gap_1();
         // 今のジョブと同じロールを一番上に（探しやすいように）
-        let mut roles = vec![Role::Tank, Role::Healer, Role::Melee, Role::Ranged, Role::Caster];
-        if let Some(cur) = m.role() {
-            roles.retain(|r| *r != cur);
-            roles.insert(0, cur);
-        }
-        for role in roles {
-            let color = role_color(Some(role));
-            let mut row = div().flex().flex_wrap().gap_1();
-            for job in all_jobs().filter(|j| role_of(j) == Some(role)) {
+        for row in job_rows(m.role()) {
+            grid = grid.child(div().flex().flex_wrap().gap_1().children(row.into_iter().map(|job| {
                 let on = m.job == job;
                 let mid = id.to_string();
-                row = row.child(
-                    Button::new(SharedString::from(format!("job-{job}")))
-                        .xsmall()
-                        .label(job_name(job).unwrap_or(job))
-                        .when(on, |b| b.primary())
-                        .when(!on, |b| b.ghost())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !on {
-                                this.set_member_job(&mid, job, cx);
-                            }
-                        })),
-                );
-            }
-            grid = grid.child(
-                div().flex().items_start().gap_2().child(div().mt(px(7.0)).w(px(3.0)).h(px(12.0)).rounded_sm().bg(color)).child(row),
-            );
+                icon_cell(format!("job-{job}"), self.job_icon(job, 28.0), job_name(job).unwrap_or(job), on)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !on {
+                            this.set_member_job(&mid, job, cx);
+                        }
+                    }))
+                    .test_support()
+            })));
         }
-        // ジョブが決まっていない枠（野良が来るまでロールだけ決めておく、など）
+        // ジョブが決まっていない列（野良が来るまでロールだけ決めておく、など）
         let mut undecided = div().flex().flex_wrap().gap_1();
-        let mut choices: Vec<(String, Option<raid_room_core::SlotRole>)> =
-            raid_room_core::SlotRole::ALL.iter().map(|r| (r.label().to_string(), Some(*r))).collect();
-        choices.push(("空き".to_string(), None));
-        for (label, role) in choices {
+        for role in raid_room_core::SlotRole::ALL.into_iter().map(Some).chain([None]) {
             let on = !m.has_job() && m.slot_role == role;
             let mid = id.to_string();
-            let key = role.map(|r| r.label()).unwrap_or("empty");
+            let (key, tip) = role.map_or(("empty", "決めない"), |r| (r.label(), r.label()));
+            let icon = role.map_or_else(
+                || Icon::new(Ic::CircleDashed).size(px(22.0)).text_color(text_dim()).into_any_element(),
+                |r| self.role_icon(r, 28.0),
+            );
             undecided = undecided.child(
-                Button::new(SharedString::from(format!("slot-{key}")))
-                    .xsmall()
-                    .label(label)
-                    .when(on, |b| b.primary())
-                    .when(!on, |b| b.ghost())
+                icon_cell(format!("slot-{key}"), icon, tip, on)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !on {
                             this.set_member_slot_role(&mid, role, cx);
                         }
-                    })),
+                    }))
+                    .test_support(),
             );
         }
         grid = grid.child(
@@ -205,13 +188,19 @@ impl PlannerView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(self.bound_field(&self.member_name, cx))
-                .children(self.render_others(id, cx))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(self.seat_icon(m, 28.0))
+                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(member_color(m)).child(m.name.clone())),
+                )
                 .when_some(raid_room_core::member_max_hp(&self.plan, m).filter(|_| self.ui.show_hp), |d, hp| {
                     let tip = if m.max_hp.is_some() {
                         "最大 HP（FF Logs のログから取った値）。倒れる見込みの判定に使います"
                     } else {
-                        "最大 HP（この枠のログがないので、同じロールの人のログの値）。倒れる見込みの判定に使います"
+                        "最大 HP（この列のログがないので、同じロールの人のログの値）。倒れる見込みの判定に使います"
                     };
                     d.child(
                         div()
@@ -240,7 +229,7 @@ impl PlannerView {
                         .child(div().flex_1())
                         .child({
                             let mid = id.to_string();
-                            icon_btn("mem-add", Ic::Plus, "この右に枠を追加する")
+                            icon_btn("mem-add", Ic::Plus, "この右に列を追加する")
                                 .on_click(cx.listener(move |this, _, _, cx| this.add_member_after(&mid, cx)))
                         })
                         .child({
@@ -249,9 +238,9 @@ impl PlannerView {
                                 "mem-remove",
                                 Ic::Trash,
                                 if only_one {
-                                    "最後の枠は消せません"
+                                    "最後の列は消せません"
                                 } else {
-                                    "この枠を消す（割り当ても消えます。元に戻すで戻せます）"
+                                    "この列を消す（割り当ても消えます。元に戻すで戻せます）"
                                 },
                             )
                             .disabled(only_one)
@@ -261,33 +250,6 @@ impl PlannerView {
                 .child(div().h(px(1.0)).bg(line()))
                 .child(self.render_duties(id, false, cx)),
         )
-    }
-
-    /// 部屋のメンバーのうち、この軽減表に入っていない人。押すと、この枠に入る
-    fn render_others(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if !self.plan_is_in_room() || self.room_id == raid_room_store::LOCAL_ROOM {
-            return None;
-        }
-        let here = |name: &str| self.plan.members.iter().any(|m| m.name == name);
-        let mut others: Vec<_> = self.room_roster().into_iter().filter(|p| !here(&p.name)).collect();
-        // 同じロールの人を先に
-        let role = self.plan.member(id).and_then(|m| m.role());
-        others.sort_by_key(|p| p.seat().role() != role);
-        let mut row = div().flex().flex_wrap().gap_1();
-        for p in &others {
-            let (mid, person) = (id.to_string(), p.clone());
-            row = row.child(
-                Button::new(SharedString::from(format!("swap-{}", p.name)))
-                    .xsmall()
-                    .outline()
-                    .icon(Ic::ArrowRightLeft)
-                    .label(p.name.clone())
-                    .child(div().text_color(role_color(p.seat().role())).child(p.job.clone()))
-                    .tooltip(format!("{}（{}）と交代", p.name, p.job))
-                    .on_click(cx.listener(move |this, _, _, cx| this.replace_member(&mid, &person, cx))),
-            );
-        }
-        (!others.is_empty()).then_some(row)
     }
 
     /// メンバーの使用順（当日に自分の担当を見る用）。押すとそこまでスクロールする。

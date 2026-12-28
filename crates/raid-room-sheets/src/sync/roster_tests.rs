@@ -1,4 +1,4 @@
-//! 部屋に1つの「メンバー」と、軽減表の見出しで選ぶ参加者、1人のメモの列（docs/specs/sheet-sync.md の 4・5.2・5.12）。
+//! 部屋に1つの「メンバー」と、軽減表の見出しで選ぶジョブ、枠ごとのメモの列（docs/specs/sheet-sync.md の 4・5.2・5.12）。
 
 use raid_room_core::{Attend, CommentTarget, DamageType, Member};
 
@@ -7,22 +7,26 @@ use super::people_tests::{copy_row, row_of};
 use super::room_tests::Pc;
 use super::unsort_blocks_tests::old_comments;
 use super::*;
-use crate::layout::{ADD_KEY, COL_MEMO, FIXED_KEYS, KEY_ROW, note_key};
-use crate::member_view::tests::to_grid;
-use crate::roster::{R_JOB, R_NAME};
+use crate::layout::{ADD_KEY, ADD_LABEL, COL_MEMO, FIXED_KEYS, KEY_ROW, note_key};
+use crate::roster::{R_JOB, R_NAME, R_SNAP};
 
-pub(super) fn plan(title: &str, members: &[(&str, &str)]) -> Plan {
+pub(super) fn plan(title: &str, jobs: &[&str]) -> Plan {
     let mut p = Plan { title: title.into(), ..Default::default() }.with_id_salt("a");
-    for (i, (name, job)) in members.iter().enumerate() {
-        p.members.push(Member::with_job(format!("m{i}"), *name, *job));
-    }
+    p.members = jobs.iter().enumerate().map(|(i, job)| Member::with_job(format!("m{i}"), "", *job)).collect();
+    p.label_members();
     p.add_event("全体攻撃", 20.0, DamageType::Magic);
     p.add_event("強攻撃", 60.0, DamageType::Physical);
     p
 }
 
-const G1: [(&str, &str); 4] = [("MT", "PLD"), ("H1", "WHM"), ("D1", "NIN"), ("D3", "BRD")];
-const G2: [(&str, &str); 4] = [("ST", "WAR"), ("H2", "SCH"), ("D2", "DRG"), ("D4", "BLM")];
+const G1: [&str; 4] = ["PLD", "WHM", "NIN", "BRD"];
+const G2: [&str; 4] = ["WAR", "SCH", "DRG", "BLM"];
+
+fn person(id: &str, name: &str, jobs: &[&str]) -> Person {
+    let mut p = Person { id: id.into(), name: name.into(), ..Default::default() };
+    p.set_jobs(jobs.iter().map(|j| j.to_string()).collect());
+    p
+}
 
 /// 8人の固定が、4人の討滅戦を2グループで進める部屋。2台目はリンクから入った PC
 pub(super) fn two_groups() -> (FakeSheets, Pc, Pc) {
@@ -31,6 +35,7 @@ pub(super) fn two_groups() -> (FakeSheets, Pc, Pc) {
     for (id, title, g) in [("p1", "1組", &G1), ("p2", "2組", &G2)] {
         a.plans.push((id.into(), plan(title, g), None, id.into()));
     }
+    a.people = vec![person("u1", "MT", &["ナイト"]), person("u2", "ST", &["戦士", "暗黒騎士"]), person("u3", "H1", &[])];
     a.schedule.add("2027-01-08", "21:00", "", "a");
     a.ok(&s);
     let mut b = Pc::new("b");
@@ -38,16 +43,11 @@ pub(super) fn two_groups() -> (FakeSheets, Pc, Pc) {
     (s, a, b)
 }
 
-/// `i` 番目の枠の、名前とジョブ
-fn seat(p: &Plan, i: usize) -> (&str, &str) {
-    (&p.members[i].name, &p.members[i].job)
-}
-
 fn names(p: &Plan) -> Vec<&str> {
     p.members.iter().map(|m| m.name.as_str()).collect()
 }
 
-/// 参加者の見出しの列（空なら「＋ 参加者」）
+/// ジョブの見出しの列（空なら「＋ ジョブ」）
 fn head_col(b: &mut Book, tab: &str, member: &str) -> usize {
     let mine =
         |k: &str| if member.is_empty() { k == ADD_KEY } else { k.split_once('|').is_some_and(|k| k.0 == member) || k == note_key(member) };
@@ -70,7 +70,8 @@ fn head(s: &FakeSheets, tab: &str, member: &str) -> String {
 
 pub(super) fn people(s: &FakeSheets) -> Vec<(String, String)> {
     let text = |r: &Vec<Value>, c: usize| r.get(c).map(crate::layout::cell_str).unwrap_or_default();
-    let rows: Vec<_> = s.book().tab("メンバー").cells.iter().skip(1).map(|r| (text(r, R_NAME), text(r, R_JOB))).collect();
+    let jobs = |r: &Vec<Value>| (R_JOB..R_JOB + 3).map(|c| text(r, c)).filter(|j| !j.is_empty()).collect::<Vec<_>>().join("・");
+    let rows: Vec<_> = s.book().tab("メンバー").cells.iter().skip(1).map(|r| (text(r, R_NAME), jobs(r))).collect();
     rows.into_iter().filter(|r| !r.0.is_empty()).collect()
 }
 
@@ -90,243 +91,169 @@ pub(super) fn assert_quiet(s: &FakeSheets, pcs: [&mut Pc; 2]) {
     }
     assert_eq!(s.batches().len(), n);
 }
-
-/// メンバーのシートは部屋に1つで、2グループの全員が並ぶ。軽減表には、そのグループの人だけがいる
+/// 軽減表は、ジョブの列だけでできている。ログの人も、軽減表の列も、部屋のメンバーを増やさない
 #[test]
-fn one_member_sheet_serves_two_groups() {
+fn plans_do_not_add_people_to_the_room() {
     let (s, mut a, mut b) = two_groups();
-    let all: Vec<String> = people(&s).into_iter().map(|p| p.0).collect();
-    assert_eq!(all, ["MT", "H1", "D1", "D3", "ST", "H2", "D2", "D4"]);
-    assert_eq!(names(b.plan("p1")), ["MT", "H1", "D1", "D3"]);
-    assert_eq!(names(b.plan("p2")), ["ST", "H2", "D2", "D4"]);
+    let of = |v: &[(&str, &str)]| v.iter().map(|(n, j)| (n.to_string(), j.to_string())).collect::<Vec<_>>();
+    assert_eq!(people(&s), of(&[("MT", "ナイト"), ("ST", "戦士・暗黒騎士"), ("H1", "")]));
+    assert_eq!(names(b.plan("p1")), ["ナイト", "白魔道士", "忍者", "吟遊詩人"]);
+    assert_eq!((head(&s, "1組", "m0"), head(&s, "2組", "m3")), ("ナイト".into(), "黒魔道士".into()));
+    assert_eq!(b.people, a.people);
     let visible: Vec<String> = s.book().tabs.into_iter().filter(|t| !t.hidden).map(|t| t.title).collect();
     assert_eq!(visible, ["1組", "2組", "日程", "メンバー"]);
     assert_quiet(&s, [&mut a, &mut b]);
 }
 
-/// 見出しで選び直すと、その枠に入る人だけが変わる。出欠・ほかの軽減表・メンバーのシートは変わらない
+/// 見出しで選び直すと、その列のジョブだけが変わる。使えないスキルとそのメモは外れ、戻すと戻る。もう1人がアプリで直したものも残る
 #[test]
-fn choosing_someone_else_in_the_head_replaces_only_that_seat() {
+fn a_job_chosen_in_the_head_changes_only_that_column() {
     let (s, mut a, mut b) = two_groups();
+    let veil = a.plan("p1").add_placement("m0", "pld_divine_veil", 19.0);
     a.plan("p1").add_placement("m0", "reprisal", 19.0);
-    a.plan("p1").add_placement("m0", "pld_divine_veil", 19.0);
+    a.plan("p1").add_comment(CommentTarget::Placement(veil.clone()), "MT", "早めに");
+    a.ok(&s);
+    b.ok(&s);
+    pick(&s, "1組", "m0", "忍者");
+    b.plan("p1").add_placement("m1", "whm_temperance", 18.0);
+    b.plan("p1").add_placement("m0", "pld_passage", 40.0);
+    let r = b.ok(&s);
+    let told = format!("{r:?}");
+    assert!(told.contains("「ナイト」を「忍者」に変えたので") && told.contains("元のジョブに戻すと戻ります"), "{told}");
+    a.ok(&s);
+    for pc in [&mut a, &mut b] {
+        let p = pc.plan("p1");
+        assert_eq!(names(p), ["忍者", "白魔道士", "忍者2", "吟遊詩人"]);
+        assert_eq!((p.placements.len(), p.members[0].parked.len(), p.comments.len()), (1, 3, 0));
+    }
+    assert_eq!(head(&s, "1組", "m2"), "忍者2", "番号も、見出しに書く");
+    assert_eq!(names(a.plan("p2")), ["戦士", "学者", "竜騎士", "黒魔道士"]);
+    assert_eq!(people(&s).len(), 3);
+    assert_quiet(&s, [&mut a, &mut b]);
+    // 外れているあいだに、アプリで攻撃を動かす。もう1台が戻す
+    let e = a.plan("p1").events[0].id.clone();
+    a.plan("p1").placements.clear();
+    a.plan("p1").event_mut(&e).unwrap().time = 21.0;
+    pick(&s, "1組", "m0", "ナイト");
+    a.ok(&s);
+    b.ok(&s);
+    for pc in [&mut a, &mut b] {
+        let p = pc.plan("p1");
+        assert_eq!(p.placements.iter().filter(|x| x.member_id == "m0").count(), 3);
+        assert!(p.members[0].parked.is_empty() && p.comments_for(&CommentTarget::Placement(veil.clone())).count() == 1);
+    }
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 右端の「＋ ジョブ」で列を足し、見出しを空にすると列が消える。読めない字は、残して知らせる。部屋のメンバーは変わらない
+#[test]
+fn columns_are_added_and_removed_from_the_sheet() {
+    let (s, mut a, mut b) = two_groups();
+    a.schedule.set_reply(&a.schedule.sessions[0].id.clone(), "MT", Some(Attend::Yes));
+    pick(&s, "1組", "", "忍者");
+    pick(&s, "1組", "m0", "");
+    pick(&s, "1組", "m1", "だれか");
+    pick(&s, "2組", "m1", "ヒーラー");
+    let r = a.ok(&s);
+    b.ok(&s);
+    for pc in [&mut a, &mut b] {
+        assert_eq!(names(pc.plan("p1")), ["白魔道士", "忍者", "吟遊詩人", "忍者2"]);
+        assert_eq!(names(pc.plan("p2")), ["戦士", "ヒーラー", "竜騎士", "黒魔道士"]);
+        assert_eq!((pc.people.len(), pc.schedule.sessions[0].replies.len()), (3, 1));
+    }
+    assert!(format!("{r:?}").contains("「だれか」というジョブはない"), "{r:?}");
+    assert_eq!(head(&s, "1組", "m1"), "だれか");
+    pick(&s, "1組", "m1", "占星術師");
+    a.ok(&s);
+    b.ok(&s);
+    assert_eq!(names(b.plan("p1"))[0], "占星術師");
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 2人が同じ列を違うジョブにしたら、どちらにするかを1度だけ選ぶ
+#[test]
+fn a_column_given_two_jobs_is_one_conflict() {
+    for (choice, want) in [(Choice::Local, "暗黒騎士"), (Choice::Remote, "タンク")] {
+        let (s, mut a, _) = two_groups();
+        let book = raid_room_core::SkillBook::bundled();
+        a.plan("p1").set_member_job(&book, "m0", "DRK");
+        pick(&s, "1組", "m0", "タンク");
+        let r = a.try_sync(&s, None).unwrap();
+        let Some(RoomStop::Conflicts { key, conflicts }) = r.stop else { panic!("{r:?}") };
+        let said: Vec<_> = conflicts.iter().map(|c| (c.label.as_str(), c.local.as_str(), c.remote.as_str())).collect();
+        assert_eq!(said, [("「ナイト」の列のジョブ", "暗黒騎士", "タンク（未定）")]);
+        let choices = conflicts.into_iter().map(|c| (c.key, choice)).collect();
+        assert!(a.try_sync(&s, Some((key, choices))).unwrap().stop.is_none());
+        assert_eq!(names(a.plan("p1"))[0], want);
+        assert_eq!(head(&s, "1組", "m0"), want);
+    }
+}
+
+/// メンバーは、アプリとシートのどちらで足しても、直しても、消してもよい。出欠は名前に付いてくる。軽減表は変わらない
+#[test]
+fn people_are_edited_on_both_sides() {
+    let (s, mut a, mut b) = two_groups();
     let day = a.schedule.sessions[0].id.clone();
     a.schedule.set_reply(&day, "MT", Some(Attend::Yes));
     a.schedule.set_reply(&day, "ST", Some(Attend::No));
     a.ok(&s);
     b.ok(&s);
-    let room = people(&s);
-    pick(&s, "1組", "m0", "ST 戦士");
-    a.ok(&s);
-    b.ok(&s);
-    for pc in [&mut a, &mut b] {
-        assert_eq!(names(pc.plan("p1")), ["ST", "H1", "D1", "D3"]);
-        assert_eq!(pc.plan("p1").members[0].job, "WAR");
-        let left: Vec<&str> = pc.plan("p1").placements.iter().map(|p| p.skill_id.as_str()).collect();
-        assert_eq!(left, ["reprisal"], "新しいジョブでも使えるものだけ残る");
-        assert_eq!(names(pc.plan("p2")), ["ST", "H2", "D2", "D4"]);
-        let r = &pc.schedule.sessions[0].replies;
-        assert_eq!((r["MT"].status, r["ST"].status), (Attend::Yes, Attend::No));
-    }
-    assert_eq!(people(&s), room);
-    assert_quiet(&s, [&mut a, &mut b]);
-}
-
-/// 2人の枠を同時に入れ替えられる。名前だけを書けば、ふだんのジョブになる
-#[test]
-fn two_seats_can_be_swapped_at_once() {
-    let (s, mut a, mut b) = two_groups();
-    pick(&s, "1組", "m2", "D3 吟遊詩人");
-    pick(&s, "1組", "m3", "D1");
-    a.ok(&s);
-    b.ok(&s);
-    let got: Vec<_> = b.plan("p1").members.iter().map(|m| (m.name.as_str(), m.job.as_str())).collect();
-    assert_eq!(got[2..], [("D3", "BRD"), ("D1", "NIN")]);
-    assert_quiet(&s, [&mut a, &mut b]);
-}
-
-/// 右端の「＋ 参加者」で足し、見出しを消すと外れる。外れても部屋には残る
-#[test]
-fn people_join_and_leave_a_plan_from_the_sheet() {
-    let (s, mut a, mut b) = two_groups();
-    pick(&s, "1組", "", "D2 竜騎士");
+    let plans = (a.plan("p1").to_json(), a.plan("p2").to_json());
+    // アプリ: MT の名前、H1 のジョブ、D1 を足す。シート: MT のサブ、ST の名前、行を足す、略称で書く
+    a.rename("MT", "タンク1");
+    a.people[2].toggle_job("学者");
+    a.people.push(person("x9", "D1", &["赤魔道士", "黒魔道士"]));
+    set_member(&s, "MT", R_JOB + 1, "ガンブレイカー");
+    set_member(&s, "ST", R_NAME, "タンク2");
+    s.edit(|b| b.tab("メンバー").type_row(0, &[(R_NAME, "D2"), (R_JOB, "NIN"), (R_JOB + 2, "侍")]));
     let r = a.ok(&s);
-    assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()), "{r:?}");
-    assert_eq!(names(a.plan("p1")), ["MT", "H1", "D1", "D3", "D2"]);
-    assert_eq!(head(&s, "1組", ""), crate::layout::ADD_LABEL, "続けて足せる");
-    pick(&s, "1組", "m1", "");
-    a.ok(&s);
     b.ok(&s);
-    assert_eq!(names(b.plan("p1")), ["MT", "D1", "D3", "D2"]);
-    assert_eq!(people(&s).len(), 8);
-    assert_quiet(&s, [&mut a, &mut b]);
-}
-
-/// 部屋にいない人・もう参加している人は入れず、書かれたものを残して知らせる
-#[test]
-fn an_unknown_or_repeated_name_in_the_head_is_reported() {
-    let (s, mut a, _) = two_groups();
-    pick(&s, "1組", "m0", "助っ人");
-    pick(&s, "1組", "", "H1 白魔道士");
-    let r = a.ok(&s);
-    let warnings: Vec<String> = r.plans.iter().flat_map(|p| notice_texts(&p.report.sheet_edits.warnings)).collect();
-    assert_eq!(warnings.len(), 2, "{warnings:?}");
-    assert_eq!(names(a.plan("p1")), ["MT", "H1", "D1", "D3"]);
-    assert_eq!(head(&s, "1組", "m0"), "助っ人");
-    // メンバーのシートに足せば、入る
-    s.edit(|b| {
-        let r = b.tab("メンバー").below();
-        b.tab("メンバー").put(r, R_NAME, json!("助っ人"));
-        b.tab("メンバー").put(r, R_JOB, json!("ガンブレイカー"));
-    });
-    a.ok(&s);
-    assert_eq!(seat(a.plan("p1"), 0), ("助っ人", "GNB"));
-    assert_eq!(head(&s, "1組", "m0"), "助っ人 ガンブレイカー");
-}
-
-/// メンバーのシートの直しは、1回の同期で、出ているすべての軽減表に届く。1つの軽減表だけのジョブは、そのまま残る
-#[test]
-fn member_edits_reach_every_plan_in_one_sync() {
-    let (s, mut a, mut b) = two_groups();
-    pick(&s, "1組", "", "ST 暗黒騎士"); // この軽減表だけ、暗黒騎士
-    a.ok(&s);
-    b.ok(&s);
-    let day = b.schedule.sessions[0].id.clone();
-    b.schedule.set_reply(&day, "ST", Some(Attend::Maybe)); // まだ前の名前で答えている PC
-    set_member(&s, "ST", R_NAME, "サブ");
-    set_member(&s, "サブ", R_JOB, "ナイト");
-    a.ok(&s);
-    let st = |p: &Plan| p.members.iter().find(|m| m.name == "サブ").map(|m| m.job.clone());
-    assert_eq!((st(a.plan("p1")), st(a.plan("p2"))), (Some("DRK".into()), Some("PLD".into())));
-    b.ok(&s);
-    assert_eq!(b.schedule.sessions[0].replies.keys().collect::<Vec<_>>(), ["サブ"]);
-    a.ok(&s);
-    assert_eq!(a.schedule.sessions[0].replies["サブ"].status, Attend::Maybe);
-    assert_quiet(&s, [&mut a, &mut b]);
-    // 名前を消すと、すべての軽減表から外れる
-    set_member(&s, "サブ", R_NAME, "");
-    a.ok(&s);
-    b.ok(&s);
-    for id in ["p1", "p2"] {
-        assert!(!names(b.plan(id)).contains(&"サブ"), "{id}");
-    }
-    assert_eq!(people(&s).len(), 7);
-    assert_quiet(&s, [&mut a, &mut b]);
-}
-
-/// アプリで変えた名前は、同じ人のほかの軽減表と、メンバーのシートにも届く。部屋にいる人の名前にしたら、交代
-#[test]
-fn names_changed_in_the_app_reach_the_room() {
-    let (s, mut a, mut b) = two_groups();
-    pick(&s, "1組", "", "ST 戦士");
-    a.ok(&s);
-    a.rename("ST", "サブ");
-    a.swap("p1", 0, "D4");
-    a.ok(&s);
-    b.ok(&s);
-    assert_eq!(names(b.plan("p1")), ["D4", "H1", "D1", "D3", "サブ"]);
-    let room = people(&s);
-    let has = |n: &str| room.iter().filter(|p| p.0 == n).count();
-    assert_eq!((has("サブ"), has("ST"), has("D4"), has("MT")), (1, 0, 1, 1), "{room:?}");
-    assert_quiet(&s, [&mut a, &mut b]);
-}
-
-/// アプリで MT の枠を ST と交代する（同期はまだ）
-fn swap_in_app(pc: &mut Pc) {
-    pc.swap("p1", 0, "ST");
-    pc.plan("p1").members[0].job = "WAR".into();
-}
-
-/// 交代した相手の名前が、その間に（シートか、ほかの PC で）直されていても、改名した本人と交代する。前からの人は部屋に残る
-#[test]
-fn a_swap_in_the_app_follows_a_rename_by_others() {
-    for by_sheet in [true, false] {
-        let (s, mut a, mut b) = two_groups();
-        let day = a.schedule.sessions[0].id.clone();
-        a.schedule.set_reply(&day, "MT", Some(Attend::Yes));
-        a.schedule.set_reply(&day, "ST", Some(Attend::No));
-        a.ok(&s);
-        b.ok(&s);
-        if by_sheet {
-            set_member(&s, "ST", R_NAME, "サブ");
-        } else {
-            a.rename("ST", "サブ");
-            a.ok(&s);
-        }
-        swap_in_app(&mut b);
-        // 前の名簿で作った、新しい軽減表
-        b.plans.push(("p3".into(), plan("3組", &[("ST", "WAR"), ("H1", "WHM")]), None, "p3".into()));
-        b.ok(&s);
-        a.ok(&s);
-        for pc in [&mut a, &mut b] {
-            assert_eq!(names(pc.plan("p1")), ["サブ", "H1", "D1", "D3"], "{by_sheet}");
-            for id in ["p2", "p3"] {
-                assert_eq!(seat(pc.plan(id), 0).0, "サブ");
-            }
-            let r = &pc.schedule.sessions[0].replies;
-            assert_eq!((r["MT"].status, r["サブ"].status, r.len()), (Attend::Yes, Attend::No, 2));
-        }
-        let all: Vec<String> = people(&s).into_iter().map(|p| p.0).collect();
-        assert_eq!(all, ["MT", "H1", "D1", "D3", "サブ", "H2", "D2", "D4"]);
-        assert_quiet(&s, [&mut a, &mut b]);
-    }
-}
-
-/// 交代で外れた人の名前が直されていても、ぶつからない。交代した相手が部屋から外されていたら、また足す
-#[test]
-fn a_swap_in_the_app_meets_other_edits_of_the_members() {
-    let (s, mut a, mut b) = two_groups();
-    set_member(&s, "MT", R_NAME, "メイン");
-    swap_in_app(&mut b);
-    b.ok(&s);
-    a.ok(&s);
-    assert_eq!(names(a.plan("p1")), ["ST", "H1", "D1", "D3"]);
-    let has = |s: &FakeSheets, n: &str| people(s).iter().filter(|p| p.0 == n).count();
-    assert_eq!((has(&s, "メイン"), has(&s, "MT"), has(&s, "ST")), (1, 0, 1));
-
-    let (s, mut a, mut b) = two_groups();
-    set_member(&s, "ST", R_NAME, "");
-    swap_in_app(&mut b);
-    b.ok(&s);
-    a.ok(&s);
-    assert_eq!(names(a.plan("p1")), ["ST", "H1", "D1", "D3"]);
-    assert_eq!(names(a.plan("p2")), ["H2", "D2", "D4"]);
-    assert_eq!((has(&s, "MT"), has(&s, "ST")), (1, 1));
-    assert_quiet(&s, [&mut a, &mut b]);
-}
-
-/// 交代した相手が、シートでもう同じ軽減表のほかの枠に入っていたら、交代をやめて知らせる
-#[test]
-fn a_swap_with_someone_already_seated_is_taken_back() {
-    let (s, mut a, mut b) = two_groups();
-    pick(&s, "1組", "", "ST 戦士");
-    swap_in_app(&mut b);
-    let r = b.ok(&s);
-    a.ok(&s);
-    assert_eq!(names(a.plan("p1")), ["MT", "H1", "D1", "D3", "ST"]);
-    assert_eq!(seat(a.plan("p1"), 0), ("MT", "PLD"));
-    assert!(r.plans.iter().flat_map(|p| &p.report.notes).any(|n| n.contains("交代をやめました")), "{r:?}");
-    assert_quiet(&s, [&mut a, &mut b]);
-}
-
-/// 開いていない軽減表で名前を直し、その間にほかの人がその人の出欠を変えても、答えは1つのまま
-#[test]
-fn a_rename_in_another_plan_keeps_one_reply() {
-    let (s, mut a, mut b) = two_groups();
-    let day = a.schedule.sessions[0].id.clone();
-    a.schedule.set_reply(&day, "ST", Some(Attend::Yes));
-    a.ok(&s);
-    b.ok(&s);
-    a.schedule.set_reply(&day, "ST", Some(Attend::No));
-    a.ok(&s);
-    // 先に同期するのは p1。名前を直したのは p2
-    b.rename("ST", "サブ");
-    b.ok(&s);
-    a.ok(&s);
+    let want = [
+        ("タンク1", "ナイト・ガンブレイカー"),
+        ("タンク2", "戦士・暗黒騎士"),
+        ("H1", "学者"),
+        ("D1", "赤魔道士・黒魔道士"),
+        ("D2", "忍者・侍"),
+    ];
+    assert_eq!(people(&s), want.map(|(n, j)| (n.to_string(), j.to_string())), "{r:?}");
+    assert_eq!(b.people, a.people);
     for pc in [&a, &b] {
-        let r = &pc.schedule.sessions[0].replies;
-        assert_eq!((r.len(), r["サブ"].status), (1, Attend::No), "{r:?}");
+        let answers: Vec<_> = pc.schedule.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
+        assert_eq!(answers, [("タンク1", Attend::Yes), ("タンク2", Attend::No)]);
     }
+    assert_quiet(&s, [&mut a, &mut b]);
+    // 消す。同じ人の名前を両方で直したら、シートにそろえて知らせる
+    a.people.retain(|p| p.name != "D1");
+    a.rename("タンク1", "あ");
+    set_member(&s, "D2", R_NAME, "");
+    set_member(&s, "タンク1", R_NAME, "い");
+    let r = a.ok(&s);
+    b.ok(&s);
+    assert!(notice_texts(&r.room_notices).iter().any(|n| n.contains("シートの「い」にそろえました")), "{r:?}");
+    assert_eq!(people(&s).into_iter().map(|p| p.0).collect::<Vec<_>>(), ["い", "タンク2", "H1"]);
+    assert_eq!(b.schedule.sessions[0].replies["い"].status, Attend::Yes);
+    assert_eq!((a.plan("p1").to_json(), a.plan("p2").to_json()), plans);
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 読めないジョブは、書かれたまま残して理由を書く。一覧から選び直せば消える
+#[test]
+fn an_unreadable_job_of_a_person_stays_until_fixed() {
+    let (s, mut a, mut b) = two_groups();
+    set_member(&s, "H1", R_JOB, "ヒラ");
+    a.ok(&s);
+    b.ok(&s);
+    let note = |s: &FakeSheets| {
+        let mut book = s.book();
+        let r = row_of(&mut book, "メンバー", "H1");
+        book.tab("メンバー").paint(r, R_JOB).cell()["note"].as_str().map(str::to_string)
+    };
+    assert!(note(&s).is_some_and(|n| n.contains("一覧から選んで")));
+    assert_eq!((people(&s)[2].1.as_str(), a.people[2].jobs().count()), ("ヒラ", 0));
+    b.people[2].toggle_job("学者");
+    b.ok(&s);
+    a.ok(&s);
+    assert_eq!((people(&s)[2].1.as_str(), note(&s)), ("学者", None));
     assert_quiet(&s, [&mut a, &mut b]);
 }
 
@@ -335,88 +262,188 @@ fn a_rename_in_another_plan_keeps_one_reply() {
 fn a_member_who_left_has_no_column_in_the_schedule() {
     let head = |s: &FakeSheets| s.book().tab("日程").cells[0].iter().map(crate::layout::cell_str).collect::<Vec<_>>();
     let (s, mut a, mut b) = two_groups();
-    // シートで足し、2つの軽減表に入れてから、名前を消す
-    s.edit(|b| {
-        let r = b.tab("メンバー").below();
-        b.tab("メンバー").put(r, R_NAME, json!("追加T"));
-        b.tab("メンバー").put(r, R_JOB, json!("戦士"));
-    });
-    a.ok(&s);
-    pick(&s, "1組", "", "追加T");
-    pick(&s, "2組", "", "追加T");
-    a.ok(&s);
-    assert!(head(&s).contains(&"追加T".to_string()));
-    set_member(&s, "追加T", R_NAME, "");
-    a.ok(&s);
-    b.ok(&s);
-    assert!(!head(&s).contains(&"追加T".to_string()), "{:?}", head(&s));
-    // アプリで足して、同期してから消す
-    let id = a.plan("p1").add_member("新ST", None);
-    a.ok(&s);
-    assert!(head(&s).contains(&"新ST".to_string()));
-    a.leavers = vec![a.plan("p1").member(&id).unwrap().person.clone()];
-    a.plan("p1").remove_member(&id);
-    a.ok(&s);
-    b.ok(&s);
-    assert!(!head(&s).contains(&"新ST".to_string()), "{:?}", head(&s));
-    // シートの見出しで外し、「メンバー」で名前を直してから消す
-    set_member(&s, "D4", R_NAME, "D9");
-    a.ok(&s);
-    pick(&s, "2組", "m3", "");
-    set_member(&s, "D9", R_NAME, "");
+    set_member(&s, "ST", R_NAME, "");
+    a.people.retain(|p| p.name != "H1");
     a.ok(&s);
     b.ok(&s);
     let left = head(&s);
-    assert!(!left.iter().any(|n| n == "D4" || n == "D9"), "{left:?}");
+    assert!(left.contains(&"MT".to_string()) && !left.iter().any(|n| n == "ST" || n == "H1"), "{left:?}");
     assert_quiet(&s, [&mut a, &mut b]);
 }
 
-/// 軽減表を部屋から消しても、そこだけに参加していた人は部屋に残る。最後の1つを消したら、新しい軽減表にその人たちが入る
+/// 前の版のシート（枠に人の名前があり、見出しは「名前 ジョブ」）から上がる。上がる前に前のシートで直したものも取り込み、
+/// 部屋の人と出欠は残る。だれも入っていなかった枠の人は、残さない
 #[test]
-fn removing_a_plan_keeps_its_people() {
-    let (s, mut a, _) = two_groups();
-    for id in ["p2", "p1"] {
-        let at = a.plans.iter().position(|p| p.3 == id).unwrap();
-        let gone = a.plans.remove(at);
-        a.removed.push((gone.3, gone.1));
-        a.ok(&s);
-        assert_eq!(people(&s).len(), 8, "{:?}", people(&s));
-    }
-    assert_eq!(a.plans.len(), 1);
-    let mut in_plan = names(&a.plans[0].1);
-    in_plan.sort();
-    assert_eq!(in_plan, ["D1", "D2", "D3", "D4", "H1", "H2", "MT", "ST"]);
-}
-
-/// 全部の枠を入れ替えても（ログでの置き換え）、前にいた人は部屋に残り、名前も変わらない
-#[test]
-fn replacing_every_seat_keeps_the_people() {
+fn a_sheet_with_names_on_the_seats_is_brought_up_to_date() {
     let (s, mut a, mut b) = two_groups();
-    let old = a.plan("p1").clone();
-    *a.plan("p1") = plan("1組", &[("MT", "PLD"), ("助っ人", "SGE")]);
-    a.plan("p1").game_version = old.game_version.clone();
-    a.plan("p1").renew_members(&old);
+    let day = a.schedule.sessions[0].id.clone();
+    a.schedule.set_reply(&day, "MT", Some(Attend::Yes));
+    a.plan("p1").add_placement("m1", "whm_aquaveil", 19.0);
+    let id = a.plan("p1").placements[0].id.clone();
+    a.plan("p1").placement_mut(&id).unwrap().target = Some("m0".into());
+    a.people.push(person("u8", "枠9", &[]));
+    a.people.push(person("u9", "D4", &["黒魔道士"]));
     a.ok(&s);
     b.ok(&s);
-    assert_eq!(names(b.plan("p1")), ["MT", "助っ人"]);
-    let all: Vec<String> = people(&s).into_iter().map(|p| p.0).collect();
-    assert_eq!(all.len(), 9, "{all:?}");
-    assert_eq!(all.iter().filter(|n| *n == "MT").count(), 1);
+    let old = ["だれか", "H1", "D1", "D3"];
+    s.edit(|b| {
+        let t = b.tab("_meta");
+        let r = t.cells.iter().position(|r| r[0] == "schema").unwrap();
+        t.put(r, 1, json!("2"));
+        let t = b.tab("_members");
+        let c = t.cells[0].iter().position(|v| v == "name").unwrap();
+        for (i, name) in old.iter().enumerate() {
+            t.put(i + 1, c, json!(name));
+        }
+        let t = b.tab("_people");
+        let r = t.cells.iter().position(|r| r.contains(&json!("枠9"))).unwrap();
+        t.put(r, 3, json!("空き"));
+        for c in [5, 4] {
+            t.resize(false, false, c, c + 1).unwrap();
+        }
+        // 前の版の「メンバー」は、サブの列がない
+        let t = b.tab("メンバー");
+        for c in [R_JOB + 2, R_JOB + 1] {
+            t.resize(false, false, c, c + 1).unwrap();
+        }
+        for r in 1..=5 {
+            let (n, j) = (t.cells[r][R_NAME].clone(), t.cells[r][R_JOB].clone());
+            t.put(r, R_SNAP, json!(json!({ "n": n, "j": j }).to_string()));
+        }
+        for t in b.tabs.iter_mut() {
+            t.metadata.iter_mut().for_each(|m| m.2 = m.2.replace("|6|", "|5|"));
+        }
+        for (i, name) in old.iter().enumerate() {
+            let c = head_col(b, "1組", &format!("m{i}"));
+            let job = b.tab("1組").cells[0][c].clone();
+            b.tab("1組").put(0, c, json!(format!("{name} {}", job.as_str().unwrap())));
+        }
+        let c = head_col(b, "1組", "");
+        b.tab("1組").put(0, c, json!("＋ 参加者"));
+        // 対象は、人の名前で書かれている
+        let t = b.tab("1組");
+        let (r, c) = t.cells.iter().enumerate().skip(9).find_map(|(r, x)| Some((r, x.iter().position(|v| v == "ナイト")?))).unwrap();
+        t.put(r, c, json!("だれか"));
+        // 上がる前に、前のシートで直した
+        let c = head_col(b, "1組", "m2");
+        b.tab("1組").put(0, c, json!("D1 竜騎士"));
+    });
+    let r = b.ok(&s);
+    assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()) && r.room_notices.is_empty(), "{r:?}");
+    a.ok(&s);
+    for pc in [&mut a, &mut b] {
+        assert_eq!(names(pc.plan("p1")), ["ナイト", "白魔道士", "竜騎士", "吟遊詩人"]);
+        assert_eq!(pc.plan("p1").placements[0].target.as_deref(), Some("m0"));
+        assert_eq!(pc.schedule.sessions[0].replies["MT"].status, Attend::Yes);
+        assert_eq!(
+            pc.people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["MT", "ST", "D4"],
+            "ジョブのない「H1」は、前の版が枠の数だけ入れた名前"
+        );
+    }
+    assert_eq!((head(&s, "1組", "m2"), head(&s, "1組", "")), ("竜騎士".into(), ADD_LABEL.into()));
+    assert_eq!(b.people[1].subs.len(), 0, "前の版にサブはない。アプリの控えと同じなら、シートに合わせる");
     assert_quiet(&s, [&mut a, &mut b]);
 }
 
-/// 見出しで人が替わったら、前の人の最大 HP は消す。外れたスキルは、だれからだれに替わったかで知らせる
+/// もっと前の版（軽減表ごとに「軽減表」「コメント」「担当」「メンバー」）から上がる。前のタブは消さずに隠し、
+/// 枠にだけあった名前は、部屋のメンバーにする
 #[test]
-fn the_hp_of_the_previous_member_is_dropped() {
-    let (s, mut a, _) = two_groups();
-    a.plan("p1").members[0].max_hp = Some(200_000);
-    a.plan("p1").add_placement("m0", "pld_divine_veil", 19.0);
+fn a_sheet_from_the_first_version_is_brought_up_to_date() {
+    let (s, mut a, mut b) = two_groups();
+    let id = a.plan("p1").add_comment(CommentTarget::Member { member: "m0".into(), time: 60.0 }, "MT", "無敵");
+    a.plan("p1").add_reply(&id, "ST", "了解");
+    a.people.clear();
     a.ok(&s);
-    pick(&s, "1組", "m0", "ST 戦士");
+    b.ok(&s);
+    let plans: Vec<Plan> = ["p1", "p2"].iter().map(|id| a.plan(id).clone()).collect();
+    s.edit(|b| {
+        b.tabs.retain(|t| !["_people", "メンバー"].contains(&t.title.as_str()));
+        let t = b.tab("_meta");
+        let r = t.cells.iter().position(|r| r[0] == "schema").unwrap();
+        t.put(r, 1, json!("1"));
+        let t = b.tab("_members");
+        let c = t.cells[0].iter().position(|v| v == "name").unwrap();
+        for (i, name) in ["MT", "あ", "い", "D3", "あ", "う", "D2", "D4"].iter().enumerate() {
+            t.put(i + 1, c, json!(name));
+        }
+        let mark = |plan: &str, kind: &str, i: i64| vec![(i, VIEW_META_KEY.to_string(), format!("{plan}|{kind}|4|"))];
+        for (i, (id, p)) in ["p1", "p2"].iter().zip(&plans).enumerate() {
+            let t = b.tab(&p.title);
+            t.title = format!("{} 軽減表", p.title);
+            let keys = t.cells[KEY_ROW].clone();
+            for c in (0..keys.len()).rev().filter(|c| keys[*c].as_str().is_some_and(|k| k.starts_with("memo") || k == ADD_KEY)) {
+                t.resize(false, false, c, c + 1).unwrap();
+            }
+            t.groups.clear();
+            t.metadata.iter_mut().for_each(|m| m.2 = format!("{id}|mitigation|4|"));
+            let at = 5000 + 10 * i as i64;
+            let mut c = old_comments(p);
+            (c.id, c.title, c.metadata) = (at, format!("{} コメント", p.title), mark(id, "comments", at));
+            b.tabs.push(c);
+            for (k, kind) in [(1, "members"), (2, "duties")] {
+                let mut t = super::fake::Tab::empty(at + k, &format!("{} {kind}", p.title), 20, 6);
+                t.metadata = mark(id, kind, at + k);
+                b.tabs.push(t);
+            }
+        }
+        // 上がる前に、前のタブで直した
+        let r = row_of(b, "1組 コメント", "無敵");
+        b.tab("1組 コメント").put(r, crate::layout::C_BODY, json!("無敵は次に"));
+    });
     let r = a.ok(&s);
-    assert_eq!(a.plan("p1").members[0].max_hp, None);
-    let said = format!("{r:?}");
-    assert!(said.contains("「MT」") && said.contains("「ST（戦士）」に替") && !said.contains("「ST」のジョブが"), "{said}");
+    assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()), "{r:?}");
+    b.ok(&s);
+    for pc in [&mut a, &mut b] {
+        let bodies: Vec<&str> = pc.plan("p1").comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(bodies, ["無敵は次に", "了解"]);
+        assert_eq!(names(pc.plan("p1")), ["ナイト", "白魔道士", "忍者", "吟遊詩人"]);
+    }
+    let book = s.book();
+    let visible: Vec<&str> = book.tabs.iter().filter(|t| !t.hidden).map(|t| t.title.as_str()).collect();
+    assert_eq!(visible, ["1組", "2組", "日程", "メンバー"]);
+    assert_eq!(book.tabs.iter().filter(|t| t.hidden && t.title.contains("（前の版）")).count(), 6);
+    assert_eq!(people(&s).into_iter().map(|p| p.0).collect::<Vec<_>>(), ["あ", "い", "う"]);
+    a.ok(&s);
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 同期が書いているあいだ（どの要求のあいだでも）に、見出しで選び直し・足し、メンバーのシートを直しても、次の同期で取り込まれる
+#[test]
+fn choices_made_while_writing_survive() {
+    let mut steps = 0;
+    for at in (0..).step_by(7) {
+        let (s, mut a, mut b) = two_groups();
+        a.plan("p1").add_event("足す攻撃", 10.0, DamageType::Magic);
+        a.plan("p1").add_comment(CommentTarget::Time(33.0), "app", "ここ");
+        a.people[0].toggle_job("戦士");
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = count.clone();
+        s.during_batch(move |b| {
+            if n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) != at {
+                return;
+            }
+            let c = head_col(b, "1組", "m2");
+            b.tab("1組").put(0, c, json!("竜騎士"));
+            let c = head_col(b, "1組", "");
+            b.tab("1組").put(0, c, json!("戦士"));
+            let r = row_of(b, "メンバー", "H1");
+            b.tab("メンバー").put(r, R_NAME, json!("学者さん"));
+        });
+        a.ok(&s);
+        a.ok(&s);
+        b.ok(&s);
+        steps = count.load(std::sync::atomic::Ordering::Relaxed);
+        if at >= steps {
+            break;
+        }
+        for pc in [&mut a, &mut b] {
+            assert_eq!(names(pc.plan("p1")), ["ナイト", "白魔道士", "竜騎士", "吟遊詩人", "戦士"], "{at}");
+            assert_eq!((pc.people[2].name.as_str(), pc.people[0].subs.len()), ("学者さん", 1), "{at}");
+        }
+        assert_quiet(&s, [&mut a, &mut b]);
+    }
+    assert!(steps > 30, "{steps}");
 }
 
 /// メモのある行をコピーして時間か名前を直すと、メモも新しい攻撃のものになる。元のメモは残る。
@@ -448,46 +475,6 @@ fn memos_of_a_copied_row_are_kept() {
     }
 }
 
-/// 1人が見出しで交代させ、もう1人がアプリで同じ軽減表を直しても、両方残る
-#[test]
-fn a_swap_and_app_edits_by_two_people_both_survive() {
-    let (s, mut a, mut b) = two_groups();
-    pick(&s, "1組", "m2", "D2 竜騎士");
-    b.plan("p1").add_placement("m1", "whm_temperance", 18.0);
-    b.ok(&s);
-    a.ok(&s);
-    for pc in [&mut a, &mut b] {
-        assert_eq!(names(pc.plan("p1")), ["MT", "H1", "D2", "D3"]);
-        assert_eq!(pc.plan("p1").placements.len(), 1);
-    }
-}
-
-/// 空き枠だけの軽減表でも、見出しが見えていて、人を選べる。人を選んだあとは、メモの列が閉じる
-#[test]
-fn an_empty_seat_can_be_filled_from_the_head() {
-    let s = FakeSheets::default();
-    let mut a = Pc::new("a");
-    let mut p = plan("1層", &G1);
-    let id = p.add_member("空き", None);
-    a.plans.push(("p1".into(), p, None, "p1".into()));
-    a.ok(&s);
-    let mut b = s.book();
-    let c = head_col(&mut b, "1層", &id);
-    assert!(!b.tab("1層").hidden_cols.contains(&c));
-    pick(&s, "1層", &id, "H1 学者");
-    let r = a.ok(&s);
-    assert_eq!(r.plans[0].report.sheet_edits.warnings.len(), 1, "H1 はもういる");
-    s.edit(|b| {
-        let r = b.tab("メンバー").below();
-        b.tab("メンバー").put(r, R_NAME, json!("H2"));
-        b.tab("メンバー").put(r, R_JOB, json!("学者"));
-    });
-    pick(&s, "1層", &id, "H2");
-    a.ok(&s);
-    assert_eq!(seat(a.plan("p1"), 4), ("H2", "SCH"));
-    assert_eq!(shut(&s, "1層").len(), 5);
-}
-
 /// 閉じている（隠れている）メモの列の、枠の ID
 fn shut(s: &FakeSheets, tab: &str) -> Vec<String> {
     let mut b = s.book();
@@ -515,7 +502,7 @@ fn opened_memo_columns_stay_open() {
         t.groups.retain(|g| g.0 != free);
         t.hidden_cols.retain(|c| ![open, free].contains(c));
     });
-    pick(&s, "1組", "m0", "ST 戦士"); // スキルの数が変わり、列が動く
+    pick(&s, "1組", "m0", "戦士"); // スキルの数が変わり、列が動く
     a.plan("p1").add_event("足す攻撃", 90.0, DamageType::Magic);
     for _ in 0..2 {
         a.ok(&s);
@@ -525,10 +512,10 @@ fn opened_memo_columns_stay_open() {
     }
     // 人の作ったほかのグループがあっても、同期できる
     s.edit(|b| b.tab("1組").groups.push((3, 5, true)));
-    pick(&s, "1組", "", "D2");
+    pick(&s, "1組", "", "竜騎士");
     a.ok(&s);
     b.ok(&s);
-    assert_eq!(names(b.plan("p1")), ["ST", "H1", "D1", "D3", "D2"]);
+    assert_eq!(names(b.plan("p1")), ["戦士", "白魔道士", "忍者", "吟遊詩人", "竜騎士"]);
     assert!(s.book().tab("1組").groups.contains(&(3, 5, true)));
 }
 
@@ -577,128 +564,6 @@ fn memo_in(b: &mut Book, tab: &str, row: usize, member: Option<&str>, text: &str
     let t = b.tab(tab);
     let c = t.cells[KEY_ROW].iter().position(|v| *v == key).unwrap();
     t.put(row, c, json!(text));
-}
-
-/// 前の版のシート（軽減表ごとに「軽減表」「コメント」「担当」「メンバー」）から上がる。
-/// 上がる前に前のタブで直したものも取り込み、前のタブは消さずに隠す
-#[test]
-fn a_sheet_from_the_previous_version_is_brought_up_to_date() {
-    let (s, mut a, mut b) = two_groups();
-    let id = a.plan("p1").add_comment(CommentTarget::Member { member: "m0".into(), time: 60.0 }, "MT", "無敵");
-    a.plan("p1").add_reply(&id, "ST", "了解");
-    // 攻撃のない時刻の、1人のメモ
-    a.plan("p1").add_comment(CommentTarget::Member { member: "m0".into(), time: 33.5 }, "MT", "移動");
-    a.ok(&s);
-    b.ok(&s);
-    let plans: Vec<Plan> = ["p1", "p2"].iter().map(|id| a.plan(id).clone()).collect();
-    s.edit(|b| {
-        // 前の版の形に戻す
-        b.tabs.retain(|t| t.title != "_people");
-        let t = b.tab("_members");
-        for col in ["person", "own_job"] {
-            let c = t.cells[0].iter().position(|v| v == col).unwrap();
-            t.resize(false, false, c, c + 1).unwrap();
-        }
-        b.tabs.retain(|t| t.title != "メンバー");
-        let mark = |plan: &str, kind: &str, i: i64| vec![(i, VIEW_META_KEY.to_string(), format!("{plan}|{kind}|4|"))];
-        for (i, (id, p)) in ["p1", "p2"].iter().zip(&plans).enumerate() {
-            let t = b.tab(&p.title);
-            t.title = format!("{} 軽減表", p.title);
-            let keys = t.cells[KEY_ROW].clone();
-            for c in (0..keys.len()).rev().filter(|c| keys[*c].as_str().is_some_and(|k| k.starts_with("memo") || k == ADD_KEY)) {
-                t.resize(false, false, c, c + 1).unwrap();
-            }
-            t.groups.clear();
-            t.metadata.iter_mut().for_each(|m| m.2 = format!("{id}|mitigation|4|"));
-            let at = 5000 + 10 * i as i64;
-            let mut c = old_comments(p);
-            (c.id, c.title, c.metadata) = (at, format!("{} コメント", p.title), mark(id, "comments", at));
-            let mut m = super::fake::Tab::empty(at + 1, &format!("{} メンバー", p.title), 20, 6);
-            to_grid(p).into_iter().enumerate().for_each(|(r, x)| x.into_iter().enumerate().for_each(|(c, v)| m.put(r, c, v)));
-            m.metadata = mark(id, "members", at + 1);
-            let mut d = super::fake::Tab::empty(at + 2, &format!("{} 担当", p.title), 20, 6);
-            d.metadata = mark(id, "duties", at + 2);
-            b.tabs.extend([c, m, d]);
-        }
-        // 上がる前に、前のタブで直した
-        let r = row_of(b, "1組 コメント", "無敵");
-        b.tab("1組 コメント").put(r, crate::layout::C_BODY, json!("無敵は次に"));
-        let r = row_of(b, "2組 メンバー", "ST");
-        b.tab("2組 メンバー").put(r, crate::member_view::M_NAME, json!("サブ"));
-    });
-    let r = a.ok(&s);
-    assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()), "{r:?}");
-    assert!(!r.plans.iter().flat_map(|p| &p.report.notes).any(|n| n.contains("行を戻しました")), "{r:?}");
-    b.ok(&s);
-    for pc in [&mut a, &mut b] {
-        let bodies: Vec<&str> = pc.plan("p1").comments.iter().map(|c| c.body.as_str()).collect();
-        assert_eq!(bodies, ["無敵は次に", "了解", "移動"]);
-        assert_eq!(names(pc.plan("p1")), ["MT", "H1", "D1", "D3"]);
-        assert_eq!(names(pc.plan("p2")), ["サブ", "H2", "D2", "D4"]);
-    }
-    let book = s.book();
-    let visible: Vec<&str> = book.tabs.iter().filter(|t| !t.hidden).map(|t| t.title.as_str()).collect();
-    assert_eq!(visible, ["1組", "2組", "日程", "メンバー"]);
-    assert_eq!(book.tabs.iter().filter(|t| t.hidden && t.title.contains("（前の版）")).count(), 6);
-    assert_eq!(people(&s).len(), 8);
-    assert_eq!(shut(&s, "1組").len(), 4);
-    a.ok(&s);
-    assert_quiet(&s, [&mut a, &mut b]);
-}
-
-/// 同じ人（同じ名前）が2つの軽減表に出ていれば、前の版から上がるときに1人にまとまる。ジョブが違えば、違うまま
-#[test]
-fn the_same_name_in_two_plans_is_one_person() {
-    let s = FakeSheets::default();
-    let mut a = Pc::new("a");
-    let mut g = G1;
-    g[0].1 = "WAR";
-    a.plans.push(("p1".into(), plan("1層", &G1), None, "p1".into()));
-    a.plans.push(("p2".into(), plan("2層", &g), None, "p2".into()));
-    a.ok(&s);
-    assert_eq!(people(&s).len(), 4);
-    assert_eq!((seat(&a.plan("p1").clone(), 0), seat(&a.plan("p2").clone(), 0)), (("MT", "PLD"), ("MT", "WAR")));
-    a.ok(&s);
-    let n = s.batches().len();
-    a.ok(&s);
-    assert_eq!(s.batches().len(), n);
-}
-
-/// 同期が書いているあいだ（どの要求のあいだでも）に、見出しで交代・追加し、メンバーのシートを直しても、次の同期で取り込まれる
-#[test]
-fn choices_made_while_writing_survive() {
-    let mut steps = 0;
-    for at in (0..).step_by(7) {
-        let (s, mut a, mut b) = two_groups();
-        a.plan("p1").add_event("足す攻撃", 10.0, DamageType::Magic);
-        a.plan("p1").add_comment(CommentTarget::Time(33.0), "app", "ここ");
-        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let n = count.clone();
-        s.during_batch(move |b| {
-            if n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) != at {
-                return;
-            }
-            let c = head_col(b, "1組", "m2");
-            b.tab("1組").put(0, c, json!("D2 竜騎士"));
-            let c = head_col(b, "1組", "");
-            b.tab("1組").put(0, c, json!("ST"));
-            let r = row_of(b, "メンバー", "H2");
-            b.tab("メンバー").put(r, R_NAME, json!("学者さん"));
-        });
-        a.ok(&s);
-        a.ok(&s);
-        b.ok(&s);
-        steps = count.load(std::sync::atomic::Ordering::Relaxed);
-        if at >= steps {
-            break;
-        }
-        for pc in [&mut a, &mut b] {
-            assert_eq!(names(pc.plan("p1")), ["MT", "H1", "D2", "D3", "ST"], "{at}");
-            assert_eq!(names(pc.plan("p2")), ["ST", "学者さん", "D2", "D4"], "{at}");
-        }
-        assert_quiet(&s, [&mut a, &mut b]);
-    }
-    assert!(steps > 30, "{steps}");
 }
 
 /// 1人のメモのグループは、保護の警告なしに開ける（グループの列に、保護した範囲を重ねない）

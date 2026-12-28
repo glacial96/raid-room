@@ -166,6 +166,12 @@ impl PlannerView {
             })
             .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Schedule, window, cx)))
             .test_support();
+        let n = self.room.members().len();
+        let members = row("mode-members", Ic::Users, self.mode == Mode::Members)
+            .child(div().flex_1().child("メンバー"))
+            .when(n > 0, |d| d.child(div().text_xs().text_color(text_dim()).child(n.to_string())))
+            .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Members, window, cx)))
+            .test_support();
         let private = self.plans_shown(true);
         let mut plans = div().id("room-plans").flex_1().min_h_0().flex().flex_col().gap_0p5().overflow_y_scroll();
         plans = plans.child(
@@ -204,6 +210,7 @@ impl PlannerView {
             .bg(frame())
             .child(header)
             .child(schedule)
+            .child(members)
             .child(plans)
             .children(self.room_url().map(|url| self.render_invite(url, cx)));
         let log = row("mode-log", Ic::Timer, self.mode == Mode::Log)
@@ -266,6 +273,7 @@ impl PlannerView {
                     .child(item("mode-schedule", Ic::CalendarDays, days, Mode::Schedule, cx))
                     .when(waiting > 0, |d| d.child(dot(warn()))),
             )
+            .child(item("mode-members", Ic::Users, "メンバー".into(), Mode::Members, cx))
             .child(div().flex_1())
             .child(item("mode-log", Ic::Timer, "ログから軽減を見る".into(), Mode::Log, cx))
     }

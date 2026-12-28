@@ -49,6 +49,7 @@ pub(super) fn small_plan() -> Plan {
         logged: None,
     });
     p.add_placement("m1", "rampart", 58.0);
+    p.label_members();
     p
 }
 
@@ -350,8 +351,7 @@ fn member_header_opens_the_member_editor(cx: &mut TestAppContext) {
     click(cx, window, "mhead-m1");
     assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Member("m1".into()));
     frame(cx, window);
-    assert_eq!(view.read_with(cx, |v, cx| v.member_name.input.read(cx).value().to_string()), "MT");
-    // ジョブを戦士に変えると、暗黒騎士のスキルは消えて知らせが出る（タンク共通のランパートは残る）
+    // ジョブを戦士に変えると、暗黒騎士のスキルは外れて知らせが出る（タンク共通のランパートは残る）
     click(cx, window, "job-WAR");
     let (job, n, status) =
         view.read_with(cx, |v, _| (v.plan.member("m1").unwrap().job.clone(), v.plan.placements.len(), v.status.to_string()));
@@ -361,15 +361,10 @@ fn member_header_opens_the_member_editor(cx: &mut TestAppContext) {
     // 並び替え
     click(cx, window, "mem-right");
     assert_eq!(view.read_with(cx, |v, _| v.plan.members[1].id.clone()), "m1");
-    // 名前を変えて確定する
-    cx.update_window(window.into(), |_, window, cx| {
-        view.update(cx, |v, cx| {
-            v.member_name.input.update(cx, |s, cx| s.set_value("タンク1", window, cx));
-            v.commit_member_name(cx);
-        });
-    })
-    .unwrap();
-    assert_eq!(view.read_with(cx, |v, _| v.plan.member("m1").map(|m| m.name.clone())), Some("タンク1".into()));
+    // 元のジョブに戻すと、外れたスキルも戻る
+    frame(cx, window);
+    click(cx, window, "job-DRK");
+    assert_eq!(view.read_with(cx, |v, _| v.plan.placements.len()), 2);
 }
 
 #[gpui_kit::test]
@@ -857,12 +852,12 @@ fn pressing_a_deviation_shows_whose_and_which(cx: &mut TestAppContext) {
     });
 }
 
-/// 「役割名で表示」は、アプリを開き直しても残る
+/// 「ギミックの詠唱も取り込む」は、アプリを開き直しても残る
 #[gpui_kit::test]
 fn import_options_are_remembered(cx: &mut TestAppContext) {
     let (window, view) = open_import(cx, small_plan());
-    click(cx, window, "imp-anon");
-    assert!(view.read_with(cx, |v, _| v.storage.load_ui_settings().import_anonymize));
+    click(cx, window, "imp-casts");
+    assert!(!view.read_with(cx, |v, _| v.storage.load_ui_settings().import_casts));
 }
 
 /// 1晩ぶんの照合は、2回以上ずれた軽減だけを並べ、プランを直すと更新される
@@ -1410,6 +1405,7 @@ fn a_practice_moves_to_a_day_picked_on_the_calendar(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| v.room.set_members(vec![super::people_tests::person("a", "MT", &[])]));
     frame(cx, window);
     assert!(has(cx, window, "mode-schedule"));
     click(cx, window, "mode-schedule");
@@ -1917,18 +1913,17 @@ fn a_comment_draft_stays_with_its_target(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.plan.comments[0].target, raid_room_core::CommentTarget::Event(a.clone())));
 }
 
-/// 部屋に入っていなければ、部屋の名前はない。メンバーの名前を変えると、出欠の名前も変わる
+/// 部屋に入っていなければ、部屋の名前はない。答えにだけある名前も、出欠の列になる
 #[gpui_kit::test]
-fn room_title_and_renaming_members(cx: &mut TestAppContext) {
+fn room_title_and_names_only_in_replies(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     frame(cx, window);
     view.update(cx, |v, cx| {
         assert_eq!(v.room_title(), "", "部屋に入っていない");
         let id = v.room.schedule.add("2030-01-08", "21:00", "", "t");
         v.room.schedule.set_reply(&id, "MT", Some(raid_room_core::Attend::Yes));
-        v.rename_in_schedule("MT", "タンク");
-        assert!(v.room.schedule.sessions[0].replies.contains_key("タンク"));
-        assert_eq!(v.schedule_members(), ["MT", "H1", "タンク"], "答えにだけある名前も列になる");
+        v.room.set_members(vec![super::people_tests::person("a", "H1", &[])]);
+        assert_eq!(v.schedule_members(), ["H1", "MT"]);
         cx.notify();
     });
 }
@@ -2008,7 +2003,6 @@ pub(super) fn plan_report(id: &str, plan: &Plan) -> raid_room_sheets::SyncReport
         notes: Vec::new(),
         schedule: Default::default(),
         sheet_title: String::new(),
-        pending: Vec::new(),
         people: Vec::new(),
     }
 }
@@ -2111,32 +2105,6 @@ fn undo_does_not_revert_what_others_fixed_after_me(cx: &mut TestAppContext) {
             assert_eq!(v.status, super::history::KEPT);
             assert!(!v.sheet_dirty(), "次の同期で、シートの値を書き換えない");
         }
-    });
-}
-
-/// シートで自分の名前が直されても、「自分」は付いてきて、同期を待つあいだに答えた出欠も1人分のまま
-#[gpui_kit::test]
-fn being_renamed_on_the_sheet_keeps_me_and_my_answers(cx: &mut TestAppContext) {
-    use raid_room_core::Attend;
-    let (_, view) = open(cx, small_plan());
-    view.update(cx, |v, cx| {
-        let sent = v.plan.clone();
-        finish_sync(v, &sent, Some(&sent), &sent, &Default::default(), cx);
-        let (old, day) = (sent.members[0].name.clone(), v.room.schedule.add("2090-01-08", "21:00", "", "t"));
-        v.room.schedule.set_reply(&day, &old, Some(Attend::Yes));
-        v.ui.me.insert(v.room_id.clone(), old.clone());
-        let before = v.room.schedule.clone();
-        // 待つあいだに、答えを変えた
-        v.room.schedule.set_reply(&day, &old, Some(Attend::Maybe));
-        let (mut synced, mut schedule) = (sent.clone(), before.clone());
-        synced.members[0].name = "新しい名前".into();
-        schedule.rename_members(&[(old, "新しい名前".into())]);
-        let plan = super::sheets::SentPlan { id: v.plan_id.clone(), plan: sent, had_base: true };
-        let sent = super::sheets::Sent { sheet: "sheet".into(), schedule: before, plans: vec![plan], ..Default::default() };
-        v.room_synced(synced_room(v, &synced, &schedule), sent, cx);
-        assert_eq!(v.my_name(), Some("新しい名前"));
-        let replies: Vec<_> = v.room.schedule.sessions[0].replies.iter().map(|(n, r)| (n.as_str(), r.status)).collect();
-        assert_eq!(replies, [("新しい名前", Attend::Maybe)]);
     });
 }
 
@@ -2261,25 +2229,18 @@ fn choosing_myself_highlights_my_column_and_lists_my_duties(cx: &mut TestAppCont
     assert!(view.read_with(cx, |v, _| v.board.h_off > 0.0), "右の端にある自分の列まで動く");
     click(cx, window, format!("duty-{mine}"));
     assert_eq!(view.read_with(cx, |v, _| v.selection.clone()), Selection::Mine, "押しても一覧は残る");
-    // 名前を変えても自分のまま。選んだことは設定に残り、プランは変わらない
-    cx.update_window(window.into(), |_, window, cx| {
-        view.update(cx, |v, cx| {
-            v.selection = Selection::Member("m8".into());
-            v.sync_name_inputs(window, cx);
-            v.member_name.input.update(cx, |s, cx| s.set_value("D9", window, cx));
-            v.commit_member_name(cx);
-        })
-    })
-    .unwrap();
-    view.read_with(cx, |v, _| {
-        assert_eq!(v.my_member().map(|m| m.name.as_str()), Some("D9"));
-        assert_eq!(v.storage.load_ui_settings().me.values().next().map(String::as_str), Some("D9"));
+    // ジョブを変えても自分のまま。選んだことは設定に残る
+    view.update(cx, |v, cx| {
+        v.set_member_job("m8", "NIN", cx);
+        assert_eq!(v.my_member().map(|m| m.id.as_str()), Some("m8"));
+        assert_eq!(v.storage.load_ui_settings().my_seat.values().next().map(String::as_str), Some("m8"));
+        v.room.set_members(vec![super::people_tests::person("a", "MT", &[])]);
     });
-    // 日程の画面からは、選び直しだけ
+    // 日程の画面では、だれが自分かを選ぶ
     click(cx, window, "mode-schedule");
     click(cx, window, "open-mine");
     frame(cx, window);
-    click(cx, window, "me-m1");
+    click(cx, window, "me-person-0");
     assert_eq!(view.read_with(cx, |v, _| v.my_name().map(str::to_string)), Some("MT".to_string()));
 }
 
@@ -2298,7 +2259,7 @@ fn show_log(cx: &mut TestAppContext, view: &Entity<PlannerView>, against_plan: b
     let fights = ids.iter().map(|id| fight(*id, *id as usize)).collect();
     let listed = raid_room_fflogs::Listed { fights, picked: ids.first().copied(), log: pull };
     let report = raid_room_fflogs::ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight: None };
-    view.update(cx, |v, cx| v.live_fetched(against_plan, (report, false), Ok(listed), cx));
+    view.update(cx, |v, cx| v.live_fetched(against_plan, report, Ok(listed), cx));
 }
 
 /// 「振り返り」は、読むだけの軽減表。予定とのずれを重ね、攻撃のパネルから軽減表へ移って直せる
@@ -2388,10 +2349,10 @@ fn a_missing_fight_in_the_url_is_told(cx: &mut TestAppContext) {
     let listed = |log| raid_room_fflogs::Listed { fights: vec![fight(7, 1)], picked: Some(7), log };
     let report = |fight| raid_room_fflogs::ReportRef { host: "ja.fflogs.com".into(), code: "abc".into(), fight };
     let pull = log_pull(["全体攻撃", "強攻撃"]);
-    view.update(cx, |v, cx| v.live_fetched(false, (report(Some(999)), false), Ok(listed(Some(pull))), cx));
+    view.update(cx, |v, cx| v.live_fetched(false, report(Some(999)), Ok(listed(Some(pull))), cx));
     frame(cx, window);
     assert!(has(cx, window, "live-msg") && has(cx, window, "live-summary"));
-    view.update(cx, |v, cx| v.live_fetched(false, (report(Some(7)), false), Ok(listed(None)), cx));
+    view.update(cx, |v, cx| v.live_fetched(false, report(Some(7)), Ok(listed(None)), cx));
     frame(cx, window);
     assert!(!has(cx, window, "live-msg"));
 }

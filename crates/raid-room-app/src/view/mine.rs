@@ -1,5 +1,9 @@
 //! 「自分」を選んで、自分の列・担当・出欠を目立たせる。その PC だけの設定で、共有しない。docs/specs/mine.md
 
+use raid_room_core::Member;
+use raid_room_core::job::job_named;
+
+use super::jobs::icon_cell;
 use super::*;
 
 /// 「自分」のパネルの状態（だれが自分かは設定 `UiSettings::me` に残る）
@@ -12,36 +16,61 @@ pub(super) struct Mine {
 impl PlannerView {
     /// この部屋で選んだ自分の名前。シートとつなぐ前に選んだものは、つないだあとも使う
     pub(super) fn my_name(&self) -> Option<&str> {
+        self.name_in(&self.room_id)
+    }
+
+    /// 部屋 `room` で選んだ自分の名前
+    pub(super) fn name_in(&self, room: &str) -> Option<&str> {
         let me = &self.ui.me;
-        me.get(&self.room_id).or_else(|| me.get(raid_room_store::LOCAL_ROOM)).map(String::as_str)
+        me.get(room).or_else(|| me.get(raid_room_store::LOCAL_ROOM)).map(String::as_str)
     }
 
-    /// 開いているプランの、自分の枠
-    pub(super) fn my_member(&self) -> Option<&raid_room_core::Member> {
+    /// 開いているプランの、自分の列。選んでいなければ、日程で選んだ「自分」のジョブの列（メイン、サブの順に探す）
+    pub(super) fn my_member(&self) -> Option<&Member> {
+        self.my_seat(&self.plan_id, &self.plan)
+    }
+
+    /// 軽減表 `id`（中身は `plan`）の、自分の列
+    pub(super) fn my_seat<'a>(&self, id: &str, plan: &'a Plan) -> Option<&'a Member> {
+        if let Some(m) = self.ui.my_seat.get(id).and_then(|m| plan.member(m)) {
+            return Some(m);
+        }
         let name = self.my_name()?;
-        self.plan.members.iter().find(|m| m.name == name)
+        let me = self.room.members().iter().find(|p| p.name == name)?;
+        me.jobs().filter_map(|j| job_named(j)).find_map(|job| {
+            let mut seats = plan.members.iter().filter(|m| m.job == job);
+            // 同じジョブが2つあれば、どちらか分からない
+            seats.next().filter(|_| seats.next().is_none())
+        })
     }
 
-    fn is_me(&self, m: &raid_room_core::Member) -> bool {
-        self.my_member().is_some_and(|me| me.id == m.id)
-    }
-
-    fn set_me(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.ui.me.insert(self.room_id.clone(), name.to_string());
+    fn picked(&mut self, cx: &mut Context<Self>) {
         self.mine.picking = false;
         self.save_ui(cx);
-        if self.mode == Mode::Plan {
-            self.scroll_to_me();
-        } else {
-            self.selection = Selection::None;
-        }
         cx.notify();
     }
 
-    /// 枠の名前を変えたとき、自分ならいっしょに変える
-    pub(super) fn rename_me(&mut self, old: &str, new: &str) {
-        if self.my_name() == Some(old) {
-            self.ui.me.insert(self.room_id.clone(), new.to_string());
+    /// 日程の画面で、だれが自分かを選ぶ
+    fn set_me(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.ui.me.insert(self.room_id.clone(), name.to_string());
+        self.selection = Selection::None;
+        self.picked(cx);
+    }
+
+    /// 開いている軽減表で、どの列が自分かを選ぶ
+    fn set_my_seat(&mut self, member: &str, cx: &mut Context<Self>) {
+        // もうない軽減表の分は捨てる
+        self.ui.my_seat.retain(|id, _| self.plan_list.iter().any(|p| p.id == *id));
+        self.ui.my_seat.insert(self.plan_id.clone(), member.to_string());
+        self.picked(cx);
+        self.scroll_to_me();
+    }
+
+    /// 名前が変わった人（前, 今）に自分がいれば、いっしょに変える
+    pub(super) fn rename_me(&mut self, renames: &[(String, String)]) {
+        let new = self.my_name().and_then(|me| renames.iter().find(|r| r.0 == me)).map(|r| r.1.clone());
+        if let Some(new) = new {
+            self.ui.me.insert(self.room_id.clone(), new);
             self.storage.save_ui_settings(&self.ui);
         }
     }
@@ -107,9 +136,10 @@ impl PlannerView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(Icon::new(Ic::User).size(px(16.0)).text_color(member_color(m)))
-                            .child(div().text_base().font_weight(FontWeight::BOLD).child(m.name.clone()))
-                            .child(div().flex_1().text_xs().text_color(member_color(m)).child(m.job_label()))
+                            .child(self.seat_icon(m, 28.0))
+                            .child(
+                                div().flex_1().text_base().font_weight(FontWeight::BOLD).text_color(member_color(m)).child(m.name.clone()),
+                            )
                             .child(icon_btn("mine-change", Ic::Pencil, "自分を選び直す").on_click(cx.listener(|this, _, _, cx| {
                                 this.mine.picking = true;
                                 cx.notify();
@@ -119,43 +149,53 @@ impl PlannerView {
                     .child(self.render_duties(&m.id, true, cx))
                     .into_any_element()
             }
+            _ if self.mode == Mode::Plan => {
+                let on = me.map(|m| m.id.as_str());
+                let seats = self.plan.members.iter().map(|m| {
+                    let id = m.id.clone();
+                    icon_cell(format!("me-{}", m.id), self.seat_icon(m, 28.0).into_any_element(), m.name.clone(), on == Some(m.id.as_str()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_my_seat(&id, cx)))
+                        .test_support()
+                });
+                let list = div().flex().flex_wrap().gap_1().children(seats);
+                ask("自分はどの列ですか", "自分の列が目立つようになります。この PC だけの設定で、ほかの人には伝わりません", list)
+            }
             _ => {
                 let mut list = div().flex().flex_col().gap_0p5();
-                for m in self.plan.members.iter().filter(|m| !m.name.is_empty()) {
-                    let name = m.name.clone();
+                for (i, name) in self.schedule_members().into_iter().enumerate() {
                     list = list.child(
                         div()
-                            .id(ElementId::Name(format!("me-{}", m.id).into()))
+                            .id(ElementId::Name(format!("me-person-{i}").into()))
                             .test_support()
-                            .flex()
-                            .items_center()
-                            .gap_2()
                             .px_1p5()
                             .py_1()
                             .rounded_md()
                             .cursor_pointer()
                             .hover(|d| d.bg(surface_hover()))
-                            .when(self.is_me(m), |d| d.bg(surface()))
-                            .child(div().w(px(3.0)).h(px(14.0)).rounded_sm().bg(member_color(m)))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-                            .child(div().flex_1().text_xs().text_color(text_dim()).child(m.job_label()))
+                            .when(self.my_name() == Some(name.as_str()), |d| d.bg(surface()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name.clone())
                             .on_click(cx.listener(move |this, _, _, cx| this.set_me(&name, cx))),
                     );
                 }
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child("自分はどれですか"))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(text_dim())
-                            .child("軽減表と日程で、自分の列が目立つようになります。この PC だけの設定で、ほかの人には伝わりません"),
-                    )
-                    .child(list)
-                    .into_any_element()
+                ask(
+                    "自分はだれですか",
+                    "日程で、自分の列が目立つようになります。軽減表でも、自分のジョブの列が目立ちます。この PC だけの設定で、ほかの人には伝わりません",
+                    list,
+                )
             }
         }
     }
+}
+
+/// 自分を選んでもらう
+fn ask(title: &'static str, about: &'static str, list: Div) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().text_base().font_weight(FontWeight::BOLD).child(title))
+        .child(div().text_xs().text_color(text_dim()).child(about))
+        .child(list)
+        .into_any_element()
 }

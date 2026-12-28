@@ -5,6 +5,7 @@ use raid_room_core::Plan;
 use raid_room_sheets::{RoomReport, TakenPlan};
 use raid_room_store::{LOCAL_ROOM, PlanMeta, Room, Storage, SyncedState, UiSettings};
 
+use super::people_tests::person;
 use super::sheets::{Sent, SentPlan};
 use super::tests::{click, frame, has, in_room, open, open_with, plan_report, small_plan};
 use super::{Mode, PlannerView, Selection, Startup};
@@ -44,8 +45,7 @@ pub(super) fn synced(v: &mut PlannerView, sheet: &str, plans: Vec<SentPlan>, rep
     let sent = Sent {
         sheet: sheet.into(),
         schedule: v.room.schedule.clone(),
-        names: v.room.names.clone(),
-        left: v.room.left.clone(),
+        people: v.room.members().to_vec(),
         order: v.room.order.clone(),
         plans,
     };
@@ -243,6 +243,8 @@ fn a_private_plan_does_not_touch_the_room(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
     view.update(cx, |v, cx| {
         in_room(v);
+        let people = vec![person("a", "MT", &[]), person("b", "H1", &[])];
+        v.room.set_members(people);
         let day = v.room.schedule.add("2090-01-08", "21:00", "", "t");
         v.room.schedule.set_reply(&day, "MT", Some(raid_room_core::Attend::Yes));
         v.save_room();

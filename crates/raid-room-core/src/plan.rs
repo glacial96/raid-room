@@ -34,7 +34,9 @@ impl DamageType {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Member {
     pub id: String,
-    /// 表示名（キャラ名やMT/STなど）
+    /// 列の呼び名（「忍者」。同じジョブが2つあれば「忍者」「忍者2」）。ジョブと並びから決まる（[`Plan::label_members`]）。
+    /// 軽減表に人の名前は持たない（docs/specs/party-slots.md）
+    #[serde(default)]
     pub name: String,
     /// ジョブの略称（PLD など）。決まっていなければ空
     #[serde(default)]
@@ -45,10 +47,21 @@ pub struct Member {
     /// 最大 HP（FF Logs から取り込んだとき）。HP の判定に使う（docs/specs/hp-check.md）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_hp: Option<u32>,
-    /// 枠に入っている、部屋の人の ID（[`crate::Person::id`]）。まだ部屋にいない人・部屋の外の軽減表なら空。
-    /// 名前が変わったのが、改名（同じ人）か交代（違う人）かは、これで決まる（docs/specs/sheet-sync.md の 5.12）
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub person: String,
+    /// ジョブを変えて外れたスキル。使えるジョブに戻すと、元の場所に戻る
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked: Vec<Parked>,
+}
+
+/// ジョブを変えて外れたスキル1つ
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Parked {
+    pub placement: Placement,
+    /// 結び付いていた攻撃からの秒数（攻撃があとで動いても、一緒に動いたことになる）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f32>,
+    /// そのスキルに付いていたコメント
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<Comment>,
 }
 
 /// ジョブが決まっていない枠のロール
@@ -112,6 +125,11 @@ impl Member {
         crate::job::role_of(&self.job).is_some()
     }
 
+    /// 呼び名のもと。ジョブか、枠のロールか、「空き」
+    pub(crate) fn label(&self) -> &'static str {
+        crate::job::job_name(&self.job).or(self.slot_role.map(SlotRole::label)).unwrap_or("空き")
+    }
+
     /// ジョブの名前。決まっていなければ「タンク（未定）」「空き」
     pub fn job_label(&self) -> String {
         match (crate::job::job_name(&self.job), self.slot_role) {
@@ -122,29 +140,21 @@ impl Member {
     }
 }
 
-/// 新しいプランの枠のひな形（名前とロール）。人数は自由に変えられ、あとから足す・消すこともできる
-pub fn party_template(size: usize) -> Vec<(&'static str, SlotRole)> {
+/// 新しいプランの枠のひな形（ロール）。人数は自由に変えられ、あとから足す・消すこともできる
+pub fn party_template(size: usize) -> Vec<SlotRole> {
+    use SlotRole::{Dps, Healer, Tank};
     match size {
         // ライトパーティ
-        4 => vec![("MT", SlotRole::Tank), ("H1", SlotRole::Healer), ("D1", SlotRole::Dps), ("D2", SlotRole::Dps)],
-        _ => vec![
-            ("MT", SlotRole::Tank),
-            ("ST", SlotRole::Tank),
-            ("H1", SlotRole::Healer),
-            ("H2", SlotRole::Healer),
-            ("D1", SlotRole::Dps),
-            ("D2", SlotRole::Dps),
-            ("D3", SlotRole::Dps),
-            ("D4", SlotRole::Dps),
-        ],
+        4 => vec![Tank, Healer, Dps, Dps],
+        _ => vec![Tank, Tank, Healer, Healer, Dps, Dps, Dps, Dps],
     }
 }
 
 /// 新しい空のプラン（攻撃なし、`size` 人の枠。ジョブは未定でロールだけ）
 pub fn blank_plan(size: usize, game_version: &str) -> Plan {
     let mut plan = Plan { title: "新しい軽減表".into(), game_version: game_version.into(), ..Default::default() };
-    for (name, role) in party_template(size) {
-        plan.add_member(name, Some(role));
+    for role in party_template(size) {
+        plan.add_member(Some(role));
     }
     plan
 }
@@ -367,14 +377,6 @@ impl Plan {
         self.members.iter().find(|m| m.id == id)
     }
 
-    /// `after` で名前が変わった枠（(前の名前, 新しい名前)）。出欠のように名前で結んだものを追いかけるため。
-    /// 同じ名前の枠が2つあったときは、だれのことか決められないので入れない
-    pub fn renames_to(&self, after: &Plan) -> Vec<(String, String)> {
-        let only = |name: &str| self.members.iter().filter(|m| m.name == name).count() == 1;
-        let renamed = |m: &Member| after.member(&m.id).filter(|n| n.name != m.name).map(|n| (m.name.clone(), n.name.clone()));
-        self.members.iter().filter(|m| only(&m.name)).filter_map(renamed).collect()
-    }
-
     pub fn placement(&self, id: &str) -> Option<&Placement> {
         self.placements.iter().find(|p| p.id == id)
     }
@@ -431,102 +433,6 @@ impl Plan {
 
     pub fn event_mut(&mut self, id: &str) -> Option<&mut BossEvent> {
         self.events.iter_mut().find(|e| e.id == id)
-    }
-
-    /// メンバーのジョブを変える（枠のロールは消える）。新しいジョブで使えないスキルの配置は消し、その件数を返す
-    pub fn set_member_job(&mut self, book: &crate::skill::SkillBook, member_id: &str, job: &str) -> usize {
-        let Some(m) = self.members.iter_mut().find(|m| m.id == member_id) else { return 0 };
-        m.job = job.to_string();
-        m.slot_role = None;
-        self.drop_unusable(book, member_id)
-    }
-
-    /// ジョブを未定に戻し、枠のロールだけにする（None なら空き枠）。置けなくなったスキルの配置は消し、その件数を返す
-    pub fn set_member_slot_role(&mut self, book: &crate::skill::SkillBook, member_id: &str, role: Option<SlotRole>) -> usize {
-        let Some(m) = self.members.iter_mut().find(|m| m.id == member_id) else { return 0 };
-        m.job.clear();
-        m.slot_role = role;
-        self.drop_unusable(book, member_id)
-    }
-
-    /// 枠を足す（ロールだけの枠）。足した枠の ID を返す
-    pub fn add_member(&mut self, name: &str, role: Option<SlotRole>) -> String {
-        let id = self.new_id("m");
-        self.members.push(Member { id: id.clone(), name: name.to_string(), slot_role: role, ..Default::default() });
-        id
-    }
-
-    /// 枠を消す。その枠の割り当てとメモも消え、その枠に向けていたスキルは使う人自身に向く。最後の1枠は消さない（消したら true）
-    pub fn remove_member(&mut self, member_id: &str) -> bool {
-        if self.members.len() <= 1 || self.member(member_id).is_none() {
-            return false;
-        }
-        let placements: Vec<String> = self.placements.iter().filter(|p| p.member_id == member_id).map(|p| p.id.clone()).collect();
-        for id in placements {
-            self.remove_placement(&id);
-        }
-        self.comments.retain(|c| !matches!(&c.target, CommentTarget::Member { member, .. } if member == member_id));
-        self.fix_replies();
-        self.members.retain(|m| m.id != member_id);
-        self.clear_missing_targets();
-        true
-    }
-
-    /// 枠 `from` の割り当て・メモ・対象を枠 `to` に移して、`from` を消す（同じ人の枠が2つできたとき）。
-    /// `to` のジョブで使えないスキルは外れ、その件数を返す
-    pub fn fold_member(&mut self, book: &crate::skill::SkillBook, from: &str, to: &str) -> usize {
-        self.replace_member_ids(&|id| (id == from).then(|| to.to_string()));
-        self.members.retain(|m| m.id != from);
-        self.drop_unusable(book, to)
-    }
-
-    /// 枠の ID を指しているところを直す（枠そのものは変えない）
-    pub(crate) fn replace_member_ids(&mut self, new: &dyn Fn(&str) -> Option<String>) {
-        let Plan { events, placements, comments, .. } = self;
-        let refs = (placements.iter_mut().flat_map(|p| std::iter::once(&mut p.member_id).chain(&mut p.target)))
-            .chain(events.iter_mut().flat_map(|e| &mut e.takers))
-            .chain(comments.iter_mut().filter_map(|c| match &mut c.target {
-                CommentTarget::Member { member, .. } => Some(member),
-                _ => None,
-            }));
-        for r in refs {
-            if let Some(id) = new(r) {
-                *r = id;
-            }
-        }
-        for e in events {
-            let mut seen = HashSet::new();
-            e.takers.retain(|t| seen.insert(t.clone()));
-        }
-    }
-
-    /// いない枠に向いているスキルを、使う人自身に向ける（シートは、いない人を対象に書けない）
-    pub fn clear_missing_targets(&mut self) {
-        let Plan { members, placements, .. } = self;
-        for p in placements {
-            p.target.take_if(|t| members.iter().all(|m| m.id != *t));
-        }
-    }
-
-    /// その枠で置けなくなったスキルの配置を消し、件数を返す
-    fn drop_unusable(&mut self, book: &crate::skill::SkillBook, member_id: &str) -> usize {
-        let Some(m) = self.member(member_id) else { return 0 };
-        let usable: Vec<String> = book.for_member(m).iter().map(|s| s.id.clone()).collect();
-        let removed: Vec<String> =
-            self.placements.iter().filter(|p| p.member_id == member_id && !usable.contains(&p.skill_id)).map(|p| p.id.clone()).collect();
-        for id in &removed {
-            self.remove_placement(id);
-        }
-        removed.len()
-    }
-
-    /// メンバーの並び順を動かす（delta = -1 で左へ、+1 で右へ）
-    pub fn move_member(&mut self, member_id: &str, delta: i32) {
-        let Some(i) = self.members.iter().position(|m| m.id == member_id) else { return };
-        let j = i as i32 + delta;
-        if j >= 0 && (j as usize) < self.members.len() {
-            self.members.swap(i, j as usize);
-        }
     }
 
     /// 攻撃を足す（時刻順に並べ直す）
@@ -714,6 +620,7 @@ impl Plan {
         let mut plan: Self = serde_json::from_value(v)?;
         plan.link_overlapped(unlinked.iter().map(String::as_str));
         plan.migrate(version);
+        plan.label_members();
         Ok(plan)
     }
 
@@ -786,20 +693,53 @@ mod tests {
     }
 
     #[test]
-    fn changing_a_job_removes_unusable_skills() {
+    fn changing_a_job_parks_unusable_skills() {
         let book = crate::skill::SkillBook::bundled();
         let mut p = Plan::default();
-        p.members.push(Member::with_job("m1", "MT", "DRK"));
-        p.members.push(Member::with_job("m2", "ST", "PLD"));
+        p.members.push(Member::with_job("m1", "", "DRK"));
+        p.members.push(Member::with_job("m2", "", "PLD"));
+        let e = p.add_event("攻撃", 21.0, DamageType::Magic);
         p.add_placement("m1", "rampart", 10.0); // タンク共通: 残る
-        p.add_placement("m1", "drk_vigil", 20.0); // 暗黒騎士だけ: 消える
+        let vigil = p.add_placement("m1", "drk_vigil", 20.0); // 暗黒騎士だけ: 外れる
+        assert_eq!(p.placement(&vigil).unwrap().event.as_ref(), Some(&e));
+        p.add_comment(CommentTarget::Placement(vigil.clone()), "あ", "早めに");
         assert_eq!(p.set_member_job(&book, "m1", "WAR"), 1);
-        assert_eq!(p.placements.len(), 1);
+        assert_eq!((p.placements.len(), p.comments.len()), (1, 0));
         assert_eq!(p.member("m1").unwrap().job, "WAR");
+        // 保存しても忘れない。戻すと、動かした攻撃に付いて元の場所に戻る
+        let mut p = Plan::from_json(&p.to_json()).unwrap();
+        p.event_mut(&e).unwrap().time = 31.0;
+        assert_eq!(p.set_member_job(&book, "m1", "GNB"), 0);
+        assert_eq!(p.placements.len(), 1);
+        assert_eq!(p.set_member_job(&book, "m1", "DRK"), 0);
+        assert_eq!((p.placement(&vigil).unwrap().time, p.comments.len()), (30.0, 1));
+        assert!(p.member("m1").unwrap().parked.is_empty());
+        // 結び付いていた攻撃がなくなっていれば、時刻のまま
+        p.set_member_job(&book, "m1", "WAR");
+        p.remove_event(&e);
+        p.set_member_job(&book, "m1", "DRK");
+        assert_eq!((p.placement(&vigil).unwrap().time, &p.placement(&vigil).unwrap().event), (30.0, &None));
         p.move_member("m1", 1);
         assert_eq!(p.members[1].id, "m1");
         p.move_member("m1", 1); // 右端より先へは動かない
         assert_eq!(p.members[1].id, "m1");
+    }
+
+    #[test]
+    fn seats_are_called_by_their_job() {
+        let book = crate::skill::SkillBook::bundled();
+        let mut p = blank_plan(4, "7.5");
+        let names = |p: &Plan| p.members.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&p), ["タンク", "ヒーラー", "DPS", "DPS2"]);
+        let ids: Vec<String> = p.members.iter().map(|m| m.id.clone()).collect();
+        p.set_member_job(&book, &ids[2], "NIN");
+        p.set_member_job(&book, &ids[3], "NIN");
+        assert_eq!(names(&p), ["タンク", "ヒーラー", "忍者", "忍者2"]);
+        p.remove_member(&ids[2]);
+        assert_eq!(names(&p), ["タンク", "ヒーラー", "忍者"]);
+        // 前に付けた人の名前は、読んだときにジョブになる
+        let old = r#"{"title":"","members":[{"id":"m1","name":"だれか","job":"PLD"}],"phases":[],"events":[],"placements":[]}"#;
+        assert_eq!(names(&Plan::from_json(old).unwrap()), ["ナイト"]);
     }
 
     #[test]
@@ -850,12 +790,12 @@ mod tests {
         let book = crate::skill::SkillBook::bundled();
         // ひな形: 8人・4人
         assert_eq!(party_template(8).len(), 8);
-        assert_eq!(party_template(4).iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["MT", "H1", "D1", "D2"]);
+        assert_eq!(party_template(4).len(), 4);
         let mut p = Plan::default();
-        let mt = p.add_member("MT", Some(SlotRole::Tank));
-        let d1 = p.add_member("D1", Some(SlotRole::Dps));
-        let caster = p.add_member("D3", Some(SlotRole::Caster));
-        let empty = p.add_member("D4", None);
+        let mt = p.add_member(Some(SlotRole::Tank));
+        let d1 = p.add_member(Some(SlotRole::Dps));
+        let caster = p.add_member(Some(SlotRole::Caster));
+        let empty = p.add_member(None);
         let m = |p: &Plan, id: &str| p.member(id).unwrap().clone();
         // 置けるスキル: タンクの枠はロールアクション、DPS（どれでも）・空き枠はなし
         let tank_skills: Vec<_> = book.for_member(&m(&p, &mt)).iter().map(|s| s.id.clone()).collect();

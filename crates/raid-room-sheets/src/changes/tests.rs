@@ -76,7 +76,7 @@ fn every_field_that_changes_is_told() {
             check(key, &|out, v| out[key] = v);
         }
         for (i, item) in v.as_array().into_iter().flatten().enumerate() {
-            for field in item.as_object().unwrap().keys().filter(|f| !SILENT.contains(&f.as_str())) {
+            for field in item.as_object().unwrap().keys().filter(|f| !SILENT.contains(&f.as_str()) && (key != "members" || *f != "name")) {
                 check(&format!("{key}.{field}"), &|out, v| out[key][i][field] = v);
             }
         }
@@ -162,7 +162,7 @@ fn things_lost_with_a_member_are_counted() {
     let mut c = a.clone();
     c.members[0].job = "WAR".into();
     c.placements.retain(|p| p.skill_id == "reprisal");
-    assert_eq!(texts(&a, &c), ["ジョブ MT ナイト → 戦士 使えない軽減 1件は削除"]);
+    assert_eq!(texts(&a, &c), ["ジョブ ナイト → 戦士 使えない軽減 1件は外れた"]);
 }
 
 /// ID だけが付け直されたものは、変わったことにしない
@@ -206,7 +206,7 @@ fn days_and_answers_are_told() {
 
 #[test]
 fn people_outside_the_plans_are_told() {
-    let p = |id: &str, name: &str, job: &str| Person { id: id.into(), name: name.into(), job: job.into() };
+    let p = |id: &str, name: &str, job: &str| Person { id: id.into(), name: name.into(), job: job.into(), subs: Vec::new() };
     let (a, b) = ([p("1", "MT", "ナイト"), p("2", "D1", "侍")], [p("1", "ST", "戦士"), p("3", "D2", "竜騎士")]);
     let texts: Vec<String> = people_changes(&a, &b).iter().map(Change::text).collect();
     assert_eq!(texts, ["名前 MT → ST", "ジョブ ST ナイト → 戦士", "削除 D1", "追加 D2 竜騎士"]);

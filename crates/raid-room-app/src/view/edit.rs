@@ -63,6 +63,7 @@ impl PlannerView {
         match self.mode {
             Mode::Plan => self.undo(cx),
             Mode::Schedule => self.undo_schedule(cx),
+            Mode::Members => self.undo_people(cx),
             Mode::Start | Mode::Review | Mode::Log => {}
         }
     }
@@ -71,6 +72,7 @@ impl PlannerView {
         match self.mode {
             Mode::Plan => self.redo(cx),
             Mode::Schedule => self.redo_schedule(cx),
+            Mode::Members => self.redo_people(cx),
             Mode::Start | Mode::Review | Mode::Log => {}
         }
     }
@@ -81,19 +83,18 @@ impl PlannerView {
             // 戻したのに「差し替えました」が残らないように
             self.import_msg = None;
         }
-        self.go_to(step, false, cx);
+        self.go_to(step, cx);
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
         let step = self.history.redo(&self.plan);
-        self.go_to(step, true, cx);
+        self.go_to(step, cx);
     }
 
     /// 元に戻す・やり直しの先のプランにする
-    fn go_to(&mut self, moved: Option<history::Moved>, redo: bool, cx: &mut Context<Self>) {
+    fn go_to(&mut self, moved: Option<history::Moved>, cx: &mut Context<Self>) {
         let Some(history::Moved { plan, blocked }) = moved else { return };
-        let before = std::mem::replace(&mut self.plan, plan);
-        self.people_moved(&before, redo);
+        self.plan = plan;
         self.board.lanes.clear();
         self.names_stale();
         if self.persist(cx) && blocked {
@@ -166,6 +167,7 @@ impl PlannerView {
             | Selection::Sheets
             | Selection::Patch
             | Selection::Mine
+            | Selection::Person(_)
             | Selection::NewSessions
             | Selection::Session(_)
             | Selection::LogEvent(_)
@@ -243,46 +245,20 @@ impl PlannerView {
         }
     }
 
-    /// メンバーの名前の入力を確定する
-    pub(super) fn commit_member_name(&mut self, cx: &mut Context<Self>) {
-        let Some((id, name)) = self.member_name.edit(cx) else { return };
-        self.member_name.committed(name.clone());
-        self.name_seat(&id, name, cx);
-    }
-
     /// ジョブを未定に戻す（ロールだけの枠か、空き枠にする）
     pub(super) fn set_member_slot_role(&mut self, member_id: &str, role: Option<raid_room_core::SlotRole>, cx: &mut Context<Self>) {
         let removed = self.plan.set_member_slot_role(&self.book, member_id, role);
         self.board.lanes.clear();
         self.changed(cx);
         if removed > 0 {
-            self.status = format!("ジョブを未定にしたので、置けなくなったスキルを {removed} 件消しました（元に戻すで戻せます）").into();
+            self.status =
+                format!("ジョブを未定にしたので、置けなくなったスキル {removed} 件を外しました（元のジョブに戻すと戻ります）").into();
         }
     }
 
-    /// 枠に入る人を、部屋のほかのメンバーに替える（ジョブもその人のふだんのもの）。使えなくなったスキルを消したら知らせる
-    pub(super) fn replace_member(&mut self, member_id: &str, person: &raid_room_core::Person, cx: &mut Context<Self>) {
-        self.commit_inputs(cx);
-        self.catch_up();
-        let mut seat = person.seat();
-        // 一覧を開いているあいだに、ほかのウィンドウで名前が直された
-        if let Some(p) = self.shown_people().into_iter().find(|p| !p.id.is_empty() && p.id == seat.person) {
-            seat.name = p.name;
-        }
-        self.plan.change_person(member_id, &seat.person, &seat.name);
-        self.person_joins(|id| id == seat.person);
-        self.names_stale();
-        if seat.job.is_empty() {
-            self.set_member_slot_role(member_id, seat.slot_role, cx);
-        } else {
-            self.set_member_job(member_id, &seat.job, cx);
-        }
-    }
-
-    /// 枠を足す（選んでいる枠のすぐ右に、空き枠を）。足した枠を選ぶ
+    /// 列を足す（選んでいる列のすぐ右に、空きの列を）。足した列を選ぶ
     pub(super) fn add_member_after(&mut self, member_id: &str, cx: &mut Context<Self>) {
-        let n = self.plan.members.len() + 1;
-        let id = self.plan.add_member(&format!("枠{n}"), None);
+        let id = self.plan.add_member(None);
         if let Some(i) = self.plan.members.iter().position(|m| m.id == member_id) {
             let m = self.plan.members.pop().expect("added");
             self.plan.members.insert(i + 1, m);
@@ -292,17 +268,13 @@ impl PlannerView {
         self.changed(cx);
     }
 
-    /// 枠を消す（割り当てとメモも消える。元に戻すで戻せる）
+    /// 列を消す（割り当てとメモも消える。元に戻すで戻せる）
     pub(super) fn remove_member(&mut self, member_id: &str, cx: &mut Context<Self>) {
-        self.catch_up();
         let n = self.plan.placements.iter().filter(|p| p.member_id == member_id).count();
         let aimed = self.plan.placements.iter().filter(|p| p.member_id != member_id && p.target.as_deref() == Some(member_id)).count();
         let before = self.plan.clone();
         if !self.plan.remove_member(member_id) {
             return;
-        }
-        if let Some(m) = before.member(member_id) {
-            self.person_leaves(&m.person);
         }
         let notes = before.comments.len() - self.plan.comments.len();
         let retake = self.retake_note(&before);
@@ -312,10 +284,10 @@ impl PlannerView {
         self.changed(cx);
         let gone = [("割り当て", n), ("コメント", notes)].into_iter().filter(|x| x.1 > 0).map(|(what, n)| format!("{what} {n} 件"));
         let gone = Some(gone.collect::<Vec<_>>().join("と")).filter(|x| !x.is_empty()).map(|x| format!("{x}も消えました"));
-        let turned = (aimed > 0).then(|| format!("この枠に向けたスキル {aimed} 件は対象が外れました"));
+        let turned = (aimed > 0).then(|| format!("この列に向けたスキル {aimed} 件は対象が外れました"));
         let more: Vec<String> = gone.into_iter().chain(turned).chain(retake).collect();
         if !more.is_empty() {
-            self.status = format!("枠を消しました（{}。元に戻すで戻せます）", more.join("。")).into();
+            self.status = format!("列を消しました（{}。元に戻すで戻せます）", more.join("。")).into();
         }
     }
 
@@ -325,10 +297,10 @@ impl PlannerView {
         let retake = self.retake_note(&before);
         self.board.lanes.clear();
         self.changed(cx);
-        let gone = (removed > 0).then(|| format!("使えなくなったスキルを {removed} 件消しました"));
+        let gone = (removed > 0).then(|| format!("使えないスキル {removed} 件を外しました（元のジョブに戻すと戻ります）"));
         let more: Vec<String> = gone.into_iter().chain(retake).collect();
         if !more.is_empty() {
-            self.status = format!("ジョブを変えたので、{}（元に戻すで戻せます）", more.join("。")).into();
+            self.status = format!("ジョブを変えたので、{}", more.join("。")).into();
         }
     }
 
@@ -348,18 +320,12 @@ impl PlannerView {
             let name = self.plan.event(&id).map(|e| e.name.clone()).unwrap_or_default();
             self.event_name.bind(id, name, window, cx);
         }
-        if let Selection::Member(id) = self.selection.clone()
-            && !self.member_name.is_bound_to(&id)
-        {
-            self.commit_member_name(cx);
-            let name = self.plan.member(&id).map(|m| m.name.clone()).unwrap_or_default();
-            self.member_name.bind(id, name, window, cx);
-        }
         if self.nudge.as_ref().is_some_and(|n| self.selection != Selection::Placement(n.id.clone())) {
             self.nudge = None;
         }
         self.sync_time_input(window, cx);
         self.sync_session_inputs(window, cx);
+        self.sync_person_input(window, cx);
         self.sync_comment_draft(window, cx);
         if !self.room_name.is_bound_to(&self.room_id.clone()) {
             self.commit_room_name(cx);
@@ -380,6 +346,7 @@ impl PlannerView {
             Selection::Placement(id) => self.plan.placement(id).is_some(),
             Selection::Event(id) => self.plan.event(id).is_some(),
             Selection::Session(id) => self.room.schedule.get(id).is_some(),
+            Selection::Person(id) => self.room.members().iter().any(|p| p.id == *id),
             Selection::LogEvent(id) => self.shown_log().is_some_and(|l| l.view.plan.event(id).is_some()),
             Selection::LogUse(id) => self.shown_log().is_some_and(|l| l.view.plan.placement(id).is_some()),
             _ => true,
@@ -393,7 +360,7 @@ impl PlannerView {
     pub(super) fn names_stale(&mut self) {
         self.event_name.mark_stale();
         self.time_input.mark_stale();
-        self.member_name.mark_stale();
+        self.members.stale();
         self.plan_title.mark_stale();
         self.days.inputs_stale();
     }

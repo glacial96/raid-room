@@ -1,9 +1,11 @@
 //! 同期で変わったものの一覧の、集め方と画面のテスト
 
 use gpui_kit::TestAppContext;
-use raid_room_core::{Attend, Person, Plan, Schedule};
+use raid_room_core::{Attend, Plan, Schedule};
+
 use raid_room_sheets::{RoomReport, TakenPlan};
 
+use super::people_tests::person;
 use super::room_tests::synced;
 use super::sheets::SentPlan;
 use super::tests::{click, finish_sync, frame, has, in_room, open, plan_report, small_plan};
@@ -37,8 +39,8 @@ fn what_others_changed_is_listed(cx: &mut TestAppContext) {
         finish_sync(v, &sent, Some(&base), &there, &days, cx);
         let told = told(v);
         let has = |place: &str, text: &str| told.iter().any(|t| t.0 == place && t.1.starts_with(text));
-        assert!(has("テスト", "時刻") && has("テスト", "追加 MT ランパート 1:40"), "{told:?}");
-        assert!(has("テスト", "追加 H1 テンパランス 1:50") && has("日程", "出欠 H1"), "{told:?}");
+        assert!(has("テスト", "時刻") && has("テスト", "追加 暗黒騎士 ランパート 1:40"), "{told:?}");
+        assert!(has("テスト", "追加 白魔道士 テンパランス 1:50") && has("日程", "出欠 H1"), "{told:?}");
         assert!(told.iter().all(|t| !t.1.contains("自分の直し")), "{told:?}");
         assert!(v.sheets.unread && v.status.contains("変わりました"), "{}", v.status);
         assert_eq!(v.sheets.msg.as_deref(), Some("同期しました。"));
@@ -84,30 +86,23 @@ fn a_long_list_is_folded(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "news-all"));
 }
 
-/// 部屋の名前・メンバー・ほかの人が足した軽減表も出る。部屋で1つのメンバーの変更は、軽減表がいくつあっても1行
+/// 部屋の名前・メンバー・ほかの人が足した軽減表も出る
 #[gpui_kit::test]
 fn room_wide_changes_are_listed_once(cx: &mut TestAppContext) {
     let (_, view) = open(cx, small_plan());
-    let person = |id: &str, name: &str, job: &str| Person { id: id.into(), name: name.into(), job: job.into() };
     view.update(cx, |v, cx| {
         in_room(v);
-        (v.plan.members[0].person, v.plan.members[1].person) = ("1".into(), "2".into());
         let mut second = Plan { title: "2層".into(), ..v.plan.clone() };
         second.id_salt = "x".into();
         v.storage.save_plan_file("b", &second).unwrap();
-        v.room.people = vec![person("1", "MT", "暗黒騎士"), person("2", "H1", "白魔道士")];
+        v.room.people = vec![person("1", "MT", &["暗黒騎士"]), person("2", "H1", &["白魔道士"])];
         let sent = [(v.plan_id.clone(), v.plan.clone()), ("b".into(), second.clone())];
-        let after = |p: &Plan| {
-            let mut p = p.clone();
-            p.members[0].name = "ST".into();
-            p
-        };
-        let plans = sent.iter().map(|(id, p)| TakenPlan { key: Some(id.clone()), report: plan_report(id, &after(p)) });
-        let new = TakenPlan { key: None, report: plan_report("c", &Plan { title: "3層".into(), ..after(&second) }) };
+        let plans = sent.iter().map(|(id, p)| TakenPlan { key: Some(id.clone()), report: plan_report(id, p) });
+        let new = TakenPlan { key: None, report: plan_report("c", &Plan { title: "3層".into(), ..second.clone() }) };
         let report = RoomReport {
             title: "木曜固定".into(),
             plans: plans.chain([new]).collect(),
-            people: Some(vec![person("1", "ST", "暗黒騎士"), person("2", "H1", "白魔道士"), person("3", "D1", "侍")]),
+            people: Some(vec![person("1", "ST", &["暗黒騎士"]), person("2", "H1", &["白魔道士"]), person("3", "D1", &["侍"])]),
             ..Default::default()
         };
         let sent: Vec<SentPlan> = sent.into_iter().map(|(id, plan)| SentPlan { id, plan, had_base: true }).collect();
@@ -122,33 +117,17 @@ fn room_wide_changes_are_listed_once(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn my_own_renames_are_not_news(cx: &mut TestAppContext) {
     let (_, view) = open(cx, small_plan());
-    let person = |name: &str| Person { id: "1".into(), name: name.into(), job: "暗黒騎士".into() };
     view.update(cx, |v, cx| {
         in_room(v);
-        v.plan.members[0].person = "1".into();
-        let second = Plan { title: "2層".into(), ..v.plan.clone() };
-        v.storage.save_plan_file("b", &second).unwrap();
-        v.room.people = vec![person("MT")];
-        // アプリで、MT を ST に、部屋の名前も直した
-        v.room.names.insert("1".into(), "ST".into());
+        v.storage.save_plan_file("b", &Plan { title: "2層".into(), ..v.plan.clone() }).unwrap();
+        v.room.people = vec![person("1", "MT", &["暗黒騎士"])];
+        v.edit_people(cx, |list| list[0].name = "ST".into());
         v.room.new_title = Some("木曜固定".into());
-        v.plan.members[0].name = "ST".into();
-        let renamed = |p: &Plan| {
-            let mut p = p.clone();
-            p.members[0].name = "ST".into();
-            p
-        };
-        let sent = vec![
-            SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true },
-            SentPlan { id: "b".into(), plan: second.clone(), had_base: true },
-        ];
+        let sent = vec![SentPlan { id: v.plan_id.clone(), plan: v.plan.clone(), had_base: true }];
         let report = RoomReport {
             title: "木曜固定".into(),
-            plans: vec![
-                TakenPlan { key: Some(v.plan_id.clone()), report: plan_report("a", &v.plan) },
-                TakenPlan { key: Some("b".into()), report: plan_report("b", &renamed(&second)) },
-            ],
-            people: Some(vec![person("ST")]),
+            plans: vec![TakenPlan { key: Some(v.plan_id.clone()), report: plan_report("a", &v.plan) }],
+            people: Some(vec![person("1", "ST", &["暗黒騎士"])]),
             ..Default::default()
         };
         synced(v, "sheet", sent, report, cx);
@@ -157,7 +136,7 @@ fn my_own_renames_are_not_news(cx: &mut TestAppContext) {
     });
 }
 
-/// 2つの軽減表で同じ攻撃が動いても、軽減表ごとに出る（メンバーのことにしない）
+/// 2つの軽減表で同じ攻撃が動いても、軽減表ごとに出る
 #[gpui_kit::test]
 fn the_same_attack_in_two_plans_stays_with_each(cx: &mut TestAppContext) {
     let (_, view) = open(cx, small_plan());

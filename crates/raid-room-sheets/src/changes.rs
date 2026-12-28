@@ -28,8 +28,6 @@ pub struct Change {
     pub skill: Option<String>,
     /// 関わる人の名前（「自分に関わるもの」を先に出すため）
     pub who: Vec<String>,
-    /// 部屋の人のこと（名前・ジョブなど）。どの軽減表でも同じなら、1つにまとめてよい
-    pub member: bool,
 }
 
 impl Change {
@@ -66,8 +64,8 @@ impl Change {
 const ADDED: &str = "追加";
 const REMOVED: &str = "削除";
 const MOVED: &str = "移動";
-/// 変わっても出さない項目: 見た目に表れない ID と、ログから取り込んだときの値の控え（人が書いたものではない）
-const SILENT: [&str; 3] = ["id", "person", "logged"];
+/// 変わっても出さない項目: 見た目に表れない ID と、ログから取り込んだときの値の控え（人が書いたものではない）、ジョブを変えて外れたスキル
+const SILENT: [&str; 3] = ["id", "logged", "parked"];
 /// 時刻を同じとみなす幅
 const EPS: f32 = 0.05;
 
@@ -89,7 +87,7 @@ pub fn plan_changes(before: &Plan, after: &Plan, book: &SkillBook) -> Vec<Change
     let before = &with_ids_of(before, after);
     let cx = Diff { before, after, book };
     let mut out = cx.plan();
-    out.extend(cx.members().into_iter().map(|c| Change { member: true, ..c }));
+    out.extend(cx.members());
     out.extend(cx.phases());
     let (placements, along) = cx.placements();
     out.extend(cx.events(&along));
@@ -253,26 +251,21 @@ impl Diff<'_> {
                 continue;
             };
             let row = |what: &str| Change::new(what, &now.name).who(self.names(&m.id));
-            if m.name != now.name {
-                // 枠の人が替わったのは、名前を直したのとは違う
-                let other = !m.person.is_empty() && !now.person.is_empty() && m.person != now.person;
-                out.push(Change { subject: String::new(), ..row(if other { "交代" } else { "名前" }) }.values(&m.name, &now.name));
-            }
             if (&m.job, m.slot_role) != (&now.job, now.slot_role) {
                 let lost = self.before.placements.iter().filter(|p| self.lost_by_job(p)).filter(|p| p.member_id == m.id).count();
-                let detail = if lost > 0 { format!("使えない軽減 {lost}件は削除") } else { String::new() };
-                out.push(row("ジョブ").values(m.job_label(), now.job_label()).detail(detail));
+                let detail = if lost > 0 { format!("使えない軽減 {lost}件は外れた") } else { String::new() };
+                out.push(Change { subject: String::new(), ..row("ジョブ") }.values(m.job_label(), now.job_label()).detail(detail));
             }
             out.extend(self.rest(json(m), json(now), &["name", "job", "slot_role"], &row("")));
         }
         for m in self.after.members.iter().filter(|m| self.before.member(&m.id).is_none()) {
-            out.push(Change::new(ADDED, &m.name).detail(m.job_label()).who([m.name.clone()]));
+            out.push(Change::new(ADDED, &m.name).who([m.name.clone()]));
         }
         let order = |p: &Plan, other: &Plan| -> Vec<String> {
             p.members.iter().map(|m| m.id.clone()).filter(|id| other.member(id).is_some()).collect()
         };
         if order(self.before, self.after) != order(self.after, self.before) {
-            out.push(Change::new("並び順", "メンバー"));
+            out.push(Change::new("並び順", "列"));
         }
         out
     }
@@ -598,13 +591,14 @@ pub fn schedule_changes(before: &Schedule, after: &Schedule) -> Vec<Change> {
     out
 }
 
-/// 部屋のメンバーの前と後を比べる（軽減表に入っていない人も分かるように）
+/// 部屋のメンバーの前と後を比べる
 pub fn people_changes(before: &[Person], after: &[Person]) -> Vec<Change> {
     let find = |list: &[Person], p: &Person| {
         list.iter().find(|x| if p.id.is_empty() || x.id.is_empty() { x.name == p.name } else { x.id == p.id }).cloned()
     };
+    let jobs = |p: &Person| p.jobs().cloned().collect::<Vec<_>>().join("・");
     let mut out = Vec::new();
-    for p in before.iter().filter(|p| !p.is_blank()) {
+    for p in before {
         let Some(now) = find(after, p) else {
             out.push(Change::new(REMOVED, &p.name).who([p.name.clone()]));
             continue;
@@ -613,14 +607,13 @@ pub fn people_changes(before: &[Person], after: &[Person]) -> Vec<Change> {
         if p.name != now.name {
             out.push(Change::new("名前", "").values(&p.name, &now.name).who(who()));
         }
-        if p.job != now.job {
-            out.push(Change::new("ジョブ", &now.name).values(&p.job, &now.job).who(who()));
+        if jobs(p) != jobs(&now) {
+            out.push(Change::new("ジョブ", &now.name).values(or_none(&jobs(p)), or_none(&jobs(&now))).who(who()));
         }
     }
-    for p in after.iter().filter(|p| !p.is_blank() && find(before, p).is_none()) {
-        out.push(Change::new(ADDED, &p.name).detail(&p.job).who([p.name.clone()]));
+    for p in after.iter().filter(|p| find(before, p).is_none()) {
+        out.push(Change::new(ADDED, &p.name).detail(jobs(p)).who([p.name.clone()]));
     }
-    out.iter_mut().for_each(|c| c.member = true);
     out
 }
 

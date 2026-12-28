@@ -3,7 +3,7 @@
 use raid_room_core::{Attend, DamageType, Member};
 
 use super::fake::{Book, FakeSheets, run};
-use super::people_tests::{YELLOW, bg, mine, row_of, sort_visible};
+use super::people_tests::{YELLOW, bg, mine, row_of};
 use super::*;
 use crate::layout::{COL_MEMO, COL_TIME, note_key};
 use crate::roster::R_NAME;
@@ -17,7 +17,8 @@ pub(super) struct App {
     base: Option<Plan>,
     pub(super) schedule: Schedule,
     schedule_base: Option<Schedule>,
-    people: Vec<Person>,
+    pub(super) people: Vec<Person>,
+    people_base: Vec<Person>,
 }
 
 impl App {
@@ -34,9 +35,7 @@ impl App {
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
             people: &self.people,
-            shown: &self.people,
-            known: &self.people,
-            leavers: &[],
+            people_base: &self.people_base,
         };
         run(sync(&s.sheets(), &SkillLibrary::bundled(), &req))
     }
@@ -46,7 +45,7 @@ impl App {
             Ok(SyncOutcome::Done(r)) => {
                 (self.plan, self.base) = (r.plan.clone(), Some(r.plan.clone()));
                 (self.schedule, self.schedule_base) = (r.schedule.clone(), Some(r.schedule.clone()));
-                self.people = r.people.clone();
+                (self.people, self.people_base) = (r.people.clone(), r.people.clone());
                 *r
             }
             o => panic!("{o:?}"),
@@ -54,18 +53,23 @@ impl App {
     }
 }
 
+fn two_people() -> Vec<Person> {
+    let person = |id: &str, name: &str, job: &str| Person { id: id.into(), name: name.into(), job: job.into(), subs: Vec::new() };
+    vec![person("u1", "MT", "ナイト"), person("u2", "ST", "戦士")]
+}
+
 /// 同期を済ませたシートと、2台の PC
 pub(super) fn start() -> (FakeSheets, App, App) {
     let mut plan = Plan { title: "1層".into(), ..Default::default() }.with_id_salt("a");
-    plan.members.push(Member::with_job("m1", "MT", "PLD"));
-    plan.members.push(Member::with_job("m2", "ST", "WAR"));
+    plan.members.push(Member::with_job("m1", "", "PLD"));
+    plan.members.push(Member::with_job("m2", "", "WAR"));
     plan.add_event("全体攻撃", 20.0, DamageType::Magic);
     plan.add_event("強攻撃", 60.0, DamageType::Physical);
     plan.add_placement("m1", "reprisal", 19.0);
     let mut schedule = Schedule::default();
     schedule.add("2027-01-08", "21:00", "24:00", "a");
     let s = FakeSheets::default();
-    let mut a = App { name: "a", plan, base: None, schedule, schedule_base: None, people: Vec::new() };
+    let mut a = App { name: "a", plan, base: None, schedule, schedule_base: None, people: two_people(), people_base: Vec::new() };
     a.sync(&s);
     let mut b = App { name: "b", ..a.clone() };
     b.plan.id_salt = "b".into();
@@ -146,7 +150,7 @@ fn edits_made_while_writing_survive() {
         a.plan.remove_event(&gone);
         a.plan.event_mut(&moved).unwrap().time = 90.0;
         a.plan.add_event("足す攻撃", 10.0, DamageType::Magic);
-        let h1 = a.plan.add_member("H1", None);
+        let h1 = a.plan.add_member(None);
         a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &h1, "WHM");
         a.plan.add_comment(raid_room_core::CommentTarget::Plan, "app", "アプリのメモ");
         let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -177,7 +181,7 @@ fn edits_made_while_writing_survive() {
         let mut bodies: Vec<&str> = a.plan.comments.iter().map(|c| c.body.as_str()).collect();
         bodies.sort();
         assert_eq!(bodies, ["アプリのメモ", "散開は北", "無敵は次に"], "{at}");
-        assert_eq!(a.plan.member("m2").unwrap().name, "サブ", "{at}");
+        assert_eq!(a.people[1].name, "サブ", "{at}");
         // 出欠は、直した名前に付いてくる
         let day = &a.schedule.sessions[0];
         let answer = day.replies.get("サブ").unwrap_or_else(|| panic!("{at}: {:?}", day.replies));
@@ -194,7 +198,7 @@ fn edits_made_while_writing_survive() {
 fn an_edited_tab_equals_a_new_one() {
     let (s, mut a, _) = start();
     a.plan.add_event("後から", 5.0, DamageType::Physical);
-    let h1 = a.plan.add_member("H1", None);
+    let h1 = a.plan.add_member(None);
     a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &h1, "WHM");
     a.sync(&s);
     a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), "m2", "DRK");
@@ -206,8 +210,6 @@ fn an_edited_tab_equals_a_new_one() {
         let r = attack_row(b, "全体攻撃");
         memo(b, r, None, "あ");
         memo(b, r, Some("m2"), "い");
-        // 部屋のメンバーの順は、アプリで軽減表の枠を並べ替えても変わらないので、そろえる
-        sort_visible(b, "メンバー", 1..3, R_NAME..R_NAME + 2, R_NAME, true);
         let r = b.tab("1層").below();
         b.tab("1層").put(r + 2, COL_NAME, json!("手で足した攻撃"));
         b.tab("1層").put(r + 2, COL_TIME, json!(50.0 / 1440.0));
@@ -215,7 +217,7 @@ fn an_edited_tab_equals_a_new_one() {
     a.sync(&s);
     assert_eq!((a.plan.events.len(), a.plan.comments.len()), (4, 2));
     let new = FakeSheets::default();
-    let mut c = App { base: None, schedule_base: None, people: Vec::new(), ..a.clone() };
+    let mut c = App { base: None, schedule_base: None, people_base: Vec::new(), ..a.clone() };
     c.sync(&new);
     for (x, y) in shown(&s).into_iter().zip(shown(&new)) {
         assert_eq!(x.0, y.0);
@@ -492,7 +494,8 @@ fn nothing_written_is_lost_under_random_interleaving() {
             })));
             if let Ok(SyncOutcome::Done(r)) = app.try_sync(&s) {
                 (app.plan, app.base) = (r.plan.clone(), Some(r.plan));
-                (app.schedule, app.schedule_base, app.people) = (r.schedule.clone(), Some(r.schedule), r.people);
+                (app.schedule, app.schedule_base) = (r.schedule.clone(), Some(r.schedule));
+                (app.people, app.people_base) = (r.people.clone(), r.people);
             }
             s.on_request(None);
             s.during_batch(|_| ());

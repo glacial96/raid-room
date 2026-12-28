@@ -24,7 +24,7 @@ pub(super) struct LiveLog {
     /// 軽減表の「振り返り」（予定と比べる）か
     against_plan: bool,
     /// 読んだレポートと、名前を伏せて読んだか
-    report: Option<(ReportRef, bool)>,
+    report: Option<ReportRef>,
     /// そのレポートの戦闘（新しい順）
     fights: Vec<Fight>,
     /// 読んだ回（見比べて行き来しても、FF Logs に問い合わせ直さない）
@@ -127,7 +127,7 @@ impl PlannerView {
 
     /// 一覧で選んだ回を出す
     fn pick_live(&mut self, against_plan: bool, id: u64, cx: &mut Context<Self>) {
-        let Some((report, _)) = &self.live_of(against_plan).report else { return };
+        let Some(report) = &self.live_of(against_plan).report else { return };
         let report = ReportRef { fight: Some(id), ..report.clone() };
         self.read_live(against_plan, report, cx);
     }
@@ -135,10 +135,9 @@ impl PlannerView {
     /// `report` の戦闘（番号がなければ最新の回）を出す。もう読んだ回なら問い合わせない
     fn read_live(&mut self, against_plan: bool, report: ReportRef, cx: &mut Context<Self>) {
         cx.notify();
-        let anonymize = self.ui.import_anonymize;
         let live = self.live_mut(against_plan);
         (live.task, live.busy, live.msg) = (None, false, None);
-        let same = live.report.as_ref().is_some_and(|(r, a)| r.code == report.code && *a == anonymize);
+        let same = live.report.as_ref().is_some_and(|r| r.code == report.code);
         let known: Vec<u64> = live.pulls.keys().copied().filter(|_| same).collect();
         if let Some(id) = report.fight.filter(|id| known.contains(id)) {
             if live.shown == Some(id) {
@@ -155,7 +154,7 @@ impl PlannerView {
             return;
         };
         let skills = self.skills.clone();
-        let opts = raid_room_fflogs::Options { anonymize, include_casts: false };
+        let opts = raid_room_fflogs::Options { include_casts: false };
         let task = cx.spawn(async move |this, cx| {
             let asked = report.clone();
             let result = cx
@@ -165,7 +164,7 @@ impl PlannerView {
                     raid_room_fflogs::listed_pull(&client, &asked, &known, &skills, &opts).await
                 })
                 .await;
-            this.update(cx, |this, cx| this.live_fetched(against_plan, (report, anonymize), result, cx)).ok();
+            this.update(cx, |this, cx| this.live_fetched(against_plan, report, result, cx)).ok();
         });
         let live = self.live_mut(against_plan);
         (live.task, live.busy) = (Some(task), true);
@@ -175,7 +174,7 @@ impl PlannerView {
     pub(super) fn live_fetched(
         &mut self,
         against_plan: bool,
-        report: (ReportRef, bool),
+        report: ReportRef,
         result: Result<Listed<Pull>, raid_room_fflogs::Error>,
         cx: &mut Context<Self>,
     ) {
@@ -195,14 +194,13 @@ impl PlannerView {
             return;
         };
         // 別のレポートの回は、番号が同じでも別の戦闘
-        if live.report.as_ref().is_none_or(|(r, anonymize)| r.code != report.0.code || *anonymize != report.1) {
+        if live.report.as_ref().is_none_or(|r| r.code != report.code) {
             live.pulls.clear();
             live.shown = None;
         }
-        let chosen = report.0.fight == Some(id);
+        let chosen = report.fight == Some(id);
         // 頼んだ戦闘を見ているつもりにならないように
-        let instead =
-            report.0.fight.filter(|_| !chosen).map(|n| format!("{n}番の戦闘は、ないか終わっていないので、最新の回を出しています"));
+        let instead = report.fight.filter(|_| !chosen).map(|n| format!("{n}番の戦闘は、ないか終わっていないので、最新の回を出しています"));
         live.report = Some(report);
         live.fights = fights;
         live.pulls.extend(log.map(|pull| (id, pull)));
@@ -353,10 +351,8 @@ impl PlannerView {
         let live = self.live();
         let view = &live.view;
         let missing: Vec<&Member> = view.unmatched_members.iter().filter_map(|id| self.plan.member(id)).collect();
-        let missing = (!missing.is_empty()).then(|| {
-            let list = |f: &dyn Fn(&Member) -> String| missing.iter().map(|m| f(m)).collect::<Vec<_>>().join("、");
-            (format!("ログにいない: {}", list(&|m| m.name.clone())), list(&|m| format!("{}（{}）", m.name, m.job_label())))
-        });
+        let missing = (!missing.is_empty())
+            .then(|| format!("ログにいない: {}", missing.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join("、")));
         let mark = |color: Hsla, dashed: bool, text: &'static str| {
             let swatch = div().size(px(12.0)).rounded_sm().border_2().border_color(color).when(dashed, |d| d.border_dashed());
             div().flex().items_center().gap_1().child(swatch).child(text)
@@ -372,7 +368,7 @@ impl PlannerView {
             .child(self.render_fight_menu(cx))
             .child(div().flex().flex_none().gap_1().children(self.attack_alerts(cx)))
             // 狭いときは、ここを切って右の印の見方を残す（全文はツールチップ）
-            .child(div().flex_1().min_w_0().when_some(missing, |d, (n, tip)| {
+            .child(div().flex_1().min_w_0().when_some(missing, |d, tip| {
                 d.child(
                     div()
                         .id("live-missing")
@@ -382,7 +378,7 @@ impl PlannerView {
                         .text_xs()
                         .text_color(warn())
                         .child(Icon::new(Ic::TriangleAlert).size(px(12.0)).flex_none())
-                        .child(div().min_w_0().truncate().child(n))
+                        .child(div().min_w_0().truncate().child(tip.clone()))
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
                 )
             }))

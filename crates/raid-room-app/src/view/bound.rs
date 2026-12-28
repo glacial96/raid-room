@@ -117,7 +117,7 @@ impl PlannerView {
     pub(super) fn commit_inputs(&mut self, cx: &mut Context<Self>) {
         self.commit_event_name(cx);
         self.commit_time(cx);
-        self.commit_member_name(cx);
+        self.commit_person_name(cx);
         self.commit_plan_title(cx);
         self.commit_room_name(cx);
         self.commit_session_inputs(cx);

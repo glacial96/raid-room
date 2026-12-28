@@ -18,9 +18,7 @@ pub(super) struct Pc {
     pub(super) schedule: Schedule,
     schedule_base: Option<Schedule>,
     pub(super) people: Vec<Person>,
-    /// アプリで直した名前（人の ID → 名前）
-    names: std::collections::BTreeMap<String, String>,
-    pub(super) leavers: Vec<String>,
+    people_base: Vec<Person>,
 }
 
 impl Pc {
@@ -40,7 +38,6 @@ impl Pc {
             base: base.clone(),
             id: id.clone(),
         });
-        let shown = self.shown();
         let req = RoomRequest {
             plans: plans.collect(),
             removed: self.removed.clone(),
@@ -50,20 +47,15 @@ impl Pc {
             schedule: &self.schedule,
             schedule_base: self.schedule_base.as_ref(),
             people: &self.people,
-            shown: &shown,
-            leavers: &self.leavers,
+            people_base: &self.people_base,
             id_salt: self.name,
             client: self.name,
             now: || 1000.0,
             today: "2026-12-24",
         };
         let r = run(sync_room(&s.sheets(), &SkillLibrary::bundled(), &req))?;
-        if r.stop.is_none() {
-            self.leavers.clear();
-        }
         if let Some(p) = &r.people {
-            self.people.clone_from(p);
-            self.names.clear();
+            (self.people, self.people_base) = (p.clone(), p.clone());
         }
         for t in &r.plans {
             let (plan, id) = (&t.report.plan, &t.report.plan_id);
@@ -77,10 +69,6 @@ impl Pc {
         if let Some(sc) = &r.schedule {
             (self.schedule, self.schedule_base) = (sc.clone(), Some(sc.clone()));
         }
-        // 枠の名前は、部屋の人の名前の写し（アプリと同じ）
-        for p in &mut self.plans {
-            p.1.follow_people(&self.people);
-        }
         Ok(r)
     }
 
@@ -90,33 +78,10 @@ impl Pc {
         r
     }
 
-    /// 部屋の人（アプリで見えている名前で）
-    pub(super) fn shown(&self) -> Vec<Person> {
-        raid_room_core::with_names(&self.people, &self.names)
-    }
-
-    /// 人の ID（アプリで見えている名前から）
-    pub(super) fn id(&self, name: &str) -> String {
-        self.shown().iter().find(|p| p.name == name).unwrap().id.clone()
-    }
-
     /// アプリで部屋の人の名前を直す。出欠の名前も変わる
     pub(super) fn rename(&mut self, old: &str, new: &str) {
-        let id = self.id(old);
-        self.names.insert(id, new.into());
+        self.people.iter_mut().find(|p| p.name == old).unwrap().name = new.into();
         self.schedule.rename_members(&[(old.into(), new.into())]);
-        let shown = self.shown();
-        for p in &mut self.plans {
-            p.1.follow_people(&shown);
-        }
-    }
-
-    /// アプリで、軽減表 `plan` の `at` 番目の枠に、部屋の人を入れる
-    pub(super) fn swap(&mut self, plan: &str, at: usize, name: &str) {
-        let id = self.id(name);
-        let p = self.plan(plan);
-        let slot = p.members[at].id.clone();
-        p.change_person(&slot, &id, name);
     }
 
     pub(super) fn plan(&mut self, id: &str) -> &mut Plan {
@@ -143,6 +108,7 @@ fn start() -> (FakeSheets, Pc, Pc) {
     for (id, t) in [("p1", "1層"), ("p2", "2層")] {
         a.plans.push((id.into(), plan(t), None, id.into()));
     }
+    a.people.push(Person { id: "u1".into(), name: "MT".into(), ..Default::default() });
     a.schedule.add("2027-01-08", "21:00", "", "a");
     a.title = Some("火曜固定".into());
     a.ok(&s);

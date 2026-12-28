@@ -62,7 +62,7 @@ fn colors_and_notes_people_added_are_kept() {
     a.plan.add_event("足す攻撃", 3.0, DamageType::Magic);
     a.plan.add_placement("m1", "rampart", 2.0);
     a.plan.members.swap(0, 1);
-    let h1 = a.plan.add_member("H1", None);
+    let h1 = a.plan.add_member(None);
     a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &h1, "WHM");
     a.schedule.add("2027-01-01", "21:00", "24:00", "b");
     let col = s.book().tab("1層").cells[KEY_ROW][c].clone();
@@ -127,10 +127,10 @@ fn every_color_the_app_uses_is_known() {
         b.tab("日程").type_row(1, &[(S_DATE, "未定")]);
     });
     for job in ["WHM", "DRG", "BRD", "BLM"] {
-        let id = a.plan.add_member(job, None);
+        let id = a.plan.add_member(None);
         a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &id, job);
     }
-    a.plan.add_member("空き", None);
+    a.plan.add_member(None);
     let id = a.plan.events[1].id.clone();
     a.plan.event_mut(&id).unwrap().tankbuster = true;
     a.sync(&s);
@@ -307,8 +307,7 @@ fn edited_copies_in_the_other_tabs_are_added() {
         });
         let r = a.sync(&s);
         assert!(r.sheet_edits.kept.is_empty() && r.sheet_edits.warnings.is_empty(), "{above} {:?}", r.sheet_edits);
-        assert_eq!(a.plan.member("m1").unwrap().name, "MT");
-        // 部屋に足しただけでは、軽減表の参加者は増えない
+        // 部屋に足しただけでは、軽減表の列は増えない
         assert_eq!(a.plan.members.len(), 2);
         let row = row_of(&mut s.book(), "メンバー", "助っ人");
         assert_eq!(s.book().tab("メンバー").cells[row][R_NAME + 1], "ナイト");
@@ -381,11 +380,10 @@ fn sorting_only_the_visible_columns_changes_nothing() {
             assert_eq!(mine(&mut b, "1層", r, COL_NAME), want, "{name}");
         }
         assert_settled(&s, &mut a);
-        // メンバーのシートの並べ替えは、日程の列の順だけを変える。軽減表の参加者は、だれも入れ替わらない
+        // メンバーのシートの並べ替えは、日程の列の順だけを変える。軽減表の列は動かない
         s.edit(|b| sort_visible(b, "メンバー", 1..10, R_NAME..R_NAME + 2, R_NAME, down));
         a.sync(&s);
-        let names: Vec<(&str, &str)> = a.plan.members.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
-        assert_eq!(names, [("m1", "MT"), ("m2", "ST")]);
+        assert_eq!(a.plan.members.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["m1", "m2"]);
         let head = s.book().tab("日程").cells[0].clone();
         assert_eq!(head[head.len() - 2..], if down { ["ST", "MT"] } else { ["MT", "ST"] });
         assert_settled(&s, &mut a);

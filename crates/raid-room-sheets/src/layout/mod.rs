@@ -246,8 +246,9 @@ pub fn column_key(member_id: &str, skill_id: &str) -> String {
     format!("{member_id}|{skill_id}")
 }
 
+/// 枠の見出し（呼び名）
 pub fn member_label(plan: &Plan, member_id: &str) -> String {
-    plan.member(member_id).map(|m| format!("{} {}", m.name, m.job_label())).unwrap_or_default()
+    plan.member(member_id).map(|m| m.name.clone()).unwrap_or_default()
 }
 
 fn free_row_id(t: f32) -> String {
@@ -642,14 +643,14 @@ mod tests {
     fn undecided_slots() {
         let mut p = plan();
         let book = SkillBook::bundled();
-        let tank = p.add_member("ST", Some(raid_room_core::SlotRole::Tank));
-        p.add_member("D4", None);
+        let tank = p.add_member(Some(raid_room_core::SlotRole::Tank));
+        let open = p.add_member(None);
         p.add_placement(&tank, "reprisal", 19.0);
         let t = build_table(&p, &book);
         let st_cols: Vec<&str> = t.columns.iter().filter(|c| c.member_id == tank).map(|c| c.skill_id.as_str()).collect();
         assert!(st_cols.contains(&"reprisal") && !st_cols.iter().any(|s| s.starts_with("pld_")));
-        assert_eq!(t.columns.iter().find(|c| c.member_id == tank).unwrap().member_label, "ST タンク（未定）");
-        assert!(!t.columns.iter().any(|c| p.member(&c.member_id).is_some_and(|m| m.name == "D4")));
+        assert_eq!(t.columns.iter().find(|c| c.member_id == tank).unwrap().member_label, "タンク");
+        assert!(!t.columns.iter().any(|c| c.member_id == open));
         unchanged(&p);
     }
 
@@ -939,24 +940,24 @@ mod tests {
     fn targeted_skills_carry_their_target() {
         let mut p = plan();
         let book = SkillBook::bundled();
-        let st = p.add_member("ST", None);
-        p.members.iter_mut().find(|m| m.id == st).unwrap().job = "WAR".into();
+        let st = p.add_member(None);
+        p.set_member_job(&book, &st, "WAR");
         let aq = p.add_placement("m2", "whm_aquaveil", 19.0);
         p.placement_mut(&aq).unwrap().target = Some("m1".into());
         p.add_placement("m2", "whm_aquaveil", 48.0); // 対象なし（自分）
         let t = build_table(&p, &book);
         let c = col(&t, "m2|whm_aquaveil");
         assert!(t.columns[c].targeted());
-        assert_eq!(t.cells[1][c], Cell::Target("MT".into()));
-        assert_eq!(t.cells[2][c], Cell::Target("H1".into()));
+        assert_eq!(t.cells[1][c], Cell::Target("ナイト".into()));
+        assert_eq!(t.cells[2][c], Cell::Target("白魔道士".into()));
         unchanged(&p);
-        // 1つ目を ST に、2つ目を外す、3つ目（新しく）を MT に
+        // 1つ目を戦士に、2つ目を外す、3つ目（新しく）をナイトに
         let mut grid = to_grid(&t);
-        grid[HEADER_ROWS + 1][FIXED_COLS + c] = json!("ST");
+        grid[HEADER_ROWS + 1][FIXED_COLS + c] = json!("戦士");
         grid[HEADER_ROWS + 2][FIXED_COLS + c] = json!("");
         let mut row = vec![json!(""); grid[0].len()];
         row[COL_TIME] = json!(90.0 / 1440.0);
-        row[FIXED_COLS + c] = json!("MT");
+        row[FIXED_COLS + c] = json!("ナイト");
         grid.push(row);
         let mut q = p.clone();
         let e = apply_grid_edits(&mut q, &book, &grid).unwrap();

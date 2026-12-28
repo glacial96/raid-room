@@ -36,9 +36,11 @@ mod google_login;
 mod header;
 mod history;
 mod import;
+mod jobs;
 mod live;
 mod live_side;
 mod log_marks;
+mod members;
 mod mine;
 mod patch;
 mod people;
@@ -97,7 +99,7 @@ enum Selection {
     },
     /// プラン全体へのコメント
     Notes,
-    /// メンバーの編集（名前・ジョブ・並び順）
+    /// 軽減表の列の編集（ジョブ・並び順）
     Member(String),
     /// FF Logs から取り込み
     Import,
@@ -109,6 +111,8 @@ enum Selection {
     Session(String),
     /// 日程に練習日を足す（カレンダーで選ぶ）
     NewSessions,
+    /// 部屋のメンバー（ID）
+    Person(String),
     /// 自分の担当（選んでいなければ、だれが自分かを選ぶ）
     Mine,
     /// 「振り返り」「ログから軽減を見る」の攻撃と、使った軽減（ログの ID）。
@@ -138,6 +142,8 @@ enum Mode {
     Review,
     /// 部屋の日程と出欠
     Schedule,
+    /// 部屋のメンバーと、出すことのあるジョブ
+    Members,
     /// 部屋や軽減表と関係なく、ログに入っていた軽減を見る
     Log,
 }
@@ -257,16 +263,14 @@ pub struct PlannerView {
     room_seen: raid_room_store::Room,
     /// 部屋の名前の欄（部屋のメニューの中）
     room_name: bound::BoundInput,
-    /// 部屋のメンバーと、まだ同期していないプランの参加者（開いているプランの分は [`Self::room_roster`] で足す）
-    room_people: Vec<raid_room_core::Person>,
+    /// メンバーの画面
+    members: members::MembersPage,
     /// 招待のリンクをコピーしたことを、少しのあいだ見せる
     invite_copied: bool,
     start: start::StartForm,
     mine: mine::Mine,
     /// ウィンドウのタイトルに出している文字（変わったときだけ入れ直す）
     window_title: String,
-    /// 選んでいるメンバーの名前
-    member_name: bound::BoundInput,
     /// プランの名前（プランのメニューの中）
     plan_title: bound::BoundInput,
     /// 左の列に出す一覧（プランを開く・同期するたびに読み直す）
@@ -391,12 +395,6 @@ impl PlannerView {
                 this.commit_event_name(cx);
             }
         });
-        let member_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("名前"));
-        let sub_m = cx.subscribe_in(&member_name_input, window, |this, _, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.commit_member_name(cx);
-            }
-        });
         let plan_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("軽減表の名前"));
         let sub_t = cx.subscribe_in(&plan_title_input, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -448,12 +446,11 @@ impl PlannerView {
             room: storage.load_room(&room_id),
             room_seen: storage.load_room(&room_id),
             room_name: bound::BoundInput::new(room_name_input),
-            room_people: Vec::new(),
+            members: members::MembersPage::new(window, cx),
             invite_copied: false,
             start: start::StartForm::new(window, cx),
             mine: mine::Mine::default(),
             window_title: String::new(),
-            member_name: bound::BoundInput::new(member_name_input),
             plan_title: bound::BoundInput::new(plan_title_input),
             plan_list: Vec::new(),
             confirm_delete: false,
@@ -482,7 +479,7 @@ impl PlannerView {
             offline,
             storage,
             focus: cx.focus_handle(),
-            _subs: vec![sub_ev, sub_m, sub_t, sub_r, sub_ff],
+            _subs: vec![sub_ev, sub_t, sub_r, sub_ff],
         };
         this.refresh_plan_list();
         this.refresh();
@@ -515,7 +512,7 @@ impl PlannerView {
     /// アイコンをキャッシュから読み、足りないものは裏で取得する。
     fn load_icons(&mut self, cx: &mut Context<Self>) {
         let mut missing = Vec::new();
-        for f in self.book.all().iter().filter_map(|s| s.icon_file()) {
+        for f in self.book.all().iter().filter_map(|s| s.icon_file()).chain(jobs::icon_files()) {
             if platform::icon_path(&f).exists() {
                 self.icons_ready.insert(f);
             } else {
@@ -595,6 +592,10 @@ impl Render for PlannerView {
         if self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_) | Selection::NewSessions) {
             self.focus.focus(window, cx);
         }
+        let naming = self.members.name_focused(window, cx) && !matches!(self.selection, Selection::Person(_));
+        if naming || (self.members.is_focused(window, cx) && self.mode != Mode::Members) {
+            self.focus.focus(window, cx);
+        }
         if self.start.is_focused(window, cx) && self.mode != Mode::Start {
             self.focus.focus(window, cx);
         }
@@ -602,8 +603,9 @@ impl Render for PlannerView {
         let input_focused = [&self.comments.input, &self.url_input, &self.review.url, &self.log.url, &self.ff_id_input]
             .iter()
             .any(|i| i.focus_handle(cx).is_focused(window))
-            || [&self.event_name, &self.member_name, &self.plan_title, &self.room_name].into_iter().any(|b| b.is_focused(window, cx))
+            || [&self.event_name, &self.plan_title, &self.room_name].into_iter().any(|b| b.is_focused(window, cx))
             || self.days.is_focused(window, cx)
+            || self.members.is_focused(window, cx)
             || self.time_input.is_focused(window, cx)
             || self.start.is_focused(window, cx);
         // ウィンドウのタイトルに部屋の名前
@@ -695,6 +697,7 @@ impl Render for PlannerView {
                                     .child(match self.mode {
                                         Mode::Plan => self.table().render(window, cx),
                                         Mode::Schedule => self.render_schedule(cx).into_any_element(),
+                                        Mode::Members => self.render_members(cx).into_any_element(),
                                         Mode::Review | Mode::Log => self.render_live(window, cx),
                                         Mode::Start => self.render_start(cx).into_any_element(),
                                     })

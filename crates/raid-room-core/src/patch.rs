@@ -70,6 +70,8 @@ pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<P
     // 元の ID → 今の ID（捨てたら None）
     let mut current: BTreeMap<String, Option<String>> =
         plan.placements.iter().map(|p| (p.skill_id.clone(), Some(p.skill_id.clone()))).collect();
+    let parked = plan.members.iter().flat_map(|m| &m.parked).map(|p| p.placement.skill_id.clone());
+    current.extend(parked.map(|id| (id.clone(), Some(id))).collect::<Vec<_>>());
     current.extend(plan.barriers.keys().map(|k| (k.clone(), Some(k.clone()))));
     for w in path.windows(2) {
         let (a, b) = (&books[w[0]], &books[w[1]]);
@@ -101,6 +103,16 @@ pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<P
             p.target = None;
             out.targets_cleared += 1;
         }
+    }
+    // ジョブを変えて外れているスキルも移す
+    for m in &mut plan.members {
+        m.parked.retain_mut(|p| match current.get(&p.placement.skill_id).cloned().flatten() {
+            Some(new) => {
+                p.placement.skill_id = new;
+                true
+            }
+            None => false,
+        });
     }
     // 捨てる配置へのコメントは、メンバーと時刻へのコメントにして残す
     for pid in &drop_ids {

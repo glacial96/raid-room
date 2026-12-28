@@ -10,11 +10,12 @@ pub mod changes;
 #[cfg(feature = "desktop")]
 pub mod desktop_login;
 pub mod layout;
-pub mod member_view;
 pub mod merge;
+pub mod people;
 pub mod rebase;
 pub mod roster;
 pub mod schedule_view;
+pub mod slots;
 mod step;
 pub mod sync;
 
@@ -26,7 +27,7 @@ pub use changes::{Change, people_changes, plan_changes, schedule_changes};
 pub use desktop_login::{InstalledApp, PendingLogin};
 pub use layout::{SheetEdits, notice_texts};
 pub use merge::{Choice, Conflict};
-pub use rebase::{rebase_plan, rebase_schedule};
+pub use rebase::{rebase_people, rebase_plan, rebase_schedule};
 pub use step::{Theirs, apply_step};
 pub use sync::{
     PlanChoice, RoomPlan, RoomReport, RoomRequest, RoomStop, SyncOutcome, SyncReport, SyncRequest, TakenPlan, list_plans, preview, sync,

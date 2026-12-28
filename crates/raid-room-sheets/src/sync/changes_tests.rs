@@ -29,7 +29,7 @@ fn checks_copied_with_a_row_are_told() {
         b.tab("1層").put(r + 1, COL_NAME, json!("コピーした攻撃"));
         b.tab("1層").put(r + 1, COL_TIME, json!(90.0 / 1440.0));
     });
-    let want = ["追加 コピーした攻撃 1:30", "追加 MT リプライザル コピーした攻撃 1:30"];
+    let want = ["追加 コピーした攻撃 1:30", "追加 ナイト リプライザル コピーした攻撃 1:30"];
     assert_eq!(told(&mut a, &s), want);
     assert_eq!(told(&mut b, &s), want, "コピーした人でなくても、同じに出る");
     // 名前を消して取り消すと、残ったチェックが時刻で出る
@@ -68,5 +68,5 @@ fn checks_sorted_away_from_their_attacks_are_told() {
         t.put(x, c, q);
         t.put(y, c, p);
     });
-    assert_eq!(told(&mut a, &s), ["移動 MT リプライザル 全体攻撃 0:20 → 強攻撃 1:00"]);
+    assert_eq!(told(&mut a, &s), ["移動 ナイト リプライザル 全体攻撃 0:20 → 強攻撃 1:00"]);
 }

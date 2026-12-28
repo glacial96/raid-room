@@ -160,14 +160,10 @@ pub fn pull_view(planned: Option<(&Plan, &SkillBook)>, pull: &Pull, log_book: &S
         .collect();
     let slips = slips((plan, book), pull, &log, log_book, &links, &pairs);
 
-    // 軽減表と見比べられるように、名前と並びは予定のものにする。予定にいない人は後ろ
+    // 軽減表と見比べられるように、並びは予定のものにする。予定にいない人は後ろ
     let seat = |id: &str| pairs.iter().find(|(_, l)| l == id).and_then(|(p, _)| plan.members.iter().position(|m| m.id == *p));
-    for m in &mut log.members {
-        if let Some(i) = seat(&m.id) {
-            m.name = plan.members[i].name.clone();
-        }
-    }
     log.members.sort_by_key(|m| seat(&m.id).unwrap_or(usize::MAX));
+    log.label_members();
     let unmatched_members = plan.members.iter().filter(|m| !pairs.iter().any(|(p, _)| *p == m.id)).map(|m| m.id.clone()).collect();
     PullView {
         plan: log,
@@ -412,9 +408,9 @@ mod tests {
         assert!(v.planned[&second].coverage > 0.09);
     }
 
-    /// 名前と並びは予定のもの。予定にいない人は後ろに、ログの名前のまま
+    /// 並びは予定のもの。予定にいない人は後ろ
     #[test]
-    fn people_are_named_and_ordered_like_the_plan() {
+    fn seats_are_ordered_like_the_plan() {
         let mut plan = party("m", "MT");
         plan.members.reverse();
         let mut log = party("x", "キャラ");
@@ -423,7 +419,7 @@ mod tests {
         attack(&mut log, "一", 20.0, true);
         let v = view(&plan, log, vec![]);
         let people: Vec<(&str, &str)> = v.plan.members.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
-        assert_eq!(people, vec![("x2", "MT2"), ("x1", "MT"), ("x3", "知らない人")]);
+        assert_eq!(people, vec![("x2", "白魔道士"), ("x1", "ナイト"), ("x3", "竜騎士")]);
         assert!(v.members.contains(&("x1".into(), "m1".into())));
     }
 

@@ -113,14 +113,13 @@ impl Table<'_> {
             if let Some(takers) = self.plan.takers(ev) {
                 let mut row = div().flex().gap_2().child(div().text_color(text_dim()).child("受けた人"));
                 for m in takers {
-                    row = row.child(div().font_weight(FontWeight::SEMIBOLD).text_color(member_color(m)).child(m.name.clone()));
+                    row = row.child(self.app.seat_mark("autos", m, 18.0));
                 }
                 d = d.child(row.text_xs());
             }
         } else if ev.tankbuster {
             // タンクごと（自己・単体の軽減を含む）。T強だけの攻撃でタンクが2人以上なら、名前を押して受ける人を選べる
-            let tanks: Vec<(String, (String, f32))> =
-                self.plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.clone(), self.row_name(m))).collect();
+            let tanks: Vec<&raid_room_core::Member> = self.plan.members.iter().filter(|m| m.is_tank()).collect();
             let choosable = self.editable() && !ev.raidwide && tanks.len() > 1;
             let takers: Option<Vec<String>> = self.plan.takers(ev).map(|t| t.iter().map(|m| m.id.clone()).collect());
             if choosable {
@@ -130,7 +129,8 @@ impl Table<'_> {
                     "受ける人は未定（軽減の厚い方で判定）"
                 }));
             }
-            for (mid, (name, name_w)) in tanks {
+            for m in tanks {
+                let mid = m.id.clone();
                 let takes = takers.as_ref().is_some_and(|t| t.contains(&mid));
                 let c = member_coverage_at(self.plan, self.book, &mid, ev.time);
                 let mut icons = div().flex().flex_wrap().gap_0p5();
@@ -146,8 +146,8 @@ impl Table<'_> {
                             let (eid, tank) = (id.clone(), mid.clone());
                             Button::new(SharedString::from(format!("taker-{mid}")))
                                 .small()
-                                .label(name)
-                                .tooltip(if takes { "受ける人から外す" } else { "この攻撃を受ける人にする" })
+                                .child(self.app.seat_icon(m, 20.0))
+                                .tooltip(format!("{}を、{}", m.name, if takes { "受ける人から外す" } else { "この攻撃を受ける人にする" }))
                                 .when(takes, |b| b.primary())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.plan.toggle_taker(&eid, &tank);
@@ -155,7 +155,7 @@ impl Table<'_> {
                                 }))
                                 .into_any_element()
                         } else {
-                            div().w(px(name_w)).font_weight(FontWeight::SEMIBOLD).child(name).into_any_element()
+                            self.app.seat_mark("tank", m, 20.0).w(px(30.0)).into_any_element()
                         })
                         .child(
                             // 受けない人の値は薄く（ボタンは押せるので薄くしない）
@@ -203,8 +203,7 @@ impl Table<'_> {
                     good()
                 };
                 let fill = if s.invuln { 1.0 } else { (s.remaining.max(0) as f32 / s.max_hp as f32).clamp(0.0, 1.0) };
-                let (name, name_w) = self.row_name(m);
-                let tip: SharedString = hp_breakdown(self.book, s).into();
+                let tip: SharedString = format!("{}\n{}", m.name, hp_breakdown(self.book, s)).into();
                 list = list.child(
                     div()
                         .id(ElementId::Name(format!("hp-{}", s.member_id).into()))
@@ -213,7 +212,7 @@ impl Table<'_> {
                         .items_center()
                         .gap_2()
                         .text_xs()
-                        .child(div().w(px(name_w)).font_weight(FontWeight::SEMIBOLD).text_color(member_color(m)).child(name))
+                        .child(self.app.seat_icon(m, 18.0).w(px(30.0)))
                         .child(
                             div()
                                 .flex_1()
@@ -308,16 +307,7 @@ impl Table<'_> {
                     div()
                         .flex()
                         .gap_2()
-                        .child(
-                            div()
-                                .w(px(28.0))
-                                .flex_none()
-                                .pt_0p5()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(member_color(member))
-                                .child(member.name.clone()),
-                        )
+                        .child(div().w(px(30.0)).flex_none().pt_0p5().child(self.app.seat_mark("cand", member, 20.0)))
                         .child(chips),
                 );
             }

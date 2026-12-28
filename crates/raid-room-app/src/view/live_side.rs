@@ -53,7 +53,7 @@ impl PlannerView {
                                 div()
                                     .flex()
                                     .gap_1p5()
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(member_color(m)).child(m.name.clone()))
+                                    .child(self.seat_mark(format!("slip-{}", s.skill_id), m, 16.0))
                                     .child(skill.name.clone()),
                             )
                             .child(div().text_color(text_dim()).child(slip_text(&s.kind))),
@@ -97,10 +97,9 @@ impl PlannerView {
                                 .flex()
                                 .gap_1p5()
                                 .text_xs()
-                                .child(div().text_color(member_color(m)).font_weight(FontWeight::SEMIBOLD).child(m.name.clone()))
+                                .child(self.seat_mark("use", m, 18.0))
                                 .when_some(target, |d, t| {
-                                    d.child(div().text_color(text_faint()).child("→"))
-                                        .child(div().text_color(member_color(t)).font_weight(FontWeight::SEMIBOLD).child(t.name.clone()))
+                                    d.child(div().text_color(text_faint()).child("→")).child(self.seat_mark("use", t, 18.0))
                                 })
                                 .child(div().text_color(text_dim()).child(format!("{} に使用", format_time(p.time)))),
                         ),

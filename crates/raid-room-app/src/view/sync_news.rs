@@ -3,10 +3,9 @@
 //! 同期の前後を比べた結果（[`raid_room_sheets::Change`]）を、軽減表・日程・メンバーごとに並べる。
 //! 自分に関わるものを先に出し、多いときは畳む。
 
-use raid_room_core::{Person, Plan, SkillLibrary};
+use raid_room_core::{Plan, SkillLibrary};
 use raid_room_sheets::Change;
 
-use super::sheets::Sent;
 use super::*;
 
 pub(super) const ROOM: &str = "部屋";
@@ -19,6 +18,8 @@ const FOLDED: (usize, usize) = (8, 4);
 #[derive(Clone, PartialEq)]
 pub(super) struct Told {
     pub(super) place: String,
+    /// そこでの自分（軽減表なら自分の列、日程なら自分の名前）
+    pub(super) me: Option<String>,
     pub(super) change: Change,
 }
 
@@ -67,53 +68,9 @@ pub(super) fn reordered(before: &[String], after: &[String]) -> bool {
     common(before, after) != common(after, before)
 }
 
-/// 部屋のメンバーの、ほかの人が変えたもの。同期に出した軽減表で自分が変えた人（足した・ジョブを変えた・外した）は除く
-pub(super) fn people_by_others(before: &[Person], after: &[Person], sent: &Sent) -> Vec<Change> {
-    let mine = |id: &str, name: &str| {
-        let seats = sent.plans.iter().flat_map(|p| &p.plan.members);
-        seats.filter(|m| if m.person.is_empty() || id.is_empty() { m.name == name } else { m.person == id }).cloned().collect::<Vec<_>>()
-    };
-    let before: Vec<Person> = before.iter().filter(|p| !sent.left.contains(&p.id)).cloned().collect();
-    let after: Vec<Person> = after
-        .iter()
-        .filter(|p| before.iter().any(|b| b.id == p.id || (b.id.is_empty() && b.name == p.name)) || mine(&p.id, &p.name).is_empty())
-        .map(|p| {
-            // 軽減表で自分が変えたジョブ
-            let was = before.iter().find(|b| b.id == p.id);
-            match was.filter(|_| mine(&p.id, &p.name).iter().any(|m| m.job_label() == p.job)) {
-                Some(was) => Person { job: was.job.clone(), ..p.clone() },
-                None => p.clone(),
-            }
-        })
-        .collect();
-    raid_room_sheets::people_changes(&before, &after)
-}
-
-/// 同じ人の同じ変更は、軽減表がいくつあっても「メンバー」の1行にする
-pub(super) fn gather(changes: Vec<Told>) -> Vec<Told> {
-    let twice = |t: &Told| {
-        let same = |x: &&Told| {
-            let (a, b) = (&x.change, &t.change);
-            x.place != t.place && a == b
-        };
-        t.change.member && changes.iter().any(|x| same(&x))
-    };
-    let mut out: Vec<Told> = Vec::new();
-    let mut people: Vec<Told> = Vec::new();
-    for t in &changes {
-        let t = if t.place == MEMBERS || twice(t) { Told { place: MEMBERS.into(), ..t.clone() } } else { t.clone() };
-        let list = if t.place == MEMBERS { &mut people } else { &mut out };
-        if t.place != MEMBERS || list.iter().all(|x| x.change != t.change) {
-            list.push(t);
-        }
-    }
-    out.extend(people);
-    out
-}
-
 /// 出す順に、見出しごとにまとめる。自分に関わるものが先
-fn groups<'a>(changes: &'a [Told], me: Option<&str>) -> Vec<(&'a str, Vec<&'a Told>)> {
-    let mine = |t: &&Told| me.is_some_and(|me| t.change.who.iter().any(|w| w == me));
+fn groups(changes: &[Told]) -> Vec<(&str, Vec<&Told>)> {
+    let mine = |t: &&Told| t.me.as_ref().is_some_and(|me| t.change.who.contains(me));
     let mut out: Vec<(&str, Vec<&Told>)> = Vec::new();
     let first: Vec<&Told> = changes.iter().filter(mine).collect();
     if !first.is_empty() {
@@ -150,7 +107,7 @@ impl PlannerView {
     /// 気をつけること、変わったものの一覧、前の同期の知らせ
     pub(super) fn render_news(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let news = &self.sheets.news;
-        let more = groups(&news.changes, self.my_name()).iter().map(|g| g.1.len().saturating_sub(folded(g.0))).sum::<usize>();
+        let more = groups(&news.changes).iter().map(|g| g.1.len().saturating_sub(folded(g.0))).sum::<usize>();
         let hidden = if news.all { 0 } else { more };
         // 毎回出る知らせ（読めない書き込みなど）は、今の知らせにもあれば繰り返さない
         let past_warnings: Vec<&String> = news.past_warnings.iter().filter(|w| !self.sheets.warnings.contains(w)).collect();
@@ -189,7 +146,7 @@ impl PlannerView {
 
     /// 見出しごとの行。`all` でなければ畳む
     fn render_changes(&self, changes: &[Told], all: bool) -> Vec<Div> {
-        let groups = groups(changes, self.my_name());
+        let groups = groups(changes);
         // 自分に関わるものは、どの軽減表のことか分からないので、いくつもあれば、変わるところに添える
         let several = changes.iter().any(|t| t.place != changes[0].place);
         let mut out = Vec::new();
@@ -200,7 +157,7 @@ impl PlannerView {
                 div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).child(title.to_string())).children(
                     rows[..shown].iter().enumerate().map(|(i, t)| {
                         let same = i > 0 && rows[i - 1].place == t.place;
-                        self.change_row(&t.change, mine, (mine && several && !same).then_some(t.place.as_str()))
+                        self.change_row(t, mine, (mine && several && !same).then_some(t.place.as_str()))
                     }),
                 ),
             );
@@ -209,12 +166,13 @@ impl PlannerView {
     }
 
     /// 1行: 何が（薄く） だれの何が 前 → 後（添え書き）
-    fn change_row(&self, c: &Change, mine: bool, place: Option<&str>) -> Div {
+    fn change_row(&self, t: &Told, mine: bool, place: Option<&str>) -> Div {
+        let c = &t.change;
         // 長い文は、パネルの幅で折り返す
         let text = |s: &str| div().min_w_0().max_w_full().child(s.to_string());
         let dim = |s: &str| text(s).text_color(text_dim());
         let skill = c.skill.as_ref().filter(|_| mine).and_then(|id| self.skills.latest().get(id));
-        let subject = if c.owner.is_empty() || (mine && self.my_name() == Some(c.owner.as_str())) {
+        let subject = if c.owner.is_empty() || (mine && t.me.as_ref() == Some(&c.owner)) {
             c.subject.clone()
         } else {
             format!("{} {}", c.owner, c.subject)

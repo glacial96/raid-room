@@ -30,12 +30,10 @@ pub struct RoomRequest<'a> {
     pub choices: Option<(String, HashMap<String, Choice>)>,
     pub schedule: &'a Schedule,
     pub schedule_base: Option<&'a Schedule>,
-    /// 前回の同期の、部屋のメンバー（分からなければ空）
+    /// アプリの今の、部屋のメンバー
     pub people: &'a [Person],
-    /// `people` を、アプリで直した名前にしたもの（[`raid_room_core::with_names`]）
-    pub shown: &'a [Person],
-    /// アプリで枠を消した人の ID
-    pub leavers: &'a [String],
+    /// 前回の同期の、部屋のメンバー（同期したことがなければ空）
+    pub people_base: &'a [Person],
     /// 手元で足すものの ID に付ける文字列（`Plan::id_salt`）
     pub id_salt: &'a str,
     pub client: &'a str,
@@ -130,13 +128,8 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
     let there = f.canon.plans();
     let new_here = there.iter().filter(|p| !req.plans.iter().any(|x| x.id == p.id));
     let empty = Plan::default().with_id_salt(req.id_salt);
-    // 枠の名前は、アプリで見えていた部屋の人のもの。同期で部屋の人の名前が変わる前に、だれのことかを決めておく
-    let mut plans = req.plans.clone();
-    for p in &mut plans {
-        p.plan.follow_people(req.shown);
-    }
     let mut work: Vec<(Option<&str>, &Plan, Option<&Plan>, &str)> = Vec::new();
-    for p in &plans {
+    for p in &req.plans {
         if p.base.is_some() && !there.iter().any(|x| x.id == p.id) {
             out.gone.push(p.key.clone());
         } else {
@@ -148,8 +141,7 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
     }
     work.extend(new_here.map(|p| (None, &empty, None, p.id.as_str())));
     // 部屋にはいつも軽減表が1つある（日程も一緒に同期するため）。全部なくなっていたら、空のものを足す
-    let mut blank = raid_room_core::blank_plan(8, &skills.latest().game_version).with_id_salt(req.id_salt);
-    raid_room_core::seat_people(&mut blank, &read_roster(&f, req.id_salt).0.people());
+    let blank = raid_room_core::blank_plan(8, &skills.latest().game_version).with_id_salt(req.id_salt);
     let blank_id = format!("b{}{}", f.canon.revision() + 1, req.id_salt);
     if work.is_empty() {
         work.push((None, &blank, None, &blank_id));
@@ -164,40 +156,17 @@ async fn run(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, mut 
         schedule: req.schedule.clone(),
         base: req.schedule_base.cloned(),
         people: req.people.to_vec(),
-        shown: req.shown.to_vec(),
-        // ほかの軽減表に入れ直した人は、部屋に残す
-        leavers: req.leavers.iter().filter(|id| !plans.iter().any(|p| p.plan.members.iter().any(|m| m.person == **id))).cloned().collect(),
+        people_base: req.people_base.to_vec(),
     };
-    let mut pending: Vec<String> = Vec::new();
     let mut order: Vec<String> = there.iter().map(|p| p.id.clone()).collect();
     for (key, local, base, id) in &work {
         let plan = if there.iter().any(|p| p.id == *id) { PlanChoice::Existing(id.to_string()) } else { PlanChoice::New(id.to_string()) };
         let (report, wrote) = round.sync(*key, local, *base, plan, out).await?;
-        pending = report.pending.clone();
         if !order.contains(&report.plan_id) {
             order.push(report.plan_id.clone());
         }
         if wrote || base.is_none() {
             out.plans.push(TakenPlan { key: key.map(str::to_string), report });
-        }
-    }
-    // 「メンバー」の直しは、軽減表1つずつに当てる。先に済ませた軽減表に、あとの軽減表で変えた名前・ジョブが残っていれば、もう1度
-    for id in pending {
-        let done = out.plans.iter().position(|p| p.report.plan_id == id);
-        let Some((key, local, _, _)) = work.iter().find(|w| w.3 == id) else { continue };
-        let now = done.map_or_else(|| (*local).clone(), |i| out.plans[i].report.plan.clone());
-        let base = work.iter().find(|w| w.3 == id).and_then(|w| w.2).filter(|_| done.is_none()).unwrap_or(&now).clone();
-        let (mut report, _) = round.sync(*key, &now, Some(&base), PlanChoice::Existing(id), out).await?;
-        match done {
-            Some(i) => {
-                let first = &mut out.plans[i].report;
-                let mut edits = std::mem::take(&mut first.sheet_edits);
-                edits.merge(std::mem::take(&mut report.sheet_edits));
-                report.sheet_edits = edits;
-                report.notes.splice(0..0, std::mem::take(&mut first.notes));
-                *first = report;
-            }
-            None => out.plans.push(TakenPlan { key: key.map(str::to_string), report }),
         }
     }
     out.order = Some(match &req.order {
@@ -218,9 +187,7 @@ struct Round<'a> {
     schedule: Schedule,
     base: Option<Schedule>,
     people: Vec<Person>,
-    /// `schedule` に書かれている名前の、部屋の人
-    shown: Vec<Person>,
-    leavers: Vec<String>,
+    people_base: Vec<Person>,
 }
 
 impl Round<'_> {
@@ -248,9 +215,7 @@ impl Round<'_> {
             schedule: &self.schedule,
             schedule_base: self.base.as_ref(),
             people: &self.people,
-            shown: &self.shown,
-            known: self.req.people,
-            leavers: &self.leavers,
+            people_base: &self.people_base,
         };
         let take = |e: &mut SheetEdits| [IN_SCHEDULE, IN_MEMBERS].map(|t| e.take_notices(t)).concat();
         // 書くものがなければ、シートには触らない（待つ時間と、API の回数の上限のため）
@@ -285,7 +250,7 @@ impl Round<'_> {
         self.base = Some(self.schedule.clone());
         out.schedule = Some(self.schedule.clone());
         self.people = report.people.clone();
-        self.shown = report.people.clone();
+        self.people_base = report.people.clone();
         out.people = Some(self.people.clone());
         Ok((*report, wrote))
     }
@@ -343,7 +308,7 @@ fn nothing_to_write(f: &Fetched, w: &Write<Box<SyncReport>>, req: &SyncRequest<'
             Some(b) => *b == there && *req.schedule == there,
             None => req.schedule.sessions.is_empty(),
         };
-    // どの軽減表にも入っていない人の名前を直したときも、書くものがある
+    // メンバーだけを直したときも、書くものがある
     let people = r.people == f.canon.read_people();
     views && quiet && plan && days && people
 }
@@ -353,7 +318,7 @@ fn nothing_to_write(f: &Fetched, w: &Write<Box<SyncReport>>, req: &SyncRequest<'
 async fn remove(sheets: &Sheets, skills: &SkillLibrary, req: &RoomRequest<'_>, id: &str, base: &Plan) -> Result<bool, RoomStop> {
     let plan = |f: &Fetched| -> Result<Planned<bool>, Error> {
         // 「日程」は軽減表を消しても残るので、そこの編集は見ない（次の同期で取り込む）
-        let now = read_remote(f, skills, id, req.people, req.id_salt, req.today)?;
+        let now = read_remote(f, skills, id, req.id_salt, req.today)?;
         let edits = now.edits.added + now.edits.changed + now.edits.removed;
         let same = now.plan.as_ref().is_none_or(|p| p.to_json() == base.to_json());
         if !same || edits > 0 || !now.edits.kept.is_empty() || !now.broken.is_empty() {

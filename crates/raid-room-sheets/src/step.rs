@@ -200,6 +200,7 @@ fn hold_used(to: &mut Plan, from: &Plan, now: &Plan, book: &SkillBook, touched: 
         if misfit || changed || fixed || (taker(&m.id) && !back.is_tank()) {
             held = true;
             (to.members[old].job, to.members[old].slot_role) = job(m);
+            to.members[old].parked.clone_from(&m.parked);
             hold_contents(to, from, &m.id);
         }
     }

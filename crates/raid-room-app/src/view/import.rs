@@ -90,7 +90,7 @@ impl PlannerView {
         let book = self.skills.clone();
         // 照合では、プランに入れるかどうかの設定によらず、詠唱も時刻を合わせる手がかりにする
         let include_casts = self.ui.import_casts || mode == ImportMode::Compare;
-        let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts };
+        let opts = raid_room_fflogs::Options { include_casts };
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -261,8 +261,6 @@ impl PlannerView {
                 // 前の取り込みと同じ ID にならないように、取り込みごとに違う文字列を付ける
                 let mut imported = imported.with_id_salt(platform::random_token(6));
                 if self.room_sheet().is_some() && self.plan_is_in_room() {
-                    // ログの人は、部屋の人の改名でも、部屋から外した人の代わりでもない
-                    raid_room_core::name_after_people(&mut imported, &self.room_roster());
                     imported.renew_members(&self.plan);
                 }
                 imported.renew_items();
@@ -274,10 +272,6 @@ impl PlannerView {
                 self.changed(cx);
             }
             ImportMode::NewPlan => {
-                let mut imported = imported;
-                if self.room_id != raid_room_store::LOCAL_ROOM {
-                    raid_room_core::name_after_people(&mut imported, &self.room_roster());
-                }
                 self.add_plan(imported, false, cx);
                 self.selection = Selection::Import;
             }
@@ -339,14 +333,6 @@ impl PlannerView {
             )
             .child(Input::new(&self.url_input).small().prefix(Icon::new(Ic::Link).size(px(13.0)).text_color(text_faint())))
             .child(option(
-                "imp-anon",
-                "役割名で表示（MT/ST/H1…）",
-                "キャラクター名の代わりに MT・ST・H1… の役割名を使います",
-                self.ui.import_anonymize,
-                cx,
-                |this, v| this.ui.import_anonymize = v,
-            ))
-            .child(option(
                 "imp-casts",
                 "ギミックの詠唱も取り込む",
                 "被弾のない詠唱（ギミックの名前）も、ボスの攻撃の行として取り込みます",
@@ -359,7 +345,7 @@ impl PlannerView {
                 let modes = [
                     (ImportMode::NewPlan, "新しい軽減表", "新しい軽減表として開きます（今の軽減表はそのまま残ります）"),
                     (ImportMode::Replace, "置き換え", "今の軽減表を、取り込んだ内容で置き換えます"),
-                    (ImportMode::EventsOnly, "攻撃だけ差し替え", "攻撃のタイムラインだけ差し替えます（メンバー・割り当て・コメントと、直した攻撃・足した攻撃は残ります）"),
+                    (ImportMode::EventsOnly, "攻撃だけ差し替え", "攻撃のタイムラインだけ差し替えます（ジョブの列・割り当て・コメントと、直した攻撃・足した攻撃は残ります）"),
                 ];
                 let mut group = ButtonGroup::new("imp-mode").small();
                 for (m, label, tip) in modes {
