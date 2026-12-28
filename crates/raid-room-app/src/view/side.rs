@@ -63,14 +63,8 @@ impl PlannerView {
             Selection::Mine => {
                 panel_div = panel_div.child(self.render_mine(cx));
             }
-            Selection::Session(id) => {
-                if let Some(el) = self.render_session_panel(&id, cx) {
-                    panel_div = panel_div.child(el);
-                }
-            }
-            Selection::NewSessions => {
-                panel_div = panel_div.child(self.render_new_sessions(cx));
-            }
+            // 日程は、表の上で直す（`schedule_edit.rs`）。パネルは出さない（`side_visible`）
+            Selection::Session(_) | Selection::NewSessions => {}
             Selection::Notes => {
                 panel_div = panel_div
                     .child(

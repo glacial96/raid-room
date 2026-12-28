@@ -85,7 +85,7 @@
 | 画面の設定 | `%APPDATA%\RaidRoom\ui.json` | テーマ、表示の切り替え、最後にいた部屋と開いたプラン、入ったことのある部屋、部屋ごとの「自分」の名前 |
 | FF Logs のログイン | `%APPDATA%\RaidRoom\fflogs.toml`（自分のクライアントの ID）と `fflogs_token.json` | ログインしたときに保存。ログアウトするとトークンだけ消す |
 | Google のトークン | `%APPDATA%\RaidRoom\google_token.json` | リフレッシュトークンとスコープ |
-| スキルアイコン | `%LOCALAPPDATA%\RaidRoom\icons\` | 初回に FF Logs の画像配信から取得 |
+| アイコン | `%LOCALAPPDATA%\RaidRoom\icons\` | 初回に、スキルは FF Logs の画像配信、ジョブとロールは XIVAPI から取得 |
 
 ## FF Logs の取り込み
 
@@ -147,7 +147,8 @@
 | `sheets.rs`・`google_login.rs` | 部屋の同期とそのパネル、Google のログインとシートを選ぶところ |
 | `sync_news.rs` | 同期で変わったものの一覧（集め方と見せ方。比べるのは sheets の `changes.rs`） |
 | `plans.rs` | プランを開く・足す・複製・部屋に出す・削除 |
-| `schedule.rs` | 日程の画面と練習日のパネル |
+| `schedule.rs` | 日程の画面（表） |
+| `schedule_edit.rs` | 日程の表の上での編集（日付・時刻・メモの欄、出欠をまとめて付ける） |
 | `calendar.rs` | 日付を選ぶカレンダー（練習日をまとめて足す、日付を直す） |
 | `schedule_history.rs` | 日程の元に戻す / やり直し（部屋ごと。画面に依存しない） |
 | `board.rs` | 表の計算結果と見ている位置（`Board`）、描く表（`Table`）。軽減表とログの画面が同じ描き方を使う。ログの表は `editable()` が false |

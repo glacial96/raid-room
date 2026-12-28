@@ -33,6 +33,7 @@ icon_assets!(
         Clock,
         User,
         Users,
+        UserPlus,
         Target,
         Skull,
         Timer,

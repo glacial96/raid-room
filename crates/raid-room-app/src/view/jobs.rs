@@ -109,13 +109,15 @@ impl PlannerView {
         let shown = image.is_some_and(|i| self.icons_ready.contains(&file(i)));
         // 名前を出しているときは、名前に番号が入っている
         let number = m.name.trim_start_matches(|c: char| !c.is_ascii_digit()).to_string();
+        // 小さく出すところは幅がないので、画像が取れるまでは略称にする
+        let name = if size < 20.0 && m.has_job() { format!("{}{number}", m.job) } else { m.name.clone() };
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap_0p5()
             .text_color(member_color(m))
-            .child(self.image(image, &m.name, size))
+            .child(self.image(image, &name, size))
             .when(shown && !number.is_empty(), |d| d.child(div().text_xs().font_weight(FontWeight::BOLD).child(number)))
     }
 

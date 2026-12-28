@@ -436,6 +436,25 @@ pub fn parse_clock(s: &str) -> Option<String> {
     (h < 48 && m < 60).then(|| format!("{h}:{m:02}"))
 }
 
+/// 選ぶ時刻の候補（30分きざみ）。`start` があれば終了の候補で、開始の30分後から8時間後まで（24時以降もある）
+pub fn clock_choices(start: Option<&str>) -> Vec<String> {
+    let from = start.and_then(clock_minutes);
+    let (first, n) = from.map_or((0, 48), |m| (m + 30, 16));
+    (0..n).map(|i| first + i * 30).filter(|m| *m < 48 * 60).map(|m| format!("{}:{:02}", m / 60, m % 60)).collect()
+}
+
+/// "21:00" を 0時からの分に
+pub fn clock_minutes(s: &str) -> Option<u32> {
+    let (h, m) = s.split_once(':')?;
+    Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?)
+}
+
+/// 開始から終了までの長さ（「3時間」「2.5時間」）。きりのよい30分でなければ None
+pub fn clock_span(start: &str, end: &str) -> Option<String> {
+    let mins = clock_minutes(end)?.checked_sub(clock_minutes(start)?).filter(|m| m % 30 == 0 && *m > 0)?;
+    Some(if mins % 60 == 0 { format!("{}時間", mins / 60) } else { format!("{}.5時間", mins / 60) })
+}
+
 /// スプレッドシートの時刻の数（日の割合）を "21:00" に
 pub fn clock_from_fraction(f: f64) -> String {
     let mins = (f * 1440.0).round() as i64;
@@ -571,6 +590,14 @@ mod tests {
         assert_eq!(parse_clock("２５：００").as_deref(), Some("25:00"));
         assert_eq!(parse_clock("夜"), None);
         assert_eq!(clock_from_fraction(0.875), "21:00");
+        let starts = clock_choices(None);
+        assert_eq!((starts.len(), starts[43].as_str()), (48, "21:30"));
+        let ends = clock_choices(Some("21:15"));
+        assert_eq!((ends.len(), ends[0].as_str(), ends[15].as_str()), (16, "21:45", "29:15"));
+        assert_eq!(clock_choices(Some("47:00")), ["47:30"], "読める時刻だけ");
+        assert_eq!(clock_span("21:00", "24:00").as_deref(), Some("3時間"));
+        assert_eq!(clock_span("21:00", "23:30").as_deref(), Some("2.5時間"));
+        assert_eq!((clock_span("21:00", "1:00"), clock_span("21:15", "24:00")), (None, None));
         assert_eq!(fraction_from_clock("21:00"), Some(0.875));
     }
 

@@ -400,9 +400,17 @@ fn explain_errors(errs: &Value) -> String {
     if msgs.is_empty() { errs.to_string() } else { msgs.join(" / ") }
 }
 
-/// スキルアイコン（FF Logs の画像配信）の画像を取ってくる。保存は呼ぶ側で
+/// アイコンの画像の場所。ジョブとロール（062 で始まる）は FF Logs の画像配信にないので、XIVAPI から
+fn icon_url(file: &str) -> String {
+    match file.strip_suffix(".png").and_then(|f| f.split_once('-')) {
+        Some((dir @ "062000", image)) => format!("https://xivapi.com/i/{dir}/{image}_hr1.png"),
+        _ => format!("https://assets.rpglogs.com/img/ff/abilities/{file}"),
+    }
+}
+
+/// アイコンの画像を取ってくる。保存は呼ぶ側で
 pub async fn fetch_icon(http: &SharedHttp, file: &str) -> Result<Vec<u8>, Error> {
-    let url = format!("https://assets.rpglogs.com/img/ff/abilities/{file}");
+    let url = icon_url(file);
     let res = http.send(Request::get(&url)).await.map_err(|e| Error::Http(e.to_string()))?;
     if !res.ok() {
         return Err(Error::Api(format!("アイコン取得に失敗: {} {url}", res.status)));

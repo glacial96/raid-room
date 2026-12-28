@@ -81,6 +81,11 @@ pub(super) fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: imp
     .unwrap();
 }
 
+pub(super) fn press(cx: &mut TestAppContext, window: WindowHandle<Root>, key: &'static str) {
+    cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse(key).unwrap());
+    frame(cx, window);
+}
+
 pub(super) fn has(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
     let id = id.into();
     cx.update_window(window.into(), |_, window, _| window.try_find(id).is_some()).unwrap()
@@ -1300,7 +1305,7 @@ fn a_month_of_practice_is_added_from_the_calendar(cx: &mut TestAppContext) {
     use raid_room_core::schedule::{add_days, month_days, parse_date, shift_month};
     let (window, view) = open(cx, small_plan());
     click(cx, window, "mode-schedule");
-    click(cx, window, "schedule-first");
+    click(cx, window, "schedule-add");
     assert!(has(cx, window, "new-sessions"));
     // 来月のカレンダー
     click(cx, window, "month-next");
@@ -1343,7 +1348,8 @@ fn a_month_of_practice_is_added_from_the_calendar(cx: &mut TestAppContext) {
         cx.notify();
     });
     view.read_with(cx, |v, cx| assert_eq!(v.days.calendar.clock[1].read(cx).value().to_string(), "24:00"));
-    click(cx, window, "schedule-add");
+    press(cx, window, "escape");
+    assert!(!has(cx, window, "new-sessions"));
     // まとめて足した分は、1回で元に戻る
     click(cx, window, "undo");
     view.read_with(cx, |v, _| assert!(v.room.schedule.sessions.is_empty()));
@@ -1362,7 +1368,7 @@ fn a_month_of_practice_is_added_from_the_calendar(cx: &mut TestAppContext) {
     click(cx, window, "pick-every-day");
     let chosen = picked(cx);
     assert!(!chosen.is_empty());
-    click(cx, window, "schedule-add");
+    press(cx, window, "escape");
     click(cx, window, "schedule-add");
     assert_eq!(picked(cx), chosen);
     view.update(cx, |v, _| {
@@ -1388,7 +1394,9 @@ fn a_practice_moves_to_a_day_picked_on_the_calendar(cx: &mut TestAppContext) {
         })
     })
     .unwrap();
-    click(cx, window, "session-calendar");
+    let id = view.read_with(cx, |v, _| v.room.schedule.sessions[0].id.clone());
+    // 読めない日付は、欄を開いても、カレンダーで選べば捨てる
+    click(cx, window, format!("date-{id}"));
     click(cx, window, "month-next");
     click(cx, window, "day-2090-02-03");
     frame(cx, window);
@@ -1418,7 +1426,7 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
         assert_eq!(v.selection, Selection::Session(s.id.clone()), "足した練習日を選ぶ");
         s.id.clone()
     });
-    assert!(has(cx, window, "session-panel"));
+    assert!(!has(cx, window, "side"), "日程は表の上で直す。右のパネルは出さない");
     // MT（1列目）の出欠: ○ → △
     click(cx, window, format!("reply-{sid}-0"));
     click(cx, window, format!("reply-{sid}-0"));
@@ -1446,8 +1454,7 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
         assert_eq!(dates, ["2030-01-15", "2030-01-22"]);
     });
     // 消す
-    click(cx, window, format!("session-{sid}"));
-    click(cx, window, "session-delete");
+    click(cx, window, format!("session-delete-{sid}"));
     view.read_with(cx, |v, _| {
         assert!(v.room.schedule.sessions.len() == 1 && v.room.schedule.get(&sid).is_none() && v.selection == Selection::None)
     });
@@ -1468,10 +1475,7 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    let press = |cx: &mut TestAppContext, key: &'static str| {
-        cx.dispatch_keystroke(window.into(), gpui_kit::Keystroke::parse(key).unwrap());
-        frame(cx, window);
-    };
+    let press = |cx: &mut TestAppContext, key: &'static str| press(cx, window, key);
     view.update(cx, |v, cx| {
         v.plan.placements.clear();
         v.changed(cx);
@@ -1503,7 +1507,8 @@ fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
     press(cx, "ctrl-y");
     assert_eq!(answered(cx), (2, true));
     // 欄で直して Enter を押したら、続けて押した Ctrl+Z は日程に効く
-    click(cx, window, format!("session-{}", view.read_with(cx, |v, _| v.room.schedule.sessions[0].id.clone())));
+    view.update(cx, |v, _| v.days.shifted = None);
+    click(cx, window, format!("memo-{}", view.read_with(cx, |v, _| v.room.schedule.sessions[0].id.clone())));
     frame(cx, window);
     cx.update_window(window.into(), |_, window, cx| {
         view.update(cx, |v, cx| {
@@ -1601,6 +1606,8 @@ fn session_inputs_are_read_before_the_sync(cx: &mut TestAppContext) {
     });
     // 読めない日付は変えず、書き直すまで理由を欄の下に出す
     let refusal = |cx: &mut TestAppContext| view.read_with(cx, |v, cx| v.days.inputs[0].refusal(cx));
+    let id = view.read_with(cx, |v, _| v.room.schedule.sessions[0].id.clone());
+    click(cx, window, format!("date-{id}"));
     write(cx, 0, "来週の金".into());
     view.update(cx, |v, cx| v.commit_session_inputs(cx));
     frame(cx, window);

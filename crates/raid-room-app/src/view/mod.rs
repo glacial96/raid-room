@@ -48,6 +48,7 @@ mod plans;
 mod review;
 mod room;
 mod schedule;
+mod schedule_edit;
 mod schedule_history;
 mod sheets;
 mod side;
@@ -67,6 +68,8 @@ mod comment_tests;
 mod people_tests;
 #[cfg(test)]
 mod room_tests;
+#[cfg(test)]
+mod schedule_edit_tests;
 #[cfg(test)]
 mod sync_news_tests;
 #[cfg(test)]
@@ -588,8 +591,8 @@ impl Render for PlannerView {
         self.drop_stale_selection();
         self.sync_name_inputs(window, cx);
         self.mark_sheet_read();
-        // 練習日のパネルが閉じて、書いていた欄がなくなったあとも、Ctrl+Z が届くように
-        if self.days.is_focused(window, cx) && !matches!(self.selection, Selection::Session(_) | Selection::NewSessions) {
+        // 練習日の欄や、足すカレンダーが閉じたあとも、Ctrl+Z が届くように
+        if self.days.is_focused(window, cx) && self.editing_field().is_none() && self.selection != Selection::NewSessions {
             self.focus.focus(window, cx);
         }
         let naming = self.members.name_focused(window, cx) && !matches!(self.selection, Selection::Person(_));
@@ -647,6 +650,7 @@ impl Render for PlannerView {
                     "backspace" if !matches!(this.selection, Selection::Event(_)) => this.delete_selected(cx),
                     "escape" => {
                         this.selection = Selection::None;
+                        this.days.range = None;
                         cx.notify();
                     }
                     _ => {}
