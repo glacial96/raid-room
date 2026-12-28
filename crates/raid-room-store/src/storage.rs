@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use raid_room_core::{Plan, SkillBook, SkillLibrary};
+use raid_room_core::{Plan, SkillBook, SkillLibrary, people_from_older};
 
 use crate::store::{Area, MemoryStore, Store};
 
@@ -203,8 +203,8 @@ impl Storage {
     /// 読めない中身（壊れた・新しい版のアプリが書いた）は、次の保存で消えないよう、別の名前に写しておく
     pub fn read_room(&self, id: &str) -> Option<Room> {
         let text = self.store.read_text(Area::Data, &room_key(id))?;
-        match serde_json::from_str(&text) {
-            Ok(room) => Some(room),
+        match serde_json::from_str::<Room>(&text) {
+            Ok(room) => Some(room.migrate()),
             Err(_) => {
                 let _ = self.store.write(Area::Data, &format!("{}.unreadable", room_key(id)), text.as_bytes());
                 None
@@ -363,10 +363,10 @@ pub struct UiSettings {
     pub show_notes: bool,
     /// HP の判定（倒れる見込み）を出す。見たい場面・人が限られるので、初めは出さない
     pub show_hp: bool,
-    /// 自分の名前（部屋の ID ごと）。自分の列を目立たせる。その PC だけのもの
+    /// 自分の名前（部屋の ID ごと）。日程の自分の列を目立たせる。その PC だけのもの
     pub me: std::collections::BTreeMap<String, String>,
-    /// ログのキャラクター名の代わりに、役割名（MT・ST・H1…）を使う
-    pub import_anonymize: bool,
+    /// 自分の出す列（軽減表の ID → 列の ID）。選んでいなければ、`me` の人のジョブの列
+    pub my_seat: std::collections::BTreeMap<String, String>,
     /// ログの取り込みで、被弾のない詠唱（ギミックの名前）も攻撃の行にする
     pub import_casts: bool,
 }
@@ -387,7 +387,7 @@ impl Default for UiSettings {
             show_notes: true,
             show_hp: false,
             me: Default::default(),
-            import_anonymize: false,
+            my_seat: Default::default(),
             import_casts: true,
         }
     }
@@ -418,12 +418,12 @@ pub struct Room {
     /// 前回の同期の、部屋のメンバー（「メンバー」のシートの順）
     #[serde(default)]
     pub people: Vec<raid_room_core::Person>,
-    /// アプリで直した、部屋の人の名前（人の ID → 名前）。次の同期で、「メンバー」のシートも変える
+    /// アプリで直した部屋のメンバー（直していなければ None）。次の同期で、「メンバー」のシートも変える
     #[serde(default)]
+    pub edited_people: Option<Vec<raid_room_core::Person>>,
+    /// 前の版がアプリで直した名前（人の ID → 名前）。読んだら `edited_people` に移す
+    #[serde(default, skip_serializing)]
     pub names: std::collections::BTreeMap<String, String>,
-    /// アプリで枠を消した人（人の ID）。どの軽減表にも参加していなければ、次の同期で部屋からも外す
-    #[serde(default)]
-    pub left: Vec<String>,
     /// アプリで付け直した名前。次の同期で、スプレッドシートの名前にする
     #[serde(default)]
     pub new_title: Option<String>,
@@ -459,27 +459,34 @@ impl Room {
         }
     }
 
-    /// ほかのウィンドウが書いた `disk` の、部屋の人と直した名前を合わせる。`seen` は、このウィンドウが最後に見たもの
-    pub fn merge_people(&mut self, seen: &Room, disk: &Room) {
-        // このウィンドウで同期したばかりならこちら、そうでなければファイルのほうが新しい
-        if self.people == seen.people {
-            self.people.clone_from(&disk.people);
+    /// アプリの今の、部屋のメンバー
+    pub fn members(&self) -> &[raid_room_core::Person] {
+        self.edited_people.as_deref().unwrap_or(&self.people)
+    }
+
+    pub fn set_members(&mut self, now: Vec<raid_room_core::Person>) {
+        self.edited_people = (now != self.people).then_some(now);
+    }
+
+    /// 前の版の形で書かれていたら、今の形に直す
+    fn migrate(mut self) -> Self {
+        let mut now = self.members().to_vec();
+        for (id, name) in std::mem::take(&mut self.names) {
+            if let Some(p) = now.iter_mut().find(|p| p.id == id) {
+                p.name = name;
+            }
         }
-        // 直した名前は、このウィンドウで変えた分だけを足す。やめた・書き終えた名前は、ほかのウィンドウがそのあとに直していなければ消す
-        let mut names = disk.names.clone();
-        names.retain(|id, name| self.names.contains_key(id) || seen.names.get(id) != Some(name));
-        names.extend(self.names.iter().filter(|(id, name)| seen.names.get(*id) != Some(*name)).map(|(i, n)| (i.clone(), n.clone())));
-        self.names = names;
+        // 控えも直す。シートの側だけが今の形になると、アプリの直しが「シートでも直された」ことになる
+        self.people = people_from_older(self.people);
+        self.set_members(people_from_older(now));
+        self
     }
 
     /// プランのほかに、まだ同期していないものがある
     pub fn unsynced(&self) -> bool {
         let base = self.synced_schedule.as_ref();
         let days = base.map_or(!self.schedule.sessions.is_empty(), |b| *b != self.schedule);
-        self.new_title.is_some()
-            || self.order_changed
-            || days
-            || !(self.removed.is_empty() && self.names.is_empty() && self.left.is_empty())
+        self.new_title.is_some() || self.order_changed || days || self.edited_people.is_some() || !self.removed.is_empty()
     }
 }
 
@@ -603,6 +610,43 @@ mod tests {
         assert!(room.unsynced() && !room.name().is_empty());
         room.synced_schedule = Some(room.schedule.clone());
         assert!(!room.unsynced());
+    }
+
+    /// 前の版で名前を直したまま同期していない部屋も、直した名前で開く
+    #[test]
+    fn names_edited_in_the_former_version_are_kept() {
+        let s = Storage::memory();
+        let old = r#"{"title":"固定A","people":[{"id":"u1","name":"MT","job":"ナイト"},{"id":"u2","name":"ST"}],"names":{"u1":"タンク","gone":"x"},"left":["u2"]}"#;
+        s.store.write(Area::Data, &room_key("r"), old.as_bytes()).unwrap();
+        let room = s.load_room("r");
+        let names = |l: &[raid_room_core::Person]| l.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        assert_eq!((names(room.members()), names(&room.people)), (vec!["タンク".into(), "ST".into()], vec!["MT".into(), "ST".into()]));
+        assert!(room.unsynced());
+        s.save_room("r", &room).unwrap();
+        assert!(s.read_room("r").unwrap() == room);
+        let mut back = room;
+        back.set_members(back.people.clone());
+        assert!(!back.unsynced(), "元の名前に直したら、同期するものはない");
+    }
+
+    /// 前の版の「決めていない」の書き方は、開いたときに今の形になる。直していなければ、同期するものは増えない
+    #[test]
+    fn undecided_jobs_of_the_former_version_become_empty() {
+        let s = Storage::memory();
+        let old = r#"{"people":[{"id":"u1","name":"あ","job":"タンク（未定）"},{"id":"u2","name":"MT","job":"空き"},{"id":"u3","name":"ST","job":"ナイト"}]}"#;
+        s.store.write(Area::Data, &room_key("r"), old.as_bytes()).unwrap();
+        let mut room = s.load_room("r");
+        let show = |l: &[raid_room_core::Person]| l.iter().map(|p| format!("{} {}", p.name, p.job)).collect::<Vec<_>>();
+        assert_eq!(show(room.members()), ["あ ", "ST ナイト"]);
+        assert!(!room.unsynced());
+        // 同期の前に選んだジョブは、アプリの直しとして残る（控えも今の形なので、シートと食い違わない）
+        let mut now = room.members().to_vec();
+        now[0].toggle_job("戦士");
+        room.set_members(now);
+        assert_eq!(
+            (show(&room.people), show(room.members())),
+            (vec!["あ ".into(), "ST ナイト".into()], vec!["あ 戦士".into(), "ST ナイト".into()])
+        );
     }
 
     #[test]

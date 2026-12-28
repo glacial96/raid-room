@@ -402,7 +402,7 @@ fn replacing_events_takes_max_hp_and_barriers_from_the_log() {
     let book = SkillBook::bundled();
     let mut p = Plan::default();
     p.members.push(Member::with_job("t1", "MT", "PLD"));
-    p.add_member("D1", Some(crate::plan::SlotRole::Dps));
+    p.add_member(Some(crate::plan::SlotRole::Dps));
     let mut log = Plan::default();
     let mut a = Member::with_job("x1", "MT", "PLD");
     a.max_hp = Some(230_000);
@@ -530,9 +530,9 @@ fn member_coverage_includes_self_and_targeted() {
 #[test]
 fn compare_matches_undecided_slots_by_role() {
     let mut plan = Plan::default();
-    plan.add_member("D1", Some(crate::plan::SlotRole::Caster));
-    plan.add_member("D2", Some(crate::plan::SlotRole::Dps));
-    plan.add_member("D3", None);
+    plan.add_member(Some(crate::plan::SlotRole::Caster));
+    plan.add_member(Some(crate::plan::SlotRole::Dps));
+    plan.add_member(None);
     let mut log = Plan::default();
     log.members.push(Member::with_job("a1", "x", "RDM"));
     log.members.push(Member::with_job("a2", "y", "DRG"));

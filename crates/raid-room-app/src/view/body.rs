@@ -148,24 +148,20 @@ impl Table<'_> {
             .whitespace_nowrap()
             .overflow_hidden();
         let mut tip = Vec::new();
-        // ログの長い名前は入りきらないので、軽減率だけを列の順に出す（名前はツールチップ）
-        let named = !self.long_names();
         let (value, barrier) = if tank_only {
             // 受けるタンクごと（分からなければタンク全員）に、自己軽減・単体軽減も含めて表示
             let takers = self.plan.takers(ev).unwrap_or_else(|| self.plan.members.iter().filter(|m| m.is_tank()).collect());
             let mut barrier = false;
-            for (i, raid_room_core::Member { id, name, .. }) in takers.into_iter().enumerate() {
-                let c = member_coverage_at(self.plan, self.book, id, ev.time);
+            for (i, m) in takers.into_iter().enumerate() {
+                let c = member_coverage_at(self.plan, self.book, &m.id, ev.time);
                 barrier |= !c.barriers.is_empty();
                 let v = if c.invuln { 1.0 } else { c.for_type(ev.damage_type) };
                 let value = if c.invuln { "無敵".to_string() } else { pct(v) };
-                tip.push(format!("{name}: {value}"));
+                tip.push(format!("{}: {value}", m.name));
                 if i > 0 {
                     pill = pill.child(div().w(px(2.0)));
                 }
-                pill = pill
-                    .when(named, |d| d.child(div().text_color(text_dim()).font_weight(FontWeight::NORMAL).child(name.clone())))
-                    .child(div().text_color(coverage_color(v)).child(value));
+                pill = pill.child(self.app.seat_icon(m, 14.0)).child(div().text_color(coverage_color(v)).child(value));
             }
             (raid_room_core::event_coverage(self.plan, self.book, ev).0, barrier)
         } else {

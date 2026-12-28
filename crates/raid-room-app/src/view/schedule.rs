@@ -4,7 +4,7 @@
 //! 出欠のセルはクリックで ○ → △ → × → 空。日付・時刻・メモの編集と、出欠をまとめて付けるのは `schedule_edit.rs`。
 
 use raid_room_core::schedule::{day_label, parse_clock, parse_date, read_date, week_of};
-use raid_room_core::{Attend, Schedule, Session, people_renames, with_names};
+use raid_room_core::{Attend, Schedule, Session, people_renames};
 
 use super::calendar::Calendar;
 use super::schedule_edit::{Field, Picked, Range, attend_color, unchanged};
@@ -168,27 +168,29 @@ impl PlannerView {
             && disk != self.room_seen
         {
             // 出欠は名前で結んでいるので、3つとも、合わせたあとの部屋の人の名前にそろえてから合わせる
-            let (before, there) = (self.shown_people(), with_names(&disk.people, &disk.names));
-            self.room.merge_people(&self.room_seen, &disk);
-            let now = self.shown_people();
-            let seen = with_names(&self.room_seen.people, &self.room_seen.names);
+            let (before, there) = (self.room.members().to_vec(), disk.members().to_vec());
+            let seen = self.room_seen.members().to_vec();
+            let (now, mixed) = raid_room_sheets::rebase_people(&seen, &before, &there);
+            // このウィンドウで同期したばかりならこちら、そうでなければファイルのほうが新しい
+            if self.room.people == self.room_seen.people {
+                self.room.people.clone_from(&disk.people);
+            }
+            self.room.set_members(now.clone());
+            if now != before {
+                self.members.stale();
+            }
             let mine = people_renames(&before, &now);
             let (mut from, mut theirs) = (self.room_seen.schedule.clone(), disk.schedule.clone());
             from.rename_members(&people_renames(&seen, &now));
             theirs.rename_members(&people_renames(&there, &now));
             self.room.schedule.rename_members(&mine);
             let was = self.room.schedule.clone();
-            let (schedule, notes) = raid_room_sheets::rebase_schedule(&from, &self.room.schedule, &theirs);
+            let (schedule, mut notes) = raid_room_sheets::rebase_schedule(&from, &self.room.schedule, &theirs);
             self.room.schedule = schedule;
-            if !mine.is_empty() {
-                self.days.history.rename_members(&self.room_id, &mine);
-                if let Some((old, new)) = self.my_name().and_then(|me| mine.iter().find(|r| r.0 == me)).cloned() {
-                    self.rename_me(&old, &new);
-                }
-                self.follow_room();
-            }
+            notes.extend(mixed);
+            self.days.history.rename_members(&self.room_id, &mine);
+            self.rename_me(&mine);
             self.days.history.synced(&self.room_id, &was, &self.room.schedule);
-            self.gather_people();
             // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかのウィンドウの分を古い文で上書きしないように）
             self.days.inputs_stale();
             // 軽減表の順は、このウィンドウで並べ替えたばかりでなければ、ほかのウィンドウで変わったほう
@@ -211,11 +213,6 @@ impl PlannerView {
             removed.retain(|r| self.room.removed.contains(r) || !self.room_seen.removed.contains(r));
             removed.extend(self.room.removed.iter().filter(|r| !self.room_seen.removed.contains(r)).cloned());
             self.room.removed = removed;
-            let mut left = disk.left;
-            left.retain(|x| self.room.left.contains(x) || !self.room_seen.left.contains(x));
-            left.extend(self.room.left.iter().filter(|x| !self.room_seen.left.contains(x)).cloned());
-            left.dedup();
-            self.room.left = left;
             if self.room.left_behind == self.room_seen.left_behind {
                 self.room.left_behind = disk.left_behind;
             }
@@ -493,6 +490,7 @@ impl PlannerView {
             })
             .when(!empty, |d| d.child(header).child(div().id("schedule-list").min_h_0().overflow_y_scroll().child(list)))
             .child(self.render_add_row(cx))
+            .when(members.is_empty(), |d| d.child(div().flex().px_1().child(self.add_members_button(cx))))
             // 押すたびに、下の要素より先に呼ばれる
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.press_begins()))
             // 出欠のドラッグは、表のどこで離しても終わる

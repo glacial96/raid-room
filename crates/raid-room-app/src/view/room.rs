@@ -60,6 +60,8 @@ impl PlannerView {
         self.room_seen = self.room.clone();
         self.room_id = id;
         self.room_name.mark_stale();
+        self.members.stale();
+        self.members.history = Default::default();
         self.days.inputs_stale();
         self.sheets.forget();
     }
@@ -173,9 +175,14 @@ impl PlannerView {
     }
 
     /// 作ったばかりの部屋に入り、招いた人が開いて使えるように、最初の軽減表を書き込む
-    fn enter_new_room(&mut self, id: &str, title: String, cx: &mut Context<Self>) {
+    pub(super) fn enter_new_room(&mut self, id: &str, title: String, cx: &mut Context<Self>) {
         // 書けないときは、同期の結果を保存するところで知らせる
-        self.storage.save_room(id, &raid_room_store::Room { title, ..Default::default() }).ok();
+        let mut room = raid_room_store::Room { title, ..Default::default() };
+        if self.room_id == LOCAL_ROOM {
+            // 部屋を作る前に登録していたメンバーを、そのまま連れていく
+            room.set_members(self.room.members().to_vec());
+        }
+        self.storage.save_room(id, &room).ok();
         if self.enter_room(id, cx) {
             self.room_sync(cx);
         }

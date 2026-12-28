@@ -324,3 +324,40 @@ fn autos_do_not_change_the_comparison() {
     assert_eq!(same_boss(&with_autos(0.0, &[(22.0, 48.0)]), &log(&[("別", 20.0, true), ("技", 80.0, true)])), Some(false));
     assert!(shortfalls(&plan2, &SkillBook::bundled()).iter().all(|e| !e.is_autos()));
 }
+
+/// 前半でワイプしたログで決めた表に、最後までのログを入れる: 決めたところはそのまま、後半は攻撃だけが増える
+#[test]
+fn a_log_that_goes_further_only_adds_the_attacks_after_it() {
+    let book = SkillBook::bundled();
+    let mut p = log(&THREE[..2]);
+    // 自分たちのジョブに替えて、軽減とコメントを決めた
+    p.set_member_job(&book, "m1", "WAR");
+    let skill = p.add_placement("m1", "reprisal", 49.0);
+    p.add_comment(CommentTarget::Placement(skill), "MT", "ここで");
+    let mut full = late();
+    full.members[0].job = "DRK".into();
+    full.add_placement("m1", "reprisal", 81.0);
+    assert_eq!(swap(&mut p, full), Replaced { moved: 1, ..Default::default() });
+    let jobs: Vec<_> = p.members.iter().map(|m| (m.job.as_str(), m.name.as_str())).collect();
+    assert_eq!(jobs, [("WAR", "戦士")]);
+    let placed: Vec<_> = p.placements.iter().map(|x| (x.skill_id.as_str(), x.time)).collect();
+    assert_eq!((placed, p.comments.len()), (vec![("reprisal", 51.0)], 1), "ログの人の軽減は入らない");
+    assert_eq!(p.events.iter().map(|e| e.time).collect::<Vec<_>>(), [22.0, 52.0, 82.0]);
+}
+
+/// ジョブを替えて外れているスキルも、外していないときと同じに動く
+#[test]
+fn parked_skills_move_with_the_attacks() {
+    let book = SkillBook::bundled();
+    let mut placed = log(&THREE);
+    let skill = placed.add_placement("m1", "pld_hallowed", 49.0);
+    placed.add_comment(CommentTarget::Placement(skill), "MT", "ここで");
+    let mut off = placed.clone();
+    off.set_member_job(&book, "m1", "WAR");
+    assert!(off.placements.is_empty());
+    assert_eq!(swap(&mut placed, late()), swap(&mut off, late()));
+    assert!(off.placements.is_empty(), "戦士のあいだは外れたまま");
+    off.set_member_job(&book, "m1", "PLD");
+    assert_eq!(off.placements[0].time, 51.0);
+    assert_eq!((&off.placements, &off.comments), (&placed.placements, &placed.comments));
+}

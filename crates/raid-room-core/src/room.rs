@@ -1,59 +1,89 @@
-//! 部屋のメンバー（docs/specs/sheet-sync.md の 5.12）。名前とふだんのジョブだけを持ち、だれが参加するかは軽減表の枠（[`Plan::members`]）が決める。
+//! 部屋のメンバー（docs/specs/sheet-sync.md の 5.12）。名前と、出すことのあるジョブ。だれがどのジョブかを見るためと、
+//! 日程の出欠のためのもので、軽減表の枠（[`Plan::members`]）とは結び付けない。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::job::{all_jobs, role_of};
-use crate::plan::{Member, Plan, SlotRole, party_template};
+use crate::job::job_named;
+use crate::plan::Plan;
+
+/// 1人が持てるジョブの数（メインとサブ）
+pub const MAX_JOBS: usize = 3;
 
 /// 部屋のメンバー1人
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Person {
-    /// 部屋の中の ID（まだ同期していなければ空）
+    /// 部屋の中の ID
     #[serde(default)]
     pub id: String,
     pub name: String,
-    /// ふだんのジョブ（「メンバー」のシートに書く文字。[`Member::job_label`]）
+    /// メインのジョブの名前（「忍者」。「メンバー」のシートに書く文字）。決めていなければ空
     #[serde(default)]
     pub job: String,
+    /// ほかに出すことのあるジョブ（書き方は `job` と同じ）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subs: Vec<String>,
 }
 
 impl Person {
-    pub fn of(m: &Member) -> Self {
-        Self { id: m.person.clone(), name: m.name.clone(), job: m.job_label() }
+    /// ジョブ（メイン、サブの順。決めていないものは除く）
+    pub fn jobs(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.job).chain(&self.subs).filter(|j| job_named(j).is_some())
     }
 
-    /// だれも入っていない枠（「枠9」のまま、ロールも決まっていない）。部屋の人としては見せない
-    pub fn is_blank(&self) -> bool {
-        is_slot_number(&self.name) && self.job == Member::default().job_label()
+    /// ジョブを足す・外す。最初のものがメイン。[`MAX_JOBS`] を超えるなら変えずに false
+    pub fn toggle_job(&mut self, label: &str) -> bool {
+        let mut jobs: Vec<String> = self.jobs().cloned().collect();
+        match jobs.iter().position(|j| j == label) {
+            Some(i) => {
+                jobs.remove(i);
+            }
+            None if jobs.len() >= MAX_JOBS => return false,
+            None => jobs.push(label.to_string()),
+        }
+        self.set_jobs(jobs);
+        true
     }
 
-    /// ふだんのジョブとロール（名前も入れた枠の形。ID は空）。読めないジョブなら空き枠
-    pub fn seat(&self) -> Member {
-        let open = |role| Member { slot_role: role, ..Default::default() };
-        let mut all = all_jobs().map(|j| Member::with_job("", "", j)).chain(SlotRole::ALL.map(|r| open(Some(r))));
-        let seat = all.find(|m| m.job_label() == self.job).unwrap_or_else(|| open(None));
-        Member { name: self.name.clone(), person: self.id.clone(), ..seat }
-    }
-}
-
-impl Plan {
-    /// 枠に入る人を、部屋のほかの人に替える（ジョブは [`Plan::set_member_job`] などで変える）。
-    /// 前の人の最大 HP は消す（残すと、違う人の HP で倒れるかを見る）
-    pub fn change_person(&mut self, member_id: &str, id: &str, name: &str) {
-        if let Some(m) = self.members.iter_mut().find(|m| m.id == member_id) {
-            (m.person, m.name, m.max_hp) = (id.to_string(), name.to_string(), None);
+    /// 持っているジョブを、メインにする
+    pub fn make_main(&mut self, label: &str) {
+        let mut jobs: Vec<String> = self.jobs().cloned().collect();
+        if let Some(i) = jobs.iter().position(|j| j == label) {
+            jobs[..=i].rotate_right(1);
+            self.set_jobs(jobs);
         }
     }
 
-    /// 枠の ID を付け直す。`old` にいる人の枠はその ID、ほかは `old` にない新しい ID。
-    /// 別のログで置き換えた枠が、たまたま同じ ID の、違う人の枠に重ならないように
+    pub fn set_jobs(&mut self, jobs: Vec<String>) {
+        let mut jobs = jobs.into_iter();
+        self.job = jobs.next().unwrap_or_default();
+        self.subs = jobs.collect();
+    }
+}
+
+/// 前の版で、ジョブを決めていない人の欄に書いていた文字か（「空き」「タンク（未定）」）
+pub fn is_undecided(job: &str) -> bool {
+    job == "空き" || job.ends_with("（未定）")
+}
+
+/// 前の版の形のメンバーを、今の形にする。決めていないジョブは空にし、だれも入っていなかった枠（「MT」「枠9」のまま）は除く
+pub fn people_from_older(people: Vec<Person>) -> Vec<Person> {
+    let mut out = people;
+    out.retain(|p| !(is_undecided(&p.job) && is_slot_name(&p.name)));
+    out.iter_mut().filter(|p| is_undecided(&p.job)).for_each(|p| p.job.clear());
+    out
+}
+
+impl Plan {
+    /// 枠の ID を付け直す。`old` に同じジョブの枠があればその ID、ほかは `old` にない新しい ID。
+    /// 別のログで置き換えた枠が、たまたま同じ ID の、違うジョブの枠に重ならないように
     pub fn renew_members(&mut self, old: &Plan) {
         self.next_id = self.next_id.max(old.next_id);
         let mut ids: HashMap<String, String> = HashMap::new();
         for m in self.members.clone() {
-            let same = old.members.iter().find(|o| !m.person.is_empty() && o.person == m.person).map(|o| o.id.clone());
+            let same =
+                old.members.iter().find(|o| o.has_job() && o.job == m.job && !ids.values().any(|x| *x == o.id)).map(|o| o.id.clone());
             let id = same.unwrap_or_else(|| {
                 loop {
                     let id = self.new_id("m");
@@ -87,65 +117,6 @@ impl Plan {
             self.phases[i].id = self.new_id("ph");
         }
     }
-
-    /// 枠の名前を、入っている部屋の人の今の名前にそろえる。変えたら true。
-    /// 枠に入っているのがだれかは ID で決まり、名前は部屋の人のもの（軽減表の枠の名前は、その写し）。
-    /// まだ ID のない枠（同期する前に足した枠）は、同じ名前の人がいて、ほかの枠に入っていなければ、その人にする
-    pub fn follow_people(&mut self, people: &[Person]) -> bool {
-        let mut changed = false;
-        for i in 0..self.members.len() {
-            let m = &self.members[i];
-            let free = |p: &&Person| !p.id.is_empty() && p.name == m.name && self.members.iter().all(|x| x.person != p.id);
-            let found = if m.person.is_empty() { people.iter().find(free) } else { people.iter().find(|p| p.id == m.person) };
-            let Some(p) = found.filter(|p| !p.name.is_empty() && (p.id != m.person || p.name != m.name)) else { continue };
-            let m = &mut self.members[i];
-            (m.person, m.name) = (p.id.clone(), p.name.clone());
-            changed = true;
-        }
-        changed
-    }
-
-    /// 同期した結果 `done` で初めて人の ID が付いた枠に、同じ ID を付ける（同期に出したもの・そのあとに直したもの・覚えている操作は、
-    /// ID のないままなので）。部屋のほかの人 `people` の名前になっている枠は、その人（交代）。
-    /// 返すのは、`done` と違う名前の枠の人（人の ID, 枠の名前）
-    pub fn give_ids(&mut self, done: &Plan, people: &[Person]) -> Vec<(String, String)> {
-        let mut named = Vec::new();
-        for i in 0..self.members.len() {
-            let m = &self.members[i];
-            let Some(d) = done.member(&m.id).filter(|d| m.person.is_empty() && !d.person.is_empty()) else { continue };
-            let other = |p: &&Person| !p.id.is_empty() && p.name == m.name && self.members.iter().all(|x| x.person != p.id);
-            let id = people.iter().find(other).map_or(&d.person, |p| &p.id).clone();
-            if id == d.person && m.name != d.name && !m.name.is_empty() {
-                named.push((id.clone(), m.name.clone()));
-            }
-            self.members[i].person = id;
-        }
-        named
-    }
-
-    /// `before` から、枠を1つ消したところか（攻撃も変わるのは、ログでの置き換え）。消した枠を返す
-    pub fn removed_seat<'a>(&self, before: &'a Plan) -> Option<&'a Member> {
-        let mut gone = before.members.iter().filter(|b| self.member(&b.id).is_none());
-        let one = gone.next().filter(|_| gone.next().is_none() && before.members.len() == self.members.len() + 1)?;
-        let events = |p: &Plan| p.events.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
-        (events(before) == events(self)).then_some(one)
-    }
-
-    /// 枠の人を、部屋から切り離す（ほかの部屋の人の ID が、この部屋の別の人を指さないように）
-    pub fn forget_people(&mut self) {
-        self.members.iter_mut().for_each(|m| m.person.clear());
-    }
-}
-
-/// 部屋の人を、アプリで直した名前（人の ID → 名前。まだ同期していない）にする
-pub fn with_names(people: &[Person], names: &BTreeMap<String, String>) -> Vec<Person> {
-    let mut out = people.to_vec();
-    for p in &mut out {
-        if let Some(n) = names.get(&p.id) {
-            p.name.clone_from(n);
-        }
-    }
-    out
 }
 
 /// 名前の変わった人（`before` の名前, `now` の名前）
@@ -154,93 +125,16 @@ pub fn people_renames(before: &[Person], now: &[Person]) -> Vec<(String, String)
     before.iter().filter(|p| !p.id.is_empty() && !p.name.is_empty()).filter_map(|p| Some((p.name.clone(), new(p)?))).collect()
 }
 
-/// アプリが自動で付けた枠の番号か（「枠9」）
-fn is_slot_number(name: &str) -> bool {
-    name.strip_prefix("枠").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-}
-
-/// アプリが自動で付けた枠の名前か（ひな形の MT・H1 など、「枠9」）
+/// 前の版が、だれも入っていない枠に付けていた名前か（「MT」「D3」「枠9」）
 pub fn is_slot_name(name: &str) -> bool {
-    is_slot_number(name) || [4, 8].iter().any(|n| party_template(*n).iter().any(|t| t.0 == name))
-}
-
-fn put(m: &mut Member, seat: Member) {
-    (m.person, m.name, m.job, m.slot_role) = (seat.person, seat.name, seat.job, seat.slot_role);
-}
-
-/// ロールだけの枠に入る人か
-fn fits(slot: Option<SlotRole>, p: &Member) -> bool {
-    use crate::job::Role;
-    match (slot, p.role()) {
-        (Some(SlotRole::Dps), role) => {
-            p.slot_role == Some(SlotRole::Dps) || matches!(role, Some(Role::Melee | Role::Ranged | Role::Caster))
-        }
-        (Some(slot), role) => role.is_some() && slot.role() == role,
-        (None, _) => false,
-    }
-}
-
-/// 新しい空の軽減表（[`crate::blank_plan`]）の枠に、部屋のメンバーをロールの順に入れる。
-/// 合う人のいない枠は、ひな形のまま残す（名前が部屋の人と重なるなら空き枠に）
-pub fn seat_people(plan: &mut Plan, people: &[Person]) {
-    let mut left: Vec<Member> = people.iter().filter(|p| !p.name.is_empty()).map(Person::seat).collect();
-    let mut open = Vec::new();
-    for (i, m) in plan.members.iter_mut().enumerate() {
-        match left.iter().position(|p| fits(m.slot_role, p)) {
-            Some(at) => put(m, left.remove(at)),
-            None => open.push(i),
-        }
-    }
-    unique_names(plan, &open, people);
-}
-
-/// ログから作った軽減表の枠を、同じジョブの部屋のメンバーの名前にする。いなければ、同じロールの残っている人に（ジョブはログのまま）
-pub fn name_after_people(plan: &mut Plan, people: &[Person]) {
-    let mut left: Vec<Member> = people.iter().filter(|p| !p.name.is_empty()).map(Person::seat).collect();
-    let mut open: Vec<usize> = (0..plan.members.len()).collect();
-    let same_job = |m: &Member, p: &Member| m.has_job() && m.job == p.job;
-    let same_role = |m: &Member, p: &Member| role_of(&m.job).is_some() && m.role() == p.role();
-    let any_dps = |m: &Member, p: &Member| fits(Some(SlotRole::Dps), m) && fits(Some(SlotRole::Dps), p);
-    for same in [same_job, same_role, any_dps] {
-        open.retain(|i| {
-            let m = &mut plan.members[*i];
-            let Some(at) = left.iter().position(|p| same(m, p)) else { return true };
-            let p = left.remove(at);
-            (m.person, m.name) = (p.person, p.name);
-            false
-        });
-    }
-    unique_names(plan, &open, people);
-}
-
-/// `open` 番目の枠の名前が、部屋の人やほかの枠と重なっていたら、重ならないものにする
-fn unique_names(plan: &mut Plan, open: &[usize], people: &[Person]) {
-    for i in open {
-        let name = plan.members[*i].name.clone();
-        let taken = |n: &str| people.iter().any(|p| p.name == n) || plan.members.iter().enumerate().any(|(k, m)| k != *i && m.name == n);
-        if taken(&name) {
-            let free = (1..).map(|n| format!("枠{n}")).find(|n| !taken(n)).unwrap_or(name);
-            plan.members[*i].name = free;
-        }
-    }
+    let numbered = |rest: &str| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    ["MT", "ST", "H1", "H2", "D1", "D2", "D3", "D4"].contains(&name) || name.strip_prefix("枠").is_some_and(numbered)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::blank_plan;
-
-    fn people(list: &[(&str, &str)]) -> Vec<Person> {
-        list.iter().map(|(n, j)| Person { name: n.to_string(), job: j.to_string(), ..Default::default() }).collect()
-    }
-
-    fn seats(p: &Plan) -> Vec<(String, String)> {
-        p.members.iter().map(|m| (m.name.clone(), m.job_label())).collect()
-    }
-
-    fn s(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
-    }
+    use crate::plan::{Member, blank_plan};
 
     #[test]
     fn an_imported_plan_gets_ids_of_its_own() {
@@ -263,46 +157,32 @@ mod tests {
     }
 
     #[test]
-    fn a_new_plan_is_filled_with_the_room_by_role() {
-        let room =
-            people(&[("あ", "白魔道士"), ("い", "ナイト"), ("う", "忍者"), ("え", "黒魔道士"), ("お", "戦士"), ("か", "DPS（未定）")]);
-        let mut p = blank_plan(4, "7.0");
-        seat_people(&mut p, &room);
-        assert_eq!(seats(&p), s(&[("い", "ナイト"), ("あ", "白魔道士"), ("う", "忍者"), ("え", "黒魔道士")]));
-        let mut p = blank_plan(8, "7.0");
-        seat_people(&mut p, &room);
-        assert_eq!(seats(&p)[..5], s(&[("い", "ナイト"), ("お", "戦士"), ("あ", "白魔道士"), ("H2", "ヒーラー（未定）"), ("う", "忍者")]));
-        // 部屋にだれもいなければ、ひな形のまま
-        let mut p = blank_plan(4, "7.0");
-        seat_people(&mut p, &[]);
-        assert_eq!(p.members, blank_plan(4, "7.0").members);
-        // ひな形の名前が、部屋の別のロールの人と重なる
-        let mut p = blank_plan(4, "7.0");
-        seat_people(&mut p, &people(&[("H1", "ナイト")]));
-        assert_eq!((p.members[0].name.as_str(), p.members[1].name.as_str()), ("H1", "枠1"));
-    }
-
-    #[test]
-    fn a_log_takes_the_names_of_the_room() {
-        let log = |jobs: &[(&str, &str)]| Plan {
-            members: jobs.iter().enumerate().map(|(i, (n, j))| Member::with_job(format!("m{i}"), *n, *j)).collect(),
+    fn seats_keep_their_id_by_job() {
+        let plan = |jobs: &[&str]| Plan {
+            members: jobs.iter().enumerate().map(|(i, j)| Member::with_job(format!("m{}", i + 1), "", *j)).collect(),
+            next_id: jobs.len() as u64,
             ..Default::default()
         };
-        let room = people(&[("あ", "ナイト"), ("い", "戦士"), ("う", "忍者"), ("え", "吟遊詩人")]);
-        let mut p = log(&[("MT", "WAR"), ("ST", "PLD"), ("D1", "DRG"), ("D2", "BLM"), ("D3", "SMN")]);
-        name_after_people(&mut p, &room);
-        let names: Vec<&str> = p.members.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names, ["い", "あ", "う", "え", "D3"]);
-        assert_eq!(p.members[2].job, "DRG", "ジョブはログのまま");
-        let mut p = log(&[("MT", "WAR")]);
-        name_after_people(&mut p, &[]);
-        assert_eq!(p.members[0].name, "MT");
+        let old = plan(&["PLD", "NIN", "NIN"]);
+        let mut new = plan(&["NIN", "WHM", "NIN", "NIN"]);
+        new.add_placement("m2", "reprisal", 1.0);
+        new.renew_members(&old);
+        let ids: Vec<&str> = new.members.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!((ids[0], ids[2]), ("m2", "m3"));
+        assert!(old.member(ids[1]).is_none() && old.member(ids[3]).is_none() && ids[1] != ids[3]);
+        assert_eq!(new.placements[0].member_id, ids[1]);
     }
 
     #[test]
-    fn every_label_reads_back() {
-        for m in all_jobs().map(|j| Member::with_job("", "あ", j)).chain([Member { name: "あ".into(), ..Default::default() }]) {
-            assert_eq!(Person::of(&m).seat(), m);
+    fn jobs_of_a_person() {
+        let mut p = Person { name: "あ".into(), ..Default::default() };
+        for j in ["赤魔道士", "黒魔道士", "忍者"] {
+            assert!(p.toggle_job(j));
         }
+        assert!(!p.toggle_job("召喚士"), "3つまで");
+        p.make_main("黒魔道士");
+        assert_eq!(p.jobs().collect::<Vec<_>>(), ["黒魔道士", "赤魔道士", "忍者"]);
+        p.toggle_job("黒魔道士");
+        assert_eq!((p.job.as_str(), p.subs.len()), ("赤魔道士", 1));
     }
 }

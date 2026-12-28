@@ -10,8 +10,6 @@ use crate::api::RawFight;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// キャラ名の代わりに MT/ST/H1… を使う
-    pub anonymize: bool,
     /// 被弾のない敵の詠唱（ギミック名）も取り込む
     pub include_casts: bool,
 }
@@ -28,7 +26,6 @@ pub struct Report {
 struct Actor {
     kind: String,
     sub: String,
-    name: String,
     pet_owner: Option<i64>,
 }
 
@@ -84,7 +81,6 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
                 Actor {
                     kind: a["type"].as_str().unwrap_or_default().into(),
                     sub: a["subType"].as_str().unwrap_or_default().into(),
-                    name: a["name"].as_str().unwrap_or_default().into(),
                     pet_owner: a["petOwner"].as_i64(),
                 },
             ))
@@ -102,7 +98,7 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
     let mut plan = Plan { title: format!("{}（FF Logs）", clean_fight_name(&raw.fight_name)), ..Default::default() };
 
     // ─── メンバー ───
-    let mut players: Vec<(i64, &'static str, String)> = raw
+    let mut players: Vec<(i64, &'static str)> = raw
         .friendly_players
         .iter()
         .filter_map(|id| {
@@ -110,32 +106,22 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
             if a.kind != "Player" {
                 return None;
             }
-            Some((*id, job_from_fflogs(&a.sub)?, a.name.clone()))
+            Some((*id, job_from_fflogs(&a.sub)?))
         })
         .collect();
-    players.sort_by_key(|(_, job, _)| role_rank(job));
-    let mut counters = HashMap::new();
+    players.sort_by_key(|(_, job)| role_rank(job));
     let mut member_of: HashMap<i64, String> = HashMap::new();
     let mut tanks: HashSet<i64> = HashSet::new();
-    for (actor_id, job, name) in &players {
-        let role = role_of(job);
-        let label = {
-            let (prefix, names): (&str, &[&str]) = match role {
-                Some(Role::Tank) => ("T", &["MT", "ST"]),
-                Some(Role::Healer) => ("H", &["H1", "H2"]),
-                _ => ("D", &["D1", "D2", "D3", "D4"]),
-            };
-            let n = counters.entry(prefix).or_insert(0usize);
-            *n += 1;
-            names.get(*n - 1).map(|s| s.to_string()).unwrap_or_else(|| format!("{prefix}{n}"))
-        };
-        if role == Some(Role::Tank) {
+    for (actor_id, job) in &players {
+        if role_of(job) == Some(Role::Tank) {
             tanks.insert(*actor_id);
         }
         let id = plan.new_id("m");
         member_of.insert(*actor_id, id.clone());
-        plan.members.push(Member::with_job(id, if opts.anonymize { label } else { name.clone() }, job.to_string()));
+        plan.members.push(Member::with_job(id, "", *job));
     }
+    // キャラクターの名前は使わない。列はジョブで呼ぶ
+    plan.label_members();
     let n_members = plan.members.len();
 
     // ─── フェーズ ───
@@ -537,9 +523,12 @@ mod tests {
     #[test]
     fn converts_fight() {
         let book = SkillBook::bundled();
-        let r = to_plan(&raw(), &book, &Options { anonymize: true, include_casts: true });
+        let r = to_plan(&raw(), &book, &Options { include_casts: true });
         let p = &r.plan;
-        assert_eq!(p.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["MT", "ST", "H1", "H2", "D1", "D2", "D3", "D4"]);
+        assert_eq!(
+            p.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["ナイト", "暗黒騎士", "学者", "賢者", "忍者", "竜騎士", "踊り子", "赤魔道士"]
+        );
         assert_eq!(p.phases.iter().map(|ph| (ph.name.as_str(), ph.start)).collect::<Vec<_>>(), [("P1", 0.0), ("P2", 30.0)]);
         assert!(p.events.iter().all(|e| e.logged.is_some() && !e.touched()) && p.phases.iter().all(|x| !x.touched()), "ログの値を控える");
         // 全体攻撃は1件にまとまる
@@ -587,15 +576,15 @@ mod tests {
             hit(34_900, 2, 99, 90_000),
             hit(43_000, 1, 99, 50_000),
         ]);
-        let p = to_plan(&r, &SkillBook::bundled(), &Options { anonymize: true, include_casts: true }).plan;
+        let p = to_plan(&r, &SkillBook::bundled(), &Options { include_casts: true }).plan;
         let runs: Vec<_> = p.events.iter().filter(|e| e.is_autos()).collect();
         assert_eq!(runs.iter().map(|e| e.label()).collect::<Vec<_>>(), ["オートアタック（〜0:34、5回）", "オートアタック（1回）"]);
         let e = runs[0];
         assert_eq!((e.time, e.damage_type, e.raidwide || e.tankbuster), (21.0, DamageType::Physical, false));
         assert_eq!((e.max_damage, e.tank_damage, e.party_damage), (Some(90_000), Some(60_000), None));
         let name = |id: &String| p.member(id).unwrap().name.clone();
-        assert_eq!(e.takers.iter().map(name).collect::<Vec<_>>(), ["MT", "ST"]);
-        assert_eq!(runs[1].takers.iter().map(name).collect::<Vec<_>>(), ["MT"]);
+        assert_eq!(e.takers.iter().map(name).collect::<Vec<_>>(), ["ナイト", "暗黒騎士"]);
+        assert_eq!(runs[1].takers.iter().map(name).collect::<Vec<_>>(), ["ナイト"]);
         assert!(runs.iter().all(|e| !e.touched()));
     }
 

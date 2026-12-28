@@ -55,6 +55,11 @@ impl PlannerView {
             Selection::Patch => {
                 panel_div = panel_div.child(self.render_patch_panel(cx));
             }
+            Selection::Person(id) => {
+                if let Some(el) = self.render_person(&id, cx) {
+                    panel_div = panel_div.child(el);
+                }
+            }
             Selection::Mine => {
                 panel_div = panel_div.child(self.render_mine(cx));
             }
@@ -198,7 +203,6 @@ impl PlannerView {
         let p = self.plan.placement(id)?;
         let skill = self.book.get(&p.skill_id)?;
         let member = self.plan.member(&p.member_id)?;
-        let color = member_color(member);
         let conflict = self.board.conflicts.get(id).copied();
         Some(
             div()
@@ -218,14 +222,7 @@ impl PlannerView {
                                 .flex()
                                 .flex_col()
                                 .child(div().text_base().font_weight(FontWeight::BOLD).child(skill.name.clone()))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_1p5()
-                                        .text_xs()
-                                        .child(div().text_color(color).font_weight(FontWeight::SEMIBOLD).child(member.name.clone()))
-                                        .child(div().text_color(text_dim()).child(member.job_label())),
-                                ),
+                                .child(div().flex().gap_1p5().text_xs().child(self.seat_mark("use", member, 18.0))),
                         )
                         .child(
                             icon_btn("delete", Ic::Trash, "削除（Delete）")
@@ -266,7 +263,8 @@ impl PlannerView {
                                 .xsmall()
                                 .when(is_cur, |b| b.primary())
                                 .when(!is_cur, |b| b.ghost())
-                                .label(m.name.clone())
+                                .child(self.seat_icon(m, 18.0))
+                                .tooltip(m.name.clone())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(pl) = this.plan.placement_mut(&pid) {
                                         pl.target = if pl.member_id == mid { None } else { Some(mid.clone()) };
@@ -300,7 +298,7 @@ impl PlannerView {
         confs.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
         let mut list = div().flex().flex_col().gap_1();
         for (p, at) in confs {
-            let member = self.plan.member(&p.member_id).map(|m| m.name.clone()).unwrap_or_default();
+            let Some(member) = self.plan.member(&p.member_id) else { continue };
             let Some(skill) = self.book.get(&p.skill_id) else { continue };
             let pid = p.id.clone();
             let t = p.time;
@@ -319,7 +317,7 @@ impl PlannerView {
                     .text_xs()
                     .child(Icon::new(Ic::TriangleAlert).size(px(13.0)).text_color(danger()))
                     .child(div().w(px(40.0)).child(format_time(t)))
-                    .child(div().w(px(24.0)).font_weight(FontWeight::SEMIBOLD).child(member))
+                    .child(self.seat_icon(member, 18.0))
                     .child(self.icon(skill, 18.0))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(skill.name.clone()))
                     .child(stat(Ic::Hourglass, format!("{:.0}", at - t), danger()))

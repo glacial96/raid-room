@@ -6,10 +6,11 @@
 
 use std::collections::HashMap;
 
-use raid_room_core::{Plan, Schedule, SkillLibrary};
+use raid_room_core::{Person, Plan, Schedule, SkillLibrary};
 
 use crate::Error;
 use crate::merge::{Choice, Conflict, MergeNotes, merge_schedule, merge3};
+use crate::people::merge_people;
 use crate::sync::{align_versions, book_for};
 
 fn keep_mine<T>(merge: impl Fn(&HashMap<String, Choice>) -> (T, Vec<Conflict>, MergeNotes)) -> (T, Vec<String>) {
@@ -41,6 +42,14 @@ pub fn rebase_schedule(base: &Schedule, mine: &Schedule, theirs: &Schedule) -> (
     keep_mine(|c| merge_schedule(base, mine, theirs, c))
 }
 
+/// 部屋のメンバー。同じ人の同じ項目を両方で直していたら、`theirs`（シートか、ほかのウィンドウ）にそろえて知らせる
+pub fn rebase_people(base: &[Person], mine: &[Person], theirs: &[Person]) -> (Vec<Person>, Vec<String>) {
+    let (out, notes) = merge_people(base, mine, theirs);
+    // どこを直したかは画面で分かるので、件数だけ
+    let told = (!notes.is_empty()).then(|| format!("メンバーの {}か所は、もう一方でも直されていたので、そちらにそろえました", notes.len()));
+    (out, told.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,6 +74,7 @@ mod tests {
         let mut base = Plan::default();
         base.members.push(raid_room_core::Member::with_job("m1", "MT", "PLD"));
         base.members.push(raid_room_core::Member::with_job("m2", "ST", "WAR"));
+        base.label_members();
         let id = base.add_event("攻撃", 10.0, DamageType::Magic);
         let (mut mine, mut theirs) = (base.clone(), base.clone());
         mine.event_mut(&id).unwrap().name = "直した".into();
@@ -76,7 +86,7 @@ mod tests {
             notes,
             [
                 "攻撃「直した」（もう一方で消されましたが、このウィンドウで直していたので残しました）",
-                "「ST」の枠が消え、スキル 1件もなくなりました"
+                "「戦士」の列が消え、スキル 1件もなくなりました"
             ]
         );
     }

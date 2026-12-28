@@ -162,7 +162,7 @@ fn checks_changed_with_the_sort_are_reported() {
     });
     let r = a.sync(&s);
     let texts = notice_texts(&r.sheet_edits.warnings);
-    assert!(texts[0].ends_with("入れ直してください）:\n1:00 強攻撃: MT ランパート\n3:10 え: MT ランパート"), "{texts:?}");
+    assert!(texts[0].ends_with("入れ直してください）:\n1:00 強攻撃: ナイト ランパート\n3:10 え: ナイト ランパート"), "{texts:?}");
     assert_eq!(a.plan.to_json(), plan);
     row_of(&mut s.book(), "1層", "たぶん");
 }

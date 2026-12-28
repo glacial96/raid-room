@@ -70,7 +70,7 @@ pub enum Kept {
     /// 1行目が見出しのタブ（コメント・メンバー・日程）の行の写し。表の下に、ID のない行として足す。
     /// `row` は書かれていた行（0始まり）、`tab` はどのタブか（`IN_…`）、`cells` は見出しと値
     Line { row: usize, tab: &'static str, cells: Vec<(String, String)>, reason: String },
-    /// 軽減表の参加者の見出しに書かれていた、読めない値。`member` は枠の ID（人を足す列なら None）
+    /// 軽減表のジョブの見出しに書かれていた、読めない値。`member` は枠の ID（列を足す列なら None）
     Head { member: Option<String>, value: String, reason: String },
 }
 
@@ -144,7 +144,7 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
         if let Some((m, sk)) = k.split_once('|')
             && plan.member(m).is_some()
         {
-            let targeted = reach_row.get(ci).is_some_and(|v| cell_str(v) == REACH_TARGET.to_string());
+            let targeted = reach_row.get(ci).and_then(|v| v.as_f64()).is_some_and(|v| v == f64::from(REACH_TARGET));
             cols.push(ReadCol { index: ci, key: k.clone(), member: m.to_string(), skill: sk.to_string(), targeted });
         }
     }

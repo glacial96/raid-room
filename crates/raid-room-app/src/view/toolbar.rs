@@ -31,6 +31,15 @@ impl PlannerView {
                     .child(self.render_help(cx))
                     .into_any_element();
             }
+            Mode::Members => {
+                return bar()
+                    .child(Icon::new(Ic::Users).size(px(16.0)).text_color(accent()))
+                    .child(div().flex_1().ml_1().text_base().font_weight(FontWeight::BOLD).child("メンバー"))
+                    .children(self.members_undo_buttons(cx))
+                    .child(sep())
+                    .child(self.render_help(cx))
+                    .into_any_element();
+            }
             Mode::Schedule => {
                 return bar()
                     .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
@@ -337,13 +346,13 @@ impl PlannerView {
         // 軽減表と結び付いていないログでは、軽減表のメンバーは出さない（押しても表が変わらない）
         let of_plan = self.mode.has_plan() && self.shown_log().is_none_or(|l| l.view.compared);
         let editing = self.mode == Mode::Plan;
-        // メンバーの表示・非表示（名前のボタン。押すと切り替え）
-        let member_buttons: Vec<(String, String, bool)> =
-            self.plan.members.iter().map(|m| (m.id.clone(), m.name.clone(), !self.meta.hidden_members.contains(&m.id))).collect();
+        // 列の表示・非表示（ジョブのボタン。押すと切り替え）
+        let seats: Vec<(raid_room_core::Member, bool)> =
+            self.plan.members.iter().map(|m| (m.clone(), !self.meta.hidden_members.contains(&m.id))).collect();
         Popover::new("view-menu")
             .anchor(Anchor::TopRight)
             .trigger(Button::new("view-menu-btn").small().ghost().icon(Ic::SlidersHorizontal).tooltip("表示"))
-            .content(move |_, _, _| {
+            .content(move |_, _, cx| {
                 let row = |label: &'static str, control: AnyElement| {
                     div()
                         .flex()
@@ -354,16 +363,16 @@ impl PlannerView {
                         .child(control)
                 };
                 let mut members = div().flex().flex_wrap().justify_end().gap_0p5().max_w(px(260.0));
-                for (id, name, shown) in &member_buttons {
+                for (m, shown) in &seats {
                     let v = view.clone();
-                    let mid = id.clone();
+                    let mid = m.id.clone();
+                    let icon = view.read(cx).seat_icon(m, 20.0);
                     members = members.child(
-                        Button::new(SharedString::from(format!("vis-{id}")))
+                        Button::new(SharedString::from(format!("vis-{}", m.id)))
                             .xsmall()
-                            .label(name.clone())
-                            .when(*shown, |b| b.primary())
-                            .when(!*shown, |b| b.ghost())
-                            .tooltip(if *shown { "押すと隠す" } else { "押すと表示" })
+                            .child(div().when(!*shown, |d| d.opacity(0.25)).child(icon))
+                            .ghost()
+                            .tooltip(format!("{}: 押すと{}", m.name, if *shown { "隠す" } else { "表示" }))
                             .on_click(move |_, _, cx| v.update(cx, |this, cx| this.toggle_member_visible(&mid, cx))),
                     );
                 }
@@ -445,7 +454,7 @@ impl PlannerView {
                     .gap_2p5()
                     .p_1()
                     .min_w(px(300.0))
-                    .when(of_plan, |d| d.child(row("メンバー", members.into_any_element())))
+                    .when(of_plan, |d| d.child(row("表示する列", members.into_any_element())))
                     .child(row(if ui.fit_all { "列の並べ方（全員表示中）" } else { "列の並べ方" }, layout.into_any_element()))
                     .child(row(if ui.fit_all { "スキル（全員表示中）" } else { "スキル" }, disp.into_any_element()))
                     .child(row("表示するスキル", filter.into_any_element()))

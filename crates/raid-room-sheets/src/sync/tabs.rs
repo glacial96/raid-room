@@ -1,6 +1,6 @@
 //! 正本タブと、表示用のタブ（軽減表・日程・メンバー）の中身を、書き込みの要求にする。通信はしない。
 
-use raid_room_core::job::Role;
+use raid_room_core::job::{Role, all_jobs, job_name, job_named, role_of};
 use raid_room_core::{LEAD, Plan, Schedule, format_time};
 use serde_json::{Value, json};
 
@@ -14,17 +14,17 @@ use crate::layout::{
     KEY_ROW, Kept, PREPULL_LABEL, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_AUTOS, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
     TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, damage_type_key, event_tag, free_label, member_label, memo_owner, note_key,
 };
-use crate::member_view::{job_choices, role_of_label};
 use crate::roster::{R_ID, R_JOB, R_NAME, R_SNAP, ROSTER_HEADERS, Roster};
 use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
+use crate::slots::slot_choices;
 
 /// 手で行を足せるよう、空行を残しておく
 pub(super) const SPARE_ROWS: usize = 40;
-/// メンバーのタブの空行（枠を足す用）
+/// メンバーのタブの空行（人を足す用）
 pub(super) const MEMBER_SPARE_ROWS: usize = 8;
-/// メンバー名の見出しに付ける、書き方の案内
+/// ジョブの見出しに付ける、書き方の案内
 pub(super) const HOW_TO_FILL: &str =
-    "選び直すと、この軽減表の参加者が替わります。空にすると外れます。\n使えないスキルのチェックは外れ、元の人に戻しても戻りません。";
+    "選び直すと、この列のジョブが変わります。空にすると、列が消えます。\n使えないスキルのチェックは外れ、元のジョブに戻すと戻ります。";
 /// スキルのアイコン（FF Logs の画像配信）と、物理 / 魔法のアイコン
 pub(super) const ICON_BASE: &str = "https://assets.rpglogs.com/img/ff/abilities/";
 pub(super) const PHYSICAL_ICON: &str = "https://xivapi.com/i/060000/060011.png";
@@ -124,13 +124,12 @@ pub(super) fn kept_cell(value: &str, reason: &str) -> Value {
 
 // ─── 書き出し ───
 
-/// `choices` は、参加者の見出しで選べるもの
-pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, t: &Table, edits: &SheetEdits, reqs: &mut Vec<Value>) {
+pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &SheetEdits, reqs: &mut Vec<Value>) {
     let kept = &edits.kept;
     let sheet = tab.id;
     let keys = t.keys();
     let n_cols = keys.len();
-    // 人を足す列（いちばん右）
+    // ジョブを足す列（いちばん右）
     let add = n_cols - 1;
     let col_of = |key: &str| keys.iter().position(|k| k == key);
     let n_rows = HEADER_ROWS + t.rows.len();
@@ -147,7 +146,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
     fixed_heads[COL_DAMAGE] = "ダメージ";
     fixed_heads[COL_MITIGATION] = "軽減";
     fixed_heads[COL_MEMO] = "メモ";
-    // 見出し: 1行目 メンバー名 / 2行目 アイコン / 3行目 スキル名 / 4〜9行目（非表示）列キーと式が使う値
+    // 見出し: 1行目 ジョブ / 2行目 アイコン / 3行目 スキル名 / 4〜9行目（非表示）列キーと式が使う値
     // 固定列の見出しは3行を結合するので、文字は結合の左上（1行目）に書く
     let mut hdr: Vec<Vec<Value>> = vec![
         fixed_heads.iter().map(|h| cell(h, &head)).collect(),
@@ -168,7 +167,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
         "全体に効く軽減を合わせた値。バリアは含みません。\nT強は、受けるタンク本人への軽減も含めた値（2人なら低いほう）。\n受ける人は、攻撃の名前のメモに出ます。なければ、軽減の厚いタンクの値です。"
     );
     hdr[0][COL_MEMO]["note"] = json!(
-        "書くと、その行の攻撃へのコメントになります。いちばん上の行は、この軽減表の全体へのコメントです。\n1人のメモは、その人のスキルの右の「＋」で開きます。"
+        "書くと、その行の攻撃へのコメントになります。いちばん上の行は、この軽減表の全体へのコメントです。\nジョブごとのメモは、そのスキルの右の「＋」で開きます。"
     );
     hdr[0][COL_DAMAGE]["note"] = json!("ログで一番大きかったダメージ（軽減前ではありません）");
     let mut hidden: Vec<Vec<Value>> =
@@ -178,7 +177,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
         hidden[0][i] = cell(k, &plain);
     }
     let mut prev_member = "";
-    // 参加者の見出し（その人のいちばん左の列に書く）
+    // ジョブの見出し（その枠のいちばん左の列に書く）
     let head_of = |label: &str, role: Option<Role>, first: bool| {
         let style = Fmt { bg: Some(role_color(role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
         let mut c = cell(if first { label } else { "" }, &style);
@@ -189,7 +188,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
     };
     for key in &keys[FIXED_COLS..add] {
         if let Some(Some(id)) = memo_owner(key) {
-            // その人のメモの列。軽減率の式がまとめて読む範囲に入るので、効果のないスキルとして 0 を書く
+            // 枠のメモの列。軽減率の式がまとめて読む範囲に入るので、効果のないスキルとして 0 を書く
             let role = plan.member(id).and_then(|m| m.role());
             hdr[0].push(head_of(&member_label(plan, id), role, prev_member != id));
             hdr[1].push(cell("", &Fmt { bg: Some(role_pastel(role)), ..Default::default() }));
@@ -221,7 +220,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
             },
         ));
         if c.targeted() {
-            hdr[2].last_mut().expect("今足した")["note"] = json!("チェックの代わりに、対象のメンバーを選んでください。");
+            hdr[2].last_mut().expect("今足した")["note"] = json!("チェックの代わりに、対象のジョブを選んでください。");
         }
         hidden[0].push(cell(&c.key, &plain));
         hidden[1].push(number(c.duration as f64, json!({})));
@@ -231,7 +230,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
         hidden[5].push(cell(&c.member_id, &plain));
     }
     hdr[0].push(cell(ADD_LABEL, &Fmt { fg: Some(DIM_TEXT), center: true, ..Default::default() }));
-    hdr[0][add]["note"] = json!("選ぶと、この軽減表に入ります。部屋にいない人は、先に「メンバー」のシートに追加してください。");
+    hdr[0][add]["note"] = json!("選ぶと、そのジョブの列が増えます。");
     hdr[1..].iter_mut().for_each(|r| r.push(cell("", &plain)));
     hidden[0].push(cell(ADD_KEY, &plain));
     hidden[1..].iter_mut().for_each(|r| r.push(cell("", &plain)));
@@ -422,7 +421,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
     tab.write(rows, reqs);
     reqs.push(attack_head_style(sheet, 0, COL_NAME));
 
-    // 見出しの結合（固定列は縦に3行、メンバー名は横に）
+    // 見出しの結合（固定列は縦に3行、ジョブは横に）
     // 種類はアイコンとプルダウンの2列で1つの見出し
     for c in (1..FIXED_COLS).filter(|c| *c != COL_TYPE) {
         let c1 = if c == COL_TYPE_ICON { COL_TYPE + 1 } else { c + 1 };
@@ -463,7 +462,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
             c += run.len();
         }
         if note > c0 {
-            // メモを閉じていても、見出しの名前とジョブが読める幅に（スキルの少ない人のため。32 はプルダウンの矢印と余白）
+            // メモを閉じていても、見出しのジョブが読める幅に（スキルの少ないジョブのため。32 はプルダウンの矢印と余白）
             let head: u32 = member_label(plan, id).chars().map(|c| if c.is_ascii() { 8 } else { 13 }).sum::<u32>() + 32;
             reqs.push(col_width(sheet, c0, note, head.div_ceil((note - c0) as u32).max(28)));
         }
@@ -488,21 +487,16 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
     reqs.push(json!({ "repeatCell": { "range": grid_range(sheet, n_rows, end, COL_TIME, COL_TIME + 1),
         "cell": { "userEnteredFormat": { "numberFormat": { "type": "TIME", "pattern": "[h]:mm" }, "horizontalAlignment": "CENTER" } },
         "fields": "userEnteredFormat(numberFormat,horizontalAlignment)" } }));
-    // 参加者の見出しのプルダウン。前の名前のままの人もいるので、一覧にない文字も受け付ける
-    let mut people = choices.to_vec();
-    for l in t.notes.iter().map(|m| member_label(plan, m)) {
-        if !people.contains(&l) {
-            people.push(l);
-        }
-    }
-    let people: Vec<Value> = people.iter().map(|p| json!({ "userEnteredValue": p })).collect();
-    if !people.is_empty() {
-        // 右端は、初めから書いてある文字も候補に入れる（入れないと、何もしていないのに「無効」の赤い三角が付く）
-        let add = [vec![json!({ "userEnteredValue": ADD_LABEL })], people.clone()].concat();
-        for (from, to, values) in [(FIXED_COLS, n_cols - 1, people), (n_cols - 1, n_cols, add)] {
-            reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 0, 1, from, to),
-                "rule": { "condition": { "type": "ONE_OF_LIST", "values": values }, "strict": false, "showCustomUi": true } } }));
-        }
+    // ジョブの見出しのプルダウン。番号の付いた見出し（「忍者2」）と、右端に初めから書いてある文字も候補に入れる
+    // （入れないと、何もしていないのに「無効」の赤い三角が付く）
+    let jobs = slot_choices();
+    let numbered = t.notes.iter().map(|m| member_label(plan, m)).filter(|l| !jobs.contains(l));
+    let heads: Vec<String> = jobs.iter().cloned().chain(numbered).collect();
+    let adds: Vec<String> = std::iter::once(ADD_LABEL.to_string()).chain(jobs.iter().cloned()).collect();
+    for (from, to, values) in [(FIXED_COLS, n_cols - 1, heads), (n_cols - 1, n_cols, adds)] {
+        let values: Vec<Value> = values.iter().map(|p| json!({ "userEnteredValue": p })).collect();
+        reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 0, 1, from, to),
+            "rule": { "condition": { "type": "ONE_OF_LIST", "values": values }, "strict": false, "showCustomUi": true } } }));
     }
     // 「2:15」とだけ書いたメモも、時刻の数に変えられず、書いたとおりに読めるように
     reqs.push(text_format(grid_range(sheet, HEADER_ROWS, end, COL_MEMO, COL_MEMO + 1)));
@@ -538,7 +532,7 @@ pub(super) fn main_tab_requests(plan: &Plan, choices: &[String], tab: &mut Tab, 
     // アプリが管理する部分は、編集時に警告を出す
     reqs.push(protect(grid_range(sheet, 0, end, COL_ID, COL_TIME_WAS + 1), "行のID と書き出したときの値（アプリが管理します）"));
     reqs.push(protect(grid_range(sheet, 0, 1, 0, FIXED_COLS), "見出し（アプリが管理します）"));
-    // 1人のメモの列は除く。保護された列があると、グループを開くだけで警告が出るため
+    // 枠ごとのメモの列は除く。保護された列があると、グループを開くだけで警告が出るため
     let mut from = 0;
     let notes = keys.iter().enumerate().filter(|(_, k)| matches!(memo_owner(k), Some(Some(_)))).map(|(c, _)| c);
     for to in notes.chain([n_cols]) {
@@ -579,7 +573,7 @@ pub(super) fn deleted_row_notes(plan: &Plan, roster: &Roster, t: &Table, edits: 
             RowKind::Free => free.push(format!(" {}", format_time(r.time))),
         }
     }
-    let members = roster.rows.iter().filter(|r| was_deleted(edits, IN_MEMBERS, &r.id)).map(|r| format!("「{}」", r.name)).collect();
+    let members = roster.people().iter().filter(|p| was_deleted(edits, IN_MEMBERS, &p.id)).map(|p| format!("「{}」", p.name)).collect();
     let note = |(tab, names, how): (&str, Vec<String>, &str)| {
         let more = if names.len() > 3 { format!(" ほか {}件", names.len() - 3) } else { String::new() };
         let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join("、");
@@ -626,28 +620,30 @@ fn kept_lines(kept: &[Kept], tab: &Tab, name: &str, headers: &[&str]) -> Vec<(us
         .collect()
 }
 
-/// メンバーのタブ: 1行 = 1人（名前と、ふだんのジョブ）
+/// メンバーのタブ: 1行 = 1人（名前と、メイン・サブのジョブ）
 pub(super) fn roster_tab_requests(roster: &Roster, tab: &mut Tab, edits: &SheetEdits, reqs: &mut Vec<Value>) {
     let kept = &edits.kept;
     let (sheet, end) = (tab.id, tab.end);
     let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
     let mut header: Vec<Value> = ROSTER_HEADERS.iter().map(|h| cell(h, &head)).collect();
     // メモは左上の見出しに付けると、開いたときに勝手に出て、上の人たちに重なる
-    header[R_JOB]["note"] = json!(
-        "空いている行に書くと増えます。名前を消すと、すべての軽減表から外れ、スキルとメモも消えます。\nジョブを変えると、使えないスキルは外れます。"
-    );
+    header[R_JOB]["note"] = json!("空いている行に書くと増えます。名前を消すと、部屋から外れます。\n軽減表の列とは結び付いていません。");
     let mut rows = vec![header];
     let dim = Fmt { fg: Some(DIM_TEXT), ..Default::default() };
-    for r in roster.shown() {
-        let role = role_of_label(&r.job);
-        let mut out = vec![
-            cell(&r.id, &dim),
-            cell(&r.snapshot(), &dim),
-            cell(&r.name, &Fmt { bg: Some(role_color(role)), fg: Some(WHITE), bold: true, center: true, ..Default::default() }),
-            cell(&r.job, &Fmt { bg: Some(role_pastel(role)), center: true, ..Default::default() }),
-        ];
-        put_kept_cells(&mut out, kept, &r.id, &ROSTER_HEADERS);
-        if was_deleted(edits, IN_MEMBERS, &r.id) {
+    for r in &roster.rows {
+        let id = &r.person.id;
+        let role = |job: &str| job_named(job).and_then(role_of);
+        let main = role(&r.person.job);
+        let mut out = vec![cell(id, &dim), cell(&r.snapshot(), &dim)];
+        for (i, text) in r.cells().iter().enumerate() {
+            out.push(match i {
+                0 => cell(text, &Fmt { bg: Some(role_color(main)), fg: Some(WHITE), bold: true, center: true, ..Default::default() }),
+                _ if text.is_empty() => cell(text, &Fmt { center: true, ..Default::default() }),
+                _ => cell(text, &Fmt { bg: Some(role_pastel(role(text))), center: true, ..Default::default() }),
+            });
+        }
+        put_kept_cells(&mut out, kept, id, &ROSTER_HEADERS);
+        if was_deleted(edits, IN_MEMBERS, id) {
             mark_returned(&mut out[R_NAME], DELETE_MEMBER);
         }
         rows.push(out);
@@ -656,11 +652,13 @@ pub(super) fn roster_tab_requests(roster: &Roster, tab: &mut Tab, edits: &SheetE
         put_row(&mut rows, at, row);
     }
     tab.write(rows, reqs);
-    reqs.push(text_format(grid_range(sheet, 1, end, R_NAME, R_JOB + 1)));
-    let jobs: Vec<Value> = job_choices().iter().map(|j| json!({ "userEnteredValue": j })).collect();
-    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, R_JOB, R_JOB + 1),
+    let cols = ROSTER_HEADERS.len();
+    reqs.push(text_format(grid_range(sheet, 1, end, R_NAME, cols)));
+    let jobs: Vec<Value> = all_jobs().filter_map(job_name).map(|j| json!({ "userEnteredValue": j })).collect();
+    reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, R_JOB, cols),
         "rule": { "condition": { "type": "ONE_OF_LIST", "values": jobs }, "strict": true, "showCustomUi": true } } }));
-    reqs.push(col_width(sheet, R_NAME, R_JOB + 1, 150));
+    reqs.push(col_width(sheet, R_NAME, R_JOB, 150));
+    reqs.push(col_width(sheet, R_JOB, cols, 120));
     reqs.push(hide(sheet, "COLUMNS", R_ID, R_SNAP + 1));
     reqs.push(protect(grid_range(sheet, 0, end, R_ID, R_SNAP + 1), "メンバーの ID と書き出したときの値（アプリが管理します）"));
 }

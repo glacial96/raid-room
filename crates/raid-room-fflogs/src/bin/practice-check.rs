@@ -1,7 +1,7 @@
 //! 1晩の練習（レポートの中の、同じボスの全部の戦闘）をまとめて照合して、よくずれる軽減を並べる（開発・確認用）。
 //!
 //! 使い方: practice-check <レポートURL> [プラン.json [前の練習日のレポートURL]]
-//! プランを省くと、いちばん長い戦闘を予定とみなす。名前は出さない（役割名にする）。
+//! プランを省くと、いちばん長い戦闘を予定とみなす。名前は出さない（ジョブで出す）。
 //! 認証情報は環境変数 FFLOGS_CLIENT_ID / FFLOGS_CLIENT_SECRET から読む。
 
 use raid_room_core::{
@@ -12,7 +12,7 @@ use raid_room_fflogs::{Client, Error, Night, Options, pulls_with};
 async fn fetch(url: &str) -> Result<Night, Error> {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     let client = Client::connect(raid_room_net::NativeHttp::shared(), &env("FFLOGS_CLIENT_ID"), &env("FFLOGS_CLIENT_SECRET")).await?;
-    let opts = Options { anonymize: true, include_casts: true };
+    let opts = Options { include_casts: true };
     pulls_with(&client, url, &raid_room_core::SkillLibrary::bundled(), &opts).await?.done()
 }
 

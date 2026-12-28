@@ -28,7 +28,7 @@ impl PlannerView {
     pub(super) fn start_night_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((url, auth)) = self.begin_log(window, cx) else { return };
         let book = self.skills.clone();
-        let opts = raid_room_fflogs::Options { anonymize: self.ui.import_anonymize, include_casts: true };
+        let opts = raid_room_fflogs::Options { include_casts: true };
         let plan_id = self.plan_id.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
@@ -136,8 +136,7 @@ impl PlannerView {
         if unmatched.is_empty() {
             return Ok(head);
         }
-        let names: Vec<String> =
-            unmatched.iter().filter_map(|id| self.plan.member(id)).map(|m| format!("{}（{}）", m.name, m.job_label())).collect();
+        let names: Vec<String> = unmatched.iter().filter_map(|id| self.plan.member(id)).map(|m| m.name.clone()).collect();
         Ok(head.child(
             div()
                 .flex()
@@ -215,18 +214,7 @@ impl PlannerView {
             .when(pointed, |d| d.bg(surface_hover()))
             .child(Icon::new(icon).size(px(14.0)).text_color(color))
             .child(div().w(px(50.0)).flex_none().text_right().text_xs().child(format_time(t)))
-            .child(
-                div()
-                    .w(px(48.0))
-                    .flex_none()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(member_color(member))
-                    .child(member.name.clone()),
-            )
+            .child(div().w(px(30.0)).flex_none().child(self.seat_icon(member, 20.0)))
             .child(self.icon(skill, 20.0))
             .child(div().flex_1().min_w_0().text_xs().child(skill.name.clone()).when_some(before, |d, b| {
                 d.child(div().whitespace_nowrap().text_color(text_faint()).child(format!("前回 {}/{}", b.off, b.reached)))

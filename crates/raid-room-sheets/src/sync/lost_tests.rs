@@ -39,8 +39,8 @@ fn the_original_row_is_edited_together_with_its_copy() {
     let e = a.plan.event(&attack).unwrap();
     assert_eq!((e.time, e.raidwide), (20.0, true));
     assert!(attacks(&a.plan).contains(&("全体攻撃", 200.0)));
-    let m1 = a.plan.member("m1").unwrap();
-    assert_eq!((m1.name.as_str(), m1.job.as_str()), ("MT", "DRK"));
+    let mt = a.people.iter().find(|p| p.id == "u1").unwrap();
+    assert_eq!((mt.name.as_str(), mt.job.as_str(), a.people.len()), ("MT", "暗黒騎士", 3));
     assert!(a.plan.placements.iter().any(|p| p.member_id == "m1" && p.time == 19.0), "元の枠のスキル");
     assert_settled(&s, &mut a);
 }

@@ -1,7 +1,7 @@
 //! レポートの1回分を、「振り返り」に出す形にして書き出す（開発・確認用。docs/specs/live-review.md）。
 //!
 //! 使い方: live-check <レポートURL> [プラン.json]
-//! URL に ?fight=N があればその戦闘、なければ最新の回。プランを省くと、予定とは比べない。名前は出さない（役割名にする）。
+//! URL に ?fight=N があればその戦闘、なければ最新の回。プランを省くと、予定とは比べない。名前は出さない（ジョブで出す）。
 //! 認証情報は環境変数 FFLOGS_CLIENT_ID / FFLOGS_CLIENT_SECRET から読む。
 
 use raid_room_core::{Plan, Pull, SkillLibrary, comparable, event_coverage, format_time, pull_view, shortfalls};
@@ -10,7 +10,7 @@ use raid_room_fflogs::{Client, Error, Listed, Options, ReportRef, listed_pull};
 async fn fetch(url: &str, skills: &SkillLibrary) -> Result<Listed<Pull>, Error> {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     let client = Client::connect(raid_room_net::NativeHttp::shared(), &env("FFLOGS_CLIENT_ID"), &env("FFLOGS_CLIENT_SECRET")).await?;
-    let opts = Options { anonymize: true, include_casts: false };
+    let opts = Options { include_casts: false };
     listed_pull(&client, &ReportRef::parse(url)?, &[], skills, &opts).await
 }
 

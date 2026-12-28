@@ -36,6 +36,8 @@ const SAME_PHASE_SEC: f32 = 6.0;
 /// - 違うボスのログなら（`same_boss`。アプリは先に確かめる）、人の手が入ったものも、合わなければ消す
 pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Replaced {
     let keep = same_boss(plan, &imported) != Some(false);
+    // ジョブを変えて外れているスキルも、置いてあるものと同じに動かす（ジョブを戻したときに、正しい時刻に戻るように）
+    let seats = plan.unpark_all();
     // 差し替える前に、各割り当てが受けていた攻撃とずれを覚える
     let anchors: Vec<(String, Option<(String, f32)>)> =
         plan.placements.iter().map(|p| (p.id.clone(), anchor(plan, book, p).map(|e| (e.id.clone(), p.time - e.time)))).collect();
@@ -125,6 +127,7 @@ pub fn replace_events(plan: &mut Plan, book: &SkillBook, imported: Plan) -> Repl
             p.event = None;
         }
     }
+    plan.park_again(book, &seats);
     done
 }
 

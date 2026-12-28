@@ -61,6 +61,11 @@ pub fn job_name(job: &str) -> Option<&'static str> {
     JOBS.iter().find(|(j, _, _)| *j == job).map(|(_, n, _)| *n)
 }
 
+/// ジョブの名前（「忍者」）か略称（大文字と小文字は問わない）から略称へ
+pub fn job_named(text: &str) -> Option<&'static str> {
+    JOBS.iter().find(|(j, n, _)| *n == text || j.eq_ignore_ascii_case(text)).map(|(j, _, _)| *j)
+}
+
 /// FF Logs の `type`（例: "Gunbreaker"）から略称へ。
 pub fn job_from_fflogs(name: &str) -> Option<&'static str> {
     Some(match name {

@@ -91,9 +91,8 @@ pub(super) struct Sent {
     /// スプレッドシートの ID
     pub(super) sheet: String,
     pub(super) schedule: raid_room_core::Schedule,
-    /// アプリで直した名前と、枠を消した人（`Room::names`・`Room::left`）
-    pub(super) names: std::collections::BTreeMap<String, String>,
-    pub(super) left: Vec<String>,
+    /// アプリの今のメンバー（`Room::members`）
+    pub(super) people: Vec<raid_room_core::Person>,
     /// 軽減表の順（`Room::order`）
     pub(super) order: Vec<String>,
     pub(super) plans: Vec<SentPlan>,
@@ -113,18 +112,11 @@ struct Taken {
     /// 変わったもの（場所の名前と一緒に）
     changes: Vec<Told>,
     warnings: Vec<String>,
-    /// 同期に出したときの、部屋の人（アプリで直した名前で）
-    seen: Vec<raid_room_core::Person>,
-    /// 同期のあとの部屋の人
-    people: Vec<raid_room_core::Person>,
-    late: people::Late,
-    /// シートで名前が変わった人（前, 今）。まだ部屋の人が分からない、前の版からの部屋で使う
-    renames: Vec<(String, String)>,
 }
 
 impl Taken {
-    fn tell(&mut self, place: &str, changes: Vec<raid_room_sheets::Change>) {
-        self.changes.extend(changes.into_iter().map(|change| Told { place: place.into(), change }));
+    fn tell(&mut self, place: &str, me: Option<&str>, changes: Vec<raid_room_sheets::Change>) {
+        self.changes.extend(changes.into_iter().map(|change| Told { place: place.into(), me: me.map(Into::into), change }));
     }
 
     /// 途中で直したものを合わせたときに同じ知らせがもう一度出るので、重ねない
@@ -207,8 +199,7 @@ impl PlannerView {
             sheet: id.clone(),
             schedule: room.schedule.clone(),
             order: room.order.clone(),
-            names: room.names.clone(),
-            left: room.left.clone(),
+            people: room.members().to_vec(),
             plans: plans.iter().map(|p| SentPlan { id: p.key.clone(), plan: p.plan.clone(), had_base: p.base.is_some() }).collect(),
         };
         // 選んでもらった結果は、そのぶつかりにだけ使う
@@ -227,7 +218,6 @@ impl PlannerView {
         self.sheets.busy = Some(busy);
         self.sheets.start_sync();
         cx.notify();
-        let shown = raid_room_core::with_names(&room.people, &room.names);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -240,9 +230,8 @@ impl PlannerView {
                         choices,
                         schedule: &room.schedule,
                         schedule_base: room.synced_schedule.as_ref(),
-                        people: &room.people,
-                        shown: &shown,
-                        leavers: &room.left,
+                        people: room.members(),
+                        people_base: &room.people,
                         id_salt: &client,
                         client: &client,
                         now: platform::now_secs,
@@ -343,9 +332,7 @@ impl PlannerView {
         // 打ちかけの名前や時刻などを、取り込みで入れ直して消さないように
         self.commit_inputs(cx);
         let here = sent.sheet == self.room_id;
-        let then = if here { self.room.people.clone() } else { self.storage.load_room(&sent.sheet).people };
-        let seen = raid_room_core::with_names(&then, &sent.names);
-        let mut taken = Taken { people: r.people.clone().unwrap_or_default(), seen, ..Default::default() };
+        let mut taken = Taken::default();
         let several = sent.plans.len().max(r.plans.len()) > 1;
         let (mut ok, joined) = (true, sent.plans.is_empty());
         let got_plans = !r.plans.is_empty();
@@ -364,7 +351,6 @@ impl PlannerView {
             taken.warn("", [format!("「{title}」は、ほかの人が直していたので、部屋から外さずに残しました")]);
         }
 
-        let old_people = if here { self.shown_people() } else { Vec::new() };
         let mut room = if here { std::mem::take(&mut self.room) } else { self.storage.load_room(&sent.sheet) };
         room.removed.retain(|x| !r.removed.contains(&x.id) && !r.kept.iter().any(|k| k.0 == x.id));
         let my_title = room.new_title.take_if(|t| *t == r.title).is_some();
@@ -372,26 +358,16 @@ impl PlannerView {
             taken.warn("", [format!("部屋の名前は、ほかの人が「{theirs}」に変えていました。「{}」にそろえました", r.title)]);
         }
         if !my_title && room.new_title.is_none() && !room.title.is_empty() && room.title != r.title {
-            taken.tell(ROOM, vec![sync_news::renamed(&room.title, &r.title)]);
+            taken.tell(ROOM, None, vec![sync_news::renamed(&room.title, &r.title)]);
         }
         room.title = r.title;
-        taken.renames.sort();
-        taken.renames.dedup();
-        // 枠の人が交代したのは、名前が変わったのとは違う。前回のメンバーが分かれば、同じ人の名前だけを比べる
-        let knew = !room.people.is_empty();
-        let late = std::mem::take(&mut taken.late);
-        let mut renames = r.people.map(|now| people::take_people(&mut room, &sent.names, late, now)).unwrap_or_default();
-        if !knew {
-            for list in [&mut renames.sent, &mut renames.here, &mut renames.all] {
-                list.extend(taken.renames.iter().cloned());
-            }
-        }
-        if r.stop.is_none() {
-            room.left.retain(|id| !sent.left.contains(id));
-        }
-        let shown = raid_room_core::with_names(&room.people, &room.names);
+        // 初めて同期する部屋のメンバーは、全部が新しいので並べない
+        let (knew, before) = (!room.people.is_empty(), room.members().to_vec());
+        let (renames, mixed) = r.people.map(|now| people::take_people(&mut room, &sent.people, now)).unwrap_or_default();
+        taken.warn("", mixed);
+        let me = self.name_in(&sent.sheet).map(|me| renames.all.iter().find(|r| r.0 == me).map_or(me, |r| r.1.as_str()).to_string());
         if knew && here {
-            taken.tell(MEMBERS, sync_news::people_by_others(&old_people, &shown, &sent));
+            taken.tell(MEMBERS, me.as_deref(), raid_room_sheets::people_changes(&before, room.members()));
         }
         // 待つあいだに並べ替えていたら、その順のまま（次の同期で書く）
         if let Some(order) = r.order.filter(|_| room.order == sent.order) {
@@ -399,7 +375,7 @@ impl PlannerView {
             let file = |id: &String| list.iter().find(|p| p.room == sent.sheet && p.sheet_plan.as_ref() == Some(id)).map(|p| p.id.clone());
             let order: Vec<String> = order.iter().filter_map(file).collect();
             if !room.order_changed && sync_news::reordered(&room.order, &order) {
-                taken.tell(ROOM, vec![sync_news::new_order()]);
+                taken.tell(ROOM, None, vec![sync_news::new_order()]);
             }
             (room.order, room.order_changed) = (order, false);
         }
@@ -416,26 +392,20 @@ impl PlannerView {
             room.schedule.rename_members(&renames.waiting);
             was.rename_members(&renames.waiting);
             self.days.history.synced(&sent.sheet, &was, &room.schedule);
-            taken.tell("日程", raid_room_sheets::schedule_changes(&was, &room.schedule));
+            taken.tell("日程", me.as_deref(), raid_room_sheets::schedule_changes(&was, &room.schedule));
         }
         if here {
             self.room = room;
             // 右のパネルの欄に前の内容を残さない（書き足したときに、ほかの人の直しを古い文で上書きしないように）
             self.days.inputs_stale();
             self.save_room();
-            let me = self.my_name().and_then(|me| renames.all.iter().find(|r| r.0 == me)).cloned();
-            if let Some((old, new)) = me {
-                self.rename_me(&old, &new);
-            }
+            self.rename_me(&renames.all);
+            self.members.stale();
         } else {
             // 書けなければ、次の同期でもう1度取り込む
             if let Err(e) = self.storage.save_room(&sent.sheet, &room) {
                 taken.warn("", [format!("日程とメンバーを保存できませんでした: {e}")]);
             }
-        }
-        self.follow_in_files(&sent.sheet, &shown);
-        if self.follow_room() {
-            self.persist(cx);
         }
         let moved = self.rehome_drafts(cx);
         if moved > 0 {
@@ -450,7 +420,7 @@ impl PlannerView {
 
         // 初めて入った部屋は、全部が新しいので並べない
         let told = std::mem::take(&mut self.sheets.news.changes);
-        self.sheets.news.changes = if joined { Vec::new() } else { sync_news::gather([told, taken.changes].concat()) };
+        self.sheets.news.changes = if joined { Vec::new() } else { [told, taken.changes].concat() };
         for w in taken.warnings {
             if !self.sheets.warnings.contains(&w) {
                 self.sheets.warnings.push(w);
@@ -483,10 +453,8 @@ impl PlannerView {
         cx: &mut Context<Self>,
     ) -> bool {
         let (mine, was) = (self.plan.to_json(), self.plan.clone());
-        let mut from = sent.plan.clone();
-        taken.late.give_ids(&mut from, &mut self.plan, &r.plan, &taken.people);
         // 同期の最中にこのウィンドウで直したものは、同期の結果に足す（次の同期で書く）
-        let (plan, notes) = match raid_room_sheets::rebase_plan(&self.skills, &from, &self.plan, &r.plan) {
+        let (plan, notes) = match raid_room_sheets::rebase_plan(&self.skills, &sent.plan, &self.plan, &r.plan) {
             Ok(x) => x,
             Err(e) => {
                 // 控えを変えていないので、もう一度同期すればそろう
@@ -497,14 +465,13 @@ impl PlannerView {
         // 同期の最中に直していなければ、知らせは同期のほうで済んでいる
         let notes = if mine == sent.plan.to_json() { Vec::new() } else { notes };
         let changed = plan.to_json() != mine;
-        taken.tell(&plan.title, sync_news::between(&self.skills, &was, &plan));
+        let me = self.my_seat(&self.plan_id, &plan).map(|m| m.name.as_str());
+        taken.tell(&plan.title, me, sync_news::between(&self.skills, &was, &plan));
         // 初めての同期で中身まで替わったら、元に戻せるように積む。ほかは自分の操作ではないので積まない
         let replaced = !sent.had_base && plan.to_json() != self.plan.to_json();
         if changed {
-            if replaced {
-                self.history.give_ids(&taken.people, &plan);
-            } else {
-                self.history.synced(&self.skills, &taken.people, &plan);
+            if !replaced {
+                self.history.synced(&self.skills, &plan);
             }
             self.plan = plan;
             self.names_stale();
@@ -518,7 +485,7 @@ impl PlannerView {
             (self.meta.sheet_plan, self.meta.synced) = (Some(r.plan_id.clone()), Some(synced));
             self.storage.save_meta(&self.plan_id, &self.meta);
         }
-        note_plan(taken, &r, Some(sent), notes, several);
+        note_plan(taken, &r, notes, several);
         true
     }
 
@@ -536,24 +503,22 @@ impl PlannerView {
         let disk = self.storage.plan_file_text(&id);
         let mut was = None;
         let merged = match (sent, self.storage.load_plan_file(&id)) {
-            (Some(s), Some(mut now)) => {
-                // 開いていない軽減表の名前は、アプリで直しても、同期するまで前のまま
-                let mut before = now.clone();
-                before.follow_people(&taken.seen);
-                was = Some(before);
-                let mut from = s.plan.clone();
-                taken.late.give_ids(&mut from, &mut now, &r.plan, &taken.people);
-                raid_room_sheets::rebase_plan(&self.skills, &from, &now, &r.plan)
+            (Some(s), Some(now)) => {
+                let out = raid_room_sheets::rebase_plan(&self.skills, &s.plan, &now, &r.plan);
+                was = Some(now);
+                out
             }
             // 待つあいだに、ほかのウィンドウで削除された
             (Some(_), None) => return true,
             (None, _) => Ok((r.plan.clone(), Vec::new())),
         };
-        let mut changes = (String::new(), Vec::new());
+        let mut changes = (String::new(), None, Vec::new());
         let saved = merged.map_err(|e| self.explain_sheet_error(&e)).and_then(|(plan, notes)| {
             changes = match &was {
-                Some(was) => (plan.title.clone(), sync_news::between(&self.skills, was, &plan)),
-                None => (ROOM.to_string(), vec![sync_news::new_plan(&plan.title)]),
+                Some(was) => {
+                    (plan.title.clone(), self.my_seat(&id, &plan).map(|m| m.name.clone()), sync_news::between(&self.skills, was, &plan))
+                }
+                None => (ROOM.to_string(), None, vec![sync_news::new_plan(&plan.title)]),
             };
             let saved = self.storage.save_plan_checked(&id, &plan, disk.as_deref());
             saved.map(|_| notes).map_err(|_| format!("「{}」を保存できませんでした。もう一度同期してください", plan.title))
@@ -565,13 +530,13 @@ impl PlannerView {
                 return false;
             }
         };
-        taken.tell(&changes.0, changes.1);
+        taken.tell(&changes.0, changes.1.as_deref(), changes.2);
         let mut meta = self.storage.load_meta(&id);
         meta.room = Some(sheet.to_string());
         meta.sheet_plan = Some(r.plan_id.clone());
         meta.synced = Some(raid_room_store::SyncedState { spreadsheet_id: sheet.to_string(), plan_json: r.plan.to_json() });
         self.storage.save_meta(&id, &meta);
-        note_plan(taken, &r, sent, notes, several);
+        note_plan(taken, &r, notes, several);
         true
     }
 
@@ -738,11 +703,8 @@ impl PlannerView {
 }
 
 /// 軽減表1つの結果から、知らせることを集める。部屋に軽減表がいくつもあれば、どれのことか書く
-fn note_plan(taken: &mut Taken, r: &raid_room_sheets::SyncReport, sent: Option<&SentPlan>, notes: Vec<String>, several: bool) {
+fn note_plan(taken: &mut Taken, r: &raid_room_sheets::SyncReport, notes: Vec<String>, several: bool) {
     let e = &r.sheet_edits;
     let about = if several { r.plan.title.as_str() } else { "" };
     taken.warn(about, raid_room_sheets::notice_texts(&e.warnings).into_iter().chain(r.notes.iter().cloned()).chain(notes));
-    if let Some(s) = sent.filter(|s| s.had_base) {
-        taken.renames.extend(s.plan.renames_to(&r.plan));
-    }
 }

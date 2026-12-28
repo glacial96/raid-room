@@ -239,16 +239,6 @@ impl<'a> Table<'a> {
         survival(self.plan, self.book, self.log, ev)
     }
 
-    /// 狭い欄に入らない長い名前があるか（ログのキャラクターの名前）
-    pub(super) fn long_names(&self) -> bool {
-        !self.editable() && self.plan.members.iter().any(|m| m.name.chars().count() > 4)
-    }
-
-    /// 右パネルの行の頭に出す名前と、その幅。名前が長いログでは、だれの役か分かるジョブにする
-    pub(super) fn row_name(&self, m: &Member) -> (String, f32) {
-        if self.long_names() { (m.job_label(), 84.0) } else { (m.name.clone(), 28.0) }
-    }
-
     pub(super) fn is_me(&self, m: &Member) -> bool {
         self.me == Some(m.id.as_str())
     }
