@@ -360,6 +360,8 @@ impl PlannerView {
     /// 名前の見出し。押すと、その人のこれからの日をまとめて選ぶ
     pub(super) fn render_member_head(&self, member: &str, col: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let me = self.my_name() == Some(member);
+        // 外した人と助っ人（答えだけがある）は、部屋のメンバーと見分けられるように薄くする
+        let guest = self.room.members().iter().all(|p| p.name != member);
         let on = self.days.range.as_ref().is_some_and(|r| r.by_name && r.from.1 == member);
         let name = member.to_string();
         div()
@@ -376,9 +378,10 @@ impl PlannerView {
             .cursor_pointer()
             .hover(|d| d.bg(surface_hover()))
             .when(me, |d| d.text_color(accent()).font_weight(FontWeight::BOLD))
-            .child(div().overflow_hidden().whitespace_nowrap().child(name.clone()))
+            .child(div().overflow_hidden().whitespace_nowrap().when(guest, |d| d.opacity(0.55)).child(name.clone()))
             .when(!on, |d| {
-                let tip = SharedString::from(format!("{name}: これからの日をまとめて選ぶ"));
+                let who = if guest { "（部屋のメンバーではない人）" } else { "" };
+                let tip = SharedString::from(format!("{name}{who}: これからの日をまとめて選ぶ"));
                 d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.pick_member(&name, cx)))

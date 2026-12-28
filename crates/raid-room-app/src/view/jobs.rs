@@ -56,13 +56,9 @@ pub(super) fn icon_files() -> impl Iterator<Item = String> {
     all_jobs().filter_map(job_image).chain(SlotRole::ALL.map(role_image)).map(file)
 }
 
-/// ジョブを選ぶ格子の行（`first` のロールを一番上に）
-pub(super) fn job_rows(first: Option<Role>) -> Vec<Vec<&'static str>> {
-    let mut roles = vec![Role::Tank, Role::Healer, Role::Melee, Role::Ranged, Role::Caster];
-    if let Some(first) = first {
-        roles.retain(|r| *r != first);
-        roles.insert(0, first);
-    }
+/// ジョブを選ぶ格子の行。選んだジョブで並びを変えない（続けて選ぶとき、マウスの下が別のジョブになる）
+pub(super) fn job_rows() -> Vec<Vec<&'static str>> {
+    let roles = [Role::Tank, Role::Healer, Role::Melee, Role::Ranged, Role::Caster];
     roles.into_iter().map(|r| all_jobs().filter(|j| role_of(j) == Some(r)).collect()).collect()
 }
 
@@ -99,11 +95,21 @@ impl PlannerView {
         self.image(job_image(job), job_name(job).unwrap_or(job), size)
     }
 
+    /// ジョブのアイコンと、名前のツールチップ
+    pub(super) fn job_mark(&self, key: impl std::fmt::Display, job: &'static str, size: f32) -> Stateful<Div> {
+        let name = job_name(job).unwrap_or(job);
+        div()
+            .id(ElementId::Name(format!("job-{key}-{job}").into()))
+            .flex_none()
+            .child(self.job_icon(job, size))
+            .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+    }
+
     pub(super) fn role_icon(&self, role: SlotRole, size: f32) -> AnyElement {
         self.image(Some(role_image(role)), role.label(), size)
     }
 
-    /// 軽減表の列のジョブ。同じジョブがほかにもあれば、番号を添える
+    /// 軽減表の列のジョブ。同じジョブがほかにもあれば、右下に番号を重ねる（幅が変わらないように）
     pub(super) fn seat_icon(&self, m: &Member, size: f32) -> Div {
         let image = job_image(&m.job).or(m.slot_role.filter(|_| !m.has_job()).map(role_image));
         let shown = image.is_some_and(|i| self.icons_ready.contains(&file(i)));
@@ -111,14 +117,29 @@ impl PlannerView {
         let number = m.name.trim_start_matches(|c: char| !c.is_ascii_digit()).to_string();
         // 小さく出すところは幅がないので、画像が取れるまでは略称にする
         let name = if size < 20.0 && m.has_job() { format!("{}{number}", m.job) } else { m.name.clone() };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_0p5()
-            .text_color(member_color(m))
-            .child(self.image(image, &name, size))
-            .when(shown && !number.is_empty(), |d| d.child(div().text_xs().font_weight(FontWeight::BOLD).child(number)))
+        div().relative().flex().flex_none().items_center().text_color(member_color(m)).child(self.image(image, &name, size)).when(
+            shown && !number.is_empty(),
+            |d| {
+                let h = (size * 0.5).max(10.0);
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(size - h + 3.0))
+                        .top(px(size - h + 2.0))
+                        .min_w(px(h))
+                        .h(px(h))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_sm()
+                        .bg(bg())
+                        .text_size(px(h))
+                        .line_height(px(h))
+                        .font_weight(FontWeight::BOLD)
+                        .child(number),
+                )
+            },
+        )
     }
 
     /// 列のジョブと、名前のツールチップ

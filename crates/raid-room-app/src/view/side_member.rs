@@ -139,8 +139,7 @@ impl PlannerView {
             }))
         };
         let mut grid = div().flex().flex_col().gap_1();
-        // 今のジョブと同じロールを一番上に（探しやすいように）
-        for row in job_rows(m.role()) {
+        for row in job_rows() {
             grid = grid.child(div().flex().flex_wrap().gap_1().children(row.into_iter().map(|job| {
                 let on = m.job == job;
                 let mid = id.to_string();

@@ -370,9 +370,8 @@ impl PlannerView {
                     members = members.child(
                         Button::new(SharedString::from(format!("vis-{}", m.id)))
                             .xsmall()
-                            .child(icon)
-                            .when(*shown, |b| b.primary())
-                            .when(!*shown, |b| b.ghost())
+                            .child(div().when(!*shown, |d| d.opacity(0.25)).child(icon))
+                            .ghost()
                             .tooltip(format!("{}: 押すと{}", m.name, if *shown { "隠す" } else { "表示" }))
                             .on_click(move |_, _, cx| v.update(cx, |this, cx| this.toggle_member_visible(&mid, cx))),
                     );
@@ -455,7 +454,7 @@ impl PlannerView {
                     .gap_2p5()
                     .p_1()
                     .min_w(px(300.0))
-                    .when(of_plan, |d| d.child(row("メンバー", members.into_any_element())))
+                    .when(of_plan, |d| d.child(row("表示する列", members.into_any_element())))
                     .child(row(if ui.fit_all { "列の並べ方（全員表示中）" } else { "列の並べ方" }, layout.into_any_element()))
                     .child(row(if ui.fit_all { "スキル（全員表示中）" } else { "スキル" }, disp.into_any_element()))
                     .child(row("表示するスキル", filter.into_any_element()))

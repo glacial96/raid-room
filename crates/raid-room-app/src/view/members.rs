@@ -118,7 +118,7 @@ impl PlannerView {
     /// ジョブを足す・外す
     pub(super) fn toggle_person_job(&mut self, id: &str, label: &str, cx: &mut Context<Self>) {
         self.status = match self.person(id).is_some_and(|p| !p.clone().toggle_job(label)) {
-            true => format!("ジョブは {MAX_JOBS}つまでです。どれかを外してから選んでください").into(),
+            true => format!("ジョブは{MAX_JOBS}つまでです。先に1つ外してください").into(),
             false => SharedString::default(),
         };
         self.change_person(id, cx, |p| {
@@ -143,10 +143,10 @@ impl PlannerView {
         let Some(name) = self.person(id).map(|p| p.name.clone()) else { return };
         self.edit_people(cx, |list| list.retain(|p| p.id != id));
         self.selection = Selection::None;
-        // 答えは消さないので、日程には残る
+        // 答えは消さないので、日程には残り、人数にも入る
         let answered = self.room.schedule.sessions.iter().any(|s| s.replies.contains_key(&name));
         self.status = if answered {
-            format!("「{name}」の出欠の答えは、日程に残しています").into()
+            format!("「{name}」の出欠の答えは、日程に残っていて、人数にも入ります。日程で名前を押すと、まとめて消せます").into()
         } else {
             SharedString::default()
         };
@@ -163,7 +163,7 @@ impl PlannerView {
             let id = p.id.clone();
             let mut jobs = div().flex().items_center().gap_2();
             for (i, job) in self.person_jobs(p).into_iter().enumerate() {
-                jobs = jobs.child(self.job_icon(job, if i == 0 { 28.0 } else { 20.0 }));
+                jobs = jobs.child(self.job_mark(&id, job, if i == 0 { 28.0 } else { 20.0 }));
             }
             let on = self.selection == Selection::Person(id.clone());
             list = list.child(
@@ -207,7 +207,8 @@ impl PlannerView {
         for (i, job) in mine.iter().copied().enumerate() {
             let label = job_name(job).unwrap_or(job);
             if i == 0 {
-                chosen = chosen.child(self.job_icon(job, 34.0)).child(div().mx_1p5().text_xs().text_color(text_dim()).child("メイン"));
+                chosen =
+                    chosen.child(self.job_mark("main", job, 34.0)).child(div().mx_1p5().text_xs().text_color(text_dim()).child("メイン"));
                 continue;
             }
             let person = id.to_string();
@@ -217,7 +218,7 @@ impl PlannerView {
             );
         }
         let mut grid = div().flex().flex_col().gap_1();
-        for row in job_rows(mine.first().and_then(|j| role_of(j))) {
+        for row in job_rows() {
             grid = grid.child(div().flex().flex_wrap().gap_1().children(row.into_iter().map(|job| {
                 let label = job_name(job).unwrap_or(job);
                 let person = id.to_string();
@@ -238,7 +239,7 @@ impl PlannerView {
                 .gap_3()
                 .child(self.bound_field(&self.members.name, cx))
                 .child(if mine.is_empty() {
-                    div().h(px(42.0)).flex().items_center().text_xs().text_color(text_dim()).child("ジョブを選んでください（3つまで）")
+                    div().h(px(42.0)).flex().items_center().text_xs().text_color(text_dim()).child("ジョブを3つまで選ぶ")
                 } else {
                     chosen
                 })

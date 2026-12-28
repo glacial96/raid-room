@@ -158,7 +158,7 @@ impl PlannerView {
                         .test_support()
                 });
                 let list = div().flex().flex_wrap().gap_1().children(seats);
-                ask("自分はどの列ですか", "自分の列が目立つようになります。この PC だけの設定で、ほかの人には伝わりません", list)
+                ask("自分はどの列ですか", "自分の列が目立ちます。ほかの人には伝わりません", list)
             }
             _ => {
                 let mut list = div().flex().flex_col().gap_0p5();
@@ -181,11 +181,7 @@ impl PlannerView {
                 if self.schedule_members().is_empty() {
                     list = list.child(self.add_members_button(cx));
                 }
-                ask(
-                    "自分はだれですか",
-                    "日程で、自分の列が目立つようになります。軽減表でも、自分のジョブの列が目立ちます。この PC だけの設定で、ほかの人には伝わりません",
-                    list,
-                )
+                ask("自分はだれですか", "日程と軽減表で、自分の列が目立ちます。ほかの人には伝わりません", list)
             }
         }
     }
