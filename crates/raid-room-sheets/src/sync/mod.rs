@@ -700,6 +700,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     // 部屋のメンバーと日程（プランとは別に、部屋に1つ）
     edits.merge(std::mem::take(&mut roster.edits));
     edits.notes.extend(roster.merge(req.people_base, req.people).into_iter().map(|t| Notice::tab(IN_MEMBERS, t)));
+    edits.warnings.extend(roster.unread_notices());
     edits.kept.extend(roster.unread());
     let renames = roster.renames();
     let schedule = sync_schedule(remote_schedule, &renames, &roster, req, &mut conflicts_all, &mut edits.notes);
@@ -859,9 +860,15 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         taken.push(aside);
         from_old = true;
     }
+    let members_before = old.iter().any(|s| view_mark(s).is_some_and(|m| m.1 == ViewKind::Members.key()));
     if !old.is_empty() {
         let names: String = old.iter().map(|s| format!("「{}」", sheet_title(s))).collect();
-        notes.push(format!("{names}のタブは使わなくなったので、隠しました（消してはいません）。コメントは軽減表の「メモ」に、メンバーは部屋に1つの「メンバー」に書きます"));
+        notes.push(format!("{names}のタブは使わなくなったので、隠しました（消してはいません）。コメントは軽減表の「メモ」に、人の名前とジョブは部屋に1つの「メンバー」に書きます"));
+        if members_before {
+            notes.push(
+                "前の版の「メンバー」のタブで、同期の前に直したものは取り込んでいません。部屋の「メンバー」に書き直してください".into(),
+            );
+        }
     }
     // 部屋のタブ（部屋に1つ。プランの名前は付けない）
     for kind in [ViewKind::Schedule, ViewKind::Members] {

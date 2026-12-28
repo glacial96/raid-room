@@ -27,6 +27,6 @@ pub use plan::{
     BossEvent, Comment, CommentTarget, DamageType, FORMAT_VERSION, Member, Parked, Phase, Placement, Plan, SlotRole, blank_plan,
     format_time, format_version_of, group_digits, parse_time, party_template,
 };
-pub use room::{MAX_JOBS, Person, is_slot_name, people_renames};
+pub use room::{MAX_JOBS, Person, is_slot_name, is_undecided, people_from_older, people_renames};
 pub use schedule::{Attend, Reply, Schedule, Session};
 pub use skill::{Kind, Skill, SkillBook, SkillLibrary, Target, compare_versions};

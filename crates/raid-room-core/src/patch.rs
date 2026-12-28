@@ -64,14 +64,14 @@ pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<P
         return Ok(out);
     }
     let before = crate::analysis::conflicts(plan, from_book).len();
+    // ジョブを変えて外れているスキルも、置いてあるものと同じに移す
+    let seats = plan.unpark_all();
     // 間の版を1つずつ通る
     let path: Vec<usize> = if i < j { (i..=j).collect() } else { (j..=i).rev().collect() };
     let books = lib.books();
     // 元の ID → 今の ID（捨てたら None）
     let mut current: BTreeMap<String, Option<String>> =
         plan.placements.iter().map(|p| (p.skill_id.clone(), Some(p.skill_id.clone()))).collect();
-    let parked = plan.members.iter().flat_map(|m| &m.parked).map(|p| p.placement.skill_id.clone());
-    current.extend(parked.map(|id| (id.clone(), Some(id))).collect::<Vec<_>>());
     current.extend(plan.barriers.keys().map(|k| (k.clone(), Some(k.clone()))));
     for w in path.windows(2) {
         let (a, b) = (&books[w[0]], &books[w[1]]);
@@ -104,16 +104,6 @@ pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<P
             out.targets_cleared += 1;
         }
     }
-    // ジョブを変えて外れているスキルも移す
-    for m in &mut plan.members {
-        m.parked.retain_mut(|p| match current.get(&p.placement.skill_id).cloned().flatten() {
-            Some(new) => {
-                p.placement.skill_id = new;
-                true
-            }
-            None => false,
-        });
-    }
     // 捨てる配置へのコメントは、メンバーと時刻へのコメントにして残す
     for pid in &drop_ids {
         let Some(p) = plan.placement(pid).cloned() else { continue };
@@ -128,6 +118,7 @@ pub fn change_version(plan: &mut Plan, lib: &SkillLibrary, to: &str) -> Result<P
     plan.barriers =
         std::mem::take(&mut plan.barriers).into_iter().filter_map(|(k, v)| Some((current.get(&k).cloned().flatten()?, v))).collect();
     plan.game_version = to.to_string();
+    plan.park_again(to_book, &seats);
     out.moved = moved.into_iter().map(|((a, b), n)| (a, b, n)).collect();
     out.dropped = dropped.into_iter().collect();
     out.new_conflicts = crate::analysis::conflicts(plan, to_book).len().saturating_sub(before);
@@ -203,6 +194,21 @@ mod tests {
         let back = change_version(&mut p, &lib(), "7.5").unwrap();
         assert_eq!(back.moved.len(), 1);
         assert_eq!(p.placements.iter().map(|x| x.skill_id.as_str()).collect::<Vec<_>>(), ["keep", "old"]);
+    }
+
+    /// ジョブを替えて外れているスキルも、外していないときと同じに移る
+    #[test]
+    fn parked_skills_change_like_placed_ones() {
+        let lib = lib();
+        let mut placed = plan();
+        let mut off = plan();
+        off.set_member_job(&lib.books()[0], "m1", "WAR");
+        assert!(off.placements.is_empty() && off.members[0].parked.len() == 3);
+        let c = change_version(&mut placed, &lib, "8.1").unwrap();
+        assert_eq!(change_version(&mut off, &lib, "8.1").unwrap(), c, "なくなるスキルも知らせる");
+        assert!(off.placements.is_empty());
+        off.set_member_job(&lib.books()[2], "m1", "PLD");
+        assert_eq!((&off.placements, &off.comments), (&placed.placements, &placed.comments));
     }
 
     #[test]

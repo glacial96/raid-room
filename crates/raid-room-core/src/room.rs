@@ -62,6 +62,19 @@ impl Person {
     }
 }
 
+/// 前の版で、ジョブを決めていない人の欄に書いていた文字か（「空き」「タンク（未定）」）
+pub fn is_undecided(job: &str) -> bool {
+    job == "空き" || job.ends_with("（未定）")
+}
+
+/// 前の版の形のメンバーを、今の形にする。決めていないジョブは空にし、だれも入っていなかった枠（「MT」「枠9」のまま）は除く
+pub fn people_from_older(people: Vec<Person>) -> Vec<Person> {
+    let mut out = people;
+    out.retain(|p| !(is_undecided(&p.job) && is_slot_name(&p.name)));
+    out.iter_mut().filter(|p| is_undecided(&p.job)).for_each(|p| p.job.clear());
+    out
+}
+
 impl Plan {
     /// 枠の ID を付け直す。`old` に同じジョブの枠があればその ID、ほかは `old` にない新しい ID。
     /// 別のログで置き換えた枠が、たまたま同じ ID の、違うジョブの枠に重ならないように

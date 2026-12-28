@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use raid_room_core::job::{job_name, job_named};
-use raid_room_core::{MAX_JOBS, Person, is_slot_name};
+use raid_room_core::{MAX_JOBS, Person, is_slot_name, is_undecided, people_from_older};
 use serde::{Deserialize, Serialize};
 
 use crate::canon::Canon;
@@ -52,7 +52,7 @@ fn cells(name: &str, job: &str, subs: &[String]) -> Vec<String> {
 fn job_cell(text: &str) -> String {
     match job_named(text).and_then(job_name) {
         Some(n) => n.into(),
-        None if text == "空き" || text.ends_with("（未定）") => String::new(),
+        None if is_undecided(text) => String::new(),
         None => text.into(),
     }
 }
@@ -232,22 +232,32 @@ impl Roster {
         raid_room_core::people_renames(&self.before, &self.people())
     }
 
-    /// 読めないジョブの書かれたセル。書かれたまま残し、理由を書く
-    pub fn unread(&self) -> Vec<Kept> {
+    /// 読めないジョブの書かれたセル（人の行、列、書かれた文字）
+    fn odd_jobs(&self) -> impl Iterator<Item = (&Row, usize, String)> {
         let odd = |(c, v): &(usize, String)| *c >= R_JOB && !v.is_empty() && job_named(v).is_none();
-        let kept = |r: &Row| {
-            let (row, row_id) = (r.at, r.person.id.clone());
-            let cells = (R_NAME..).zip(r.cells()).filter(odd).collect::<Vec<_>>();
-            cells.into_iter().map(move |(c, value)| Kept::Cell {
-                tab: IN_MEMBERS,
-                row,
-                row_id: row_id.clone(),
-                key: ROSTER_HEADERS[c].into(),
-                value,
-                reason: "ジョブが読めません。一覧から選んでください".into(),
-            })
+        self.rows.iter().flat_map(move |r| (R_NAME..).zip(r.cells()).filter(odd).map(move |(c, v)| (r, c, v)))
+    }
+
+    /// 読めないジョブは、書かれたまま残し、理由を書く
+    pub fn unread(&self) -> Vec<Kept> {
+        let kept = |(r, c, value): (&Row, usize, String)| Kept::Cell {
+            tab: IN_MEMBERS,
+            row: r.at,
+            row_id: r.person.id.clone(),
+            key: ROSTER_HEADERS[c].into(),
+            value,
+            reason: "ジョブが読めません。一覧から選んでください".into(),
         };
-        self.rows.iter().flat_map(kept).collect()
+        self.odd_jobs().map(kept).collect()
+    }
+
+    /// 読めないジョブの知らせ（シートを見ていない人にも伝わるように、アプリに出す）
+    pub fn unread_notices(&self) -> Vec<Notice> {
+        let told = |(r, c, value): (&Row, usize, String)| {
+            let why = format!("「{}」のジョブ「{value}」が読めません。一覧から選んでください", r.person.name);
+            r.at.map_or_else(|| Notice::tab(IN_MEMBERS, why.clone()), |at| Notice::cell(IN_MEMBERS, at, c, why.clone()))
+        };
+        self.odd_jobs().map(told).collect()
     }
 }
 
@@ -261,10 +271,9 @@ fn people_before(canon: &Canon, salt: &str) -> Vec<Person> {
     }
     if canon.schema() < 3 {
         // だれも入っていない枠にも、人がいた
-        for p in &mut out {
-            p.job = job_cell(&p.job);
-        }
+        out = people_from_older(out);
         out.retain(|p| !p.name.is_empty() && !(p.job.is_empty() && is_slot_name(&p.name)));
+        out.iter_mut().for_each(|p| p.job = job_cell(&p.job));
     }
     out
 }

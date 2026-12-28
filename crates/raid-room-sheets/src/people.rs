@@ -39,6 +39,8 @@ pub fn merge_people(base: &[Person], local: &[Person], remote: &[Person]) -> (Ve
                 let same = out.iter_mut().find(|p| p.name == l.name && p.jobs().next().is_none());
                 if let Some(p) = same {
                     (p.job, p.subs) = (l.job.clone(), l.subs.clone());
+                } else if let Some(p) = out.iter().find(|p| p.name == l.name && l.jobs().next().is_some() && !p.jobs().eq(l.jobs())) {
+                    notes.push(told(p, "ジョブ", &job_list(l), &job_list(p)));
                 }
                 continue;
             }
@@ -66,19 +68,21 @@ pub fn merge_people(base: &[Person], local: &[Person], remote: &[Person]) -> (Ve
     (out, notes)
 }
 
+/// シートの値にそろえた知らせ
+fn told(r: &Person, what: &str, mine: &str, theirs: &str) -> String {
+    let show = |s: &str| if s.is_empty() { "なし".to_string() } else { s.to_string() };
+    let (theirs, mine) = (show(theirs), show(mine));
+    format!("「{}」の{what}は、シートでも直されていたので、シートの「{theirs}」にそろえました（アプリでは「{mine}」でした）", r.name)
+}
+
+fn job_list(p: &Person) -> String {
+    p.jobs().cloned().collect::<Vec<_>>().join("・")
+}
+
 fn merge_one(b: &Person, l: &Person, r: &Person, notes: &mut Vec<String>) -> Person {
     let mut out = r.clone();
-    let mut told = |what: &str, mine: &str, theirs: &str| {
-        let show = |s: &str| if s.is_empty() { "なし".to_string() } else { s.to_string() };
-        notes.push(format!(
-            "「{}」の{what}は、シートでも直されていたので、シートの「{}」にそろえました（アプリでは「{}」でした）",
-            r.name,
-            show(theirs),
-            show(mine)
-        ));
-    };
     if l.name != b.name && l.name != r.name {
-        if r.name == b.name { out.name.clone_from(&l.name) } else { told("名前", &l.name, &r.name) }
+        if r.name == b.name { out.name.clone_from(&l.name) } else { notes.push(told(r, "名前", &l.name, &r.name)) }
     }
     // メインとサブは、まとめて1つの項目（片方ずつ合わせると、同じジョブが2つになることがある）
     let jobs = |p: &Person| (p.job.clone(), p.subs.clone());
@@ -86,8 +90,7 @@ fn merge_one(b: &Person, l: &Person, r: &Person, notes: &mut Vec<String>) -> Per
         if jobs(r) == jobs(b) {
             (out.job, out.subs) = jobs(l);
         } else {
-            let list = |p: &Person| p.jobs().cloned().collect::<Vec<_>>().join("・");
-            told("ジョブ", &list(l), &list(r));
+            notes.push(told(r, "ジョブ", &job_list(l), &job_list(r)));
         }
     }
     out
@@ -153,5 +156,20 @@ mod tests {
         // 並べ替えも
         let moved = [p("2", "ST", &[]), p("1", "MT", &[])];
         assert_eq!(merge_people(&base, &moved, &base).0, moved);
+    }
+
+    /// 2台で同じ人を別々に足したら1人にし、捨てたジョブを知らせる
+    #[test]
+    fn the_same_new_person_with_another_job_is_told() {
+        let sheet = [p("s", "D1", &["忍者"])];
+        let merge = |jobs: &[&str]| merge_people(&[], &[p("a", "D1", jobs)], &sheet);
+        let (out, notes) = merge(&["侍", "竜騎士"]);
+        assert_eq!(out, sheet);
+        assert_eq!(
+            notes,
+            ["「D1」のジョブは、シートでも直されていたので、シートの「忍者」にそろえました（アプリでは「侍・竜騎士」でした）"]
+        );
+        assert_eq!(merge(&["忍者"]), (sheet.to_vec(), vec![]));
+        assert_eq!(merge(&[]), (sheet.to_vec(), vec![]));
     }
 }

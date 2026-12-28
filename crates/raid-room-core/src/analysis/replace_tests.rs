@@ -344,3 +344,20 @@ fn a_log_that_goes_further_only_adds_the_attacks_after_it() {
     assert_eq!((placed, p.comments.len()), (vec![("reprisal", 51.0)], 1), "ログの人の軽減は入らない");
     assert_eq!(p.events.iter().map(|e| e.time).collect::<Vec<_>>(), [22.0, 52.0, 82.0]);
 }
+
+/// ジョブを替えて外れているスキルも、外していないときと同じに動く
+#[test]
+fn parked_skills_move_with_the_attacks() {
+    let book = SkillBook::bundled();
+    let mut placed = log(&THREE);
+    let skill = placed.add_placement("m1", "pld_hallowed", 49.0);
+    placed.add_comment(CommentTarget::Placement(skill), "MT", "ここで");
+    let mut off = placed.clone();
+    off.set_member_job(&book, "m1", "WAR");
+    assert!(off.placements.is_empty());
+    assert_eq!(swap(&mut placed, late()), swap(&mut off, late()));
+    assert!(off.placements.is_empty(), "戦士のあいだは外れたまま");
+    off.set_member_job(&book, "m1", "PLD");
+    assert_eq!(off.placements[0].time, 51.0);
+    assert_eq!((&off.placements, &off.comments), (&placed.placements, &placed.comments));
+}

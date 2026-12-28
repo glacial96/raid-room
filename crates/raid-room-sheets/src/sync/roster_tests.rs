@@ -241,7 +241,9 @@ fn people_are_edited_on_both_sides() {
 fn an_unreadable_job_of_a_person_stays_until_fixed() {
     let (s, mut a, mut b) = two_groups();
     set_member(&s, "H1", R_JOB, "ヒラ");
-    a.ok(&s);
+    let r = a.ok(&s);
+    let told = notice_texts(&r.room_notices);
+    assert_eq!(told.iter().filter(|n| n.contains("「H1」のジョブ「ヒラ」が読めません")).count(), 1, "{r:?}");
     b.ok(&s);
     let note = |s: &FakeSheets| {
         let mut book = s.book();
@@ -393,6 +395,7 @@ fn a_sheet_from_the_first_version_is_brought_up_to_date() {
     });
     let r = a.ok(&s);
     assert!(r.plans.iter().all(|p| p.report.sheet_edits.warnings.is_empty()), "{r:?}");
+    assert!(r.plans.iter().all(|p| p.report.notes.iter().any(|n| n.contains("部屋の「メンバー」に書き直してください"))), "{r:?}");
     b.ok(&s);
     for pc in [&mut a, &mut b] {
         let bodies: Vec<&str> = pc.plan("p1").comments.iter().map(|c| c.body.as_str()).collect();

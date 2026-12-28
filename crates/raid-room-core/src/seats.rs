@@ -122,10 +122,19 @@ impl Plan {
 
     /// 覚えておいたスキルを、使えるかによらず、すべての枠で元の場所に戻す。
     /// 3者を合わせるとき、外したスキルも1件ずつ合わせるため（合わせたあとに [`Self::park_unusable`]）
-    pub fn unpark_all(&mut self) {
+    /// 返すのは、外れたスキルのあった枠。終わったら [`Self::park_again`]
+    pub fn unpark_all(&mut self) -> Vec<String> {
         let ids: Vec<String> = self.members.iter().filter(|m| !m.parked.is_empty()).map(|m| m.id.clone()).collect();
-        for id in ids {
-            self.unpark(&id, |_| true);
+        for id in &ids {
+            self.unpark(id, |_| true);
+        }
+        ids
+    }
+
+    /// [`Self::unpark_all`] で戻したスキルのうち、使えないものを外し直す
+    pub fn park_again(&mut self, book: &SkillBook, seats: &[String]) {
+        for id in seats {
+            self.park_unusable(book, id);
         }
     }
 

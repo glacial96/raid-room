@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use raid_room_core::{Plan, SkillBook, SkillLibrary};
+use raid_room_core::{Plan, SkillBook, SkillLibrary, people_from_older};
 
 use crate::store::{Area, MemoryStore, Store};
 
@@ -470,13 +470,15 @@ impl Room {
 
     /// 前の版の形で書かれていたら、今の形に直す
     fn migrate(mut self) -> Self {
+        let mut now = self.members().to_vec();
         for (id, name) in std::mem::take(&mut self.names) {
-            let mut now = self.members().to_vec();
             if let Some(p) = now.iter_mut().find(|p| p.id == id) {
                 p.name = name;
             }
-            self.set_members(now);
         }
+        // 控えも直す。シートの側だけが今の形になると、アプリの直しが「シートでも直された」ことになる
+        self.people = people_from_older(self.people);
+        self.set_members(people_from_older(now));
         self
     }
 
@@ -625,6 +627,26 @@ mod tests {
         let mut back = room;
         back.set_members(back.people.clone());
         assert!(!back.unsynced(), "元の名前に直したら、同期するものはない");
+    }
+
+    /// 前の版の「決めていない」の書き方は、開いたときに今の形になる。直していなければ、同期するものは増えない
+    #[test]
+    fn undecided_jobs_of_the_former_version_become_empty() {
+        let s = Storage::memory();
+        let old = r#"{"people":[{"id":"u1","name":"あ","job":"タンク（未定）"},{"id":"u2","name":"MT","job":"空き"},{"id":"u3","name":"ST","job":"ナイト"}]}"#;
+        s.store.write(Area::Data, &room_key("r"), old.as_bytes()).unwrap();
+        let mut room = s.load_room("r");
+        let show = |l: &[raid_room_core::Person]| l.iter().map(|p| format!("{} {}", p.name, p.job)).collect::<Vec<_>>();
+        assert_eq!(show(room.members()), ["あ ", "ST ナイト"]);
+        assert!(!room.unsynced());
+        // 同期の前に選んだジョブは、アプリの直しとして残る（控えも今の形なので、シートと食い違わない）
+        let mut now = room.members().to_vec();
+        now[0].toggle_job("戦士");
+        room.set_members(now);
+        assert_eq!(
+            (show(&room.people), show(room.members())),
+            (vec!["あ ".into(), "ST ナイト".into()], vec!["あ 戦士".into(), "ST ナイト".into()])
+        );
     }
 
     #[test]
