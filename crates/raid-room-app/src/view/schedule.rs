@@ -1,17 +1,24 @@
 //! 部屋と、日程・出欠の画面（docs/specs/schedule.md）。
 //!
 //! 日程は部屋（スプレッドシート）に1つで、プランとは別に保存する（`raid_room_store::Room`）。
-//! 出欠のセルはクリックで ○ → △ → × → 空。練習日の日付・時刻・メモは右のパネルで直す。
+//! 出欠のセルはクリックで ○ → △ → × → 空。日付・時刻・メモの編集と、出欠をまとめて付けるのは `schedule_edit.rs`。
 
 use raid_room_core::schedule::{parse_clock, parse_date, read_date, week_of};
 use raid_room_core::{Attend, Schedule, Session, people_renames, with_names};
 
 use super::calendar::Calendar;
+use super::schedule_edit::{Field, Picked, Range, attend_color};
 use super::schedule_history::{Moved, ScheduleHistory};
 use super::*;
 
 /// 行がずれてから、この秒数のうちに押したものは、続けて押した分とみる
 const REPEAT: f64 = 0.7;
+
+/// 表の幅と高さ（日付と時刻・メンバー・人数）
+const WHEN_W: f32 = 244.0;
+pub(super) const COL_W: f32 = 52.0;
+const COUNT_W: f32 = 64.0;
+pub(super) const ROW_H: f32 = 36.0;
 
 /// 日程の画面の状態（日程そのものは部屋のデータなので、`PlannerView::room` にある）
 pub(super) struct Days {
@@ -24,7 +31,15 @@ pub(super) struct Days {
     /// これまでに直した回数（足す練習日の ID に付ける）
     edits: u32,
     /// 押したら表の行がずれたところ（練習日を消した、帯に答えた）時刻。続けて押した分が、下に来た別の行に当たっても数えない
-    shifted: Option<f64>,
+    pub(super) shifted: Option<f64>,
+    /// 直している練習日（ID）と欄
+    pub(super) editing: Option<(String, Field)>,
+    /// 時刻の一覧の、出している位置
+    pub(super) times: ScrollHandle,
+    /// まとめて選んでいる出欠
+    pub(super) range: Option<Range>,
+    /// 出欠をドラッグで選んでいる途中か
+    pub(super) dragging: bool,
     /// 過ぎた練習日をすべて出すか
     show_past: bool,
     _subs: [Subscription; 4],
@@ -39,7 +54,7 @@ impl Days {
                 InputEvent::PressEnter { .. } => {
                     this.commit_session_inputs(cx);
                     if !this.days.inputs.iter().any(|b| b.is_focused(window, cx) && b.refusal(cx).is_some()) {
-                        this.focus.focus(window, cx);
+                        this.close_field(window, cx);
                     }
                 }
                 InputEvent::Blur => this.commit_session_inputs(cx),
@@ -52,6 +67,10 @@ impl Days {
             calendar: Calendar::new(window, cx),
             edits: 0,
             shifted: None,
+            editing: None,
+            times: ScrollHandle::new(),
+            range: None,
+            dragging: false,
             show_past: false,
             _subs,
         }
@@ -67,7 +86,7 @@ impl Days {
     }
 
     /// 行がずれる前から続けて押している分か
-    fn is_leftover_click(&mut self, ev: &ClickEvent) -> bool {
+    pub(super) fn is_leftover_click(&mut self, ev: &ClickEvent) -> bool {
         let leftover = self.shifted.is_some_and(|t| ev.click_count() > 1 || (platform::now_secs() - t).abs() < REPEAT);
         self.shifted = leftover.then(platform::now_secs);
         leftover
@@ -216,6 +235,7 @@ impl PlannerView {
     pub(super) fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.commit_session_inputs(cx);
+            (self.days.editing, self.days.range) = (None, None);
             if self.mode == Mode::Start {
                 self.sheets.forget(); // 入ろうとしていた部屋についての知らせ
             }
@@ -261,6 +281,7 @@ impl PlannerView {
         self.status = if blocked { history::KEPT.into() } else { SharedString::default() };
         self.save_room();
         self.days.inputs_stale();
+        (self.days.editing, self.days.range) = (None, None);
         // 戻ってきた練習日が1つなら選ぶ
         let mut back = self.room.schedule.sessions.iter().filter(|s| before.get(&s.id).is_none());
         if let (Some(s), None) = (back.next(), back.next()) {
@@ -372,12 +393,11 @@ impl PlannerView {
         let sessions = &self.room.schedule.sessions;
         let next_id = self.room.schedule.next(&today).map(|s| s.id.clone());
         let hidden_past = if self.days.show_past { 0 } else { self.room.schedule.folded(&today) };
-        let col_w = 52.0;
-        let date_w = 196.0;
-        let count_w = 64.0;
-        // 見出し: 日付 / メンバーの名前 / 人数
+        let picked = self.range_rect(&members);
+        // 見出し: 日付と時刻 / メンバーの名前 / 人数 / メモ
         let header = div()
             .flex()
+            .flex_none()
             .items_center()
             .px_3()
             .h(px(30.0))
@@ -386,19 +406,10 @@ impl PlannerView {
             .text_color(text_dim())
             .border_b_1()
             .border_color(line())
-            .child(div().w(px(date_w)).flex_none())
-            .child(div().flex_1().min_w_0())
-            .children(members.iter().map(|m| {
-                div()
-                    .w(px(col_w))
-                    .flex_none()
-                    .text_center()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .when(self.my_name() == Some(m.as_str()), |d| d.text_color(accent()).font_weight(FontWeight::BOLD))
-                    .child(m.clone())
-            }))
-            .child(div().w(px(count_w)).flex_none().flex().justify_center().child(Icon::new(Ic::Users).size(px(13.0))));
+            .child(div().w(px(WHEN_W)).flex_none())
+            .children(members.iter().enumerate().map(|(i, m)| self.render_member_head(m, i, cx)))
+            .child(div().w(px(COUNT_W)).flex_none().flex().justify_center().child(Icon::new(Ic::Users).size(px(13.0))))
+            .child(div().flex_1().pl_2().child("メモ"));
         let mut list = div().flex().flex_col();
         if hidden_past > 0 {
             list = list.child(
@@ -425,7 +436,7 @@ impl PlannerView {
         // 毎日のように練習する固定は行が続くので、週の変わり目を空ける
         let dense = self.room.schedule.is_dense();
         let mut week = None;
-        for s in sessions.iter().skip(hidden_past) {
+        for (row, s) in sessions.iter().enumerate().skip(hidden_past) {
             let this_week = week_of(&s.date);
             if dense && week.is_some_and(|w| w != this_week) {
                 list = list.child(div().h(px(10.0)).bg(panel()).border_b_1().border_color(line()));
@@ -434,9 +445,8 @@ impl PlannerView {
             list = list.child(self.render_session_row(
                 s,
                 &members,
-                next_id.as_deref() == Some(s.id.as_str()),
-                s.date < today,
-                (date_w, col_w, count_w),
+                (next_id.as_deref() == Some(s.id.as_str()), s.date < today),
+                picked.as_ref().filter(|p| p.rows.contains(&row)).map(|p| p.at_row(row)),
                 cx,
             ));
         }
@@ -449,150 +459,73 @@ impl PlannerView {
             .flex_col()
             .children(self.render_left_behind(cx))
             .when(empty, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .m_3()
-                        .p_3()
-                        .rounded_md()
-                        .bg(surface())
-                        .text_sm()
-                        .text_color(text_dim())
-                        .child(div().flex_1().min_w_0().child(
-                            "練習日はまだありません。追加して同期すると、スプレッドシートの「日程」タブで、メンバーが出欠を答えられます",
-                        ))
-                        .when(self.selection != Selection::NewSessions, |d| {
-                            d.child(
-                                Button::new("schedule-first")
-                                    .small()
-                                    .primary()
-                                    .icon(Ic::CalendarPlus)
-                                    .label("練習日を追加する")
-                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_new_sessions(window, cx))),
-                            )
-                        }),
-                )
+                d.child(div().flex().items_center().gap_2().m_3().p_3().rounded_md().bg(surface()).text_sm().text_color(text_dim()).child(
+                    div().flex_1().min_w_0().child(
+                        "練習日はまだありません。追加して同期すると、スプレッドシートの「日程」タブで、メンバーが出欠を答えられます",
+                    ),
+                ))
             })
-            .when(!empty, |d| d.child(header).child(div().id("schedule-list").flex_1().overflow_y_scroll().child(list)))
+            .when(!empty, |d| d.child(header).child(div().id("schedule-list").min_h_0().overflow_y_scroll().child(list)))
+            .child(self.render_add_row(cx))
+            // 出欠のドラッグは、表のどこで離しても終わる
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_range(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_range(cx)))
     }
 
-    /// 練習日を足すボタン（ツールバーに出す）
-    pub(super) fn schedule_add_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// 「次の週にも足す」ボタン（ツールバーに出す）
+    pub(super) fn repeat_button(&self, cx: &mut Context<Self>) -> Option<Button> {
         let repeat = icon_btn("schedule-repeat", Ic::Repeat, "最後の1週間の練習日を、次の週にも同じ曜日・時刻で追加する")
             .on_click(cx.listener(|this, _, _, cx| this.repeat_week(cx)));
-        let add = icon_btn("schedule-add", Ic::CalendarPlus, "練習日を追加する")
-            .selected(self.selection == Selection::NewSessions)
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_new_sessions(window, cx)));
-        let mut out = Vec::new();
-        if !self.room.schedule.sessions.is_empty() {
-            out.push(repeat.into_any_element());
-        }
-        out.push(add.into_any_element());
-        out
+        (!self.room.schedule.sessions.is_empty()).then_some(repeat)
     }
 
-    /// 練習日の1行
+    /// 練習日の1行。`picked` は、まとめて選んでいる出欠の列
     fn render_session_row(
         &self,
         s: &Session,
         members: &[String],
-        is_next: bool,
-        is_past: bool,
-        w: (f32, f32, f32),
+        (is_next, is_past): (bool, bool),
+        picked: Option<Picked>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (date_w, col_w, count_w) = w;
         let selected = self.selection == Selection::Session(s.id.clone());
-        let sid = s.id.clone();
         let unanswered: Vec<String> = s.unanswered(members).into_iter().cloned().collect();
+        let group = SharedString::from(format!("row-{}", s.id));
         let mut row = div()
             .id(SharedString::from(format!("session-{}", s.id)))
             .test_support()
+            .group(group.clone())
             .flex()
             .items_center()
             .px_3()
-            .min_h(px(36.0))
+            .min_h(px(ROW_H))
             .border_b_1()
             .border_color(line())
-            .cursor_pointer()
-            .hover(|d| d.bg(surface_hover()))
+            .hover(|d| d.bg(surface_hover().opacity(0.5)))
             .when(is_next, |d| d.bg(accent().opacity(0.10)))
             .when(selected, |d| d.bg(surface()))
             .when(is_past, |d| d.text_color(text_faint()))
-            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                if this.days.is_leftover_click(ev) {
-                    return;
-                }
-                this.selection = Selection::Session(sid.clone());
-                cx.notify();
-            }))
-            .child(div().w(px(date_w)).flex_none().text_sm().when(is_next, |d| d.font_weight(FontWeight::BOLD)).child(s.label()))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_xs()
-                    .text_color(text_dim())
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(s.memo.clone()),
-            );
-        for (i, m) in members.iter().enumerate() {
-            let reply = s.replies.get(m);
-            let (mark, color) = match reply.map(|r| r.status) {
-                Some(Attend::Yes) => (Attend::Yes.mark(), good()),
-                Some(Attend::Maybe) => (Attend::Maybe.mark(), warn()),
-                Some(Attend::No) => (Attend::No.mark(), danger()),
-                None => ("", text_faint()),
-            };
-            let tip: SharedString = match reply {
-                Some(r) if !r.note.is_empty() => format!("{m}: {}（{}）。押すと次の答えに", r.status.label(), r.note).into(),
-                Some(r) => format!("{m}: {}。押すと次の答えに", r.status.label()).into(),
-                None => format!("{m}: まだ答えていません。押すと ○ 参加").into(),
-            };
-            let me = self.my_name() == Some(m.as_str());
-            let (sid, name) = (s.id.clone(), m.clone());
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("reply-{}-{i}", s.id)))
-                    .test_support()
-                    .w(px(col_w))
-                    .h(px(28.0))
+                    .w(px(WHEN_W))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .gap_0p5()
-                    .rounded_md()
-                    // 自分の列。これからの練習日にまだ答えていなければ、枠を付けて気づけるように
-                    .when(me, |d| d.bg(accent().opacity(0.10)))
-                    .when(me && reply.is_none() && !is_past, |d| d.border_1().border_color(warn()))
-                    .hover(|d| d.bg(surface_hover()))
-                    .text_color(color)
-                    .font_weight(FontWeight::BOLD)
-                    .child(mark)
-                    .when(reply.is_some_and(|r| !r.note.is_empty()), |d| {
-                        d.child(Icon::new(Ic::MessageCircle).size(px(10.0)).text_color(text_dim()))
-                    })
-                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if this.days.is_leftover_click(ev) {
-                            return;
-                        }
-                        this.cycle_reply(&sid, &name, cx);
-                    })),
+                    .child(self.when_cell(s, Field::Date, is_next, cx))
+                    .child(self.when_cell(s, Field::Start, false, cx))
+                    .child(div().w(px(14.0)).flex_none().text_center().text_color(text_faint()).child("〜"))
+                    .child(self.when_cell(s, Field::End, false, cx)),
             );
+        for (i, m) in members.iter().enumerate() {
+            row = row.child(self.render_reply(s, m, i, is_past, picked.as_ref(), cx));
         }
         // ○ の人数と、次の練習日なら答えていない人
         let yes = s.count(Attend::Yes);
         let waiting_tip: SharedString = format!("まだ答えていない人: {}", unanswered.join("、")).into();
+        let del = s.id.clone();
         row.child(
             div()
-                .w(px(count_w))
+                .w(px(COUNT_W))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -602,7 +535,7 @@ impl PlannerView {
                 .child(
                     div()
                         .text_color(if yes >= members.len() && !members.is_empty() { good() } else { text_dim() })
-                        .child(format!("{yes}/{}", members.len())),
+                        .child(format!("{yes}人")),
                 )
                 .when(is_next && !unanswered.is_empty(), |d| {
                     d.child(
@@ -617,99 +550,86 @@ impl PlannerView {
                     )
                 }),
         )
+        .child(self.memo_cell(s, cx))
+        .child(
+            div().flex_none().opacity(0.0).group_hover(group, |d| d.opacity(1.0)).child(
+                Button::new(SharedString::from(format!("session-delete-{}", s.id)))
+                    .xsmall()
+                    .ghost()
+                    .icon(Ic::Trash)
+                    .tooltip("この練習日を消す")
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        // 続けて押した分が、下から上がってきた別の日に当たっても消さない
+                        if !this.days.is_leftover_click(ev) {
+                            this.delete_session(&del, cx);
+                        }
+                    })),
+            ),
+        )
     }
 
-    /// 選んだ練習日の、日付・時刻・メモと一言（右のパネル）
-    pub(super) fn render_session_panel(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let s = self.room.schedule.get(id)?;
-        let field = |icon: Ic, tip: &'static str, i: usize| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .id(SharedString::from(format!("session-field-{i}")))
-                        .child(Icon::new(icon).size(px(14.0)).text_color(text_dim()))
-                        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)),
-                )
-                .child(self.bound_field(&self.days.inputs[i], cx).flex_1())
+    /// 出欠の1マス。クリックで次の答え、ドラッグでまとめて選ぶ
+    fn render_reply(
+        &self,
+        s: &Session,
+        member: &str,
+        col: usize,
+        is_past: bool,
+        picked: Option<&Picked>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let reply = s.replies.get(member);
+        let (mark, color) = match reply.map(|r| r.status) {
+            Some(st) => (st.mark(), attend_color(st)),
+            None => ("", text_faint()),
         };
-        let notes: Vec<(String, String)> = s
-            .replies
-            .iter()
-            .filter(|(_, r)| !r.note.is_empty())
-            .map(|(m, r)| (m.clone(), format!("{} {}", r.status.mark(), r.note)))
-            .collect();
-        // 読めなかった欄は、書き直すまで理由を出す
-        let refused = |fields: std::ops::Range<usize>| {
-            let why: Vec<String> = self.days.inputs[fields].iter().filter_map(|b| b.refusal(cx)).collect();
-            (!why.is_empty())
-                .then(|| div().id("session-refused").test_support().flex().flex_col().text_xs().text_color(danger()).children(why))
-        };
-        let del = id.to_string();
-        Some(
-            div()
-                .id("session-panel")
-                .test_support()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
-                        .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child(s.label())),
-                )
-                .child(
-                    // ほかの欄と左端をそろえる
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .pl(px(22.0))
-                        .child(self.bound_field(&self.days.inputs[0], cx).flex_1())
-                        .child(self.date_button(id, cx)),
-                )
-                .children(refused(0..1))
-                .children(self.render_date_calendar(s, cx))
-                .child(div().flex().gap_2().child(div().flex_1().child(field(Ic::Clock, "開始", 1))).child(div().flex_1().child(field(
-                    Ic::Timer,
-                    "終了",
-                    2,
-                ))))
-                .children(refused(1..3))
-                .child(field(Ic::StickyNote, "メモ", 3))
-                .when(!notes.is_empty(), |d| {
-                    d.child(div().h(px(1.0)).bg(line())).children(notes.into_iter().map(|(m, n)| {
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .text_xs()
-                            .child(div().w(px(40.0)).flex_none().font_weight(FontWeight::SEMIBOLD).child(m))
-                            .child(div().flex_1().min_w_0().child(n))
-                    }))
-                })
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(text_faint())
-                        .child("一言（「△ 30分遅れ」など）は、スプレッドシートの「日程」タブで、印のあとに書けます"),
-                )
-                // 上に置くと、「練習日を足す」を2度押ししたときに当たって消える
-                .child(
-                    div().flex().justify_end().child(
-                        Button::new("session-delete")
-                            .xsmall()
-                            .ghost()
-                            .icon(Ic::Trash)
-                            .tooltip("この練習日を消す")
-                            .on_click(cx.listener(move |this, _, _, cx| this.delete_session(&del, cx))),
-                    ),
-                ),
-        )
+        // 印だけなら見れば分かるので、一言があるときだけ出す。まとめて選んでいる間は、○ / △ / × に重なるので出さない
+        let tip = reply
+            .filter(|r| !r.note.is_empty() && self.days.range.is_none())
+            .map(|r| SharedString::from(format!("{member}: {}（{}）", r.status.label(), r.note)));
+        let me = self.my_name() == Some(member);
+        let on = picked.is_some_and(|p| p.cols.contains(&col));
+        let spot = (s.id.clone(), member.to_string());
+        let (down, over, up) = (spot.clone(), spot.clone(), spot);
+        div()
+            .id(SharedString::from(format!("reply-{}-{col}", s.id)))
+            .test_support()
+            .relative()
+            .w(px(COL_W))
+            .h(px(ROW_H - 1.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .when(me, |d| d.bg(accent().opacity(0.10)))
+            .map(|d| if on { d.bg(accent().opacity(0.28)) } else { d.hover(|d| d.bg(surface_hover())) })
+            .child(
+                div()
+                    .w(px(COL_W - 6.0))
+                    .h(px(28.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_0p5()
+                    .rounded_md()
+                    // 自分の列。これからの練習日にまだ答えていなければ、枠を付けて気づけるように
+                    .when(me && reply.is_none() && !is_past, |d| d.border_1().border_color(warn()))
+                    .text_color(color)
+                    .font_weight(FontWeight::BOLD)
+                    .child(mark)
+                    .when(reply.is_some_and(|r| !r.note.is_empty()), |d| {
+                        d.child(Icon::new(Ic::MessageCircle).size(px(10.0)).text_color(text_dim()))
+                    }),
+            )
+            .when(picked.is_some_and(|p| p.bar == Some(col)), |d| d.child(self.render_marks(cx)))
+            .when_some(tip, |d, tip| d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.start_range(down.clone(), cx)))
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| this.extend_range(&over, ev, cx)))
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                if !this.days.is_leftover_click(ev) {
+                    this.cycle_reply(&up.0, &up.1, cx);
+                }
+            }))
     }
 }

@@ -35,8 +35,7 @@ impl PlannerView {
                 return bar()
                     .child(Icon::new(Ic::CalendarDays).size(px(16.0)).text_color(accent()))
                     .child(div().flex_1().ml_1().text_base().font_weight(FontWeight::BOLD).child("日程"))
-                    .children(self.schedule_add_buttons(cx))
-                    .child(sep())
+                    .when_some(self.repeat_button(cx), |d, b| d.child(b).child(sep()))
                     .children(self.schedule_undo_buttons(cx))
                     .child(sep())
                     .child(self.mine_button(cx))
@@ -291,6 +290,7 @@ impl PlannerView {
     /// 操作説明（「?」ボタンから開く）
     fn render_help(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
+        let schedule = self.mode == Mode::Schedule;
         Popover::new("help")
             .anchor(Anchor::TopRight)
             .trigger(Button::new("help-btn").small().ghost().icon(Ic::CircleQuestionMark).tooltip("操作のしかた・このアプリについて"))
@@ -303,12 +303,17 @@ impl PlannerView {
                         .child(Icon::new(icon).size(px(15.0)).text_color(accent()))
                         .child(div().text_sm().text_color(text_main()).child(text))
                 };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_1()
-                    .child(row(Ic::MousePointerClick, "メンバーの列の空きをクリック → スキルを置く"))
+                let help = div().flex().flex_col().gap_2().p_1();
+                if schedule {
+                    return help
+                        .child(row(Ic::MousePointerClick, "日付・時刻・メモをクリック → その場で直す"))
+                        .child(row(Ic::GripVertical, "出欠をドラッグ → まとめて ○ / △ / ×"))
+                        .child(row(Ic::Users, "名前をクリック → その人のこれからの日をまとめて選ぶ"))
+                        .child(row(Ic::Undo2, "Ctrl+Z 元に戻す、Ctrl+Y やり直し"))
+                        .child(div().h(px(1.0)).my_1().bg(line()))
+                        .child(about(view.clone()));
+                }
+                help.child(row(Ic::MousePointerClick, "メンバーの列の空きをクリック → スキルを置く"))
                     .child(row(Ic::GripVertical, "ドラッグで時刻を移動（攻撃の前後1秒に吸着）"))
                     .child(row(Ic::Keyboard, "↑↓ 1秒、Shift+↑↓ 5秒、Delete 削除"))
                     .child(row(
