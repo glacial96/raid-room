@@ -1,12 +1,13 @@
 //! 日付を選ぶカレンダー（docs/specs/schedule.md の 3）。
 //!
-//! 練習日をまとめて足すときと、練習日の日付を直すときに使う。どちらも右のパネルに出す。
+//! 練習日をまとめて足すときと、練習日の日付を直すときに使う。どちらも表の上に重ねて出す。
 
 use std::collections::BTreeSet;
 
 use raid_room_core::Session;
 use raid_room_core::schedule::{add_days, month_days, parse_clock, parse_date, shift_month};
 
+use super::schedule_edit::unchanged;
 use super::*;
 
 const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
@@ -21,9 +22,20 @@ pub(super) struct Calendar {
     room: String,
     /// 足す練習日の開始・終了
     pub(super) clock: [Entity<InputState>; 2],
-    /// カレンダーで日付を直している練習日
-    moving: Option<String>,
+    /// 足す日をドラッグで選んでいる途中
+    drag: Option<DayDrag>,
+    /// 時刻の一覧を出している欄（0 開始、1 終了）
+    clock_open: Option<usize>,
     _subs: [Subscription; 2],
+}
+
+/// 押した日から今の日までを、まとめて選ぶ（選んであった日から始めたら外す）
+struct DayDrag {
+    from: String,
+    to: String,
+    remove: bool,
+    /// 押す前に選んでいた日
+    base: BTreeSet<String>,
 }
 
 /// カレンダーを何に使っているか
@@ -40,13 +52,13 @@ impl Calendar {
         let clock = ["開始", "終了"].map(|ph| cx.new(|cx| InputState::new(window, cx).placeholder(ph)));
         let _subs = clock.each_ref().map(|i| {
             cx.subscribe_in(i, window, |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => this.focus.focus(window, cx),
+                InputEvent::PressEnter { .. } => this.close_clock(window, cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
             })
         });
         // 月は、開くときに `show` で決める
-        Self { month: (2027, 1), picked: BTreeSet::new(), room: String::new(), clock, moving: None, _subs }
+        Self { month: (2027, 1), picked: BTreeSet::new(), room: String::new(), clock, drag: None, clock_open: None, _subs }
     }
 
     pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
@@ -68,9 +80,55 @@ impl Calendar {
 }
 
 impl PlannerView {
-    /// 練習日を足すパネルを開く・閉じる。時刻は最後の練習日と同じにし、まだ足していない日のある月を出す
+    /// 時刻の欄を押した: 一覧を出す
+    fn open_clock(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.days.calendar.clock_open != Some(i) {
+            let (value, start) = self.clock_list(i, cx);
+            self.days.scroll_times(&value, start.as_deref());
+            self.days.calendar.clock_open = Some(i);
+            cx.notify();
+        }
+    }
+
+    /// 時刻の欄から離れて、一覧を閉じる
+    fn close_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.days.calendar.clock_open = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// 足す練習日の、開始・終了の今の値と、終了なら開始の時刻
+    fn clock_list(&self, i: usize, cx: &App) -> (String, Option<String>) {
+        let c = &self.days.calendar;
+        let start = || c.read_clock(0, cx).filter(|s| !s.is_empty());
+        (c.read_clock(i, cx).unwrap_or_default(), if i == 1 { start() } else { None })
+    }
+
+    /// 足す日をドラッグで選ぶ。`day` は、今マウスのある日
+    fn drag_days(&mut self, day: &str, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let c = &mut self.days.calendar;
+        if ev.pressed_button != Some(MouseButton::Left) {
+            c.drag = None;
+        }
+        let Some(drag) = c.drag.as_mut().filter(|d| d.to != day) else { return };
+        drag.to = day.to_string();
+        let (a, b) = if drag.from.as_str() < day { (drag.from.as_str(), day) } else { (day, drag.from.as_str()) };
+        let today = platform::today();
+        let taken = |d: &str| self.room.schedule.sessions.iter().any(|s| s.date == d);
+        // 通り過ぎただけの、もう練習日のある日は選ばない（押した日は、昼と夜の2回などのために選べる）
+        let span: BTreeSet<String> = std::iter::successors(Some(a.to_string()), |d| add_days(d, 1))
+            .take_while(|d| d.as_str() <= b)
+            .filter(|d| *d == drag.from || (*d >= today && !taken(d)))
+            .collect();
+        c.picked = if drag.remove { &drag.base - &span } else { &drag.base | &span };
+        cx.notify();
+    }
+
+    /// 練習日を足すカレンダーを開く・閉じる。時刻は最後の練習日と同じにし、まだ足していない日のある月を出す
     pub(super) fn toggle_new_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_session_inputs(cx);
+        self.close_field(window, cx);
+        self.days.range = None;
+        (self.days.calendar.drag, self.days.calendar.clock_open) = (None, None);
         if self.selection != Selection::NewSessions {
             let today = platform::today();
             let c = &mut self.days.calendar;
@@ -140,15 +198,22 @@ impl PlannerView {
         match how {
             Use::Add => {
                 let picked = &mut self.days.calendar.picked;
-                if !picked.remove(day) {
+                let base = picked.clone();
+                let remove = picked.remove(day);
+                if !remove {
                     picked.insert(day.to_string());
                 }
+                self.days.calendar.drag = Some(DayDrag { from: day.into(), to: day.into(), remove, base });
             }
             Use::Move => {
-                let Some(id) = self.days.calendar.moving.take() else { return };
+                let Some((id, _)) = self.days.editing.take() else { return };
                 // 書きかけの日付は、いま選んだ日に変わる。書きかけの時刻やメモは先に入れる
                 self.days.inputs[0].discard(cx);
                 self.commit_session_inputs(cx);
+                if let Some(why) = self.clash(&id, Some(day), None) {
+                    self.status = unchanged(&why);
+                    return cx.notify();
+                }
                 self.edit_schedule(cx, |schedule, _| {
                     if let Some(s) = schedule.get_mut(&id) {
                         s.date = day.to_string();
@@ -160,25 +225,12 @@ impl PlannerView {
         cx.notify();
     }
 
-    /// 日付の欄の横の、カレンダーを開くボタン
-    pub(super) fn date_button(&self, id: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let id = id.to_string();
-        let open = self.days.calendar.moving.as_ref() == Some(&id);
-        icon_btn("session-calendar", Ic::CalendarDays, "カレンダーから選ぶ").selected(open).on_click(cx.listener(move |this, _, _, cx| {
-            let date = this.room.schedule.get(&id).map(|s| s.date.clone()).unwrap_or_default();
-            let c = &mut this.days.calendar;
-            c.moving = (!open).then(|| id.clone());
-            c.show(&date);
-            cx.notify();
-        }))
+    /// 練習日の日付を選ぶカレンダー
+    pub(super) fn render_date_calendar(&self, s: &Session, cx: &Context<Self>) -> impl IntoElement + use<> {
+        self.render_month(Use::Move, &|d| d == s.date, cx)
     }
 
-    /// 練習日の日付を選ぶカレンダー（開いているときだけ）
-    pub(super) fn render_date_calendar(&self, s: &Session, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        (self.days.calendar.moving.as_ref() == Some(&s.id)).then(|| self.render_month(Use::Move, &|d| d == s.date, cx))
-    }
-
-    /// 練習日を足すパネル
+    /// 練習日を足すカレンダー（表の下の「練習日を追加する」に重ねて出す）
     pub(super) fn render_new_sessions(&self, cx: &Context<Self>) -> impl IntoElement {
         let c = &self.days.calendar;
         let clock = [0, 1].map(|i| c.read_clock(i, cx));
@@ -195,28 +247,39 @@ impl PlannerView {
             others => format!("{n}件を追加する（ほかの月の{others}件も）"),
         };
         let field = |i: usize| {
-            let handle = c.clock[i].clone();
-            div().flex_1().child(Input::new(&c.clock[i]).small()).on_mouse_down_out(cx.listener(move |this, _, window, cx| {
-                if handle.focus_handle(cx).is_focused(window) {
-                    this.focus.focus(window, cx);
-                }
-            }))
+            div()
+                .id(SharedString::from(format!("clock-{i}")))
+                .test_support()
+                .flex_1()
+                .child(Input::new(&c.clock[i]).small())
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.open_clock(i, cx)))
         };
-        div()
-            .id("new-sessions")
-            .test_support()
+        let times = c.clock_open.map(|i| {
+            let (now, start) = self.clock_list(i, cx);
+            self.render_times(&now, start.as_deref(), cx, move |this, value, window, cx| {
+                this.days.calendar.clock[i].update(cx, |s, cx| s.set_value(value, window, cx));
+                this.close_clock(window, cx);
+            })
+        });
+        let main = div()
+            .w(px(280.0))
             .flex()
             .flex_col()
             .gap_3()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(Icon::new(Ic::CalendarPlus).size(px(16.0)).text_color(accent()))
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child("練習日を追加する")),
+                    .child(self.render_month(Use::Add, &|d| c.picked.contains(d), cx))
+                    // 日を選びはじめたら、時刻の一覧は閉じる
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            if this.days.calendar.clock_open.is_some() {
+                                this.close_clock(window, cx);
+                            }
+                        }),
+                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.days.calendar.drag = None)),
             )
-            .child(self.render_month(Use::Add, &|d| c.picked.contains(d), cx))
             .child(
                 div()
                     .flex()
@@ -238,7 +301,8 @@ impl PlannerView {
                     .label(label)
                     .disabled(n == 0 || unread)
                     .on_click(cx.listener(|this, _, window, cx| this.add_picked(window, cx))),
-            )
+            );
+        div().id("new-sessions").test_support().flex().items_end().gap_2().child(main).children(times)
     }
 
     /// 1か月のカレンダー。練習日のある日に点を付ける
@@ -328,9 +392,14 @@ impl PlannerView {
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 })
                 .when(!closed, |d| {
-                    d.cursor_pointer()
-                        .when(!on, |d| d.hover(|d| d.bg(surface_hover())))
-                        .on_click(cx.listener(move |this, _, _, cx| this.click_day(&day, how, cx)))
+                    let d = d.cursor_pointer().when(!on, |d| d.hover(|d| d.bg(surface_hover())));
+                    let over = day.clone();
+                    match how {
+                        Use::Add => d
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.click_day(&day, how, cx)))
+                            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| this.drag_days(&over, ev, cx))),
+                        Use::Move => d.on_click(cx.listener(move |this, _, _, cx| this.click_day(&day, how, cx))),
+                    }
                 })
                 .into_any_element()
         };

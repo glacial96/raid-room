@@ -144,7 +144,7 @@ impl PlannerView {
         // スキルを置く案内は、攻撃があってスキルがまだないときだけ（攻撃もなければ、攻撃の列に案内が出る）
         // 軽減表のほかの画面では、選んだものがあるときだけ
         if self.mode != Mode::Plan {
-            return self.selection != Selection::None;
+            return !matches!(self.selection, Selection::None | Selection::Session(_) | Selection::NewSessions);
         }
         self.selection != Selection::None
             || !self.board.conflicts.is_empty()
