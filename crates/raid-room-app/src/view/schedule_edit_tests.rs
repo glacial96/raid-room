@@ -7,6 +7,7 @@ use raid_room_core::Attend;
 use raid_room_core::schedule::add_days;
 
 use super::PlannerView;
+use super::people_tests::person;
 use super::tests::{click, frame, has, open, press, small_plan};
 
 type Win = WindowHandle<Root>;
@@ -16,6 +17,7 @@ fn days(cx: &mut TestAppContext, n: i64) -> (Win, Entity<PlannerView>, Vec<Strin
     let (window, view) = open(cx, small_plan());
     click(cx, window, "mode-schedule");
     let ids = view.update(cx, |v, cx| {
+        v.edit_people(cx, |list| *list = vec![person("a", "MT", &[]), person("b", "H1", &[])]);
         let today = crate::platform::today();
         v.add_sessions(&(1..=n).map(|i| add_days(&today, i).unwrap()).collect(), "21:00", "24:00", cx);
         v.days.shifted = None; // 足した直後の押し間違いよけは、ここでは試さない

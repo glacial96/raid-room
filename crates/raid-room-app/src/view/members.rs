@@ -259,6 +259,16 @@ impl PlannerView {
         )
     }
 
+    /// メンバーがまだいないとき、日程からメンバーの画面へ行くボタン（日程の列は、ここの名前になる）
+    pub(super) fn add_members_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("schedule-add-members")
+            .small()
+            .ghost()
+            .icon(Ic::UserPlus)
+            .label("メンバーを追加する")
+            .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Members, window, cx)))
+    }
+
     pub(super) fn members_undo_buttons(&self, cx: &mut Context<Self>) -> [Button; 2] {
         [
             icon_btn("undo", Ic::Undo2, "元に戻す（Ctrl+Z）")

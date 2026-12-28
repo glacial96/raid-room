@@ -490,6 +490,7 @@ impl PlannerView {
             })
             .when(!empty, |d| d.child(header).child(div().id("schedule-list").min_h_0().overflow_y_scroll().child(list)))
             .child(self.render_add_row(cx))
+            .when(members.is_empty(), |d| d.child(div().flex().px_1().child(self.add_members_button(cx))))
             // 押すたびに、下の要素より先に呼ばれる
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.press_begins()))
             // 出欠のドラッグは、表のどこで離しても終わる

@@ -178,6 +178,9 @@ impl PlannerView {
                             .on_click(cx.listener(move |this, _, _, cx| this.set_me(&name, cx))),
                     );
                 }
+                if self.schedule_members().is_empty() {
+                    list = list.child(self.add_members_button(cx));
+                }
                 ask(
                     "自分はだれですか",
                     "日程で、自分の列が目立つようになります。軽減表でも、自分のジョブの列が目立ちます。この PC だけの設定で、ほかの人には伝わりません",
