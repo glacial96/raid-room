@@ -326,7 +326,10 @@ impl PlannerView {
         self.commit_session_inputs(cx);
         // 続けて押せば、上がってきた次の日も消える（1件ずつ元に戻せるので、止めない。作者の決定、2027-01-01）
         self.edit_schedule(cx, |s, _| s.remove(id));
-        self.selection = Selection::None;
+        // 同期の欄は開いたままにする（閉じると表の幅が変わり、続けて押す場所がずれる）
+        if self.selection != Selection::Sheets {
+            self.selection = Selection::None;
+        }
     }
 
     /// 練習日の入力欄を、選んでいる練習日に合わせる（描画の最初に呼ぶ）

@@ -1480,11 +1480,14 @@ fn days_can_be_deleted_one_after_another(cx: &mut TestAppContext) {
     frame(cx, window);
     let days = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.room.schedule.sessions.clone());
     let all = days(cx);
+    view.update(cx, |v, _| v.selection = Selection::Sheets);
+    frame(cx, window);
     for s in &all {
         click(cx, window, format!("session-delete-{}", s.id));
         frame(cx, window);
     }
     assert!(days(cx).is_empty());
+    view.read_with(cx, |v, _| assert_eq!(v.selection, Selection::Sheets, "欄が閉じると、ゴミ箱の場所がずれる"));
     for left in (0..3).rev() {
         press(cx, window, "ctrl-z");
         assert_eq!(days(cx), all[left..]);

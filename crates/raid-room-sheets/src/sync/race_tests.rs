@@ -373,7 +373,10 @@ fn unreadable_writing_stays_where_it_was_typed() {
         let r = row_of(&mut book, "1層", "中盤あたり");
         assert_eq!(book.tab("1層").cells[r][COL_MEMO], "散開は北");
         assert_eq!(book.tab("メンバー").cells[3][R_NAME + 1], "白魔道士");
-        let all: String = book.tabs.iter().filter(|t| !t.hidden).map(|t| format!("{:?}", t.cells)).collect();
+        // 隠し列の「書き出したときの値」は数えない
+        let seen = |v: &&Value| !v.as_str().is_some_and(|v| v.starts_with('{'));
+        let all: String =
+            book.tabs.iter().filter(|t| !t.hidden).flat_map(|t| t.cells.iter().flatten().filter(seen)).map(|v| v.to_string()).collect();
         for text in ["たぶん行ける", "来週の金曜", "22時くらい", "中盤あたり", "散開は北", "白魔道士"] {
             assert_eq!(all.matches(text).count(), 1, "{text}");
         }

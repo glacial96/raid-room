@@ -56,7 +56,8 @@ use crate::layout::{
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
 use crate::roster::{R_ID, R_SNAP, ROSTER_HEADERS, Roster};
 use crate::schedule_view::{
-    ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns, settle_unread_replies,
+    ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns, held_columns, reply_text,
+    settle_unread_replies,
 };
 use crate::slots::apply_heads;
 use align::{Shape, Tab, open_tab};
@@ -707,7 +708,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     edits.warnings.extend(roster.unread_notices());
     edits.kept.extend(roster.unread());
     let renames = roster.renames();
-    let schedule = sync_schedule(remote_schedule, &renames, &roster, req, &mut conflicts_all, &mut edits.notes);
+    let schedule = sync_schedule((remote_schedule, &edits.new_unread), &renames, &roster, req, &mut conflicts_all, &mut edits.notes);
     if !conflicts_all.is_empty() {
         return Ok(Planned::Outcome(SyncOutcome::Conflicts(conflicts_all)));
     }
@@ -768,7 +769,9 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     // 前に書いたメンバーの列（名前を変えた・枠を消したなど、もういらなければ消す）
     let names: Vec<String> = f.canon.read_people().into_iter().map(|p| p.name).chain(f.canon.member_names()).collect();
     let old_cols = columns(&f.canon.read_schedule(&mut Vec::new()), &names);
-    let apps = |key: &str| old_cols.iter().chain(&day_cols).any(|c| c == key) || renames.iter().any(|r| r.1 == key);
+    // 前の同期でも残した字のある列（答えのなくなった助っ人の列も、アプリの書いた列のまま）
+    let held = held_columns(&edits);
+    let apps = |key: &str| old_cols.iter().chain(&day_cols).chain(&held).any(|c| c == key) || renames.iter().any(|r| r.1 == key);
     for c in unread_columns(&mut edits.kept, apps) {
         if !day_cols.contains(&c) {
             day_cols.push(c);
@@ -1023,9 +1026,11 @@ fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: Vi
 /// 部屋の日程を合わせる（docs/specs/schedule.md）。シートの今（「日程」タブの人の編集を当てたもの）と、アプリの変更を3者で合わせる。
 /// 控えがなければ（この部屋をこの PC で初めて同期する）、シートの日程に、手元で足した練習日を足す。
 /// 出欠はメンバーの名前で結んでいるので、名前が変わった人（`renames` は、シートの前の名前から）は、
-/// 3者とも新しい名前にそろえてから合わせる
+/// 3者とも新しい名前にそろえてから合わせる。
+/// 前の同期のあとにシートに読めない出欠が書かれたところ（`unread`）は、アプリで答えていても、まだ答えていないことにする
+/// （来られないと書いた人が、参加になってしまわないように。そのあとアプリで答え直せば、それが入る）
 fn sync_schedule(
-    mut remote: Schedule,
+    (mut remote, unread): (Schedule, &[(String, String)]),
     renames: &[(String, String)],
     roster: &Roster,
     req: &SyncRequest<'_>,
@@ -1041,6 +1046,17 @@ fn sync_schedule(
             // 控えとアプリの出欠は、それぞれの時点の名前で書かれている
             base.rename_members(&people_renames(req.people_base, &roster.people()));
             local.rename_members(&people_renames(req.people, &roster.people()));
+            for (id, name) in unread {
+                let name = renames.iter().find(|r| r.0 == *name).map_or(name, |r| &r.1);
+                let was = base.get(id).and_then(|s| s.replies.get(name));
+                if let Some(mine) = local.get_mut(id).and_then(|s| s.replies.remove(name))
+                    && was != Some(&mine)
+                {
+                    let text =
+                        format!("{name} の出欠は、シートに書かれたものがあるので、アプリの「{}」は入れていません", reply_text(&mine));
+                    notes.push(Notice::tab(IN_SCHEDULE, text));
+                }
+            }
             let (s, c, n) = merge_schedule(&base, &local, &remote, req.choices);
             conflicts.extend(c);
             notes.extend(n.texts("アプリ", "シート").map(|t| Notice::tab(IN_SCHEDULE, t)));
