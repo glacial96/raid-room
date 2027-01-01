@@ -9,7 +9,7 @@ impl Table<'_> {
         let lane_w = self.lane_w();
         let icon_only = self.icon_only();
         let named = self.named_heads();
-        let mut cols = div().absolute().top_0().left(px(-self.board.h_off)).h_full().flex();
+        let mut cols = div().absolute().top_0().left(px(-self.h_off())).h_full().flex();
         for m in self.visible_members() {
             let color = member_color(m);
             let me = self.is_me(m);
@@ -102,7 +102,7 @@ impl Table<'_> {
         let view = self.viewport_members_width();
         (total > view + 1.0).then(|| {
             let thumb_w = (view / total * view).max(40.0);
-            let thumb_x = self.board.h_off / (total - view) * (view - thumb_w);
+            let thumb_x = self.h_off() / (total - view) * (view - thumb_w);
             (thumb_w, thumb_x)
         })
     }

@@ -3195,6 +3195,19 @@ fn job_names_in_the_heads_are_all_or_nothing(cx: &mut TestAppContext) {
         v.plan.label_members();
     };
     view.update(cx, |v, _| add(v, 10));
+    // 横に送ったまま左の列を狭めて表が広くなっても、右に空きはできない
+    frame(cx, window);
+    view.update(cx, |v, _| (v.board.h_off, v.ui.room_width) = (1.0e6, 480.0));
+    frame(cx, window);
+    view.update(cx, |v, _| {
+        v.board.h_off = v.table().max_h_off();
+        v.ui.room_width = 200.0;
+    });
+    frame(cx, window);
+    view.update(cx, |v, _| {
+        assert!(v.board.h_off > v.table().max_h_off() && v.table().h_off() == v.table().max_h_off());
+        (v.board.h_off, v.ui.room_width) = (0.0, 230.0);
+    });
     let (on, other, narrow, _) = heads(cx);
     assert!(!on && narrow < wide, "1つでも入らなければ、どの列もアイコンだけで、幅は中身のまま: {narrow} {wide}");
     assert_eq!(other, narrow);

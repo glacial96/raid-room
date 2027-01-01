@@ -4,7 +4,10 @@ use super::room::KnownRoom;
 use super::sheets::Bell;
 use super::*;
 
-const WIDE: f32 = 230.0;
+/// 広げているときの幅の、下限と上限。下限は、部屋の名前と2つのボタン、日程の行が収まる幅
+const WIDE: (f32, f32) = (200.0, 480.0);
+/// 上限は、窓の幅のこの割合まで（小さい窓で、表が見えなくならないように）
+const WIDE_SHARE: f32 = 0.35;
 const NARROW: f32 = 48.0;
 
 /// メニューの1行（左寄せのアイコンと文字）
@@ -95,8 +98,8 @@ impl Render for DraggedPlan {
 }
 
 impl PlannerView {
-    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
-        if self.ui.narrow_room { self.render_narrow(cx).into_any_element() } else { self.render_wide(cx).into_any_element() }
+    pub(super) fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.ui.narrow_room { self.render_narrow(cx).into_any_element() } else { self.render_wide(window, cx).into_any_element() }
     }
 
     /// 次の練習日の日付
@@ -182,11 +185,66 @@ impl PlannerView {
             })
     }
 
-    fn render_wide(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// 境目を引っぱるための、右の端の細い帯。表に重ねず、列の余白に置く
+    fn width_handle(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id("room-width")
+            .test_support()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(6.0))
+            .flex()
+            .justify_end()
+            .cursor_col_resize()
+            .group("room-width")
+            .child(
+                div().w(px(2.0)).h_full().when(self.side_drag.is_some(), |d| d.bg(accent())).group_hover("room-width", |d| d.bg(accent())),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    this.side_drag = Some(f32::from(ev.position.x) - width);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+    }
+
+    /// 今の窓での、左の列の幅。窓を狭くしても、覚えた幅は変えない
+    fn wide_width(&self, window: &Window) -> f32 {
+        let max = (f32::from(window.viewport_size().width) * WIDE_SHARE).clamp(WIDE.0, WIDE.1);
+        self.ui.room_width.clamp(WIDE.0, max)
+    }
+
+    /// 境目を引っぱっているあいだ、帯から外れても、ボタンを離すまで追う
+    pub(super) fn drag_side(&mut self, ev: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(grab) = self.side_drag else { return };
+        if ev.pressed_button == Some(MouseButton::Left) {
+            self.ui.room_width = f32::from(ev.position.x) - grab;
+            self.ui.room_width = self.wide_width(window).round();
+            cx.notify();
+        } else {
+            self.end_side_drag(cx);
+        }
+    }
+
+    /// 引っぱり終わった。この幅を覚える
+    pub(super) fn end_side_drag(&mut self, cx: &mut Context<Self>) {
+        if self.side_drag.take().is_some() {
+            self.save_ui(cx);
+        }
+    }
+
+    fn render_wide(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = self.wide_width(window);
         let in_room = self.room_sheet().is_some();
         let header = div().flex().flex_none().items_center().justify_between().gap_1().h(px(34.0)).map(|d| {
             if in_room {
-                d.child(div().flex_1().min_w_0().child(self.render_room_menu(cx))).child(self.sync_button(cx)).child(self.bell_button(cx))
+                d.child(div().flex_1().min_w_0().child(self.render_room_menu(width, cx)))
+                    .child(self.sync_button(cx))
+                    .child(self.bell_button(cx))
             } else {
                 d.child(
                     Button::new("room-start")
@@ -265,7 +323,8 @@ impl PlannerView {
             .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Log, window, cx)))
             .test_support();
         div()
-            .w(px(WIDE))
+            .relative()
+            .w(px(width))
             .flex_none()
             .h_full()
             .flex()
@@ -277,6 +336,7 @@ impl PlannerView {
             .border_color(line())
             .child(frame)
             .child(div().flex().flex_none().items_center().gap_1().child(log).child(self.narrow_button(cx)))
+            .child(self.width_handle(width, cx))
     }
 
     /// 畳んだ列
@@ -494,8 +554,8 @@ impl PlannerView {
             })
     }
 
-    /// 部屋の名前。押すと、名前の変更・同期の知らせ・ほかの部屋への移動が開く
-    fn render_room_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// 部屋の名前。押すと、名前の変更・ほかの部屋への移動が開く
+    fn render_room_menu(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         let input = self.room_name.input.clone();
         let name = self.room_title().to_string();
@@ -505,7 +565,8 @@ impl PlannerView {
             .trigger(
                 Button::new("room-menu-btn")
                     .ghost()
-                    .max_w(px(168.0))
+                    // 列の余白と、右の2つのボタンを除いた幅
+                    .max_w(px(width - 90.0))
                     .child(div().min_w_0().truncate().font_weight(FontWeight::BOLD).child(name.clone()))
                     .tooltip(name)
                     .dropdown_caret(true),
