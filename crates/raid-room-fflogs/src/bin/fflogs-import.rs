@@ -1,6 +1,6 @@
 //! FF Logs のレポートからプランJSONを作るコマンド。
 //!
-//! 使い方: fflogs-import <レポートURL> [出力先.json] [--casts]
+//! 使い方: fflogs-import <レポートURL> [出力先.json] [--casts] [--heals]
 //! 認証情報は環境変数 FFLOGS_CLIENT_ID / FFLOGS_CLIENT_SECRET から読む。
 
 use raid_room_core::SkillLibrary;
@@ -11,12 +11,12 @@ fn main() {
     let flags: Vec<&str> = args.iter().filter(|a| a.starts_with("--")).map(|s| s.as_str()).collect();
     let pos: Vec<&str> = args.iter().filter(|a| !a.starts_with("--")).map(|s| s.as_str()).collect();
     let Some(url) = pos.first() else {
-        eprintln!("使い方: fflogs-import <レポートURL> [出力先.json] [--casts]");
+        eprintln!("使い方: fflogs-import <レポートURL> [出力先.json] [--casts] [--heals]");
         std::process::exit(2);
     };
     let id = std::env::var("FFLOGS_CLIENT_ID").unwrap_or_default();
     let secret = std::env::var("FFLOGS_CLIENT_SECRET").unwrap_or_default();
-    let opts = Options { include_casts: flags.contains(&"--casts") };
+    let opts = Options { include_casts: flags.contains(&"--casts"), heal_spells: flags.contains(&"--heals") };
     let http = raid_room_net::NativeHttp::shared();
     match futures_lite::future::block_on(import(http, url, &id, &secret, &SkillLibrary::bundled(), &opts)).and_then(Fetched::done) {
         Ok((fight, r)) => {

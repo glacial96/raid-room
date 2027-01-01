@@ -105,6 +105,8 @@ pub const REACH_TARGET: u8 = 2;
 
 #[derive(Debug, Clone)]
 pub struct SkillColumn {
+    /// メモの列と一緒に畳む回復魔法（使っているものより右の、使っていないもの）
+    pub folded: bool,
     pub member_id: String,
     pub skill_id: String,
     /// 列キー（非表示の3行目に書く）
@@ -237,6 +239,18 @@ impl Table {
         fixed.chain(self.notes.iter().flat_map(|m| -> Vec<String> { own(m) })).chain([ADD_KEY.to_string()]).collect()
     }
 
+    /// `key` の列を畳まずに見せる（人の書いた、読めない文字が残っているときなど）。畳めるのは右の端だけなので、その左も見せる
+    pub fn unfold(&mut self, key: &str) {
+        let Some(at) = self.columns.iter().position(|c| c.key == key) else { return };
+        let member = self.columns[at].member_id.clone();
+        self.columns[..=at].iter_mut().filter(|c| c.member_id == member).for_each(|c| c.folded = false);
+    }
+
+    /// メモと一緒に畳むスキルの列の印
+    pub fn folded_keys(&self) -> Vec<&str> {
+        self.columns.iter().filter(|c| c.folded).map(|c| c.key.as_str()).collect()
+    }
+
     /// `i` 番目のスキルの列の、シートでの位置
     pub fn skill_col(&self, i: usize) -> usize {
         let before = self.columns.get(i).and_then(|c| self.notes.iter().position(|m| *m == c.member_id)).unwrap_or(self.notes.len());
@@ -356,10 +370,17 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
     let mut columns = Vec::new();
     for m in &plan.members {
         let label = member_label(plan, &m.id);
-        let skills = book.for_member(m);
-        for s in &skills {
+        // 回復魔法はメモの列のすぐ左に集める。いちばん右の使っているものより右を、メモと一緒に畳む（`Groups`）。
+        // 使っているかで並べ替えない: 列が動くと、同期の書き込みのあいだに人がその列へ入れたチェックが消え、書く列も間違える
+        let used = |s: &Skill| plan.placements.iter().any(|p| p.member_id == m.id && p.skill_id == s.id);
+        let mut skills = book.for_member(m);
+        skills.sort_by_key(|s| s.is_heal_spell());
+        let shown = skills.iter().rposition(|s| !s.is_heal_spell() || used(s)).map_or(0, |i| i + 1);
+        for (i, s) in skills.iter().enumerate() {
+            let folded = i >= shown;
             let alone = s.icon.is_some() && skills.iter().filter(|x| x.icon == s.icon).count() == 1;
             columns.push(SkillColumn {
+                folded,
                 member_id: m.id.clone(),
                 skill_id: s.id.clone(),
                 key: column_key(&m.id, &s.id),

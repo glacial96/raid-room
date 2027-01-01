@@ -10,7 +10,7 @@ use raid_room_fflogs::{Client, Error, Listed, Options, ReportRef, listed_pull};
 async fn fetch(url: &str, skills: &SkillLibrary) -> Result<Listed<Pull>, Error> {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     let client = Client::connect(raid_room_net::NativeHttp::shared(), &env("FFLOGS_CLIENT_ID"), &env("FFLOGS_CLIENT_SECRET")).await?;
-    let opts = Options { include_casts: false };
+    let opts = Options { include_casts: false, heal_spells: true };
     listed_pull(&client, &ReportRef::parse(url)?, &[], skills, &opts).await
 }
 

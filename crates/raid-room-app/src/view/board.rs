@@ -91,7 +91,7 @@ impl Board {
             let mut used: Vec<String> = book
                 .for_member(m)
                 .iter()
-                .filter(|s| !ui.mit_only || matches!(s.kind, Kind::Mit | Kind::Barrier | Kind::Invuln))
+                .filter(|s| shows(ui, s))
                 .filter(|s| plan.placements.iter().any(|p| p.member_id == m.id && p.skill_id == s.id) || unused(m, &s.id))
                 .map(|s| s.id.clone())
                 .collect();
@@ -182,6 +182,11 @@ impl Board {
         let y = (self.y_of(t) - 200.0).max(0.0);
         self.scroll.set_offset(point(px(0.0), px(-y)));
     }
+}
+
+/// 「表示」の設定で、表と一覧に出すスキルか
+pub(super) fn shows(ui: &UiSettings, skill: &Skill) -> bool {
+    if ui.mit_only { matches!(skill.kind, Kind::Mit | Kind::Barrier | Kind::Invuln) } else { !(ui.no_heal_spells && skill.is_heal_spell()) }
 }
 
 /// 攻撃を受ける人ごとの HP の判定（ログなら、そのとき倒れていた人を除く）

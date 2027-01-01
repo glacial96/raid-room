@@ -392,12 +392,18 @@ impl PlannerView {
                 let v = view.clone();
                 let filter = ButtonGroup::new("filter")
                     .small()
-                    .child(Button::new("f-all").label("すべて").when(!ui.mit_only, |b| b.primary()))
+                    .child(Button::new("f-all").label("すべて").when(!ui.mit_only && !ui.no_heal_spells, |b| b.primary()))
+                    .child(
+                        Button::new("f-abilities")
+                            .label("回復魔法なし")
+                            .tooltip("メディガなど、リキャストのない回復魔法だけを隠します")
+                            .when(!ui.mit_only && ui.no_heal_spells, |b| b.primary()),
+                    )
                     .child(Button::new("f-mit").label("軽減のみ").when(ui.mit_only, |b| b.primary()))
                     .on_click(move |sel: &Vec<usize>, _, cx| {
-                        let mit_only = sel.contains(&1);
+                        let (no_heal_spells, mit_only) = (sel.contains(&1), sel.contains(&2));
                         v.update(cx, |this, cx| {
-                            this.ui.mit_only = mit_only;
+                            (this.ui.no_heal_spells, this.ui.mit_only) = (no_heal_spells, mit_only);
                             this.save_ui(cx);
                         });
                     });

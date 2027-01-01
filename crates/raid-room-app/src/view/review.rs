@@ -28,7 +28,7 @@ impl PlannerView {
     pub(super) fn start_night_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((url, auth)) = self.begin_log(window, cx) else { return };
         let book = self.skills.clone();
-        let opts = raid_room_fflogs::Options { include_casts: true };
+        let opts = raid_room_fflogs::Options { include_casts: true, heal_spells: true };
         let plan_id = self.plan_id.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
@@ -110,9 +110,12 @@ impl PlannerView {
                 log.retimes = raid_room_core::suggest_times(&self.plan, &self.book, &summary.habits);
                 ReviewResult::Night(summary)
             }
-            ReviewResult::One(_) => {
-                ReviewResult::One(log.pulls.first().map(|p| raid_room_core::compare_pull(&self.plan, p)).unwrap_or_default())
-            }
+            ReviewResult::One(_) => ReviewResult::One(
+                log.pulls
+                    .first()
+                    .map(|p| raid_room_core::compare_pull(&self.plan, p).without_extra_heal_spells(&self.book))
+                    .unwrap_or_default(),
+            ),
         };
     }
 

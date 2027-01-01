@@ -11,7 +11,8 @@ impl PlannerView {
         let color = member_color(&member);
         let mut ready = Vec::new();
         let mut waiting = Vec::new();
-        for skill in self.book.for_member(&member) {
+        // 表に出さないものは、置いても見えないので並べない
+        for skill in self.book.for_member(&member).into_iter().filter(|s| super::board::shows(&self.ui, s)) {
             let avail = availability(&self.plan, &self.book, member_id, &skill.id, time, None);
             let ok = matches!(avail, Availability::Ready { .. });
             let row = self.picker_row(skill, avail, time, member_id, color, cx);

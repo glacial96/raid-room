@@ -862,7 +862,31 @@ fn pressing_a_deviation_shows_whose_and_which(cx: &mut TestAppContext) {
 fn import_options_are_remembered(cx: &mut TestAppContext) {
     let (window, view) = open_import(cx, small_plan());
     click(cx, window, "imp-casts");
-    assert!(!view.read_with(cx, |v, _| v.storage.load_ui_settings().import_casts));
+    click(cx, window, "heal-spells");
+    let ui = view.read_with(cx, |v, _| v.storage.load_ui_settings());
+    assert!(!ui.import_casts && ui.import_heal_spells, "回復魔法は、初めは取り込まない");
+}
+
+/// 「回復魔法なし」では回復魔法の列と候補だけが消え、「軽減のみ」では回復のアビリティも消える
+#[gpui_kit::test]
+fn heal_spells_can_be_hidden(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members[0] = Member::with_job("m1", "H1", "WHM");
+    plan.placements.clear();
+    for (id, t) in [("whm_medica3", 20.0), ("whm_asylum", 15.0), ("whm_temperance", 10.0)] {
+        plan.add_placement("m1", id, t);
+    }
+    let (_, view) = open(cx, plan);
+    let shown = |cx: &mut TestAppContext, no_heal_spells: bool, mit_only: bool| {
+        view.update(cx, |v, cx| {
+            (v.ui.no_heal_spells, v.ui.mit_only) = (no_heal_spells, mit_only);
+            v.save_ui(cx);
+            v.board.lanes["m1"].clone()
+        })
+    };
+    assert_eq!(shown(cx, false, false), ["whm_temperance", "whm_asylum", "whm_medica3"]);
+    assert_eq!(shown(cx, true, false), ["whm_temperance", "whm_asylum"]);
+    assert_eq!(shown(cx, true, true), ["whm_temperance"]);
 }
 
 /// 1晩ぶんの照合は、2回以上ずれた軽減だけを並べ、プランを直すと更新される

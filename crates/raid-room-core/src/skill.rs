@@ -157,6 +157,12 @@ impl Skill {
         }
     }
 
+    /// リキャストのない回復魔法（メディガなど）か。1戦で何十回も使うので、表示・取り込み・シートの列で、
+    /// 回復のアビリティと分けて扱う。バリアを張る魔法（意気軒昂の策など）は軽減として扱うので、含まない
+    pub fn is_heal_spell(&self) -> bool {
+        self.gcd && self.kind == Kind::Heal
+    }
+
     /// リキャストを共有する単位。
     pub fn recast_group(&self) -> &str {
         self.group.as_deref().unwrap_or(&self.id)
@@ -375,6 +381,22 @@ mod tests {
         assert_eq!(lib.get("8.0").unwrap().get("a").unwrap().name, "上書き");
         assert_eq!(lib.get("7.5").unwrap().get("a").unwrap().name, "A7.5");
         assert!(msg.contains("8.0"));
+    }
+
+    #[test]
+    fn heal_spells_are_apart_from_abilities_and_barriers() {
+        let book = SkillBook::bundled();
+        let spells = |job: &str| book.for_job(job).into_iter().filter(|s| s.is_heal_spell()).map(|s| s.name.as_str()).collect::<Vec<_>>();
+        assert!(spells("WHM").starts_with(&["ハート・オブ・ラプチャー", "メディガ"]));
+        for job in ["WHM", "SCH", "AST", "SGE"] {
+            assert!(!spells(job).is_empty(), "{job}");
+        }
+        assert!(spells("PLD").is_empty());
+        for id in ["whm_asylum", "sch_succor", "sge_eprognosis", "sch_manifestation"] {
+            assert!(!book.get(id).unwrap().is_heal_spell(), "{id}");
+        }
+        // リキャストがないので、続けて置いても競合にしない
+        assert!(book.all().iter().filter(|s| s.is_heal_spell()).all(|s| s.recast == 0.0));
     }
 
     #[test]

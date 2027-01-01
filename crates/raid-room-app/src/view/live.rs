@@ -154,7 +154,7 @@ impl PlannerView {
             return;
         };
         let skills = self.skills.clone();
-        let opts = raid_room_fflogs::Options { include_casts: false };
+        let opts = raid_room_fflogs::Options { include_casts: false, heal_spells: true };
         let task = cx.spawn(async move |this, cx| {
             let asked = report.clone();
             let result = cx

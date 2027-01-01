@@ -455,7 +455,8 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         if note > c0 {
             // メモを閉じていても、見出しのジョブが読める幅に（スキルの少ないジョブのため。32 はプルダウンの矢印と余白）
             let head: u32 = member_label(plan, id).chars().map(|c| if c.is_ascii() { 8 } else { 13 }).sum::<u32>() + 32;
-            reqs.push(col_width(sheet, c0, note, head.div_ceil((note - c0) as u32).max(28)));
+            let shown = own.iter().filter(|c| !c.folded).count().max(1);
+            reqs.push(col_width(sheet, c0, note, head.div_ceil(shown as u32).max(28)));
         }
         reqs.push(col_width(sheet, note, note + 1, 130));
         reqs.push(text_format(grid_range(sheet, HEADER_ROWS, end, note, note + 1)));
@@ -525,10 +526,12 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     // アプリが管理する部分は、編集時に警告を出す
     reqs.push(protect(grid_range(sheet, 0, end, COL_ID, COL_TIME_WAS + 1), "行のID と書き出したときの値（アプリが管理します）"));
     reqs.push(protect(grid_range(sheet, 0, 1, 0, FIXED_COLS), "見出し（アプリが管理します）"));
-    // 枠ごとのメモの列は除く。保護された列があると、グループを開くだけで警告が出るため
+    // 枠ごとのメモの列と、一緒に畳む列は除く。保護された列があると、グループを開くだけで警告が出るため
     let mut from = 0;
-    let notes = keys.iter().enumerate().filter(|(_, k)| matches!(memo_owner(k), Some(Some(_)))).map(|(c, _)| c);
-    for to in notes.chain([n_cols]) {
+    let folded = t.folded_keys();
+    let grouped = |k: &str| matches!(memo_owner(k), Some(Some(_))) || folded.contains(&k);
+    let grouped = keys.iter().enumerate().filter(|(_, k)| grouped(k)).map(|(c, _)| c);
+    for to in grouped.chain([n_cols]) {
         if from < to {
             reqs.push(protect(grid_range(sheet, 1, HEADER_ROWS, from, to), "見出し（アプリが管理します）"));
         }
