@@ -3111,23 +3111,34 @@ fn a_huge_time_is_drawn(cx: &mut TestAppContext) {
     frame(cx, window);
 }
 
-/// 列の見出しの名前は、どの列にも入るときだけそろって出す。1つでも入らなければ、どの列もアイコンだけ。列の幅は変えない
+/// 列の見出しの名前は、そろって出すか、そろって出さない。狭い列は、画面が余っているときだけ名前の幅まで広げる
 #[gpui_kit::test]
 fn job_names_in_the_heads_are_all_or_nothing(cx: &mut TestAppContext) {
     let mut plan = small_plan();
     plan.members.push(Member::with_job("m3", "", "GNB"));
     plan.label_members();
     let (window, view) = open(cx, plan);
-    let named = |cx: &mut TestAppContext| {
-        frame(cx, window);
-        view.read_with(cx, |v, _| (v.table().named_heads(), v.table().members_width()))
-    };
-    view.update(cx, |v, _| (v.ui.icon_only, v.ui.fit_all) = (false, false));
-    assert!(named(cx).0, "スキルの名前を出す広い列");
     view.update(cx, |v, _| (v.ui.icon_only, v.ui.fit_all, v.ui.show_notes) = (true, false, false));
-    let (on, width) = named(cx);
-    assert!(!on, "スキルの少ないガンブレイカーの列に、名前が入らない");
-    view.update(cx, |v, _| v.plan.members[2].job = "SAM".into());
-    view.update(cx, |v, _| v.plan.label_members());
-    assert_eq!(named(cx), (true, width), "短い名前なら、どの列にも出る");
+    let heads = |cx: &mut TestAppContext| {
+        frame(cx, window);
+        view.read_with(cx, |v, _| {
+            let t = v.table();
+            (t.named_heads(), t.column_width("m2"), t.column_width("m3"), t.max_h_off())
+        })
+    };
+    let (on, _, wide, scroll) = heads(cx);
+    assert!(on && scroll == 0.0, "画面が余っているので、スキルの少ない列を広げて名前を出す");
+    // 列を増やして、画面の余りをなくす
+    let add = |v: &mut PlannerView, n: usize| {
+        (0..n).for_each(|i| v.plan.members.push(Member::with_job(format!("x{i}"), "", "GNB")));
+        v.plan.label_members();
+    };
+    view.update(cx, |v, _| add(v, 10));
+    let (on, other, narrow, _) = heads(cx);
+    assert!(!on && narrow < wide, "1つでも入らなければ、どの列もアイコンだけで、幅は中身のまま: {narrow} {wide}");
+    assert_eq!(other, narrow);
+    // スキルの名前を出す広い列なら、画面に収まらなくても名前が入る
+    view.update(cx, |v, _| v.ui.icon_only = false);
+    let (on, _, _, scroll) = heads(cx);
+    assert!(on && scroll > 0.0);
 }

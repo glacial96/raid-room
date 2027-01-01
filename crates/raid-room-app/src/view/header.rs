@@ -54,7 +54,8 @@ impl Table<'_> {
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(div().h(px(if me { 5.0 } else { 3.0 })).w_full().bg(color))
+                        // 「自分」の線は太い。太さが違っても、見出しの高さはそろえる
+                        .child(div().h(px(5.0)).child(div().h(px(if me { 5.0 } else { 3.0 })).w_full().bg(color)))
                         .child(
                             div()
                                 .id(ElementId::Name(format!("mhead-{}", m.id).into()))
