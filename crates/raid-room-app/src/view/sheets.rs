@@ -24,6 +24,15 @@ pub(super) enum SheetConfirm {
     Allow(String),
 }
 
+/// 知らせのベルに付ける印
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Bell {
+    /// まだ見ていない知らせの数
+    Count(usize),
+    /// 同期できなかった、または、選んでもらわないと進まない
+    Alert,
+}
+
 /// 同期のパネルの状態。同期の記録は、軽減表は `PlannerView::meta`、日程は `PlannerView::room` にある
 pub(super) struct SheetPanel {
     pub(super) google: Option<Result<platform::google::GoogleAuth, String>>,
@@ -36,8 +45,12 @@ pub(super) struct SheetPanel {
     pub(super) warnings: Vec<String>,
     /// 同期で変わったもの
     pub(super) news: News,
-    /// 同期の結果に、まだ見ていない知らせがある（シートのパネルを開くと消える）
+    /// 同期の結果に、まだ見ていない知らせがある（知らせの欄を開くと消える）
     pub(super) unread: bool,
+    /// いちばん新しい同期が、済まずに終わった
+    pub(super) failed: bool,
+    /// シート側に、まだ手元に取り込んでいないものがあるか
+    pub(super) watch: sheet_watch::Watch,
     pub(super) confirm: Option<SheetConfirm>,
     /// ぶつかりの選んだ結果（次の同期に渡す）
     pub(super) choices: HashMap<String, raid_room_sheets::Choice>,
@@ -54,6 +67,8 @@ impl SheetPanel {
             warnings: Vec::new(),
             news: News::default(),
             unread: false,
+            failed: false,
+            watch: Default::default(),
             confirm: None,
             choices: HashMap::new(),
         }
@@ -66,7 +81,7 @@ impl SheetPanel {
         if !matches!(self.confirm, Some(SheetConfirm::Conflicts { .. })) {
             self.news.shelve(std::mem::take(&mut self.warnings));
         }
-        self.unread = false;
+        (self.unread, self.failed) = (false, false);
     }
 
     /// 確認をやめ、途中まで選んだものも忘れる
@@ -75,12 +90,27 @@ impl SheetPanel {
         self.choices.clear();
     }
 
+    /// 知らせの欄に出すものが何もない
+    fn is_quiet(&self) -> bool {
+        self.msg.is_none() && self.warnings.is_empty() && self.news.is_empty() && self.confirm.is_none()
+    }
+
+    /// ベルに付ける印
+    pub(super) fn bell(&self) -> Option<Bell> {
+        match self.warnings.len() + self.news.changes.len() {
+            _ if self.confirm.is_some() || (self.unread && self.failed) => Some(Bell::Alert),
+            n if self.unread && n > 0 => Some(Bell::Count(n)),
+            _ => None,
+        }
+    }
+
     /// 別の部屋に移った: 前の部屋の同期についてのものを何も残さない
     pub(super) fn forget(&mut self) {
         self.msg = None;
         self.warnings.clear();
         self.news = News::default();
-        self.unread = false;
+        (self.unread, self.failed) = (false, false);
+        self.watch.reset(None);
         self.clear_confirm();
     }
 }
@@ -249,6 +279,9 @@ impl PlannerView {
                         false
                     }
                 };
+                if done {
+                    this.sheets.watch.reset(Some(platform::now_secs()));
+                }
                 this.tell_sheet_result(done);
                 cx.notify();
             })
@@ -284,8 +317,9 @@ impl PlannerView {
         plans
     }
 
-    /// 同期の結果に気づけるようにする。シートのパネルを閉じていたら、下の帯とツールバーの印で知らせる（うまくいっただけなら何も出さない）
+    /// 同期の結果に気づけるようにする。知らせの欄を閉じていたら、下の帯とベルの印で知らせる（うまくいっただけなら何も出さない）
     pub(super) fn tell_sheet_result(&mut self, done: bool) {
+        self.sheets.failed = !done && self.sheets.confirm.is_none();
         // 初めの画面では、その場に出る
         if self.mode == Mode::Start
             || self.selection == Selection::Sheets
@@ -316,7 +350,7 @@ impl PlannerView {
         }
     }
 
-    /// パネルを開いたら、赤い点と下の帯の知らせを消す（描画の最初に呼ぶ）
+    /// 知らせの欄を開いたら、ベルの印と下の帯の知らせを消す（描画の最初に呼ぶ）
     pub(super) fn mark_sheet_read(&mut self) {
         if self.selection == Selection::Sheets
             && std::mem::take(&mut self.sheets.unread)
@@ -575,14 +609,13 @@ impl PlannerView {
             Ok(None) => AuthUi::NoLogin,
             Err(e) => AuthUi::Missing(e),
         };
-        let busy = self.sheets.busy;
         let mut panel = div().flex().flex_col().gap_3().child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(Icon::new(Ic::RefreshCw).size(px(16.0)).text_color(accent()))
-                .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child("部屋の同期"))
+                .child(Icon::new(Ic::Bell).size(px(16.0)).text_color(accent()))
+                .child(div().flex_1().text_base().font_weight(FontWeight::BOLD).child("同期の知らせ"))
                 .when(matches!(auth_ui, AuthUi::LoggedIn(true)), |d| {
                     d.child(
                         Button::new("g-logout")
@@ -608,25 +641,6 @@ impl PlannerView {
             AuthUi::LoggedIn(false) => return panel.child(self.render_google_login(cx)).child(self.render_news(cx)),
             AuthUi::LoggedIn(true) | AuthUi::NoLogin => {}
         }
-        let syncing = busy == Some(SheetBusy::Sync);
-        // 先にシートを選んでもらうあいだは、そちらを目立たせる
-        let pick_first = matches!(&self.sheets.confirm, Some(SheetConfirm::Allow(_)));
-        panel = panel.child(
-            div().flex().gap_2().child(
-                Button::new("sheet-sync")
-                    .small()
-                    .when(!pick_first, |b| b.primary())
-                    .icon(Ic::RefreshCw)
-                    .label("同期")
-                    .loading(syncing)
-                    .tooltip("部屋の軽減表と日程を、スプレッドシートとそろえます")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.sheets.busy.is_none() {
-                            this.room_sync(cx);
-                        }
-                    })),
-            ),
-        );
         match self.sheets.confirm.clone() {
             Some(SheetConfirm::Conflicts { title, conflicts, .. }) => panel = panel.child(self.render_conflicts(&title, conflicts, cx)),
             Some(SheetConfirm::Allow(_)) => panel = panel.child(self.render_allow(cx)),
@@ -635,8 +649,8 @@ impl PlannerView {
         if let Some(m) = self.sheets.msg.clone() {
             panel = panel.child(div().text_xs().child(m));
         }
-        if self.room_dirty() && !syncing && self.sheets.confirm.is_none() {
-            panel = panel.child(div().text_xs().text_color(warn()).child("まだ同期していない変更があります"));
+        if self.sheets.is_quiet() && self.sheets.busy.is_none() {
+            panel = panel.child(div().text_xs().text_color(text_dim()).child("知らせはありません"));
         }
         panel.child(self.render_news(cx))
     }

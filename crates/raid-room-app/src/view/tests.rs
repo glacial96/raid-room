@@ -1171,7 +1171,7 @@ fn sheets_are_picked_in_the_browser_first(cx: &mut TestAppContext) {
         cx.notify();
     });
     frame(cx, window);
-    assert!(has(cx, window, "g-login") && !has(cx, window, "sheet-sync"));
+    assert!(has(cx, window, "g-login"));
 
     let scope = raid_room_sheets::auth::USER_SCOPE;
     std::fs::write(&token, format!(r#"{{"refresh_token":"r","scope":"{scope}"}}"#)).unwrap();
@@ -1763,7 +1763,7 @@ fn what_the_sync_took_away_is_told_outside_the_sheet_panel(cx: &mut TestAppConte
         assert_eq!(v.sheets.warnings.len(), 1, "{:?}", v.sheets.warnings);
     });
     frame(cx, window);
-    click(cx, window, "room-sync");
+    click(cx, window, "room-bell");
     frame(cx, window);
     view.read_with(cx, |v, _| assert!(!v.sheets.unread && v.status.is_empty()));
     click(cx, window, "open-notes");

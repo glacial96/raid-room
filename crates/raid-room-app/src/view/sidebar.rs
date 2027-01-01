@@ -1,6 +1,7 @@
 //! 左の列: いる部屋（名前・日程・軽減表・招待）を1つの枠にまとめ、部屋と関係のないものは枠の外に置く。細く畳める
 
 use super::room::KnownRoom;
+use super::sheets::Bell;
 use super::*;
 
 const WIDE: f32 = 230.0;
@@ -120,39 +121,72 @@ impl PlannerView {
             }))
     }
 
-    /// 部屋の同期。点は、赤がまだ見ていない知らせ（押すと開く）、黄色がまだ同期していない変更
+    /// 部屋の同期。押すと、いつも同期する。点は、自分の変更か、シート側で変わったものが、まだそろっていない印
     fn sync_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let waiting = self.sheets.unread || self.sheets.confirm.is_some();
-        let (tip, color) = if waiting {
-            ("同期の知らせがあります", Some(danger()))
-        } else if self.room_dirty() {
-            ("部屋を同期（まだ同期していない変更があります）", Some(warn()))
-        } else {
-            ("部屋を同期", None)
-        };
+        let waiting = self.room_dirty() || self.sheets.watch.there();
+        let tip = if waiting { "同期する（まだ同期していないものがあります）" } else { "同期する" };
         div()
             .relative()
             .flex_none()
             .child(icon_btn("room-sync", Ic::RefreshCw, tip).loading(self.sheets.busy.is_some()).on_click(cx.listener(|this, _, _, cx| {
-                let logged_in = this.google_auth().is_ok_and(|g| g.token_source().is_ok());
                 if this.sheets.busy.is_some() {
                     return;
                 }
-                if this.sheets.unread || this.sheets.confirm.is_some() || !logged_in {
+                if this.google_auth().is_ok_and(|g| g.token_source().is_ok()) {
+                    this.room_sync(cx);
+                } else {
+                    // ログインの案内は、知らせの欄にある
                     this.selection = Selection::Sheets;
                     cx.notify();
-                } else {
-                    this.room_sync(cx);
                 }
             })))
-            .when_some(color, |d, color| d.child(dot(color)))
+            .when(waiting, |d| d.child(dot(warn()).id("sync-waiting").test_support()))
+    }
+
+    /// 同期の知らせ。押すと欄を開き、もう1回押すと閉じる
+    fn bell_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mark = self.sheets.bell();
+        let (tip, text, color) = match mark {
+            Some(Bell::Count(n)) => (format!("同期の知らせ（{n}件）"), if n > 99 { "99+".into() } else { n.to_string() }, accent()),
+            Some(Bell::Alert) => ("同期の知らせ（確かめることがあります）".into(), "!".into(), danger()),
+            None => ("同期の知らせ".into(), String::new(), accent()),
+        };
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                icon_btn("room-bell", Ic::Bell, tip)
+                    .selected(self.selection == Selection::Sheets)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Selection::Sheets, cx))),
+            )
+            .when(mark.is_some(), |d| {
+                let mark = div()
+                    .id("bell-mark")
+                    .test_support()
+                    .absolute()
+                    .top(px(-3.0))
+                    .right(px(-3.0))
+                    .min_w(px(14.0))
+                    .h(px(14.0))
+                    .px(px(3.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(color)
+                    .text_size(px(9.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(on_bubble())
+                    .child(text);
+                d.child(mark)
+            })
     }
 
     fn render_wide(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let in_room = self.room_sheet().is_some();
         let header = div().flex().flex_none().items_center().justify_between().gap_1().h(px(34.0)).map(|d| {
             if in_room {
-                d.child(div().flex_1().min_w_0().child(self.render_room_menu(cx))).child(self.sync_button(cx))
+                d.child(div().flex_1().min_w_0().child(self.render_room_menu(cx))).child(self.sync_button(cx)).child(self.bell_button(cx))
             } else {
                 d.child(
                     Button::new("room-start")
@@ -269,7 +303,7 @@ impl PlannerView {
             .child(self.narrow_button(cx))
             .map(|d| {
                 if self.room_sheet().is_some() {
-                    d.child(self.sync_button(cx))
+                    d.child(self.sync_button(cx)).child(self.bell_button(cx))
                 } else {
                     d.child(
                         icon_btn("room-start", Ic::LogIn, "部屋に入る")
@@ -493,10 +527,6 @@ impl PlannerView {
                         view.clone(),
                         Input::new(&input).small().prefix(Icon::new(Ic::Pencil).size(px(12.0)).text_color(text_faint())),
                     ))
-                    .child(menu_item("room-panel", Ic::RefreshCw, "部屋の同期").on_click(menu.act(|this, _, cx| {
-                        this.selection = Selection::Sheets;
-                        cx.notify();
-                    })))
                     .child(div().h(px(1.0)).bg(line()))
                     .children(known)
                     .child(
