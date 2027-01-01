@@ -8,6 +8,7 @@ impl Table<'_> {
     pub(super) fn render_header(&self, cx: &mut Context<PlannerView>) -> impl IntoElement {
         let lane_w = self.lane_w();
         let icon_only = self.icon_only();
+        let named = self.named_heads();
         let mut cols = div().absolute().top_0().left(px(-self.board.h_off)).h_full().flex();
         for m in self.visible_members() {
             let color = member_color(m);
@@ -53,7 +54,8 @@ impl Table<'_> {
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(div().h(px(if me { 5.0 } else { 3.0 })).w_full().bg(color))
+                        // 「自分」の線は太い。太さが違っても、見出しの高さはそろえる
+                        .child(div().h(px(5.0)).child(div().h(px(if me { 5.0 } else { 3.0 })).w_full().bg(color)))
                         .child(
                             div()
                                 .id(ElementId::Name(format!("mhead-{}", m.id).into()))
@@ -75,7 +77,7 @@ impl Table<'_> {
                                     }))
                                 })
                                 .when(me, |d| d.child(Icon::new(Ic::User).size(px(13.0)).text_color(color)))
-                                .child(self.app.seat_icon(m, 20.0)),
+                                .child(self.app.seat_title(m, 20.0, named)),
                         )
                         .child(lane_row),
                 ),

@@ -47,6 +47,22 @@ fn job_image(job: &str) -> Option<u32> {
     Some(62100 + n)
 }
 
+/// 列の画像の番号（ジョブが未定ならロール。どちらもなければ None）
+fn seat_image(m: &Member) -> Option<u32> {
+    job_image(&m.job).or(m.slot_role.filter(|_| !m.has_job()).map(role_image))
+}
+
+/// 列の見出しに出す名前の大きさ
+const HEAD_FONT: f32 = 13.0;
+
+/// 列の見出しに名前を出すときの幅（余白・アイコン・名前）。名前は全角で、1文字が文字の大きさと同じ幅
+pub(super) fn named_head_width(name: &str, me: bool) -> f32 {
+    let text: f32 = name.chars().map(|c| if c.is_ascii() { 0.65 } else { 1.0 }).sum();
+    // 列の左右の余白 4 + 見出しの左右の余白 16 + アイコン 20 + 間 6。字の幅の誤差に 4
+    let base = 4.0 + 16.0 + 20.0 + 6.0 + 4.0;
+    base + text * HEAD_FONT + if me { 19.0 } else { 0.0 }
+}
+
 fn file(image: u32) -> String {
     format!("{:06}-{image:06}.png", image / 1000 * 1000)
 }
@@ -111,7 +127,7 @@ impl PlannerView {
 
     /// 軽減表の列のジョブ。同じジョブがほかにもあれば、右下に番号を重ねる（幅が変わらないように）
     pub(super) fn seat_icon(&self, m: &Member, size: f32) -> Div {
-        let image = job_image(&m.job).or(m.slot_role.filter(|_| !m.has_job()).map(role_image));
+        let image = seat_image(m);
         let shown = image.is_some_and(|i| self.icons_ready.contains(&file(i)));
         // 名前を出しているときは、名前に番号が入っている
         let number = m.name.trim_start_matches(|c: char| !c.is_ascii_digit()).to_string();
@@ -142,6 +158,16 @@ impl PlannerView {
         )
     }
 
+    /// 列の見出しのジョブ。`named` なら、アイコンの右に名前も出す（番号は名前に入っているので、重ねない）
+    pub(super) fn seat_title(&self, m: &Member, size: f32, named: bool) -> Div {
+        let image = seat_image(m).filter(|i| self.icons_ready.contains(&file(*i)));
+        if !named || image.is_none() {
+            return self.seat_icon(m, size);
+        }
+        let name = div().text_size(px(HEAD_FONT)).font_weight(FontWeight::SEMIBOLD).text_color(text_main()).child(m.name.clone());
+        div().flex().flex_none().items_center().gap_1p5().child(self.image(image, &m.name, size)).child(name)
+    }
+
     /// 列のジョブと、名前のツールチップ
     pub(super) fn seat_mark(&self, key: impl std::fmt::Display, m: &Member, size: f32) -> Stateful<Div> {
         let name = SharedString::from(m.name.clone());
@@ -155,7 +181,16 @@ impl PlannerView {
 mod tests {
     use std::collections::HashSet;
 
-    use super::{SlotRole, all_jobs, icon_files};
+    use super::{SlotRole, all_jobs, icon_files, job_name, named_head_width};
+
+    /// 名前が長いほど、番号や「自分」の印が付くほど、幅がいる
+    #[test]
+    fn long_job_names_need_more_room() {
+        let longest = all_jobs().filter_map(job_name).map(|n| named_head_width(n, false)).fold(0.0, f32::max);
+        assert_eq!(longest, named_head_width("ガンブレイカー", false));
+        assert!(named_head_width("侍", false) < named_head_width("侍2", false));
+        assert!(named_head_width("侍", false) < named_head_width("侍", true));
+    }
 
     #[test]
     fn every_job_has_its_own_image() {

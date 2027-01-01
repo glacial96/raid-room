@@ -5,6 +5,7 @@
 
 use raid_room_core::{BossEvent, Member, PullView, Survival};
 
+use super::jobs::named_head_width;
 use super::*;
 
 /// 表1枚の、計算した結果・並べ方・見ている位置
@@ -293,8 +294,26 @@ impl<'a> Table<'a> {
         if self.memo_text() { 132.0 } else { 18.0 }
     }
 
-    pub(super) fn column_width(&self, member_id: &str) -> f32 {
+    /// 中身（スキルとメモ）に要る列の幅
+    fn content_width(&self, member_id: &str) -> f32 {
         self.lane_count(member_id) as f32 * self.lane_w() + self.memo_w() + COL_PAD * 2.0
+    }
+
+    /// 列の幅。見出しに名前を出すときは、名前も入る幅
+    pub(super) fn column_width(&self, member_id: &str) -> f32 {
+        let content = self.content_width(member_id);
+        match self.plan.member(member_id).filter(|_| self.named_heads()) {
+            Some(m) => content.max(named_head_width(&m.name, self.is_me(m))),
+            None => content,
+        }
+    }
+
+    /// 列の見出しにジョブの名前も出すか。どの列もそろえる（1つでも入らなければ、すべてアイコンだけ）。
+    /// 狭い列は、画面の余りで足りるときだけ広げる（名前のために横スクロールを増やさない）
+    pub(super) fn named_heads(&self) -> bool {
+        let widths = self.visible_members().into_iter().map(|m| (self.content_width(&m.id), named_head_width(&m.name, self.is_me(m))));
+        let (fits, total) = widths.fold((true, 0.0), |(fits, sum), (has, needs)| (fits && needs <= has, sum + has.max(needs)));
+        fits || total <= self.viewport_members_width()
     }
 
     pub(super) fn members_width(&self) -> f32 {
