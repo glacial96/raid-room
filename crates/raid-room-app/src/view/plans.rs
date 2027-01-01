@@ -141,7 +141,7 @@ impl PlannerView {
         if !opened {
             self.storage.delete_plan_file(&id);
         } else if !private {
-            self.drop_untouched(&id);
+            self.drop_untouched(&id, cx);
         }
         opened
     }
@@ -236,7 +236,7 @@ impl PlannerView {
             self.persist(cx);
         }
         if share {
-            self.drop_untouched(id);
+            self.drop_untouched(id, cx);
         }
         self.refresh_plan_list();
         cx.notify();
@@ -279,15 +279,23 @@ impl PlannerView {
         }
     }
 
+    /// 軽減表 `id` が、アプリが作った空のもののままか。開いているものは、画面とファイル（ほかのウィンドウが直したかもしれない）の両方を見る
+    pub(super) fn is_untouched(&self, id: &str, cx: &App) -> bool {
+        let version = &self.skills.latest().game_version;
+        self.storage.load_plan(id).is_ok_and(|p| p.is_untouched(version))
+            && (id != self.plan_id || self.plan.is_untouched(version))
+            && !self.has_draft(id, cx)
+    }
+
     /// 部屋に軽減表 `added` が入ったので、アプリが作ったまま手つかずの空の軽減表を消す
-    fn drop_untouched(&mut self, added: &str) {
+    fn drop_untouched(&mut self, added: &str, cx: &App) {
         // 同期の途中に消すと、その結果と食い違う。次に追加したときに消す
         if self.sheets.busy.is_some() || self.room_id == raid_room_store::LOCAL_ROOM {
             return;
         }
         let ids: Vec<String> = self.plan_list.iter().filter(|p| p.room == self.room_id && p.id != added).map(|p| p.id.clone()).collect();
         for id in ids {
-            if id != self.plan_id && self.storage.load_meta(&id).auto && self.storage.load_plan(&id).is_ok_and(|p| p.is_untouched()) {
+            if id != self.plan_id && self.storage.load_meta(&id).auto && self.is_untouched(&id, cx) {
                 self.remove_plan(&id);
             }
         }
@@ -366,11 +374,24 @@ impl PlannerView {
         self.refresh_plan_list();
     }
 
+    /// 軽減表 `id` の削除の確認を出していれば、その文
+    pub(super) fn delete_warning(&self, id: &str) -> Option<&'static str> {
+        self.confirm_delete.as_deref().filter(|c| *c == id)?;
+        let room = self.plans_shown(false);
+        let shared = self.room_id != raid_room_store::LOCAL_ROOM && room.iter().any(|p| p.id == id);
+        Some(match shared {
+            // 消しても同じ名前のものが出るので、消えなかったように見える
+            true if room.len() == 1 => "元に戻せません。部屋の最後の1つなので、代わりに空の軽減表を作ります。",
+            true => "元に戻せません。次の同期で、部屋からも消えます。",
+            false => "元に戻せません。",
+        })
+    }
+
     /// ツールバー左の、軽減表の名前。押すと、この軽減表の操作が開く
     pub(super) fn render_plan_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let id = self.plan_id.clone();
-        let confirm = self.confirm_delete.as_ref() == Some(&id);
+        let confirm = self.delete_warning(&id);
         let title_input = self.plan_title.input.clone();
         let patch = self.plan_patch();
         let can_change_patch = self.skills.for_plan(&self.plan).is_some() && self.skills.versions().len() > 1;
@@ -447,8 +468,8 @@ pub(super) fn title_field(view: Entity<PlannerView>, input: &Entity<InputState>)
 }
 
 /// 軽減表 `id` の操作（複製・部屋に出す / 自分だけにする・削除）。上の帯の名前 ▾ と、左の列の「…」で同じものを出す。
-/// `confirm` なら、削除の確認を出す
-pub(super) fn plan_actions(menu: &sidebar::Menu, id: &str, has_room: bool, shared: bool, confirm: bool) -> Div {
+/// `confirm` があれば、その文で削除の確認を出す
+pub(super) fn plan_actions(menu: &sidebar::Menu, id: &str, has_room: bool, shared: bool, confirm: Option<&'static str>) -> Div {
     type Act = fn(&mut PlannerView, &str, &mut Context<PlannerView>);
     let act = |act: Act| {
         let id = id.to_string();
@@ -479,13 +500,8 @@ pub(super) fn plan_actions(menu: &sidebar::Menu, id: &str, has_room: bool, share
             let tip = "次の同期で、部屋から外れます";
             d.child(item("plan-private", Ic::Lock, "自分だけにする", tip, |this, id, cx| this.share_plan(id, false, cx)))
         })
-        .when(!confirm, |d| d.child(sidebar::menu_item("plan-delete", Ic::Trash, "削除").on_click(ask(Some(id.to_string())))))
-        .when(confirm, |d| {
-            let text = if shared {
-                "元に戻せません。次の同期で、部屋からも消えます。"
-            } else {
-                "元に戻せません。"
-            };
+        .when(confirm.is_none(), |d| d.child(sidebar::menu_item("plan-delete", Ic::Trash, "削除").on_click(ask(Some(id.to_string())))))
+        .when_some(confirm, |d, text| {
             let yes = Button::new("plan-delete-yes").xsmall().danger().icon(Ic::Trash).label("削除する");
             let no = Button::new("plan-delete-no").xsmall().ghost().label("やめる");
             d.child(

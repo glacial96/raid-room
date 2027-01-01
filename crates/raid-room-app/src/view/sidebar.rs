@@ -393,8 +393,7 @@ impl PlannerView {
     /// 「…」から、開かなくても、その軽減表の名前を変える・複製・削除などができる。`current` は、行に今見ている色が付いているか
     fn render_row_menu(&self, id: &str, private: bool, current: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
-        let is = |x: &Option<String>| x.as_deref() == Some(id);
-        let (open, confirm) = (is(&self.row_menu), is(&self.confirm_delete));
+        let (open, confirm) = (self.row_menu.as_deref() == Some(id), self.delete_warning(id));
         let has_room = self.room_sheet().is_some();
         let title_input = self.plan_title.input.clone();
         let (id, changed, changed_id) = (id.to_string(), view.clone(), id.to_string());

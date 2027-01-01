@@ -332,6 +332,8 @@ impl PlannerView {
             let (id, name) = (self.room_id.clone(), self.room_title().to_string());
             self.room_name.bind(id, name, window, cx);
         }
+        // 「…」を開いている行が、同期などでなくなった（行と一緒に消えたメニューは、閉じたことを知らせない）
+        self.row_menu.take_if(|id| !self.plan_list.iter().any(|p| p.id == *id));
         // 左の列の「…」を開いていれば、その軽減表の名前にする
         let id = self.row_menu.clone().unwrap_or_else(|| self.plan_id.clone());
         if !self.plan_title.is_bound_to(&id) {

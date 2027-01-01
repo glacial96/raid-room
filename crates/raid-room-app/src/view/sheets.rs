@@ -346,13 +346,13 @@ impl PlannerView {
         taken.warn("", raid_room_sheets::notice_texts(&r.room_notices));
         // 手つかずの空の軽減表は、残しても使い道がないので、あとで消す（代わりに開ける軽減表が部屋にあるときだけ）
         let others = self.storage.list_plans().iter().any(|p| p.room == sent.sheet && !r.gone.contains(&p.id));
-        let untouched = |id: &String| {
-            let plan = if *id == self.plan_id { Some(self.plan.clone()) } else { self.storage.load_plan_file(id) };
-            others && plan.is_some_and(|p| p.is_untouched())
-        };
+        let untouched = |id: &String| others && self.is_untouched(id, cx);
         let (blank, gone): (Vec<String>, Vec<String>) = r.gone.iter().cloned().partition(untouched);
         for id in &gone {
             self.keep_gone_plan(id, &mut taken);
+        }
+        for _ in &blank {
+            taken.warn("", ["空の「新しい軽減表」は、ほかの人が部屋から消したので、ここでも消しました".to_string()]);
         }
         for (_, title) in &r.kept {
             taken.warn("", [format!("「{title}」は、ほかの人が直していたので、部屋から外さずに残しました")]);

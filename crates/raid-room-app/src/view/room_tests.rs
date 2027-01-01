@@ -296,7 +296,7 @@ fn an_untouched_blank_plan_goes_away(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.delete_plan("plan-1", cx);
             let blank = v.plan_id.clone();
-            assert!(v.meta.auto && v.plan.is_untouched());
+            assert!(v.meta.auto && v.is_untouched(&v.plan_id, cx));
             if touched {
                 v.plan.title = "4層".into();
                 v.changed(cx);
@@ -316,19 +316,53 @@ fn an_untouched_plan_removed_by_others_is_not_kept(cx: &mut TestAppContext) {
     let (_, view) = start(cx, |s| {
         put_synced(s, "plan-1", "r1", "1層");
         put_synced(s, "plan-2", "r1", "2層");
-        let blank = raid_room_core::blank_plan(8, "");
+        let skills = raid_room_core::SkillLibrary::bundled();
+        let blank = raid_room_core::blank_plan(8, &skills.latest().game_version);
         s.save_plan_file("plan-2", &blank).unwrap();
         s.save_ui_settings(&UiSettings { current_plan: "plan-2".into(), ..Default::default() });
     });
     view.update(cx, |v, cx| {
-        assert!(v.plan_id == "plan-2" && v.plan.is_untouched());
+        assert!(v.plan_id == "plan-2" && v.is_untouched(&v.plan_id, cx));
         v.mode = Mode::Schedule;
         let sent = vec![SentPlan { id: "plan-2".into(), plan: v.plan.clone(), had_base: true }];
         let report = RoomReport { title: "固定A".into(), gone: vec!["plan-2".into()], ..Default::default() };
         synced(v, "r1", sent, report, cx);
         assert!(v.plan_id == "plan-1" && v.mode == Mode::Schedule && v.plan_list.len() == 1);
-        assert!(v.sheets.warnings.is_empty(), "{:?}", v.sheets.warnings);
+        assert!(v.sheets.warnings.len() == 1 && v.sheets.warnings[0].contains("消しました"), "{:?}", v.sheets.warnings);
     });
+}
+
+/// 手つかずに見えても、ほかのウィンドウが書いた・コメントを書きかけている空の軽減表は消さない。「…」を開いた行が消えたら閉じる
+#[gpui_kit::test]
+fn a_blank_plan_in_use_is_not_dropped(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |s| {
+        put_synced(s, "plan-1", "r1", "1層");
+        s.save_ui_settings(&UiSettings { current_plan: "plan-1".into(), ..Default::default() });
+    });
+    view.update(cx, |v, cx| v.delete_plan("plan-1", cx));
+    frame(cx, window);
+    let blank = view.update(cx, |v, cx| {
+        let id = v.plan_id.clone();
+        assert!(v.is_untouched(&id, cx));
+        let other = Plan { title: "ほかのウィンドウ".into(), ..v.plan.clone() };
+        v.storage.save_plan_file(&id, &other).unwrap();
+        assert!(!v.is_untouched(&id, cx), "開いている画面では空でも、ファイルは直されている");
+        v.storage.save_plan_file(&id, &v.plan).unwrap();
+        v.selection = Selection::Notes;
+        cx.notify();
+        id
+    });
+    frame(cx, window);
+    let input = view.read_with(cx, |v, _| v.comments.input.clone());
+    set_text(cx, window, input, "ここは相談");
+    view.update(cx, |v, cx| {
+        v.new_plan(8, cx);
+        assert!(v.storage.load_plan_file(&blank).is_some(), "書きかけのコメントがある");
+        v.row_menu = Some("もうない".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    assert!(view.read_with(cx, |v, _| v.row_menu.is_none()));
 }
 
 /// 「…」を押すとメニューが開き、確認してから消える。行を押したことにはならない
