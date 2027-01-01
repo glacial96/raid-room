@@ -3082,3 +3082,31 @@ fn autos_are_shown_as_a_band(cx: &mut TestAppContext) {
     assert!(has(cx, window, "autos-facts"));
     assert!(!has(cx, window, "ev-rw") && !has(cx, window, "ev-tb"));
 }
+
+/// 攻撃の行のすぐ下に続くオートアタック。この時刻だと、名前をよける計算に端数の誤差が出て、描き終わらずに固まっていた
+#[gpui_kit::test]
+fn autos_right_after_an_attack_are_drawn(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.events[0].time = 62.1;
+    let mut e = plan.events[0].clone();
+    (e.id, e.time, e.name, e.raidwide) = ("a1".into(), 63.8, raid_room_core::AUTO_ATTACK.into(), false);
+    e.autos = Some(raid_room_core::Autos { secs: 3.0, count: 2 });
+    plan.events = vec![plan.events[0].clone(), e];
+    let (window, _) = open(cx, plan);
+    frame(cx, window);
+    assert!(has(cx, window, ElementId::Name("ev-a1".into())));
+}
+
+/// とても大きな時刻を打ち間違えても、目盛りを描き終わる
+#[gpui_kit::test]
+fn a_huge_time_is_drawn(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.events[1].time = 1.0e9;
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        v.board.show_time(1.0e9);
+        cx.notify();
+    });
+    frame(cx, window);
+}

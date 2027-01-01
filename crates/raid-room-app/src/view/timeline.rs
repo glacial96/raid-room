@@ -7,9 +7,10 @@ impl Table<'_> {
     /// 時間の目盛りと、フェーズの区切り
     pub(super) fn paint_grid(&self, mut content: Div, (vis_lo, vis_hi): (f32, f32), end: f32) -> Div {
         // 10秒ごとの目盛り（線は薄く、1分ごとに少し濃く）
-        let mut t = (self.board.t0 / 10.0).ceil() * 10.0;
-        t = t.max((vis_lo / 10.0).floor() * 10.0);
-        while t <= (end + 40.0).min(vis_hi) {
+        // 本数は整数で数える（時刻に 10 を足していくと、とても大きな時刻では増えず、終わらない）
+        let first = (self.board.t0 / 10.0).ceil().max((vis_lo / 10.0).floor()) as i64;
+        let last = ((end + 40.0).min(vis_hi) / 10.0).floor() as i64;
+        for t in (first..=last).map(|i| i as f32 * 10.0) {
             let major = (t as i32) % 60 == 0;
             content = content.child(div().absolute().left(px(TIME_W - 8.0)).top(px(self.y_of(t))).right_0().h(px(1.0)).bg(if major {
                 grid_major()
@@ -37,7 +38,6 @@ impl Table<'_> {
                         }),
                 );
             }
-            t += 10.0;
         }
 
         // フェーズの区切り（細い線＋ラベル）
@@ -283,12 +283,8 @@ impl Table<'_> {
 
     /// 区間の名前を出す高さ。始まりから下へ、攻撃の行に重ならないところ。区間の終わりの1行下までに空きがなければ出さない（帯だけにする）
     fn autos_label_y(&self, ev: &BossEvent, rows: &[(f32, Vec<&BossEvent>)]) -> Option<f32> {
-        const ROW: f32 = 17.0;
         let (start, end) = (self.y_of(ev.time), self.y_of(ev.end()));
-        let mut y = start;
-        while let Some(hit) = rows.iter().map(|r| r.0).filter(|r| (r - y).abs() < ROW).reduce(f32::max) {
-            y = hit + ROW;
-        }
+        let y = below_rows(start, rows.iter().map(|r| r.0).collect());
         (y <= end + ROW).then_some(y)
     }
 
@@ -429,6 +425,22 @@ impl Table<'_> {
     }
 }
 
+/// 攻撃の行1つの高さ（間隔も入れて）
+const ROW: f32 = 17.0;
+
+/// `y` から下で、`rows` のどの行にも重ならない高さ。
+/// 上の行から1回ずつ見て、必ず終わる。「重ならなくなるまで」繰り返すと、`r + ROW - r` が端数の誤差で `ROW` より小さくなり、
+/// 同じ行をよけ続けて終わらない（アプリが応答しなくなる）
+fn below_rows(mut y: f32, mut rows: Vec<f32>) -> f32 {
+    rows.sort_by(f32::total_cmp);
+    for r in rows {
+        if (r - y).abs() < ROW {
+            y = r + ROW;
+        }
+    }
+    y
+}
+
 /// 攻撃の行のツールチップの1行
 fn event_tip(e: &BossEvent) -> String {
     let time = match e.autos {
@@ -437,4 +449,28 @@ fn event_tip(e: &BossEvent) -> String {
     };
     let count = e.autos.map(|a| format!(" {}回", a.count)).unwrap_or_default();
     format!("{time}  {}{count}（{}）", e.name, e.damage_type.label())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ROW, below_rows};
+
+    /// どの時刻・拡大の割合でも、行の下に重ならない高さが決まる（端数の誤差で ROW にわずかに届かない組み合わせも含む）
+    #[test]
+    fn labels_go_below_the_rows() {
+        let mut short = 0;
+        for pps in [2.0f32, 5.293, 7.0, 8.05, 40.0] {
+            for tenths in 0..6000 {
+                let r = (tenths as f32 / 10.0 + 10.0) * pps;
+                // 1行目の下に、2行目がすぐ続く。3行目は離れている
+                let rows = vec![r + 200.0, r, r + 20.0];
+                let y = below_rows(r + 5.0, rows.clone());
+                assert_eq!(y, r + 20.0 + ROW);
+                assert!(rows.iter().all(|r| (r - y).abs() > ROW - 0.01), "{r} {y}");
+                short += usize::from((r + ROW - r).abs() < ROW);
+            }
+        }
+        assert!(short > 0, "誤差の出る組み合わせを試している");
+        assert_eq!(below_rows(50.0, vec![10.0, 90.0]), 50.0);
+    }
 }
