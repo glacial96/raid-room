@@ -150,9 +150,12 @@ pub fn party_template(size: usize) -> Vec<SlotRole> {
     }
 }
 
+/// 新しい空のプランの名前
+const BLANK_TITLE: &str = "新しい軽減表";
+
 /// 新しい空のプラン（攻撃なし、`size` 人の枠。ジョブは未定でロールだけ）
 pub fn blank_plan(size: usize, game_version: &str) -> Plan {
-    let mut plan = Plan { title: "新しい軽減表".into(), game_version: game_version.into(), ..Default::default() };
+    let mut plan = Plan { title: BLANK_TITLE.into(), game_version: game_version.into(), ..Default::default() };
     for role in party_template(size) {
         plan.add_member(Some(role));
     }
@@ -344,6 +347,19 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// 新しい空のプラン（[`blank_plan`]）のまま、名前も中身も変えていないか
+    pub fn is_untouched(&self) -> bool {
+        let roles: Vec<_> = self.members.iter().filter_map(|m| m.slot_role).collect();
+        self.title == BLANK_TITLE
+            && self.phases.is_empty()
+            && self.events.is_empty()
+            && self.placements.is_empty()
+            && self.comments.is_empty()
+            && self.members.iter().all(|m| m.job.is_empty() && m.parked.is_empty())
+            && roles.len() == self.members.len()
+            && roles == party_template(roles.len())
+    }
+
     pub fn new_id(&mut self, prefix: &str) -> String {
         loop {
             self.next_id += 1;

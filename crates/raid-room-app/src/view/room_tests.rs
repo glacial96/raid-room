@@ -65,7 +65,7 @@ fn the_first_launch_asks_which_room(cx: &mut TestAppContext) {
     assert!(has(cx, window, "room") && !has(cx, window, "start"));
     view.update(cx, |v, cx| {
         assert!(v.mode == Mode::Plan && v.room_id == LOCAL_ROOM && v.meta.room_id() == LOCAL_ROOM);
-        v.delete_plan(cx);
+        v.delete_plan(&v.plan_id.clone(), cx);
         assert!(v.mode == Mode::Start && v.plan_id.is_empty() && v.storage.list_plans().is_empty());
     });
     frame(cx, window);
@@ -204,16 +204,16 @@ fn plans_can_be_shared_and_taken_back(cx: &mut TestAppContext) {
         s.save_ui_settings(&UiSettings { current_plan: "a".into(), ..Default::default() });
     });
     view.update(cx, |v, cx| {
-        v.share_plan(false, cx);
+        v.share_plan(&v.plan_id.clone(), false, cx);
         let removed = |v: &PlannerView| v.storage.load_room("r1").removed.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
         assert!(!v.plan_is_in_room() && v.room_id == "r1" && v.room_dirty(), "部屋にはいたまま");
         assert_eq!(removed(v), ["s-a"]);
-        v.share_plan(true, cx);
+        v.share_plan(&v.plan_id.clone(), true, cx);
         assert!(v.plan_is_in_room() && v.meta.synced.is_some() && removed(v).is_empty(), "同期の前なら、外さなかったことになる");
         assert_eq!(v.meta.sheet_plan.as_deref(), Some("s-a"));
-        v.share_plan(false, cx);
+        v.share_plan(&v.plan_id.clone(), false, cx);
         assert!(v.open_plan("b".into(), v.storage.load_plan("b").unwrap(), cx));
-        v.delete_plan(cx);
+        v.delete_plan(&v.plan_id.clone(), cx);
         assert_eq!(removed(v), ["s-a", "s-b"]);
         assert!(v.plan_is_in_room() && v.plan.title == "新しい軽減表", "部屋にはいつも1つある");
         // シートから消し終わったら忘れる。ほかの人が直していたものは、残したと知らせる
@@ -237,6 +237,161 @@ fn a_plan_removed_by_others_stays_with_me(cx: &mut TestAppContext) {
     });
 }
 
+/// 左の列の「…」から、開いていない軽減表を消せる。見ている軽減表と、その「元に戻す」はそのまま
+#[gpui_kit::test]
+fn a_plan_is_deleted_from_its_row(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |s| {
+        put_synced(s, "plan-1", "r1", "1層");
+        put_synced(s, "plan-2", "r1", "2層");
+        s.save_plan_file("plan-3", &titled("練習")).unwrap();
+        s.save_meta("plan-3", &PlanMeta { room: Some(LOCAL_ROOM.into()), ..Default::default() });
+        s.save_ui_settings(&UiSettings { current_plan: "plan-1".into(), ..Default::default() });
+    });
+    frame(cx, window);
+    let titles = |v: &PlannerView| v.plan_list.iter().map(|p| p.title.clone()).collect::<Vec<_>>();
+    view.update(cx, |v, cx| {
+        assert_eq!((v.plan_id.as_str(), v.room_id.as_str()), ("plan-1", "r1"));
+        // 確認を出しても、ほかの行には出ない
+        v.confirm_delete = Some("plan-2".into());
+        v.delete_plan("plan-2", cx);
+        assert_eq!((v.plan_id.as_str(), v.plan.title.as_str()), ("plan-1", "1層"));
+        assert!(!titles(v).contains(&"2層".to_string()) && v.confirm_delete.is_none());
+        assert_eq!(v.storage.load_room("r1").removed.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["s-plan-2"]);
+        v.delete_plan("plan-3", cx);
+        assert_eq!((titles(v), v.room.removed.len()), (vec!["1層".to_string()], 1), "自分だけのものは、部屋に関係しない");
+        assert_eq!(v.plan_id, "plan-1");
+    });
+}
+
+/// 左の列の「…」から、開いていない軽減表を自分だけにする・部屋に出す・複製する
+#[gpui_kit::test]
+fn a_plan_is_moved_and_copied_from_its_row(cx: &mut TestAppContext) {
+    let (_, view) = start(cx, |s| {
+        put_synced(s, "plan-1", "r1", "1層");
+        put_synced(s, "plan-2", "r1", "2層");
+        s.save_ui_settings(&UiSettings { current_plan: "plan-1".into(), ..Default::default() });
+    });
+    view.update(cx, |v, cx| {
+        let room_of = |v: &PlannerView, id: &str| v.storage.load_meta(id).room_id().to_string();
+        v.share_plan("plan-2", false, cx);
+        assert_eq!((room_of(v, "plan-2").as_str(), v.room.removed.len()), (LOCAL_ROOM, 1));
+        assert!(v.plan_id == "plan-1" && v.plan_is_in_room());
+        v.share_plan("plan-2", true, cx);
+        let meta = v.storage.load_meta("plan-2");
+        assert!(meta.room_id() == "r1" && meta.synced.is_some() && v.room.removed.is_empty());
+        assert_eq!(meta.sheet_plan.as_deref(), Some("s-plan-2"));
+        v.duplicate_plan("plan-2", cx);
+        assert!(v.plan.title == "2層（コピー）" && v.plan_is_in_room());
+    });
+}
+
+/// アプリが作った空の軽減表は、手つかずなら、別の軽減表を追加したときに消える。触ったものと、人が作ったものは残る
+#[gpui_kit::test]
+fn an_untouched_blank_plan_goes_away(cx: &mut TestAppContext) {
+    for touched in [false, true] {
+        let (_, view) = start(cx, |s| {
+            put_synced(s, "plan-1", "r1", "1層");
+            s.save_ui_settings(&UiSettings { current_plan: "plan-1".into(), ..Default::default() });
+        });
+        view.update(cx, |v, cx| {
+            v.delete_plan("plan-1", cx);
+            let blank = v.plan_id.clone();
+            assert!(v.meta.auto && v.plan.is_untouched());
+            if touched {
+                v.plan.title = "4層".into();
+                v.changed(cx);
+            }
+            v.new_plan(4, cx);
+            let mine = v.plan_id.clone();
+            assert_eq!(v.storage.load_plan_file(&blank).is_some(), touched);
+            v.new_plan(8, cx);
+            assert!(v.storage.load_plan_file(&mine).is_some(), "人が足した空の軽減表は消さない");
+        });
+    }
+}
+
+/// ほかの人の部屋で、手つかずの空の軽減表が消えたら、「自分だけ」に残さない。見ている画面は変えない
+#[gpui_kit::test]
+fn an_untouched_plan_removed_by_others_is_not_kept(cx: &mut TestAppContext) {
+    let (_, view) = start(cx, |s| {
+        put_synced(s, "plan-1", "r1", "1層");
+        put_synced(s, "plan-2", "r1", "2層");
+        let blank = raid_room_core::blank_plan(8, "");
+        s.save_plan_file("plan-2", &blank).unwrap();
+        s.save_ui_settings(&UiSettings { current_plan: "plan-2".into(), ..Default::default() });
+    });
+    view.update(cx, |v, cx| {
+        assert!(v.plan_id == "plan-2" && v.plan.is_untouched());
+        v.mode = Mode::Schedule;
+        let sent = vec![SentPlan { id: "plan-2".into(), plan: v.plan.clone(), had_base: true }];
+        let report = RoomReport { title: "固定A".into(), gone: vec!["plan-2".into()], ..Default::default() };
+        synced(v, "r1", sent, report, cx);
+        assert!(v.plan_id == "plan-1" && v.mode == Mode::Schedule && v.plan_list.len() == 1);
+        assert!(v.sheets.warnings.is_empty(), "{:?}", v.sheets.warnings);
+    });
+}
+
+/// 「…」を押すとメニューが開き、確認してから消える。行を押したことにはならない
+#[gpui_kit::test]
+fn the_row_menu_asks_before_deleting(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |s| {
+        put_synced(s, "plan-1", "r1", "1層");
+        put_synced(s, "plan-2", "r1", "2層");
+        s.save_ui_settings(&UiSettings { current_plan: "plan-1".into(), ..Default::default() });
+    });
+    view.update(cx, |v, cx| {
+        v.row_menu = Some("plan-2".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    click(cx, window, "plan-more-plan-2");
+    frame(cx, window);
+    click(cx, window, "plan-delete");
+    frame(cx, window);
+    assert!(view.read_with(cx, |v, _| v.plan_id == "plan-1" && v.plan_list.len() == 2), "確認するまでは消さない");
+    click(cx, window, "plan-delete-yes");
+    frame(cx, window);
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.plan_id.as_str(), v.plan_list.len()), ("plan-1", 1));
+        assert!(v.row_menu.is_none());
+    });
+}
+
+/// 「…」のメニューで、開いていない軽減表の名前を変える。開いている軽減表の名前は変わらない
+#[gpui_kit::test]
+fn a_plan_is_renamed_from_its_row(cx: &mut TestAppContext) {
+    let (window, view) = start(cx, |s| {
+        put_synced(s, "plan-1", "r1", "1層");
+        put_synced(s, "plan-2", "r1", "2層");
+        s.save_ui_settings(&UiSettings { current_plan: "plan-1".into(), ..Default::default() });
+    });
+    frame(cx, window);
+    view.update(cx, |v, cx| {
+        v.row_menu = Some("plan-2".into());
+        cx.notify();
+    });
+    frame(cx, window);
+    click(cx, window, "plan-more-plan-2");
+    frame(cx, window);
+    let input = view.read_with(cx, |v, _| v.plan_title.input.clone());
+    assert_eq!(input.read_with(cx, |i, _| i.value().to_string()), "2層");
+    set_text(cx, window, input.clone(), "2層（本番）");
+    frame(cx, window);
+    click(cx, window, "mode-schedule");
+    frame(cx, window);
+    view.read_with(cx, |v, _| {
+        let now = v.storage.load_plan("plan-2").unwrap();
+        assert_eq!((v.plan_id.as_str(), v.plan.title.as_str(), now.title.as_str()), ("plan-1", "1層", "2層（本番）"));
+        assert!(v.plan_list.iter().any(|p| p.title == "2層（本番）" && p.unsynced), "次の同期で部屋に届く");
+    });
+    view.update(cx, |v, cx| {
+        v.row_menu = None;
+        cx.notify();
+    });
+    frame(cx, window);
+    assert_eq!(input.read_with(cx, |i, _| i.value().to_string()), "1層", "閉じたら、上の帯の欄は開いている軽減表の名前に戻る");
+}
+
 /// 部屋にいるまま「自分だけ」の軽減表を直しても、部屋の日程のメンバーは変わらない
 #[gpui_kit::test]
 fn a_private_plan_does_not_touch_the_room(cx: &mut TestAppContext) {
@@ -251,7 +406,7 @@ fn a_private_plan_does_not_touch_the_room(cx: &mut TestAppContext) {
         v.open_sample(cx);
         assert!(v.room_id == "sheet" && !v.plan_is_in_room());
         assert_eq!(v.schedule_members(), ["MT", "H1"]);
-        v.duplicate_plan(cx);
+        v.duplicate_plan(&v.plan_id.clone(), cx);
         assert!(!v.plan_is_in_room(), "「自分だけ」のコピーも「自分だけ」");
         v.new_plan(8, cx);
         assert!(v.plan_is_in_room(), "左の列の「追加する」は、部屋に足す");

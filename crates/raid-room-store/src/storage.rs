@@ -311,6 +311,8 @@ pub struct PlanMeta {
     pub sheet_plan: Option<String>,
     /// 時間軸に出さないメンバーの ID（自分の担当だけ見たいときなど）
     pub hidden_members: Vec<String>,
+    /// 部屋に軽減表がないので、アプリが作ったもの。手つかずなら、ほかの軽減表が部屋に入ったときに消す
+    pub auto: bool,
 }
 
 impl PlanMeta {

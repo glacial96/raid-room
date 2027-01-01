@@ -363,7 +363,8 @@ impl PlannerView {
         let title = if open { self.plan.title.clone() } else { p.title.clone() };
         let id = p.id.clone();
         let drag = DraggedPlan { id: id.clone(), title: title.clone().into(), private, at };
-        row(SharedString::from(format!("plan-{}", p.id)), icon, open && self.mode.has_plan())
+        let current = open && self.mode.has_plan();
+        row(SharedString::from(format!("plan-{}", p.id)), icon, current)
             .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
             .drag_over::<DraggedPlan>(move |s, d, _, _| match d.at.cmp(&at) {
                 // 線の出る側に入る
@@ -378,15 +379,55 @@ impl PlannerView {
                 }
             }))
             .group("plan-row")
+            .relative()
+            // 「…」のメニューを開いているあいだも、どの行のものか分かるように
+            .when(!current && self.row_menu.as_ref() == Some(&p.id), |d| d.bg(surface_hover()))
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-            // 引っぱれることが分かるように、マウスを乗せると出す
-            .when(self.plans_shown(private).len() > 1, |d| {
-                let grip = Icon::new(Ic::GripVertical).size(px(12.0)).text_color(text_faint());
-                d.child(div().flex_none().invisible().group_hover("plan-row", |s| s.visible()).child(grip))
-            })
+            .child(self.render_row_menu(&p.id, private, current, cx))
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.switch_plan(id.clone(), window, cx)))
             .test_support()
+    }
+
+    /// 軽減表の行の右端の、引っぱる印と「…」。マウスを乗せると出る（ふだんは名前を隠さない）。
+    /// 「…」から、開かなくても、その軽減表の名前を変える・複製・削除などができる。`current` は、行に今見ている色が付いているか
+    fn render_row_menu(&self, id: &str, private: bool, current: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let is = |x: &Option<String>| x.as_deref() == Some(id);
+        let (open, confirm) = (is(&self.row_menu), is(&self.confirm_delete));
+        let has_room = self.room_sheet().is_some();
+        let title_input = self.plan_title.input.clone();
+        let (id, changed, changed_id) = (id.to_string(), view.clone(), id.to_string());
+        let button = Button::new(SharedString::from(format!("plan-more-{id}"))).xsmall().ghost().icon(Ic::Ellipsis);
+        let menu = Popover::new(SharedString::from(format!("plan-row-menu-{id}")))
+            .anchor(Anchor::TopLeft)
+            .trigger(button.tooltip("名前・複製・削除"))
+            .on_open_change(move |open, _, cx| {
+                changed.update(cx, |this, cx| {
+                    this.confirm_delete = None;
+                    this.row_menu = open.then(|| changed_id.clone());
+                    cx.notify();
+                })
+            })
+            .content(move |_, _, cx| {
+                let menu = Menu { view: view.clone(), popover: cx.entity() };
+                let actions = plans::plan_actions(&menu, &id, has_room, has_room && !private, confirm);
+                let title = plans::title_field(view.clone(), &title_input);
+                div().flex().flex_col().gap_1().p_1().w(px(220.0)).child(title).child(actions)
+            });
+        // 開いているあいだは、マウスが外れても消さない（メニューも一緒に消えるため）
+        let back = if current { frame().blend(accent().opacity(0.18)) } else { surface_hover() };
+        div()
+            .absolute()
+            .right(px(4.0))
+            .flex()
+            .items_center()
+            .gap_1()
+            .pl_1()
+            .bg(back)
+            .when(!open, |d| d.invisible().group_hover("plan-row", |s| s.visible()))
+            .when(self.plans_shown(private).len() > 1, |d| d.child(Icon::new(Ic::GripVertical).size(px(12.0)).text_color(text_faint())))
+            .child(menu)
     }
 
     /// 軽減表を追加する

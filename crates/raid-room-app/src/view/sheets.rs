@@ -344,7 +344,14 @@ impl PlannerView {
             };
         }
         taken.warn("", raid_room_sheets::notice_texts(&r.room_notices));
-        for id in &r.gone {
+        // 手つかずの空の軽減表は、残しても使い道がないので、あとで消す（代わりに開ける軽減表が部屋にあるときだけ）
+        let others = self.storage.list_plans().iter().any(|p| p.room == sent.sheet && !r.gone.contains(&p.id));
+        let untouched = |id: &String| {
+            let plan = if *id == self.plan_id { Some(self.plan.clone()) } else { self.storage.load_plan_file(id) };
+            others && plan.is_some_and(|p| p.is_untouched())
+        };
+        let (blank, gone): (Vec<String>, Vec<String>) = r.gone.iter().cloned().partition(untouched);
+        for id in &gone {
             self.keep_gone_plan(id, &mut taken);
         }
         for (_, title) in &r.kept {
@@ -412,6 +419,9 @@ impl PlannerView {
             taken.warn("", [format!("付ける先が消えた書きかけ {moved}件を、プラン全体のコメントの欄に移しました")]);
         }
         self.refresh_plan_list();
+        if !blank.is_empty() {
+            self.forget_untouched(&blank, cx);
+        }
         // 初めて入る部屋は、軽減表が手元にそろってから入る
         let empty = r.stop.is_some() && !got_plans;
         if !here && !empty && !self.enter_room(&sent.sheet, cx) {
