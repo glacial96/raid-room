@@ -218,7 +218,7 @@ impl Table<'_> {
                     ),
             );
             if strong {
-                content = content.child(self.render_coverage_pill(lead, any_tb && !any_rw, y));
+                content = content.child(self.render_coverage_pill(lead, &group, any_tb && !any_rw, y));
             }
             // コメントがあれば、余白のある限り本文を表示（「コメントを表に表示」がオンのとき）
             if n_comments > 0 && room >= 30.0 && self.ui.show_notes {

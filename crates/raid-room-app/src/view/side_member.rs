@@ -195,7 +195,7 @@ impl PlannerView {
                         .child(self.seat_icon(m, 28.0))
                         .child(div().text_base().font_weight(FontWeight::BOLD).text_color(member_color(m)).child(m.name.clone())),
                 )
-                .when_some(raid_room_core::member_max_hp(&self.plan, m).filter(|_| self.ui.show_hp), |d, hp| {
+                .when_some(raid_room_core::member_max_hp(&self.plan, m), |d, hp| {
                     let tip = if m.max_hp.is_some() {
                         "最大 HP（FF Logs のログから取った値）。倒れる見込みの判定に使います"
                     } else {

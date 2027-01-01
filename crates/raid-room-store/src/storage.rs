@@ -361,8 +361,6 @@ pub struct UiSettings {
     pub fit_all: bool,
     /// 表の中にコメントの本文を出す
     pub show_notes: bool,
-    /// HP の判定（倒れる見込み）を出す。見たい場面・人が限られるので、初めは出さない
-    pub show_hp: bool,
     /// 自分の名前（部屋の ID ごと）。日程の自分の列を目立たせる。その PC だけのもの
     pub me: std::collections::BTreeMap<String, String>,
     /// 自分の出す列（軽減表の ID → 列の ID）。選んでいなければ、`me` の人のジョブの列
@@ -385,7 +383,6 @@ impl Default for UiSettings {
             narrow_room: false,
             fit_all: false,
             show_notes: true,
-            show_hp: false,
             me: Default::default(),
             my_seat: Default::default(),
             import_casts: true,
@@ -597,6 +594,13 @@ mod tests {
             ui.entered(r);
         }
         assert_eq!((ui.rooms, ui.current_room.as_str()), (Some(vec!["a".to_string(), "b".into()]), LOCAL_ROOM));
+    }
+
+    /// なくした設定（HP の判定の切り替え）が残った控えも、ほかの設定を失わずに読める
+    #[test]
+    fn a_removed_setting_does_not_reset_the_others() {
+        let ui: UiSettings = serde_json::from_str(r#"{"dark":false,"show_hp":false,"fit_all":true}"#).unwrap();
+        assert!(!ui.dark && ui.fit_all);
     }
 
     #[test]
