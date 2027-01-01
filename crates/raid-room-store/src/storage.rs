@@ -361,6 +361,8 @@ pub struct UiSettings {
     pub private_order: Vec<String>,
     /// 左の列を細く畳む
     pub narrow_room: bool,
+    /// 左の列の幅（畳んでいないとき）
+    pub room_width: f32,
     /// 全員を1画面に（圧縮表示＋アイコンのみ）
     pub fit_all: bool,
     /// 表の中にコメントの本文を出す
@@ -388,6 +390,7 @@ impl Default for UiSettings {
             rooms: None,
             private_order: Vec::new(),
             narrow_room: false,
+            room_width: 230.0,
             fit_all: false,
             show_notes: true,
             me: Default::default(),

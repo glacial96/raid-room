@@ -246,6 +246,8 @@ pub struct PlannerView {
     ui: UiSettings,
     /// 横スクロールバーをドラッグ中なら、つまみの左端からつかんだ位置までの幅
     hbar_drag: Option<f32>,
+    /// 左の列の境目を引っぱっているあいだの、つかんだ位置と境目の差
+    side_drag: Option<f32>,
     /// キャッシュ済みのアイコンファイル名
     icons_ready: HashSet<String>,
     /// 新しい版（あればツールバーで知らせる）
@@ -441,6 +443,7 @@ impl PlannerView {
             nudge: None,
             ui,
             hbar_drag: None,
+            side_drag: None,
             icons_ready: HashSet::new(),
             update_available: None,
             comments: side_comments::CommentBox::new(side_comments::kept_drafts(&storage), window, cx),
@@ -596,6 +599,7 @@ impl Render for PlannerView {
         self.drop_stale_selection();
         self.sync_name_inputs(window, cx);
         self.mark_sheet_read();
+        let sidebar = self.mode != Mode::Start || self.room_sheet().is_some() || !self.plan_list.is_empty();
         // 練習日の欄や、足すカレンダーが閉じたあとも、Ctrl+Z が届くように
         if self.days.is_focused(window, cx) && self.editing_field().is_none() && self.selection != Selection::NewSessions {
             self.focus.focus(window, cx);
@@ -662,7 +666,8 @@ impl Render for PlannerView {
                 }
             }))
             // 横スクロールバーのドラッグは、ポインタがバーから外れてもボタンを離すまで追う
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                this.drag_side(ev, window, cx);
                 if this.hbar_drag.is_some() {
                     if ev.pressed_button == Some(MouseButton::Left) {
                         this.drag_hbar(ev.position.x);
@@ -675,6 +680,7 @@ impl Render for PlannerView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
+                    this.end_side_drag(cx);
                     if this.hbar_drag.take().is_some() {
                         cx.notify();
                     }
@@ -682,13 +688,12 @@ impl Render for PlannerView {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .flex()
                     .min_h_0()
                     // 部屋の列は、画面の上端から（軽減表の名前や道具は、部屋の中のもの）
-                    .when(self.mode != Mode::Start || self.room_sheet().is_some() || !self.plan_list.is_empty(), |d| {
-                        d.child(self.render_sidebar(cx))
-                    })
+                    .when(sidebar, |d| d.child(self.render_sidebar(window, cx)))
                     .child(
                         div()
                             .flex_1()
@@ -712,7 +717,8 @@ impl Render for PlannerView {
                                     })
                                     .when(self.side_visible(), |d| d.child(self.render_side(cx))),
                             ),
-                    ),
+                    )
+                    .when(sidebar, |d| d.children(self.width_handle(window, cx))),
             )
             .when(!self.status.is_empty(), |d| {
                 d.child(

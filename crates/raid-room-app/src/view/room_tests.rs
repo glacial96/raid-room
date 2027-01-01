@@ -466,6 +466,56 @@ fn the_folded_column_still_leads_everywhere(cx: &mut TestAppContext) {
     assert!(has(cx, window, "room"));
 }
 
+/// 左の列の幅は、境目を引っぱって変えられる。狭くても広くても止まるところがあり、次に開いても残る
+#[gpui_kit::test]
+fn the_column_is_resized_by_its_edge(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, _| in_room(v));
+    frame(cx, window);
+    let width = |cx: &mut TestAppContext| {
+        frame(cx, window);
+        // 表は、列のすぐ右から始まる
+        view.read_with(cx, |v, _| f32::from(v.board.body_bounds.get().origin.x)).round()
+    };
+    let pull = |cx: &mut TestAppContext, to: f32| {
+        use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px};
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        cx.update_window(window.into(), |_, w, cx| {
+            w.render_frame(cx);
+            let position = w.find("room-width").bounds().center();
+            let down = MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false };
+            w.dispatch_event(PlatformInput::MouseDown(down), cx);
+            let position = position + point(px(to), px(40.0));
+            w.render_frame(cx);
+            w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(button), modifiers }), cx);
+            w.render_frame(cx);
+            w.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }), cx);
+        })
+        .unwrap();
+    };
+    assert_eq!(width(cx), 230.0);
+    pull(cx, 70.0);
+    assert_eq!(width(cx), 300.0);
+    assert_eq!(view.read_with(cx, |v, _| v.storage.load_ui_settings().room_width), 300.0);
+    pull(cx, -290.0);
+    assert_eq!(width(cx), 200.0);
+    pull(cx, 1000.0);
+    assert_eq!(width(cx), 480.0);
+    // 小さい窓では表が見えるところまでにし、触っただけでは、大きい窓で決めた幅を忘れない
+    cx.simulate_window_resize(window.into(), gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(900.0)));
+    assert_eq!(width(cx), 230.0);
+    pull(cx, 50.0);
+    assert_eq!(view.read_with(cx, |v, _| v.storage.load_ui_settings().room_width), 480.0);
+    cx.simulate_window_resize(window.into(), gpui_kit::size(gpui_kit::px(1400.0), gpui_kit::px(900.0)));
+    // 畳んで広げても、幅は同じ
+    click(cx, window, "room-narrow");
+    frame(cx, window);
+    assert!(!has(cx, window, "room-width"));
+    click(cx, window, "room-narrow");
+    assert_eq!(width(cx), 480.0);
+}
+
 /// 前の版で、部屋とは別に出していた練習日は、上げたあとも足すか聞く。答えるまでは、開き直しても聞く
 #[gpui_kit::test]
 fn sessions_kept_outside_the_room_are_offered_after_the_upgrade(cx: &mut TestAppContext) {

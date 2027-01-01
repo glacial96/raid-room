@@ -343,6 +343,11 @@ impl<'a> Table<'a> {
         (self.members_width() - self.viewport_members_width()).max(0.0)
     }
 
+    /// 横にずらす量。表が広くなって（窓や左の列の幅）、覚えた量では右に空きができるなら、右の端まで
+    pub(super) fn h_off(&self) -> f32 {
+        self.board.h_off.min(self.max_h_off())
+    }
+
     /// 時刻の表示（通し時間 + フェーズ内時間）
     pub(super) fn time_label(&self, t: f32) -> (String, Option<String>) {
         let rel = self.plan.phase_at(t).filter(|ph| ph.start > 0.0).map(|ph| format!("{} {}", ph.name, format_time(t - ph.start)));

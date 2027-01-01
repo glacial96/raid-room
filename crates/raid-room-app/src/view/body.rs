@@ -56,7 +56,7 @@ impl Table<'_> {
 
         // メンバー列（左3列は固定、ここだけ横スクロール）
         let mut members_area = div().absolute().left(px(LEFT_W)).right_0().top_0().h(px(content_h)).overflow_hidden();
-        let mut x = -self.board.h_off;
+        let mut x = -self.h_off();
         for m in self.visible_members() {
             let w = self.column_width(&m.id);
             members_area = members_area.child(self.render_member_column(&m.id, x, w, content_h, (vis_lo, vis_hi), cx));
@@ -77,7 +77,7 @@ impl Table<'_> {
             }
             let dx = if ev.modifiers.shift { if x != 0.0 { x } else { y } } else { x };
             if dx != 0.0 && (ev.modifiers.shift || x.abs() > y.abs()) {
-                this.set_h_off(this.shown_board().h_off - dx);
+                this.set_h_off(this.table().h_off() - dx);
                 cx.stop_propagation();
             }
             // 縦スクロールでも描く範囲を更新する
