@@ -471,17 +471,18 @@ impl PlannerView {
                     ),
             )
             .when(resolved_n > 0, |d| {
-                d.child(
-                    Button::new("resolved-comments")
-                        .xsmall()
-                        .ghost()
-                        .icon(if show_resolved { Ic::ChevronDown } else { Ic::ChevronRight })
-                        .label(format!("解決済み {resolved_n}"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.comments.show_resolved = !this.comments.show_resolved;
-                            cx.notify();
-                        })),
-                )
+                let fold = Button::new("resolved-comments")
+                    .xsmall()
+                    .ghost()
+                    .icon(if show_resolved { Ic::ChevronDown } else { Ic::ChevronRight })
+                    .label(format!("解決済み {resolved_n}"))
+                    .text_color(text_dim())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.comments.show_resolved = !this.comments.show_resolved;
+                        cx.notify();
+                    }));
+                // 横に広げず、左に寄せる
+                d.child(div().flex().child(fold))
             })
             .when(resolved_n > 0 && show_resolved, |d| d.child(div().flex().flex_col().gap_1().children(resolved)))
     }

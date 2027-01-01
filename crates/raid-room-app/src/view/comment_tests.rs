@@ -255,17 +255,16 @@ fn resolved_notes_fold_and_come_back(cx: &mut TestAppContext) {
     click(cx, window, key("resolve"));
     frame(cx, window);
     assert_eq!(left(cx), 0);
-    assert!(!has(cx, window, key("comment")) && has(cx, window, "resolved-comments"));
+    assert!(!has(cx, window, key("resolve")) && !has(cx, window, key("reopen")) && has(cx, window, "resolved-comments"));
     click(cx, window, "resolved-comments");
     frame(cx, window);
     click(cx, window, key("reopen"));
     frame(cx, window);
     assert_eq!(left(cx), 1);
-    assert!(has(cx, window, key("comment")) && !has(cx, window, "resolved-comments"));
+    assert!(has(cx, window, key("resolve")) && !has(cx, window, "resolved-comments"));
 
+    // 開いたところは、開いたまま
     click(cx, window, key("resolve"));
-    frame(cx, window);
-    click(cx, window, "resolved-comments");
     frame(cx, window);
     click(cx, window, key("reply"));
     type_comment(cx, window, &view, "了解");
