@@ -6,8 +6,17 @@ use super::*;
 
 /// 広げているときの幅の、下限と上限。下限は、部屋の名前と2つのボタン、日程の行が収まる幅
 const WIDE: (f32, f32) = (200.0, 480.0);
-/// 上限は、窓の幅のこの割合まで（小さい窓で、表が見えなくならないように）
-const WIDE_SHARE: f32 = 0.35;
+/// 小さい窓でも、軽減表のスキルの列をこれだけは残す（ジョブの名前と、スキル3つほど）
+const TABLE_REST: f32 = 115.0;
+/// 境目をつかめる範囲（線の左と右）
+const GRIP: (f32, f32) = (6.0, 4.0);
+
+/// 左の列の幅を、この窓で使える範囲に収める
+fn fit_width(width: f32, window: &Window) -> f32 {
+    let rest = f32::from(window.viewport_size().width) - SIDE_W - LEFT_W - TABLE_REST;
+    // とても小さい窓でも、はじめの幅までは広げられる
+    width.clamp(WIDE.0, rest.clamp(UiSettings::default().room_width, WIDE.1)).round()
+}
 const NARROW: f32 = 48.0;
 
 /// メニューの1行（左寄せのアイコンと文字）
@@ -185,23 +194,21 @@ impl PlannerView {
             })
     }
 
-    /// 境目を引っぱるための、右の端の細い帯。表に重ねず、列の余白に置く
-    fn width_handle(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
+    /// 境目を引っぱるための細い帯。線の両側でつかめるように、列と表の上に重ねる。畳んでいれば出さない
+    pub(super) fn width_handle(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let width = self.wide_width(window);
+        let line = div().absolute().left(px(GRIP.0 - 2.0)).w(px(2.0)).h_full();
+        let handle = div()
             .id("room-width")
             .test_support()
             .absolute()
             .top_0()
             .bottom_0()
-            .right_0()
-            .w(px(6.0))
-            .flex()
-            .justify_end()
+            .left(px(width - GRIP.0))
+            .w(px(GRIP.0 + GRIP.1))
             .cursor_col_resize()
             .group("room-width")
-            .child(
-                div().w(px(2.0)).h_full().when(self.side_drag.is_some(), |d| d.bg(accent())).group_hover("room-width", |d| d.bg(accent())),
-            )
+            .child(line.when(self.side_drag.is_some(), |d| d.bg(accent())).group_hover("room-width", |d| d.bg(accent())))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -209,22 +216,25 @@ impl PlannerView {
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            )
+            );
+        (!self.ui.narrow_room).then_some(handle)
     }
 
     /// 今の窓での、左の列の幅。窓を狭くしても、覚えた幅は変えない
     fn wide_width(&self, window: &Window) -> f32 {
-        let max = (f32::from(window.viewport_size().width) * WIDE_SHARE).clamp(WIDE.0, WIDE.1);
-        self.ui.room_width.clamp(WIDE.0, max)
+        fit_width(self.ui.room_width, window)
     }
 
     /// 境目を引っぱっているあいだ、帯から外れても、ボタンを離すまで追う
     pub(super) fn drag_side(&mut self, ev: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         let Some(grab) = self.side_drag else { return };
         if ev.pressed_button == Some(MouseButton::Left) {
-            self.ui.room_width = f32::from(ev.position.x) - grab;
-            self.ui.room_width = self.wide_width(window).round();
-            cx.notify();
+            // 小さい窓で触っただけでは、大きい窓で決めた幅を忘れない
+            let width = fit_width(f32::from(ev.position.x) - grab, window);
+            if width != self.wide_width(window) {
+                self.ui.room_width = width;
+                cx.notify();
+            }
         } else {
             self.end_side_drag(cx);
         }
@@ -323,7 +333,6 @@ impl PlannerView {
             .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Log, window, cx)))
             .test_support();
         div()
-            .relative()
             .w(px(width))
             .flex_none()
             .h_full()
@@ -336,7 +345,6 @@ impl PlannerView {
             .border_color(line())
             .child(frame)
             .child(div().flex().flex_none().items_center().gap_1().child(log).child(self.narrow_button(cx)))
-            .child(self.width_handle(width, cx))
     }
 
     /// 畳んだ列

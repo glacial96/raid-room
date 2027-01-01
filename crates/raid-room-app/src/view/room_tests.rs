@@ -500,9 +500,14 @@ fn the_column_is_resized_by_its_edge(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.storage.load_ui_settings().room_width), 300.0);
     pull(cx, -290.0);
     assert_eq!(width(cx), 200.0);
-    // 窓の幅（1400）の 35% まで
     pull(cx, 1000.0);
     assert_eq!(width(cx), 480.0);
+    // 小さい窓では表が見えるところまでにし、触っただけでは、大きい窓で決めた幅を忘れない
+    cx.simulate_window_resize(window.into(), gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(900.0)));
+    assert_eq!(width(cx), 230.0);
+    pull(cx, 50.0);
+    assert_eq!(view.read_with(cx, |v, _| v.storage.load_ui_settings().room_width), 480.0);
+    cx.simulate_window_resize(window.into(), gpui_kit::size(gpui_kit::px(1400.0), gpui_kit::px(900.0)));
     // 畳んで広げても、幅は同じ
     click(cx, window, "room-narrow");
     frame(cx, window);

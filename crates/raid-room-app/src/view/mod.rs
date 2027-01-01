@@ -599,6 +599,7 @@ impl Render for PlannerView {
         self.drop_stale_selection();
         self.sync_name_inputs(window, cx);
         self.mark_sheet_read();
+        let sidebar = self.mode != Mode::Start || self.room_sheet().is_some() || !self.plan_list.is_empty();
         // 練習日の欄や、足すカレンダーが閉じたあとも、Ctrl+Z が届くように
         if self.days.is_focused(window, cx) && self.editing_field().is_none() && self.selection != Selection::NewSessions {
             self.focus.focus(window, cx);
@@ -687,13 +688,12 @@ impl Render for PlannerView {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .flex()
                     .min_h_0()
                     // 部屋の列は、画面の上端から（軽減表の名前や道具は、部屋の中のもの）
-                    .when(self.mode != Mode::Start || self.room_sheet().is_some() || !self.plan_list.is_empty(), |d| {
-                        d.child(self.render_sidebar(window, cx))
-                    })
+                    .when(sidebar, |d| d.child(self.render_sidebar(window, cx)))
                     .child(
                         div()
                             .flex_1()
@@ -717,7 +717,8 @@ impl Render for PlannerView {
                                     })
                                     .when(self.side_visible(), |d| d.child(self.render_side(cx))),
                             ),
-                    ),
+                    )
+                    .when(sidebar, |d| d.children(self.width_handle(window, cx))),
             )
             .when(!self.status.is_empty(), |d| {
                 d.child(
