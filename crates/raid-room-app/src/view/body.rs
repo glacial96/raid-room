@@ -20,12 +20,18 @@ impl Table<'_> {
         let end = self.plan.end_time().max(60.0);
         let content_h = self.y_of(end + 40.0);
         let bounds_cell = self.board.body_bounds.clone();
+        // 列の幅は、測った幅から決める。窓の大きさが変わったら、新しい幅でもう一度描く
+        let measure = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+            if bounds_cell.replace(bounds).size.width != bounds.size.width {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        };
 
         let mut content = div()
             .relative()
             .w_full()
             .h(px(content_h))
-            .child(canvas(move |bounds, _, _| bounds_cell.set(bounds), |_, _, _, _| {}).absolute().size_full())
+            .child(canvas(measure, |_, _, _, _| {}).absolute().size_full())
             // 攻撃の列の空きをダブルクリック → 攻撃を追加（攻撃の行はこの上に重なるので、行のクリックとは混ざらない）
             .when(self.editable(), |d| {
                 d.child(div().id("event-lane").test_support().absolute().left(px(TIME_W)).top_0().w(px(EVENT_W)).h_full().on_mouse_down(

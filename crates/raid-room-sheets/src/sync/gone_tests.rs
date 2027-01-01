@@ -1,7 +1,7 @@
 //! 行や列がなくなるとき、アプリが書く欄に書かれたときに、人の書いたものが知らせなしに消えないことを確かめる
 //! （docs/specs/sheet-sync.md の 5.6・5.8）。
 
-use raid_room_core::DamageType;
+use raid_room_core::{Attend, DamageType, Reply};
 
 use super::fake::{Book, FakeSheets};
 use super::people_tests::{mine, row_of};
@@ -17,11 +17,11 @@ fn told(r: &SyncReport) -> String {
     [r.notes.clone(), notice_texts(&e.warnings), notice_texts(&e.notes)].concat().join("\n")
 }
 
-/// タブのどこか（セルかセルのメモ）に、その文字がある数
+/// タブのどこか（セルかセルのメモ。隠し列の「書き出したときの値」は除く）に、その文字がある数
 fn count(s: &FakeSheets, tab: &str, text: &str) -> usize {
     let mut b = s.book();
     let t = b.tab(tab);
-    let cells = t.cells.iter().flatten().filter(|v| cell_text(v).contains(text)).count();
+    let cells = t.cells.iter().flatten().filter(|v| cell_text(v).contains(text) && !cell_text(v).starts_with('{')).count();
     let notes = t.paints.iter().flatten().filter(|p| p.by_people().cell()["note"].as_str().is_some_and(|n| n.contains(text))).count();
     cells + notes
 }
@@ -446,4 +446,108 @@ fn header_notes_and_typed_formulas_are_told() {
     assert!(all.contains("見出しのメモ"), "{all}");
     assert_eq!(count(&s, "1層", "書かれていた「=100000*1.2」"), 1, "{all}");
     assert_eq!(told(&a.sync(&s)), "");
+}
+
+/// シートで答えを読めない字に書き換えたら、前の答えは残さない（全員そろう日に見えるため）。
+/// 書いた字は残り、あとからアプリで答えれば、その答えになる
+#[test]
+fn an_answer_overwritten_with_unreadable_text_is_gone() {
+    // 部屋のメンバーと、答えにだけ出てくる助っ人
+    for who in ["ST", "助っ人"] {
+        let (s, mut a, mut b) = start();
+        let id = a.schedule.sessions[0].id.clone();
+        let answer = |x: &mut super::race_tests::App, r: Attend| {
+            x.schedule.get_mut(&id).unwrap().replies.insert(who.into(), Reply { status: r, note: String::new() });
+        };
+        let of = |x: &super::race_tests::App| x.schedule.get(&id).unwrap().replies.get(who).map(|r| r.status);
+        answer(&mut a, Attend::Yes);
+        a.sync(&s);
+        b.sync(&s);
+        s.edit(|x| {
+            let c = col(x, "日程", 0, who);
+            x.tab("日程").put(1, c, json!("むり"));
+        });
+        for _ in 0..3 {
+            for app in [&mut a, &mut b] {
+                let all = told(&app.sync(&s));
+                assert_eq!(of(app), None, "{who}");
+                assert!(all.contains("むり") && all.contains("まだ答えていない"), "{who} {all}");
+                let mut x = s.book();
+                let c = col(&mut x, "日程", 0, who);
+                assert_eq!(x.tab("日程").cells[1][c], "むり", "{who}");
+            }
+        }
+        // アプリで答えると、次の同期でも消えない
+        answer(&mut b, Attend::No);
+        let all = told(&b.sync(&s));
+        assert!(all.contains("むり") && all.contains("「×」にしました"), "{who} {all}");
+        for app in [&mut a, &mut b] {
+            let all = told(&app.sync(&s));
+            assert_eq!((of(app), all.as_str()), (Some(Attend::No), ""), "{who}");
+        }
+        assert_eq!(count(&s, "日程", "むり"), 0);
+        let mut x = s.book();
+        let c = col(&mut x, "日程", 0, who);
+        assert_eq!(x.tab("日程").cells[1][c], "×");
+        assert_eq!(count(&s, "日程", "出欠が読めない"), 0, "理由のメモも消える");
+    }
+}
+
+/// 同期の前に、アプリでも答えていたら、シートに書かれた字を残して、まだ答えていないことにする。
+/// それを見てからアプリで答え直せば、その答えになる。同じ同期で名前が変わっても同じ
+#[test]
+fn unreadable_text_wins_over_an_unsynced_app_answer() {
+    for (before, new) in [(None, "ST"), (Some(Attend::Yes), "ST"), (Some(Attend::Yes), "サブ")] {
+        let (s, mut a, _) = start();
+        let id = a.schedule.sessions[0].id.clone();
+        a.schedule.set_reply(&id, "ST", before);
+        a.sync(&s);
+        let rename = |x: &mut Book, to: &str| {
+            let r = row_of(x, "メンバー", "ST");
+            x.tab("メンバー").put(r, R_NAME, json!(to));
+        };
+        s.edit(|x| {
+            let c = col(x, "日程", 0, "ST");
+            x.tab("日程").put(1, c, json!("むり"));
+            rename(x, new);
+        });
+        a.schedule.set_reply(&id, "ST", Some(Attend::Maybe));
+        let all = told(&a.sync(&s));
+        assert!(all.contains("「むり」が読めないので、まだ答えていない") && all.contains("アプリの「△」は入れていません"), "{all}");
+        assert!(!all.contains("消されました"), "{all}");
+        // 答えの控えに混ぜると、前の版のアプリが「変わっていない」と読んで、字を消してしまう
+        let snap = s.book().tab("日程").cells[1][S_SNAP].as_str().unwrap().to_string();
+        let snap: crate::schedule_view::SessionSnap = serde_json::from_str(&snap).unwrap();
+        assert!(snap.replies.is_empty() && snap.unread[new] == "むり", "{snap:?}");
+        assert!(a.schedule.get(&id).unwrap().replies.is_empty());
+        assert_eq!(count(&s, "日程", "むり"), 1);
+        a.schedule.set_reply(&id, new, Some(Attend::No));
+        assert!(told(&a.sync(&s)).contains("アプリで答えた「×」にしました"));
+        for _ in 0..2 {
+            assert_eq!(told(&a.sync(&s)), "");
+            assert_eq!(a.schedule.get(&id).unwrap().replies[new].status, Attend::No);
+        }
+    }
+}
+
+/// 読めない字を残したまま、同じ同期で名前を変えてアプリで答えても、答えは消えない
+#[test]
+fn an_answer_survives_a_rename_over_unreadable_text() {
+    let (s, mut a, _) = start();
+    let id = a.schedule.sessions[0].id.clone();
+    s.edit(|x| {
+        let c = col(x, "日程", 0, "ST");
+        x.tab("日程").put(1, c, json!("むり"));
+    });
+    a.sync(&s);
+    s.edit(|x| {
+        let r = row_of(x, "メンバー", "ST");
+        x.tab("メンバー").put(r, R_NAME, json!("サブ"));
+    });
+    a.schedule.set_reply(&id, "ST", Some(Attend::No));
+    for _ in 0..3 {
+        a.sync(&s);
+        assert_eq!(a.schedule.get(&id).unwrap().replies["サブ"].status, Attend::No);
+        assert_eq!(count(&s, "日程", "むり"), 0);
+    }
 }

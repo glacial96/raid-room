@@ -42,6 +42,10 @@ pub struct SessionSnap {
     /// メンバーの名前 → 書いた値（「○」「△ 遅れる」）
     #[serde(rename = "a", default)]
     pub replies: BTreeMap<String, String>,
+    /// メンバーの名前 → 残してある読めない出欠。次の同期で、新しく書かれたものと見分ける。
+    /// `replies` に混ぜると、この欄を知らない前の版が「変わっていない」と読み、字を消してしまう
+    #[serde(rename = "u", default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unread: BTreeMap<String, String>,
 }
 
 /// 答えのセルの値（「○」「△ 遅れます」）
@@ -75,14 +79,20 @@ pub fn columns(schedule: &Schedule, members: &[String]) -> Vec<String> {
     out
 }
 
-/// 練習日の「書き出したときの値」
-pub fn snapshot(s: &raid_room_core::Session) -> String {
+/// 練習日の「書き出したときの値」。`kept` は残してある読めない出欠
+pub fn snapshot(s: &raid_room_core::Session, kept: &[Kept]) -> String {
     let snap = SessionSnap {
         date: s.date.clone(),
         start: s.start.clone(),
         end: s.end.clone(),
         memo: s.memo.clone(),
         replies: s.replies.iter().map(|(k, r)| (k.clone(), reply_text(r))).collect(),
+        unread: kept
+            .iter()
+            .filter_map(unread_reply)
+            .filter(|(_, id, ..)| *id == s.id)
+            .map(|(_, _, name, value)| (name.to_string(), value.to_string()))
+            .collect(),
     };
     serde_json::to_string(&snap).unwrap_or_default()
 }
@@ -149,6 +159,44 @@ fn unsort_schedule(
     let dropped: Vec<String> = dropped_names(&x, lines, &rule, fixed[0]).iter().map(|d| day_label(d)).collect();
     let notice = block_notice(("日程", "練習日"), "「日付」から右", &x.unclear, &dropped, row, item);
     Ok(Some((x, notice)))
+}
+
+const UNREAD_REPLY: &str = "出欠が読めないので、まだ答えていないことにしています。○・△・× のどれかで始めてください（例: △ 30分遅れ）";
+
+/// 残してある読めない出欠なら、書かれていた行・練習日の ID・名前・書かれた字
+fn unread_reply(k: &Kept) -> Option<(Option<usize>, &str, &str, &str)> {
+    match k {
+        Kept::Cell { tab: IN_SCHEDULE, row, row_id, key, value, .. } if !SCHEDULE_HEADERS.contains(&key.as_str()) => {
+            Some((*row, row_id, key, value))
+        }
+        _ => None,
+    }
+}
+
+/// 前の同期でも残した、読めない出欠のある列
+pub(crate) fn held_columns(edits: &SheetEdits) -> Vec<String> {
+    let new = |id: &str, name: &str| edits.new_unread.iter().any(|(i, n)| i == id && n == name);
+    edits.kept.iter().filter_map(unread_reply).filter(|(_, id, name, _)| !new(id, name)).map(|x| x.2.to_string()).collect()
+}
+
+/// 読めない出欠を、アプリの変更と合わせたあとの日程に照らして、残すか決めて知らせる。
+/// 答えがあるところ（読めないと知らせたあとに、アプリで答えた）は、その答えをシートに書く。読めない書き込みを残すと、次の同期でその答えを消してしまう
+pub(crate) fn settle_unread_replies(edits: &mut SheetEdits, schedule: &Schedule) {
+    let SheetEdits { kept, warnings, .. } = edits;
+    kept.retain(|k| {
+        let Some((row, id, name, value)) = unread_reply(k) else { return true };
+        let answer = schedule.get(id).and_then(|s| s.replies.get(name));
+        let result = match answer {
+            Some(r) => format!("アプリで答えた「{}」にしました", reply_text(r)),
+            None => "まだ答えていないことにしました（○・△・× のどれかで始めてください）".into(),
+        };
+        let text = format!("{name} の出欠「{value}」が読めないので、{result}");
+        warnings.push(match row {
+            Some(r) => Notice::row(IN_SCHEDULE, r, text),
+            None => Notice::tab(IN_SCHEDULE, text),
+        });
+        answer.is_none()
+    });
 }
 
 /// 「日程」タブの人の編集を、正本の日程に当てる（docs/specs/schedule.md）。
@@ -361,18 +409,12 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                     }
                 }
                 None => {
-                    out.warnings.push(Notice::row(
-                        IN_SCHEDULE,
-                        ri,
-                        format!("{name} の出欠「{now}」が読めないので変えませんでした（○・△・× のどれかで始めてください）"),
-                    ));
-                    out.kept.push(keep_cell(
-                        ri,
-                        &id,
-                        name,
-                        now,
-                        "出欠が読めないので、取り込んでいません。○・△・× のどれかで始めてください（例: △ 30分遅れ）",
-                    ));
+                    // 前の答えは書き換えられて、もうない。残すと、来られない人がいても全員そろう日に見える
+                    changed |= s.replies.remove(name).is_some();
+                    if snap.unread.get(name) != Some(&now) {
+                        out.new_unread.push((id.clone(), name.clone()));
+                    }
+                    out.kept.push(keep_cell(ri, &id, name, now, UNREAD_REPLY));
                 }
             }
         }
@@ -430,20 +472,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                         s.replies.insert(name.clone(), r);
                     }
                     Some(None) => {}
-                    None => {
-                        out.warnings.push(Notice::row(
-                            IN_SCHEDULE,
-                            ri,
-                            format!("{date} の練習日は、{name} の出欠「{answer}」が読めませんでした（○・△・× のどれかで始めてください）"),
-                        ));
-                        out.kept.push(keep_cell(
-                            ri,
-                            &id,
-                            name,
-                            answer,
-                            "出欠が読めないので、取り込んでいません。○・△・× のどれかで始めてください（例: △ 30分遅れ）",
-                        ));
-                    }
+                    None => out.kept.push(keep_cell(ri, &id, name, answer, UNREAD_REPLY)),
                 }
             }
         }
@@ -491,7 +520,7 @@ mod tests {
         for x in &s.sessions {
             let mut row = vec![
                 json!(x.id),
-                json!(snapshot(x)),
+                json!(snapshot(x, &[])),
                 json!(raid_room_core::schedule::serial_from_date(&x.date)),
                 json!(""),
                 json!(x.start),
@@ -563,12 +592,13 @@ mod tests {
             assert_eq!((e.warnings.len(), e.notes.len()), (0, notes * 2), "{e:?}");
             assert!(t.sessions.len() == 2 && t.sessions.iter().all(|x| x.date == "2027-01-15"), "{t:?}");
         }
-        // 日付を消すと練習日が消える。読めない出欠は変えずに知らせる
+        // 読めない出欠に書き換えられた答えは、残さない。日付を消すと練習日が消える
         let mut g = grid(&s, &members);
-        g[1][SCHEDULE_HEADERS.len() + 1] = json!("たぶん");
+        g[1][SCHEDULE_HEADERS.len()] = json!("たぶん");
         let mut t = s.clone();
         let e = apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
-        assert_eq!(e.warnings.len(), 1);
+        assert_eq!((e.changed, e.kept.len()), (1, 1));
+        assert!(!t.sessions[0].replies.contains_key("MT"));
         g[1][S_DATE] = json!("");
         let e = apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
         assert_eq!(e.removed, 1);

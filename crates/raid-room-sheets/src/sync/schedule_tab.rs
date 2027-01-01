@@ -76,7 +76,7 @@ pub(super) fn schedule_tab_requests(
         );
         if let Some(s) = schedule.sessions.get(i) {
             out[S_ID] = cell(&s.id, &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
-            out[S_SNAP] = cell(&snapshot(s), &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
+            out[S_SNAP] = cell(&snapshot(s, kept), &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
             if let Some(serial) = raid_room_core::schedule::serial_from_date(&s.date) {
                 out[S_DATE] =
                     number(serial, json!({ "numberFormat": { "type": "DATE", "pattern": "yyyy/m/d" }, "horizontalAlignment": "CENTER" }));
