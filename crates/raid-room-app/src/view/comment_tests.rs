@@ -240,3 +240,47 @@ fn an_untouched_edit_with_line_breaks_follows_the_sync(cx: &mut TestAppContext) 
     e.keys(cx, "enter");
     assert_eq!((e.bodies(cx), e.input(cx)), (Vec::new(), String::new()));
 }
+
+/// 解決済みにすると、数字が減って畳まれる。開いて戻せる。返信しても戻る
+#[gpui_kit::test]
+fn resolved_notes_fold_and_come_back(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    let a = plan.add_comment(CommentTarget::Plan, "MT", "2層の後半から");
+    let (window, view) = open(cx, plan);
+    click(cx, window, "open-notes");
+    frame(cx, window);
+    let key = |kind: &str| ElementId::Name(format!("{kind}-{a}").into());
+    let left = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.plan.open_notes());
+    assert!(!has(cx, window, "resolved-comments"));
+    click(cx, window, key("resolve"));
+    frame(cx, window);
+    assert_eq!(left(cx), 0);
+    assert!(!has(cx, window, key("resolve")) && !has(cx, window, key("reopen")) && has(cx, window, "resolved-comments"));
+    click(cx, window, "resolved-comments");
+    frame(cx, window);
+    click(cx, window, key("reopen"));
+    frame(cx, window);
+    assert_eq!(left(cx), 1);
+    assert!(has(cx, window, key("resolve")) && !has(cx, window, "resolved-comments"));
+
+    // 開いたところは、開いたまま
+    click(cx, window, key("resolve"));
+    frame(cx, window);
+    click(cx, window, key("reply"));
+    type_comment(cx, window, &view, "了解");
+    cx.update_window(window.into(), |_, w, cx| view.update(cx, |v, cx| v.submit_comment(w, cx))).unwrap();
+    frame(cx, window);
+    assert_eq!(left(cx), 1);
+
+    // ほかのものへのコメントには、解決済みのボタンを出さない
+    let e = view.update(cx, |v, cx| {
+        let e = v.plan.events[0].id.clone();
+        let c = v.plan.add_comment(CommentTarget::Event(e.clone()), "MT", "散開");
+        v.selection = Selection::Event(e);
+        cx.notify();
+        c
+    });
+    frame(cx, window);
+    assert!(has(cx, window, ElementId::Name(format!("reply-{e}").into())));
+    assert!(!has(cx, window, ElementId::Name(format!("resolve-{e}").into())));
+}

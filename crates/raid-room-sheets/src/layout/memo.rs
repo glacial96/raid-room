@@ -87,7 +87,9 @@ pub(super) fn row_memos(
         }
     }
     let memo = |list: Vec<&Comment>| {
-        let first = list.iter().position(|c| !c.is_removed());
+        // 解決済みのものはセルに出さない。上から新しいことを書かれて、消えてしまわないように
+        let done = |c: &Comment| c.resolved && c.target == CommentTarget::Plan;
+        let first = list.iter().position(|c| !c.is_removed() && !done(c));
         let mut more: Vec<String> = Vec::new();
         let about = |c: &Comment| match &c.target {
             CommentTarget::Placement(id) => plan.placement(id).and_then(|p| book.get(&p.skill_id)).map(|s| format!("（{}）", s.name)),
@@ -100,7 +102,8 @@ pub(super) fn row_memos(
         }
         for (i, c) in list.iter().enumerate().filter(|(i, _)| Some(*i) != first) {
             debug_assert!(Some(i) != first);
-            more.push(format!("{}{}", about(c).unwrap_or_default(), c.line()));
+            let mark = if done(c) { "（解決済み）" } else { "" };
+            more.push(format!("{mark}{}{}", about(c).unwrap_or_default(), c.line()));
             more.extend(replies(c));
         }
         if !more.is_empty() {
@@ -139,11 +142,11 @@ pub(super) fn apply_memo_edits(plan: &mut Plan, edits: Vec<MemoEdit>, out: &mut 
         let now = clean(&now);
         if let Some(was) = was {
             // ほかで消されたコメントなら、直した文を新しいコメントにする
-            let there = plan.comments.iter_mut().find(|c| c.id == was.id && !c.is_removed());
+            let there = plan.comments.iter().find(|c| c.id == was.id && !c.is_removed());
             match there {
                 Some(c) if !now.is_empty() => {
                     if clean(&c.body) != now {
-                        c.body = now;
+                        plan.edit_comment(&was.id, &now);
                         out.changed += 1;
                     }
                     continue;
@@ -169,7 +172,12 @@ pub(super) fn apply_memo_edits(plan: &mut Plan, edits: Vec<MemoEdit>, out: &mut 
             (None, None) if place.top => CommentTarget::Plan,
             (None, None) => CommentTarget::Time(place.time),
         };
-        if !plan.comments.iter().any(|c| c.reply_to.is_none() && c.target == target && clean(&c.body) == now) {
+        let same = plan.comments.iter().find(|c| c.reply_to.is_none() && c.target == target && clean(&c.body) == now);
+        if let Some(id) = same.filter(|c| c.resolved).map(|c| c.id.clone()) {
+            // 解決済みのものと同じことを、もう一度書いた
+            plan.set_resolved(&id, false);
+            out.changed += 1;
+        } else if same.is_none() {
             plan.add_comment(target, SHEET_AUTHOR, &now);
             out.added += 1;
         }
@@ -238,6 +246,32 @@ mod tests {
         p.remove_comment(&c);
         let (_, _, shown, more) = cells(&p).into_iter().find(|x| x.0 == 20.0 && x.1 == "memo").unwrap();
         assert_eq!((shown.as_str(), more.as_str()), ("MT：外周", "（消されたコメント）\n↳ MT：了解\n（ここを直すのはアプリで）"));
+    }
+
+    /// 解決済みのものはセルに出さず、セルのメモで見せる。空いたセルに書いたものは、新しいコメントになる
+    #[test]
+    fn resolved_notes_are_not_overwritten() {
+        let mut p = plan();
+        let a = p.add_comment(CommentTarget::Plan, "MT", "2層の後半から");
+        p.set_resolved(&a, true);
+        let c = cells(&p).remove(0);
+        assert_eq!((c.2.as_str(), c.3.as_str()), ("", "（解決済み）MT：2層の後半から\n（ここを直すのはアプリで）"));
+        p.add_comment(CommentTarget::Plan, "D1", "南東でいい？");
+        let c = cells(&p).remove(0);
+        assert_eq!((c.2.as_str(), c.3.as_str()), ("南東でいい？", "（解決済み）MT：2層の後半から\n（ここを直すのはアプリで）"));
+        let place = || MemoPlace { event: None, name: String::new(), time: PREPULL_TIME, top: true };
+        let mut write = |was: Option<&MemoSnap>, now: &str| {
+            p.set_resolved(&a, true);
+            let edit = MemoEdit { was: was.cloned(), now: now.into(), member: None, place: place() };
+            apply_memo_edits(&mut p, vec![edit], &mut SheetEdits::default());
+            (p.open_notes(), p.comments.len())
+        };
+        assert_eq!(write(None, "3層から"), (2, 3), "新しいコメント");
+        assert_eq!(write(None, "2層の後半から"), (3, 3), "同じ文なら、未解決に戻す");
+        // 書き出したあとに解決済みになったものを、シートで直した
+        let was = MemoSnap { id: a.clone(), text: "2層の後半から".into() };
+        assert_eq!(write(Some(&was), "2層の後半から"), (2, 3));
+        assert_eq!(write(Some(&was), "4層から"), (3, 3));
     }
 
     #[test]

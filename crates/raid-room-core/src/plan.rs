@@ -291,6 +291,9 @@ pub struct Comment {
     /// 返信のとき、返信先のコメントの ID（対象は返信先と同じ）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
+    /// 解決済み（部屋のみんなで1つ）。返信ではなく、元のコメントに付ける。画面で付けられるのは、プラン全体へのコメントだけ
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolved: bool,
 }
 
 /// 返信の付いたコメントを消したあとに残す、元のコメントの本文（書いた人は空）。
@@ -507,7 +510,14 @@ impl Plan {
 
     pub fn add_comment(&mut self, target: CommentTarget, author: &str, body: &str) -> String {
         let id = self.new_id("c");
-        self.comments.push(Comment { id: id.clone(), target, author: author.to_string(), body: body.to_string(), reply_to: None });
+        self.comments.push(Comment {
+            id: id.clone(),
+            target,
+            author: author.to_string(),
+            body: body.to_string(),
+            reply_to: None,
+            resolved: false,
+        });
         id
     }
 
@@ -521,15 +531,53 @@ impl Plan {
         }
     }
 
-    /// コメントに返信する。返信先が見つからなければ None。
+    /// コメントに返信する。返信先が見つからなければ None。解決済みなら、未解決に戻す
     pub fn add_reply(&mut self, parent: &str, author: &str, body: &str) -> Option<String> {
         // 返信への返信は、元のコメントへの返信にする（1段だけ）
         let p = self.comments.iter().find(|c| c.id == parent)?;
         let root = p.reply_to.clone().unwrap_or_else(|| p.id.clone());
         let target = p.target.clone();
         let id = self.add_comment(target, author, body);
-        self.comments.last_mut().unwrap().reply_to = Some(root);
+        self.comments.last_mut().unwrap().reply_to = Some(root.clone());
+        self.set_resolved(&root, false);
         Some(id)
+    }
+
+    /// コメントの本文を直す。変わったら true。解決済みのもの（と、その返信）なら、確かめてもらえるように未解決に戻す
+    pub fn edit_comment(&mut self, id: &str, body: &str) -> bool {
+        let Some(c) = self.comments.iter_mut().find(|c| c.id == id && c.body != body) else { return false };
+        c.body = body.to_string();
+        let root = c.reply_to.clone().unwrap_or_else(|| c.id.clone());
+        self.set_resolved(&root, false);
+        true
+    }
+
+    /// 元のコメントを、解決済みにする・未解決に戻す
+    pub fn set_resolved(&mut self, id: &str, resolved: bool) {
+        if let Some(c) = self.comments.iter_mut().find(|c| c.id == id && c.reply_to.is_none()) {
+            c.resolved = resolved;
+        }
+    }
+
+    /// プラン全体へのコメントのうち、解決済みでないものの数（返信は数えない）
+    pub fn open_notes(&self) -> usize {
+        self.comments_for(&CommentTarget::Plan).filter(|c| c.reply_to.is_none() && !c.resolved).count()
+    }
+
+    /// 2人の変更を合わせたあと、解決済みにした人が見ていない返信や直しがあるコメントを、未解決に戻す。
+    /// 解決済みのまま残すのは、今の中身をすべて持つ `sides` のどれかが、解決済みにしているときだけ
+    pub fn reopen_unseen(&mut self, sides: [&Plan; 2]) {
+        let unseen = |root: &Comment| {
+            let thread: Vec<&Comment> = std::iter::once(root).chain(self.replies_to(&root.id)).collect();
+            !sides.iter().any(|side| {
+                let same = |c: &&Comment| side.comments.iter().any(|x| x.id == c.id && x.body == c.body && (c.id != root.id || x.resolved));
+                thread.iter().all(same)
+            })
+        };
+        let open: Vec<String> = self.comments.iter().filter(|c| c.resolved && unseen(c)).map(|c| c.id.clone()).collect();
+        for id in open {
+            self.set_resolved(&id, false);
+        }
     }
 
     pub fn replies_to<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Comment> {
@@ -800,6 +848,30 @@ mod tests {
         assert_eq!(p.comments.len(), 2);
         p.remove_comment(&rr);
         assert!(p.comments.is_empty());
+    }
+
+    /// 数えるのは、プラン全体への、解決済みでないコメントだけ。返信と直しで、未解決に戻る
+    #[test]
+    fn resolved_comments_reopen_on_replies_and_edits() {
+        let mut p = Plan::default();
+        p.add_comment(CommentTarget::Time(3.0), "MT", "散開");
+        let a = p.add_comment(CommentTarget::Plan, "MT", "2層の後半から");
+        let r = p.add_reply(&a, "H1", "了解").unwrap();
+        let b = p.add_comment(CommentTarget::Plan, "D1", "南東でいい？");
+        assert_eq!(p.open_notes(), 2);
+        assert!(!p.to_json().contains("resolved"), "使わなければ、保存の形は前と同じ");
+        p.set_resolved(&a, true);
+        p.set_resolved(&b, true);
+        assert_eq!(p.open_notes(), 0);
+        assert_eq!(Plan::from_json(&p.to_json()).unwrap().comments, p.comments);
+        assert!(!p.edit_comment(&a, "2層の後半から") && p.open_notes() == 0, "変わらなければ、そのまま");
+        assert!(p.edit_comment(&r, "了解です"));
+        assert_eq!(p.open_notes(), 1);
+        p.set_resolved(&a, true);
+        p.add_reply(&r, "MT", "よろしく");
+        assert_eq!(p.open_notes(), 1);
+        p.edit_comment(&b, "南西でいい？");
+        assert_eq!(p.open_notes(), 2);
     }
 
     /// ロールだけの枠・空き枠・人数を変える（docs/specs/party-slots.md）
