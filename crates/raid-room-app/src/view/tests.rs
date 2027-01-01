@@ -446,7 +446,7 @@ fn moving_an_attack_moves_the_skills_placed_for_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn new_and_duplicated_plans_start_fresh(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    view.update(cx, |v, cx| v.duplicate_plan(cx));
+    view.update(cx, |v, cx| v.duplicate_plan(&v.plan_id.clone(), cx));
     let (title, n_events, undo) = view.read_with(cx, |v, _| (v.plan.title.clone(), v.plan.events.len(), v.history.can_undo()));
     assert_eq!(title, "テスト（コピー）");
     assert_eq!(n_events, 2);
@@ -1082,44 +1082,58 @@ fn party_size_and_undecided_slots(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.plan.members.len()), 4);
 }
 
-/// HP の判定は初めは出さず、ツールバーのボタンで出す。倒れる見込みの攻撃と、攻撃のパネルの HP バー
+/// HP の判定は、何も押さなくても出る。倒れる見込みの攻撃と、攻撃のパネルの HP バー
 #[gpui_kit::test]
-fn hp_check_is_hidden_until_turned_on(cx: &mut TestAppContext) {
+fn hp_check_is_always_shown(cx: &mut TestAppContext) {
     let mut p = small_plan();
     p.members[0].max_hp = Some(200_000);
     p.members[1].max_hp = Some(100_000);
     p.events[0].max_damage = Some(150_000); // 全体攻撃: H1 は軽減なしでは倒れる
     let (window, view) = open(cx, p);
     frame(cx, window);
-    assert!(has(cx, window, "show-hp"), "HP の分かる攻撃があるので切り替えのボタンを出す");
-    assert!(!has(cx, window, "lethal"), "初めは出さない");
-    // 出さないあいだは、今までどおり「軽減が足りない攻撃」に数える
-    assert!(view.read_with(cx, |v, _| v.board.shortfalls.contains(&"e1".to_string())));
-    click(cx, window, "show-hp");
     view.read_with(cx, |v, _| {
-        assert!(v.ui.show_hp);
         assert_eq!(v.board.lethal, vec!["e1".to_string()]);
-        assert!(!v.board.shortfalls.contains(&"e1".to_string()));
+        assert!(!v.board.shortfalls.contains(&"e1".to_string()), "ドクロで出すので、軽減が足りない攻撃には数えない");
     });
-    frame(cx, window);
-    assert!(has(cx, window, "lethal"));
     click(cx, window, "lethal");
     view.read_with(cx, |v, _| assert!(matches!(&v.selection, Selection::Event(id) if id == "e1")));
     frame(cx, window);
     assert!(has(cx, window, ElementId::Name("hp-m2".into())), "攻撃のパネルに HP バー");
-    // 隠すと消える
-    click(cx, window, "show-hp");
-    frame(cx, window);
-    assert!(!has(cx, window, ElementId::Name("hp-m2".into())));
-    assert!(!has(cx, window, "lethal"));
 }
 
-/// HP の分からないプラン（手で作ったもの）では、切り替えのボタンも出さない
+/// 1行にまとまった攻撃は、代表でないほうが倒れる見込みでも、行の印になる
 #[gpui_kit::test]
-fn hp_toggle_is_absent_without_log_data(cx: &mut TestAppContext) {
-    let (window, _view) = open(cx, small_plan());
+fn a_merged_row_marks_its_most_dangerous_attack(cx: &mut TestAppContext) {
+    let mut p = small_plan();
+    p.members[0].max_hp = Some(200_000);
+    p.members[1].max_hp = Some(100_000);
+    p.events[0].max_damage = Some(10_000);
+    let mut second = p.events[0].clone();
+    second.id = "e-second".into();
+    second.time += 0.5;
+    second.max_damage = Some(150_000);
+    p.events.push(second);
+    let (_window, view) = open(cx, p);
+    view.read_with(cx, |v, _| {
+        let group: Vec<_> = v.plan.events.iter().filter(|e| e.id == "e1" || e.id == "e-second").collect();
+        let (e, s) = v.board.most_at_risk(&group).expect("危ない攻撃");
+        assert!(e.id == "e-second" && s.lethal());
+        assert!(v.board.most_at_risk(&group[..1]).is_none(), "余裕のある攻撃だけなら印はない");
+    });
+}
+
+/// HP の分からないプラン（手で作ったもの）では、HP の判定を出さず、「軽減が足りない攻撃」に数える
+#[gpui_kit::test]
+fn hp_check_is_absent_without_log_data(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Event("e1".into());
+        cx.notify();
+    });
     frame(cx, window);
-    assert!(!has(cx, window, "show-hp"));
+    assert!(!has(cx, window, "lethal"));
+    assert!(!has(cx, window, ElementId::Name("hp-m2".into())));
+    view.read_with(cx, |v, _| assert!(v.board.shortfalls.contains(&"e1".to_string())));
 }
 
 /// 「?」から、このアプリについて（版・著作権表示）が見られる
@@ -2687,7 +2701,7 @@ fn duplicating_a_plan_takes_what_was_typed(cx: &mut TestAppContext) {
     frame(cx, window);
     cx.update_window(window.into(), |_, window, cx| {
         view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("新しい名前", window, cx)));
-        view.update(cx, |v, cx| v.duplicate_plan(cx));
+        view.update(cx, |v, cx| v.duplicate_plan(&v.plan_id.clone(), cx));
     })
     .unwrap();
     view.read_with(cx, |v, _| {
@@ -2893,7 +2907,7 @@ fn leaving_a_plan_saves_the_edits_of_both_windows(cx: &mut TestAppContext) {
         let gone = v.plan_id.clone();
         v.plan.title = "ここ".into();
         v.changed(cx);
-        v.delete_plan(cx);
+        v.delete_plan(&v.plan_id.clone(), cx);
         assert!(v.plan_id == first && v.storage.load_plan(&gone).is_err());
     });
 }

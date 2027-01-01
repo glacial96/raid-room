@@ -145,7 +145,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     fixed_heads[COL_DAMAGE] = "ダメージ";
     fixed_heads[COL_MITIGATION] = "軽減";
     fixed_heads[COL_MEMO] = "メモ";
-    // 見出し: 1行目 ジョブ / 2行目 アイコン / 3行目 スキル名 / 4〜9行目（非表示）列キーと式が使う値
+    // 見出し: 1行目 ジョブ / 2行目 アイコン / 3行目 アイコンだけでは分からないものの字 / 4〜9行目（非表示）列キーと式が使う値
     // 固定列の見出しは3行を結合するので、文字は結合の左上（1行目）に書く
     let mut hdr: Vec<Vec<Value>> = vec![
         fixed_heads.iter().map(|h| cell(h, &head)).collect(),
@@ -191,7 +191,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
             let role = plan.member(id).and_then(|m| m.role());
             hdr[0].push(head_of(&member_label(plan, id), role, prev_member != id));
             hdr[1].push(cell("", &Fmt { bg: Some(role_pastel(role)), ..Default::default() }));
-            hdr[2].push(cell("メモ", &Fmt { bg: Some(role_pastel(role)), center: true, valign_bottom: true, ..Default::default() }));
+            hdr[2].push(cell("メモ", &Fmt { bg: Some(role_pastel(role)), size: Some(8), center: true, ..Default::default() }));
             hidden[0].push(cell(key, &plain));
             hidden[1..5].iter_mut().for_each(|r| r.push(number(0.0, json!({}))));
             hidden[5].push(cell(id, &plain));
@@ -200,27 +200,19 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
         let Some(c) = t.columns.iter().find(|c| c.key == *key) else { continue };
         hdr[0].push(head_of(&c.member_label, c.role, c.member_id != prev_member));
         prev_member = &c.member_id;
-        hdr[1].push(match &c.icon {
+        let mut icon = match &c.icon {
             Some(f) => formula(
                 &format!("=IMAGE(\"{ICON_BASE}{f}\")"),
                 json!({ "horizontalAlignment": "CENTER", "backgroundColor": rgb(role_pastel(c.role)) }),
             ),
             None => cell("", &Fmt { bg: Some(role_pastel(c.role)), ..Default::default() }),
-        });
-        hdr[2].push(cell(
-            &c.skill_name,
-            &Fmt {
-                bg: Some(role_pastel(c.role)),
-                size: Some(9),
-                vertical_text: true,
-                center: true,
-                valign_bottom: true,
-                ..Default::default()
-            },
-        ));
-        if c.targeted() {
-            hdr[2].last_mut().expect("今足した")["note"] = json!("チェックの代わりに、対象のジョブを選んでください。");
-        }
+        };
+        // 名前は、アイコンにマウスを乗せると出る
+        let how = if c.targeted() { "\n対象のジョブを選びます" } else { "" };
+        icon["note"] = json!(format!("{}{how}", c.skill_name));
+        hdr[1].push(icon);
+        let caption = Fmt { bg: Some(role_pastel(c.role)), size: Some(8), center: true, wrap: true, ..Default::default() };
+        hdr[2].push(cell(&c.caption, &caption));
         hidden[0].push(cell(&c.key, &plain));
         hidden[1].push(number(c.duration as f64, json!({})));
         hidden[2].push(number(c.physical as f64, json!({})));
@@ -525,8 +517,10 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     reqs.push(col_width(sheet, COL_MITIGATION, COL_MITIGATION + 1, 52));
     reqs.push(col_width(sheet, COL_MEMO, COL_MEMO + 1, 210));
     reqs.push(col_width(sheet, add, n_cols, 100));
-    reqs.push(row_height(sheet, 1, 2, 28));
-    reqs.push(row_height(sheet, 2, 3, 150));
+    reqs.push(row_height(sheet, 1, 2, 32));
+    // アイコンのないスキルは名前を書くので、折り返して読める高さに
+    let named = t.columns.iter().any(|c| c.caption == c.skill_name);
+    reqs.push(row_height(sheet, 2, 3, if named { 90 } else { 20 }));
     reqs.push(hide(sheet, "COLUMNS", COL_ID, COL_TIME_WAS + 1));
     reqs.push(hide(sheet, "ROWS", KEY_ROW, HEADER_ROWS));
     // アプリが管理する部分は、編集時に警告を出す

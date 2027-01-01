@@ -68,6 +68,9 @@ pub struct Skill {
     /// ゲーム内アイコンID
     #[serde(default)]
     pub icon: Option<u32>,
+    /// 同じアイコンのスキルを見分ける短い字（リミットブレイクの「LB1」など）。アイコンだけを並べるところで添える
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     pub recast: f32,
     /// 条件を満たすと短くなるリキャストの最短（例: テンペラコートはバリアを使い切ると60秒短縮）。
     /// リキャストの判定はこれを基準にする（短縮できる前提で計画できるように）
