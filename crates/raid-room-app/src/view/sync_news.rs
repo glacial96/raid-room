@@ -1,4 +1,4 @@
-//! 同期で変わったものの一覧（「部屋の同期」のパネル。docs/specs/sheet-sync.md の 5.13）。
+//! 同期で変わったものの一覧（「同期の知らせ」の欄。docs/specs/sheet-sync.md の 5.13）。
 //!
 //! 同期の前後を比べた結果（[`raid_room_sheets::Change`]）を、軽減表・日程・メンバーごとに並べる。
 //! 自分に関わるものを先に出し、多いときは畳む。
@@ -36,6 +36,11 @@ pub(super) struct News {
 }
 
 impl News {
+    /// 今の知らせも、前の知らせもない
+    pub(super) fn is_empty(&self) -> bool {
+        self.changes.is_empty() && self.past.is_empty() && self.past_warnings.is_empty()
+    }
+
     /// 次の同期を始める。知らせることがあったものだけを「前の同期の知らせ」に移す
     pub(super) fn shelve(&mut self, warnings: Vec<String>) {
         if !self.changes.is_empty() || !warnings.is_empty() {

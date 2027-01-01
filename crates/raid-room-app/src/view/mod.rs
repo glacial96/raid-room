@@ -50,6 +50,7 @@ mod room;
 mod schedule;
 mod schedule_edit;
 mod schedule_history;
+mod sheet_watch;
 mod sheets;
 mod side;
 mod side_comments;
@@ -492,6 +493,7 @@ impl PlannerView {
         if !this.offline {
             this.load_icons(cx);
             this.check_update(cx);
+            this.watch_sheet(window, cx);
         }
         this
     }

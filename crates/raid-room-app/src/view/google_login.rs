@@ -229,6 +229,9 @@ impl PlannerView {
                 }
                 msg
             }
+            raid_room_sheets::Error::Http(_) => {
+                "同期できませんでした。インターネットの接続を確かめて、もう一度押してください".into()
+            }
             e => e.to_string(),
         }
     }

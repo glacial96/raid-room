@@ -182,3 +182,79 @@ fn the_list_continues_after_choosing(cx: &mut TestAppContext) {
         assert_eq!(texts, ["追加 先 3:20", "追加 続き 3:20"]);
     });
 }
+
+/// 矢印は同期、ベルは知らせ。点と件数は別々に付き、隠れ合わない
+#[gpui_kit::test]
+fn the_arrow_syncs_and_the_bell_tells(cx: &mut TestAppContext) {
+    use super::sheets::{Bell, SheetConfirm};
+    let (window, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        in_room(v);
+        let plan = v.plan.clone();
+        let days = v.room.schedule.clone();
+        finish_sync(v, &plan, Some(&plan), &plan, &days, cx);
+        v.room.synced_schedule = Some(v.room.schedule.clone());
+        v.room.people = v.room.members().to_vec();
+        cx.notify();
+    });
+    frame(cx, window);
+    assert!(!has(cx, window, "sync-waiting") && !has(cx, window, "bell-mark"));
+    // 知らせも、自分の変更もある
+    view.update(cx, |v, cx| {
+        let sent = v.plan.clone();
+        let mut there = sent.clone().with_id_salt("s");
+        there.add_placement("m1", "rampart", 100.0);
+        let days = v.room.schedule.clone();
+        finish_sync(v, &sent, Some(&sent), &there, &days, cx);
+        v.plan.title = "自分の直し".into();
+        v.changed(cx);
+        assert_eq!(v.sheets.bell(), Some(Bell::Count(1)));
+    });
+    frame(cx, window);
+    assert!(has(cx, window, "sync-waiting") && has(cx, window, "bell-mark"));
+    // ベルは開いて閉じるだけ。点は残る
+    for open in [true, false] {
+        click(cx, window, "room-bell");
+        frame(cx, window);
+        assert!(view.read_with(cx, |v, _| (v.selection == Selection::Sheets) == open && v.sheets.busy.is_none()));
+        assert!(has(cx, window, "sync-waiting") && !has(cx, window, "bell-mark"));
+    }
+    // 同期できなかった
+    view.update(cx, |v, cx| {
+        let e = raid_room_sheets::Error::Http("切れた".into());
+        v.sheets.start_sync();
+        v.sheet_failed("sheet", &e);
+        v.tell_sheet_result(false);
+        assert!(v.status.contains("同期できませんでした") && v.sheets.bell() == Some(Bell::Alert), "{}", v.status);
+        // やり直して済めば、消える
+        v.sheets.start_sync();
+        assert!(v.sheets.bell().is_none());
+        // 選ぶものがあるあいだは、欄を閉じても残る
+        v.sheets.confirm = Some(SheetConfirm::Conflicts { key: "k".into(), title: String::new(), conflicts: Vec::new() });
+        v.tell_sheet_result(false);
+        assert!(v.selection == Selection::Sheets && v.sheets.bell() == Some(Bell::Alert));
+        cx.notify();
+    });
+    click(cx, window, "room-bell");
+    frame(cx, window);
+    assert!(has(cx, window, "bell-mark"));
+}
+
+/// シート側の確かめは、自分のまだ同期していない直しでなく、前に同期したときのものと比べる
+#[gpui_kit::test]
+fn the_sheet_is_compared_with_the_last_sync(cx: &mut TestAppContext) {
+    let (_, view) = open(cx, small_plan());
+    view.update(cx, |v, cx| {
+        assert!(v.room_as_synced().is_none(), "部屋にいない");
+        in_room(v);
+        assert!(v.room_as_synced().is_none(), "まだ同期していない");
+        let synced = v.plan.clone();
+        let days = v.room.schedule.clone();
+        finish_sync(v, &synced, Some(&synced), &synced, &days, cx);
+        v.plan.title = "自分の直し".into();
+        v.changed(cx);
+        let seen = v.room_as_synced().unwrap();
+        assert_eq!(seen.plans.len(), 1);
+        assert_eq!(seen.plans[0].1.to_json(), synced.to_json());
+    });
+}

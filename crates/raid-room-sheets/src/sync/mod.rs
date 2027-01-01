@@ -21,6 +21,7 @@ mod lost_tests;
 #[cfg(test)]
 mod notice_tests;
 mod paint;
+mod peek;
 #[cfg(test)]
 mod people_tests;
 #[cfg(test)]
@@ -65,6 +66,7 @@ use align::{Shape, Tab, open_tab};
 use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs, sort_plan_tabs};
 use leftover::{Names, tell_moved, typed_over, unread_columns};
 use paint::{Paint, Paints};
+pub use peek::{RoomSeen, room_has_news};
 use request::*;
 pub use room::{RoomPlan, RoomReport, RoomRequest, RoomStop, TakenPlan, sync_room};
 use schedule_tab::schedule_tab_requests;

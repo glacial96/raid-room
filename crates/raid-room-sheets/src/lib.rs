@@ -30,8 +30,8 @@ pub use merge::{Choice, Conflict};
 pub use rebase::{rebase_people, rebase_plan, rebase_schedule};
 pub use step::{Theirs, apply_step};
 pub use sync::{
-    PlanChoice, RoomPlan, RoomReport, RoomRequest, RoomStop, SyncOutcome, SyncReport, SyncRequest, TakenPlan, list_plans, preview, sync,
-    sync_room,
+    PlanChoice, RoomPlan, RoomReport, RoomRequest, RoomSeen, RoomStop, SyncOutcome, SyncReport, SyncRequest, TakenPlan, list_plans,
+    preview, room_has_news, sync, sync_room,
 };
 
 #[derive(Debug, thiserror::Error)]

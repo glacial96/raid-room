@@ -72,6 +72,20 @@ impl Pc {
         Ok(r)
     }
 
+    /// 同期しなくても、シート側の新しいものに気づくか
+    fn news(&self, s: &FakeSheets) -> bool {
+        let seen = RoomSeen {
+            title: "火曜固定".into(),
+            plans: self.plans.iter().map(|p| (p.3.clone(), p.2.clone().unwrap())).collect(),
+            removed: self.removed.iter().map(|r| r.0.clone()).collect(),
+            schedule: self.schedule_base.clone().unwrap(),
+            people: self.people_base.clone(),
+            id_salt: self.name.into(),
+            today: "2026-12-24".into(),
+        };
+        run(room_has_news(&s.sheets(), &SkillLibrary::bundled(), &seen)).unwrap()
+    }
+
     pub(super) fn ok(&mut self, s: &FakeSheets) -> RoomReport {
         let r = self.sync(s);
         assert!(r.stop.is_none(), "{r:?}");
@@ -140,6 +154,63 @@ fn everything_in_the_room_arrives_at_once_and_then_stays_quiet() {
         assert!(r.plans.is_empty() && r.gone.is_empty(), "{r:?}");
     }
     assert_eq!(s.batches().len(), n);
+}
+
+/// 同期する前に、シート側に新しいものがあると分かる。自分の直しと、自分の同期が書いたものは数えず、シートにも書かない
+#[test]
+fn news_on_the_sheet_is_noticed_without_syncing() {
+    let (s, mut a, mut b) = start();
+    a.ok(&s);
+    b.ok(&s);
+    assert!(!a.news(&s) && !b.news(&s));
+    // まだ同期していない自分の直し
+    a.plan("p2").add_placement("m1", "rampart", 30.0);
+    a.schedule.add("2027-01-15", "21:00", "", "a");
+    assert!(!a.news(&s));
+    a.ok(&s);
+    assert!(!a.news(&s) && b.news(&s));
+    b.ok(&s);
+    assert!(!b.news(&s));
+    let n = s.batches().len();
+    // ブラウザで、軽減表・日程・メンバー・部屋の名前を直す
+    let edits: [fn(&mut super::fake::Book); 4] = [
+        |book| {
+            let t = book.tab("1層");
+            let r = t.cells.iter().position(|r| r.get(COL_NAME).is_some_and(|v| v == "全体攻撃")).unwrap();
+            t.put(r, COL_NAME, json!("ブラウザで直した"));
+        },
+        |book| {
+            let t = book.tab("日程");
+            let (r, c) = find_cell(t, "21:00");
+            t.put(r, c, json!("22:00"));
+        },
+        |book| book.tab("メンバー").put(1, crate::roster::R_NAME, json!("H1")),
+        |book| book.title = "木曜固定".into(),
+    ];
+    for (i, edit) in edits.into_iter().enumerate() {
+        let was = s.book();
+        s.edit(edit);
+        assert!(a.news(&s), "{i}番目の直し");
+        s.edit(|book| *book = was);
+        assert!(!a.news(&s));
+    }
+    assert_eq!(s.batches().len(), n, "シートには書かない");
+    // 軽減表を消した・並べ替えた
+    b.order = Some(vec!["p2".into(), "p1".into()]);
+    b.ok(&s);
+    assert!(a.news(&s));
+    a.plans.reverse();
+    assert!(!a.news(&s));
+    let gone = a.plans.remove(0);
+    a.removed.push((gone.3, gone.2.unwrap()));
+    assert!(!a.news(&s), "自分で消した、まだ同期していないもの");
+    a.ok(&s);
+    assert!(!a.news(&s) && b.news(&s));
+}
+
+fn find_cell(t: &super::fake::Tab, text: &str) -> (usize, usize) {
+    let at = |(r, row): (usize, &Vec<Value>)| row.iter().position(|v| v == text).map(|c| (r, c));
+    t.cells.iter().enumerate().find_map(at).unwrap()
 }
 
 /// 別々の軽減表と日程を直しても、1回の同期で全部伝わる。直したものだけが書かれる
