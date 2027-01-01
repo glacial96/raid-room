@@ -42,6 +42,7 @@ mod unsort_tests;
 
 use std::collections::HashMap;
 
+use raid_room_core::schedule::day_label;
 use raid_room_core::{Plan, Schedule, SkillBook, SkillLibrary, people_renames};
 use serde_json::{Value, json};
 
@@ -1028,7 +1029,8 @@ fn view_mark_requests(existing: Option<&Value>, id: i64, plan_id: &str, kind: Vi
 /// 出欠はメンバーの名前で結んでいるので、名前が変わった人（`renames` は、シートの前の名前から）は、
 /// 3者とも新しい名前にそろえてから合わせる。
 /// 前の同期のあとにシートに読めない出欠が書かれたところ（`unread`）は、アプリで答えていても、まだ答えていないことにする
-/// （来られないと書いた人が、参加になってしまわないように。そのあとアプリで答え直せば、それが入る）
+/// （来られないと書いた人が、参加になってしまわないように。そのあとアプリで答え直せば、それが入る）。
+/// ほかの人がもう同期して知らせたあとなら、字を見てから答えたのかを見分けられないので、アプリの答えにする
 fn sync_schedule(
     (mut remote, unread): (Schedule, &[(String, String)]),
     renames: &[(String, String)],
@@ -1049,11 +1051,12 @@ fn sync_schedule(
             for (id, name) in unread {
                 let name = renames.iter().find(|r| r.0 == *name).map_or(name, |r| &r.1);
                 let was = base.get(id).and_then(|s| s.replies.get(name));
+                let day = remote.get(id).map(|s| day_label(&s.date)).unwrap_or_default();
                 if let Some(mine) = local.get_mut(id).and_then(|s| s.replies.remove(name))
                     && was != Some(&mine)
                 {
                     let text =
-                        format!("{name} の出欠は、シートに書かれたものがあるので、アプリの「{}」は入れていません", reply_text(&mine));
+                        format!("{day} {name} の出欠は、シートに書かれたものがあるので、アプリの「{}」は入れていません", reply_text(&mine));
                     notes.push(Notice::tab(IN_SCHEDULE, text));
                 }
             }

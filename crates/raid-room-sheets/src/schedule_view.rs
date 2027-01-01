@@ -42,6 +42,10 @@ pub struct SessionSnap {
     /// メンバーの名前 → 書いた値（「○」「△ 遅れる」）
     #[serde(rename = "a", default)]
     pub replies: BTreeMap<String, String>,
+    /// メンバーの名前 → 残してある読めない出欠。次の同期で、新しく書かれたものと見分ける。
+    /// `replies` に混ぜると、この欄を知らない前の版が「変わっていない」と読み、字を消してしまう
+    #[serde(rename = "u", default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unread: BTreeMap<String, String>,
 }
 
 /// 答えのセルの値（「○」「△ 遅れます」）
@@ -75,19 +79,21 @@ pub fn columns(schedule: &Schedule, members: &[String]) -> Vec<String> {
     out
 }
 
-/// 練習日の「書き出したときの値」。残してある読めない出欠（`kept`）も入れて、次の同期で、新しく書かれたものと見分ける
+/// 練習日の「書き出したときの値」。`kept` は残してある読めない出欠
 pub fn snapshot(s: &raid_room_core::Session, kept: &[Kept]) -> String {
-    let mut snap = SessionSnap {
+    let snap = SessionSnap {
         date: s.date.clone(),
         start: s.start.clone(),
         end: s.end.clone(),
         memo: s.memo.clone(),
         replies: s.replies.iter().map(|(k, r)| (k.clone(), reply_text(r))).collect(),
+        unread: kept
+            .iter()
+            .filter_map(unread_reply)
+            .filter(|(_, id, ..)| *id == s.id)
+            .map(|(_, _, name, value)| (name.to_string(), value.to_string()))
+            .collect(),
     };
-    snap.replies.extend(kept.iter().filter_map(|k| match unread_reply(k)? {
-        (_, id, name, value) if id == s.id => Some((name.to_string(), value.to_string())),
-        _ => None,
-    }));
     serde_json::to_string(&snap).unwrap_or_default()
 }
 
@@ -389,11 +395,10 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
         for (col, name) in &member_cols {
             let now = get(row, *col);
             let was = snap.replies.get(name).cloned().unwrap_or_default();
-            let read = parse_reply(&now);
-            if now == was && read.is_some() {
+            if now == was {
                 continue;
             }
-            match read {
+            match parse_reply(&now) {
                 Some(r) => {
                     if s.replies.get(name) != r.as_ref() {
                         match r {
@@ -406,7 +411,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                 None => {
                     // 前の答えは書き換えられて、もうない。残すと、来られない人がいても全員そろう日に見える
                     changed |= s.replies.remove(name).is_some();
-                    if now != was {
+                    if snap.unread.get(name) != Some(&now) {
                         out.new_unread.push((id.clone(), name.clone()));
                     }
                     out.kept.push(keep_cell(ri, &id, name, now, UNREAD_REPLY));

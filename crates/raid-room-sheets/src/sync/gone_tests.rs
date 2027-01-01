@@ -515,6 +515,10 @@ fn unreadable_text_wins_over_an_unsynced_app_answer() {
         let all = told(&a.sync(&s));
         assert!(all.contains("「むり」が読めないので、まだ答えていない") && all.contains("アプリの「△」は入れていません"), "{all}");
         assert!(!all.contains("消されました"), "{all}");
+        // 答えの控えに混ぜると、前の版のアプリが「変わっていない」と読んで、字を消してしまう
+        let snap = s.book().tab("日程").cells[1][S_SNAP].as_str().unwrap().to_string();
+        let snap: crate::schedule_view::SessionSnap = serde_json::from_str(&snap).unwrap();
+        assert!(snap.replies.is_empty() && snap.unread[new] == "むり", "{snap:?}");
         assert!(a.schedule.get(&id).unwrap().replies.is_empty());
         assert_eq!(count(&s, "日程", "むり"), 1);
         a.schedule.set_reply(&id, new, Some(Attend::No));
