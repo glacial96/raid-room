@@ -20,11 +20,14 @@ pub struct RoomSeen {
 /// 今同期したら、手元に届くものがあるか。
 ///
 /// 手元の直しには関わらないように、控えを「アプリの今」として同期の中身を組み立て、控えと違うものが出てくるかを見る。
-/// 自分の同期が書いたものは控えと同じなので、数えない
+/// 自分の同期が書いたものは控えと同じなので、数えない。
+/// 読めたのに、この版では扱えないもの（新しい版・新しいパッチ）があれば true。同期を押せば、理由が出る
 pub async fn room_has_news(sheets: &Sheets, skills: &SkillLibrary, seen: &RoomSeen) -> Result<bool, Error> {
     let f = fetch(sheets).await?;
-    check_schema(&f)?;
-    has_news(&f, skills, seen)
+    match check_schema(&f).and_then(|_| has_news(&f, skills, seen)) {
+        Err(Error::Format(_)) => Ok(true),
+        found => found,
+    }
 }
 
 fn has_news(f: &Fetched, skills: &SkillLibrary, seen: &RoomSeen) -> Result<bool, Error> {

@@ -66,8 +66,8 @@ impl PlannerView {
         if self.sheets.busy.is_some() || !self.sheets.watch.due(now, if active { ACTIVE } else { AWAY }) {
             return;
         }
-        let Some(seen) = self.room_as_synced() else { return };
         let Ok(auth) = self.google_auth().and_then(|g| g.token_source()) else { return };
+        let Some(seen) = self.room_as_synced() else { return };
         let turn = self.sheets.watch.begin(now);
         let sheets = raid_room_sheets::Sheets::new(self.room_id.clone(), auth, platform::http());
         let skills = self.skills.clone();

@@ -194,6 +194,15 @@ fn news_on_the_sheet_is_noticed_without_syncing() {
         s.edit(|book| *book = was);
         assert!(!a.news(&s));
     }
+    // 新しい版のアプリが書いたシートも、そろっているようには見せない
+    let was = s.book();
+    s.edit(|book| {
+        let t = book.tab("_meta");
+        let (r, _) = find_cell(t, "schema");
+        t.put(r, 1, json!("999"));
+    });
+    assert!(a.news(&s));
+    s.edit(|book| *book = was);
     assert_eq!(s.batches().len(), n, "シートには書かない");
     // 軽減表を消した・並べ替えた
     b.order = Some(vec!["p2".into(), "p1".into()]);
