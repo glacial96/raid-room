@@ -277,7 +277,7 @@ fn resolved_notes_fold_and_come_back(cx: &mut TestAppContext) {
     let e = view.update(cx, |v, cx| {
         let e = v.plan.events[0].id.clone();
         let c = v.plan.add_comment(CommentTarget::Event(e.clone()), "MT", "散開");
-        v.app.selection = Selection::Event(e);
+        v.selection = Selection::Event(e);
         cx.notify();
         c
     });
