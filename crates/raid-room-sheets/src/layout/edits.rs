@@ -230,7 +230,7 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
     let restored = unsort(grid, &lines, &Columns { at: &at, free: &beside, written: &written, odd: &odd })?;
     let grid = match &restored {
         Some(x) => {
-            out.warnings.push(unsorted_notice(plan, grid, &lines, (&cols, &memo_cols), &x.unclear));
+            out.warnings.push(unsorted_notice(plan, book, &lines, (&cols, &memo_cols), &x.unclear));
             out.unsorted.insert(IN_MITIGATION, x.unsorted.clone());
             &x.grid
         }

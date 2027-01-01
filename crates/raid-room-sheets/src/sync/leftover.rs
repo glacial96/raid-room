@@ -2,8 +2,8 @@
 //!
 //! 残せるものは場所を変えて残し、残す場所のないもの（なくなった列）は中身を知らせる。通信はしない。
 
-use raid_room_core::schedule::day_label;
 use raid_room_core::{Plan, Schedule, Session, format_time};
+use raid_room_core::{SkillBook, schedule::day_label};
 use serde_json::Value;
 
 use super::ViewKind;
@@ -11,7 +11,7 @@ use super::align::{Shape, Tab, Typed};
 use crate::canon::Canon;
 use crate::layout::{
     COL_DAMAGE, COL_MITIGATION, COL_TAG, COL_TYPE, COL_TYPE_ICON, FIXED_KEYS, Grid, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE,
-    KEY_ROW, Kept, Notice, VISIBLE_HEADER_ROWS, a1_col, cell_str, memo_owner,
+    KEY_ROW, Kept, Notice, a1_col, cell_str, memo_owner,
 };
 use crate::schedule_view::{S_COUNT, S_MEMO, S_WEEKDAY, SCHEDULE_HEADERS, reply_text};
 
@@ -25,15 +25,14 @@ pub(super) struct Names<'a> {
     plan: Option<&'a Plan>,
     days: Schedule,
     people: Vec<crate::canon::Person>,
-    /// 軽減表の今の中身（見出しからスキルの名前を読む）
-    grid: &'a Grid,
+    book: &'a SkillBook,
     /// 名前の変わった人（前の名前, 今の名前）
     renames: &'a [(String, String)],
 }
 
 impl<'a> Names<'a> {
-    pub(super) fn new(plan: Option<&'a Plan>, canon: &Canon, grid: &'a Grid, renames: &'a [(String, String)]) -> Self {
-        Self { plan, days: canon.read_schedule(&mut Vec::new()), people: canon.read_people(), grid, renames }
+    pub(super) fn new(plan: Option<&'a Plan>, canon: &Canon, book: &'a SkillBook, renames: &'a [(String, String)]) -> Self {
+        Self { plan, days: canon.read_schedule(&mut Vec::new()), people: canon.read_people(), book, renames }
     }
 
     /// 行（「1:05「全体攻撃」」「1/8（金）」）。時間はシートの見え方と同じに、秒まで
@@ -56,9 +55,8 @@ impl<'a> Names<'a> {
         if let Some(Some(m)) = memo_owner(key) {
             return format!("{} のメモ", name(m));
         }
-        let Some((member, _)) = key.split_once('|') else { return key.to_string() };
-        let at = self.grid.get(KEY_ROW).and_then(|r| r.iter().position(|v| cell_str(v) == key));
-        let skill = at.and_then(|c| self.grid[VISIBLE_HEADER_ROWS - 1].get(c)).map(cell_str).unwrap_or_default();
+        let Some((member, skill)) = key.split_once('|') else { return key.to_string() };
+        let skill = self.book.get(skill).map_or(skill, |s| &s.name);
         format!("{} {skill}", name(member))
     }
 

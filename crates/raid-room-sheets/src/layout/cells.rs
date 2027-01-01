@@ -57,7 +57,7 @@ pub(super) fn read_cell(plan: &Plan, col: &ReadCol, v: Option<&serde_json::Value
 /// 見えていた攻撃ごとに並べる
 pub(super) fn unsorted_notice(
     plan: &Plan,
-    grid: &Grid,
+    book: &SkillBook,
     lines: &[Line],
     (cols, memo_cols): (&[ReadCol], &[MemoCol]),
     unclear: &[(usize, usize)],
@@ -79,7 +79,7 @@ pub(super) fn unsorted_notice(
                 format!("{}メモ「{}」", of.map(|m| format!("{}の", m.name)).unwrap_or_default(), now[*k])
             }
             Some(Some(c)) => {
-                let skill = grid.get(VISIBLE_HEADER_ROWS - 1).and_then(|x| x.get(c.index)).map(cell_str).unwrap_or_default();
+                let skill = book.get(&c.skill).map_or(c.skill.as_str(), |s| &s.name);
                 let target = lines[*r].now[*k].strip_prefix("on ").and_then(|t| plan.member(t)).map(|m| format!("→{}", m.name));
                 let off = if lines[*r].now[*k].is_empty() { "（外した）" } else { "" };
                 format!("{} {skill}{}{off}", plan.member(&c.member).map_or("", |m| &m.name), target.unwrap_or_default())
