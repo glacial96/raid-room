@@ -315,3 +315,31 @@ fn unanswered_members_are_shown_on_every_coming_day(cx: &mut TestAppContext) {
     let shown = [&past[0], &past[1], &ids[0], &ids[1], &ids[2]].map(|id| has(cx, window, format!("unanswered-{id}")));
     assert_eq!(shown, [false, true, true, false, true]);
 }
+
+/// 左の列の人数は、1週間以内の練習日に、まだ答えていない日がある人だけ。助っ人は、表でも左の列でも数えない
+#[gpui_kit::test]
+fn the_sidebar_counts_people_who_have_not_answered_within_a_week(cx: &mut TestAppContext) {
+    let (window, view, ids) = days(cx, 10);
+    let reply = |cx: &mut TestAppContext, rows: std::ops::Range<usize>, name: &'static str| {
+        view.update(cx, |v, cx| {
+            v.edit_schedule(cx, |s, _| ids[rows].iter().for_each(|id| s.set_reply(id, name, Some(Attend::Yes))));
+        });
+        frame(cx, window);
+    };
+    let waiting = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.waiting_soon().map(|w| w.0));
+    view.update(cx, |v, _| {
+        let person = |n: &str| raid_room_core::Person { id: n.into(), name: n.into(), ..Default::default() };
+        v.room.set_members(["MT", "ST"].map(person).into());
+    });
+    reply(cx, 0..1, "助っ人");
+    assert_eq!(waiting(cx), Some(2));
+    assert!(has(cx, window, "schedule-waiting"));
+    // 明日から6日分で、今日からの7日間が埋まる
+    reply(cx, 0..6, "MT");
+    assert_eq!(waiting(cx), Some(1));
+    reply(cx, 0..6, "ST");
+    assert_eq!(waiting(cx), None);
+    assert!(!has(cx, window, "schedule-waiting"));
+    // 表の印は、先の日にも出る
+    assert!(!has(cx, window, format!("unanswered-{}", ids[0])) && has(cx, window, format!("unanswered-{}", ids[9])));
+}

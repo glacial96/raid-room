@@ -412,7 +412,7 @@ impl PlannerView {
     /// 日程の画面
     pub(super) fn render_schedule(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let today = platform::today();
-        let members = self.schedule_members();
+        let (members, asked) = (self.schedule_members(), self.asked_members());
         let sessions = &self.room.schedule.sessions;
         let next_id = self.room.schedule.next(&today).map(|s| s.id.clone());
         let hidden_past = if self.days.show_past { 0 } else { self.room.schedule.folded(&today) };
@@ -467,7 +467,7 @@ impl PlannerView {
             week = Some(this_week);
             list = list.child(self.render_session_row(
                 s,
-                &members,
+                (&members, &asked),
                 (next_id.as_deref() == Some(s.id.as_str()), s.date < today),
                 picked.as_ref().filter(|p| p.rows.contains(&row)).map(|p| p.at_row(row)),
                 cx,
@@ -505,17 +505,17 @@ impl PlannerView {
         (!self.room.schedule.sessions.is_empty()).then_some(repeat)
     }
 
-    /// 練習日の1行。`picked` は、まとめて選んでいる出欠の列
+    /// 練習日の1行。`asked` は出欠を答えてもらう人、`picked` は、まとめて選んでいる出欠の列
     fn render_session_row(
         &self,
         s: &Session,
-        members: &[String],
+        (members, asked): (&[String], &[String]),
         (is_next, is_past): (bool, bool),
         picked: Option<Picked>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let selected = self.selection == Selection::Session(s.id.clone());
-        let unanswered: Vec<String> = s.unanswered(members).into_iter().cloned().collect();
+        let unanswered: Vec<String> = s.unanswered(asked).into_iter().cloned().collect();
         let group = SharedString::from(format!("row-{}", s.id));
         let mut row = div()
             .id(SharedString::from(format!("session-{}", s.id)))
@@ -547,6 +547,7 @@ impl PlannerView {
         }
         // ○ の人数と、今日からの練習日なら答えていない人
         let yes = s.count(Attend::Yes);
+        let all_yes = !asked.is_empty() && asked.iter().all(|m| s.replies.get(m).is_some_and(|r| r.status == Attend::Yes));
         let waiting_tip: SharedString = format!("まだ答えていない人: {}", unanswered.join("、")).into();
         let del = s.id.clone();
         row.child(
@@ -563,7 +564,7 @@ impl PlannerView {
                         .w(px(30.0))
                         .flex_none()
                         .text_right()
-                        .text_color(if yes >= members.len() && !members.is_empty() { good() } else { text_dim() })
+                        .text_color(if all_yes { good() } else { text_dim() })
                         .child(format!("{yes}人")),
                 )
                 .when(!is_past && !unanswered.is_empty(), |d| {
