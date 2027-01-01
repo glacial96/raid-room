@@ -413,7 +413,8 @@ impl PlannerView {
                 let menu = Menu { view: view.clone(), popover: cx.entity() };
                 let actions = plans::plan_actions(&menu, &id, has_room, has_room && !private, confirm);
                 let title = plans::title_field(view.clone(), &title_input);
-                div().flex().flex_col().gap_1().p_1().w(px(220.0)).child(title).child(actions)
+                // 今見ている行の太字を、メニューに引き継がない
+                div().flex().flex_col().gap_1().p_1().w(px(220.0)).font_weight(FontWeight::NORMAL).child(title).child(actions)
             });
         // 開いているあいだは、マウスが外れても消さない（メニューも一緒に消えるため）
         let back = if current { frame().blend(accent().opacity(0.18)) } else { surface_hover() };
