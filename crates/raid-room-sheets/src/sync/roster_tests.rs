@@ -609,9 +609,7 @@ fn old_memo_groups_take_in_the_heal_spells() {
         let t = b.tab("1組");
         // 前の版には、回復魔法の列がない
         let g = *t.groups.iter().find(|g| t.cells[KEY_ROW][g.1 - 1] == note_key("m1")).unwrap();
-        for c in g.0..g.1 - 1 {
-            t.cells[KEY_ROW][c] = json!("");
-        }
+        t.cells[KEY_ROW][g.0..g.1 - 1].fill(json!(""));
         t.groups.iter_mut().filter(|x| x.1 == g.1).for_each(|x| x.0 = g.1 - 1);
     });
     a.plan("p1").add_event("足す攻撃", 90.0, DamageType::Magic);
