@@ -555,11 +555,14 @@ impl PlannerView {
                 .flex_none()
                 .flex()
                 .items_center()
-                .justify_center()
                 .gap_1()
                 .text_xs()
+                // 印のない日も人数の位置をそろえる（縦に見比べるため）
                 .child(
                     div()
+                        .w(px(30.0))
+                        .flex_none()
+                        .text_right()
                         .text_color(if yes >= members.len() && !members.is_empty() { good() } else { text_dim() })
                         .child(format!("{yes}人")),
                 )
