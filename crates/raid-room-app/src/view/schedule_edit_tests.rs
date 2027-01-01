@@ -299,3 +299,19 @@ fn two_sessions_cannot_share_a_date_and_start(cx: &mut TestAppContext) {
     click(cx, window, "time-21:00");
     assert_eq!(shown(cx), two);
 }
+
+/// まだ答えていない人の数は、次の練習日だけでなく、今日からの練習日すべてに出す。全員答えた日と過ぎた日には出さない
+#[gpui_kit::test]
+fn unanswered_members_are_shown_on_every_coming_day(cx: &mut TestAppContext) {
+    let (window, view, ids) = days(cx, 3);
+    let past = view.update(cx, |v, cx| {
+        let day = |n| add_days(&crate::platform::today(), n).unwrap();
+        v.add_sessions(&[day(-1), day(0)].into(), "21:00", "", cx);
+        let members = v.schedule_members();
+        v.edit_schedule(cx, |s, _| members.iter().for_each(|m| s.set_reply(&ids[1], m, Some(Attend::No))));
+        v.room.schedule.sessions.iter().take(2).map(|s| s.id.clone()).collect::<Vec<_>>()
+    });
+    frame(cx, window);
+    let shown = [&past[0], &past[1], &ids[0], &ids[1], &ids[2]].map(|id| has(cx, window, format!("unanswered-{id}")));
+    assert_eq!(shown, [false, true, true, false, true]);
+}

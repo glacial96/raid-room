@@ -545,7 +545,7 @@ impl PlannerView {
         for (i, m) in members.iter().enumerate() {
             row = row.child(self.render_reply(s, m, i, is_past, picked.as_ref(), cx));
         }
-        // ○ の人数と、次の練習日なら答えていない人
+        // ○ の人数と、今日からの練習日なら答えていない人
         let yes = s.count(Attend::Yes);
         let waiting_tip: SharedString = format!("まだ答えていない人: {}", unanswered.join("、")).into();
         let del = s.id.clone();
@@ -563,10 +563,11 @@ impl PlannerView {
                         .text_color(if yes >= members.len() && !members.is_empty() { good() } else { text_dim() })
                         .child(format!("{yes}人")),
                 )
-                .when(is_next && !unanswered.is_empty(), |d| {
+                .when(!is_past && !unanswered.is_empty(), |d| {
                     d.child(
                         div()
                             .id(SharedString::from(format!("unanswered-{}", s.id)))
+                            .test_support()
                             .flex()
                             .items_center()
                             .text_color(warn())
