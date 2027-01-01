@@ -3110,3 +3110,24 @@ fn a_huge_time_is_drawn(cx: &mut TestAppContext) {
     });
     frame(cx, window);
 }
+
+/// 列の見出しの名前は、どの列にも入るときだけそろって出す。1つでも入らなければ、どの列もアイコンだけ。列の幅は変えない
+#[gpui_kit::test]
+fn job_names_in_the_heads_are_all_or_nothing(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members.push(Member::with_job("m3", "", "GNB"));
+    plan.label_members();
+    let (window, view) = open(cx, plan);
+    let named = |cx: &mut TestAppContext| {
+        frame(cx, window);
+        view.read_with(cx, |v, _| (v.table().named_heads(), v.table().members_width()))
+    };
+    view.update(cx, |v, _| (v.ui.icon_only, v.ui.fit_all) = (false, false));
+    assert!(named(cx).0, "スキルの名前を出す広い列");
+    view.update(cx, |v, _| (v.ui.icon_only, v.ui.fit_all, v.ui.show_notes) = (true, false, false));
+    let (on, width) = named(cx);
+    assert!(!on, "スキルの少ないガンブレイカーの列に、名前が入らない");
+    view.update(cx, |v, _| v.plan.members[2].job = "SAM".into());
+    view.update(cx, |v, _| v.plan.label_members());
+    assert_eq!(named(cx), (true, width), "短い名前なら、どの列にも出る");
+}

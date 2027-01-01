@@ -5,6 +5,7 @@
 
 use raid_room_core::{BossEvent, Member, PullView, Survival};
 
+use super::jobs::named_head_width;
 use super::*;
 
 /// 表1枚の、計算した結果・並べ方・見ている位置
@@ -299,6 +300,11 @@ impl<'a> Table<'a> {
 
     pub(super) fn column_width(&self, member_id: &str) -> f32 {
         self.lane_count(member_id) as f32 * self.lane_w() + self.memo_w() + COL_PAD * 2.0
+    }
+
+    /// 列の見出しにジョブの名前も出すか。1つでも入らない列があれば、どの列もアイコンだけにそろえる（列の幅は変えない）
+    pub(super) fn named_heads(&self) -> bool {
+        self.visible_members().iter().all(|m| named_head_width(&m.name, self.is_me(m)) <= self.column_width(&m.id))
     }
 
     pub(super) fn members_width(&self) -> f32 {
