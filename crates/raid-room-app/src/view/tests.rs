@@ -1471,6 +1471,29 @@ fn schedule_sessions_and_replies(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.mode, super::Mode::Plan));
 }
 
+/// ゴミ箱は続けて押せて、次々に消える。Ctrl+Z で1つずつ戻る
+#[gpui_kit::test]
+fn days_can_be_deleted_one_after_another(cx: &mut TestAppContext) {
+    let (window, view) = open(cx, small_plan());
+    click(cx, window, "mode-schedule");
+    view.update(cx, |v, cx| (0..3).for_each(|_| add_day(v, cx)));
+    frame(cx, window);
+    let days = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.room.schedule.sessions.clone());
+    let all = days(cx);
+    view.update(cx, |v, _| v.selection = Selection::Sheets);
+    frame(cx, window);
+    for s in &all {
+        click(cx, window, format!("session-delete-{}", s.id));
+        frame(cx, window);
+    }
+    assert!(days(cx).is_empty());
+    view.read_with(cx, |v, _| assert_eq!(v.selection, Selection::Sheets, "欄が閉じると、ゴミ箱の場所がずれる"));
+    for left in (0..3).rev() {
+        press(cx, window, "ctrl-z");
+        assert_eq!(days(cx), all[left..]);
+    }
+}
+
 /// Ctrl+Z は、見えている画面のものだけを戻す。日程は、消した練習日も答えも1つずつ戻り、見えない軽減表は変わらない
 #[gpui_kit::test]
 fn undo_only_touches_the_screen_in_view(cx: &mut TestAppContext) {
