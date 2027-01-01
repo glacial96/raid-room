@@ -13,6 +13,7 @@
 #   job       : ジョブ略称（GNB, SCH など）。ロールアクションは "tank" / "healer" / "melee" / "ranged" / "caster"
 #   name      : 正式名称（略称は人によって違うので使わない）
 #   icon      : ゲーム内アイコンID（tools/fill_icons.py で補完できる）
+#   mark      : 同じアイコンのスキルを見分ける短い字（リミットブレイクだけ）。スプレッドシートの見出しに添える
 #   recast    : リキャスト秒数
 #   duration  : 効果時間（秒）。0 は即時（回復など）
 #   charges   : チャージ数（省略時 1）
@@ -90,6 +91,7 @@ magic = 10
 [[skill]]
 id = "tank_lb1"
 icon = 103
+mark = "LB1"
 job = "tank"
 name = "シールドウォール"
 recast = 0
@@ -104,6 +106,7 @@ note = "タンクのリミットブレイク（レベル1）。ゲージを使�
 [[skill]]
 id = "tank_lb2"
 icon = 103
+mark = "LB2"
 job = "tank"
 name = "ストロングホールド"
 recast = 0
@@ -118,6 +121,7 @@ note = "タンクのリミットブレイク（レベル2）。ゲージを使�
 [[skill]]
 id = "pld_lb3"
 icon = 103
+mark = "LB3"
 job = "PLD"
 name = "ラストバスティオン"
 recast = 0
@@ -132,6 +136,7 @@ note = "タンクのリミットブレイク（レベル3）。ゲージを使�
 [[skill]]
 id = "war_lb3"
 icon = 103
+mark = "LB3"
 job = "WAR"
 name = "原初の大地"
 recast = 0
@@ -146,6 +151,7 @@ note = "タンクのリミットブレイク（レベル3）。ゲージを使�
 [[skill]]
 id = "drk_lb3"
 icon = 103
+mark = "LB3"
 job = "DRK"
 name = "ダークフォース"
 recast = 0
@@ -160,6 +166,7 @@ note = "タンクのリミットブレイク（レベル3）。ゲージを使�
 [[skill]]
 id = "gnb_lb3"
 icon = 103
+mark = "LB3"
 job = "GNB"
 name = "ソウルガンメタル"
 recast = 0

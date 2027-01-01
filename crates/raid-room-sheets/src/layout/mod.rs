@@ -114,6 +114,8 @@ pub struct SkillColumn {
     pub role: Option<Role>,
     /// アイコンのファイル名（FF Logs の画像配信）
     pub icon: Option<String>,
+    /// アイコンの下に書く字。アイコンだけで分かるなら空
+    pub caption: String,
     pub duration: f32,
     pub physical: f32,
     pub magic: f32,
@@ -354,7 +356,9 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
     let mut columns = Vec::new();
     for m in &plan.members {
         let label = member_label(plan, &m.id);
-        for s in book.for_member(m) {
+        let skills = book.for_member(m);
+        for s in &skills {
+            let alone = s.icon.is_some() && skills.iter().filter(|x| x.icon == s.icon).count() == 1;
             columns.push(SkillColumn {
                 member_id: m.id.clone(),
                 skill_id: s.id.clone(),
@@ -363,6 +367,7 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
                 skill_name: s.name.clone(),
                 role: m.role(),
                 icon: s.icon_file(),
+                caption: s.mark.clone().unwrap_or_else(|| if alone { String::new() } else { s.name.clone() }),
                 duration: s.duration,
                 // シートの式で数える軽減率。アプリと同じく、軽減は数え、無敵は 100%、バリア・回復・バフは数えない
                 physical: match s.kind {
