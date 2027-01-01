@@ -30,7 +30,7 @@ pub(super) struct Days {
     pub(super) calendar: Calendar,
     /// これまでに直した回数（足す練習日の ID に付ける）
     edits: u32,
-    /// 押したら表の行がずれたところ（練習日を消した、帯に答えた）時刻。続けて押した分が、下に来た別の行に当たっても数えない
+    /// 押したら表の行がずれたところ（カレンダーで足した、帯に答えた）時刻。続けて押した分が、下に来た別の行に当たっても数えない
     pub(super) shifted: Option<f64>,
     /// 直している練習日（ID）と欄
     pub(super) editing: Option<(String, Field)>,
@@ -324,8 +324,8 @@ impl PlannerView {
 
     pub(super) fn delete_session(&mut self, id: &str, cx: &mut Context<Self>) {
         self.commit_session_inputs(cx);
+        // 続けて押せば、上がってきた次の日も消える（1件ずつ元に戻せるので、止めない。作者の決定、2027-01-01）
         self.edit_schedule(cx, |s, _| s.remove(id));
-        self.days.rows_shifted();
         self.selection = Selection::None;
     }
 
@@ -590,7 +590,7 @@ impl PlannerView {
                     .icon(Ic::Trash)
                     .tooltip("この練習日を消す")
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                        // 続けて押した分が、下から上がってきた別の日に当たっても消さない
+                        // 帯やカレンダーを続けて押した分が当たっても消さない
                         if !this.days.is_leftover_click(ev) && !this.days.closed_popup {
                             this.delete_session(&del, cx);
                         }
