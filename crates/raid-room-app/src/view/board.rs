@@ -65,12 +65,8 @@ impl Board {
             .iter()
             .filter_map(|e| raid_room_core::worst_of(plan, e, survival(plan, book, log, e)).map(|s| (e.id.clone(), s)))
             .collect();
-        // HP の判定を出さないときは、倒れる見込みの攻撃も「軽減が足りない攻撃」に数える
-        self.lethal = if ui.show_hp {
-            plan.events.iter().filter(|e| self.hp.get(&e.id).is_some_and(|s| s.lethal())).map(|e| e.id.clone()).collect()
-        } else {
-            Vec::new()
-        };
+        self.lethal = plan.events.iter().filter(|e| self.hp.get(&e.id).is_some_and(|s| s.lethal())).map(|e| e.id.clone()).collect();
+        // 倒れる見込みの攻撃は、ドクロで出すので「軽減が足りない攻撃」には数えない
         self.shortfalls =
             raid_room_core::shortfalls(plan, book).into_iter().filter(|e| !self.lethal.contains(&e.id)).map(|e| e.id.clone()).collect();
         let t_min = plan.events.iter().map(|e| e.time).fold(0.0f32, f32::min);

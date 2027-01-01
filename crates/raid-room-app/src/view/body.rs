@@ -197,7 +197,7 @@ impl Table<'_> {
         }
         // HP の判定: 倒れる見込みならドクロ、余裕がなければハート（どちらでもなければ何も足さない）
         let mut bg = coverage_color(value);
-        if let Some(s) = self.board.hp.get(&ev.id).filter(|s| self.ui.show_hp && (s.lethal() || s.risky())) {
+        if let Some(s) = self.board.hp.get(&ev.id).filter(|s| s.lethal() || s.risky()) {
             let name = self.plan.member(&s.member_id).map(|m| m.name.clone()).unwrap_or_default();
             let color = if s.lethal() { danger() } else { warn() };
             tip.push(super::side_event::hp_summary(&name, s));
