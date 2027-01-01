@@ -87,7 +87,8 @@ pub(super) fn row_memos(
         }
     }
     let memo = |list: Vec<&Comment>| {
-        let first = list.iter().position(|c| !c.is_removed());
+        // セルに出すのは、まだ解決していないものを先に
+        let first = list.iter().position(|c| !c.is_removed() && !c.resolved).or_else(|| list.iter().position(|c| !c.is_removed()));
         let mut more: Vec<String> = Vec::new();
         let about = |c: &Comment| match &c.target {
             CommentTarget::Placement(id) => plan.placement(id).and_then(|p| book.get(&p.skill_id)).map(|s| format!("（{}）", s.name)),
@@ -100,7 +101,8 @@ pub(super) fn row_memos(
         }
         for (i, c) in list.iter().enumerate().filter(|(i, _)| Some(*i) != first) {
             debug_assert!(Some(i) != first);
-            more.push(format!("{}{}", about(c).unwrap_or_default(), c.line()));
+            let done = if c.resolved { "（解決済み）" } else { "" };
+            more.push(format!("{done}{}{}", about(c).unwrap_or_default(), c.line()));
             more.extend(replies(c));
         }
         if !more.is_empty() {
@@ -139,11 +141,11 @@ pub(super) fn apply_memo_edits(plan: &mut Plan, edits: Vec<MemoEdit>, out: &mut 
         let now = clean(&now);
         if let Some(was) = was {
             // ほかで消されたコメントなら、直した文を新しいコメントにする
-            let there = plan.comments.iter_mut().find(|c| c.id == was.id && !c.is_removed());
+            let there = plan.comments.iter().find(|c| c.id == was.id && !c.is_removed());
             match there {
                 Some(c) if !now.is_empty() => {
                     if clean(&c.body) != now {
-                        c.body = now;
+                        plan.edit_comment(&was.id, &now);
                         out.changed += 1;
                     }
                     continue;
@@ -238,6 +240,26 @@ mod tests {
         p.remove_comment(&c);
         let (_, _, shown, more) = cells(&p).into_iter().find(|x| x.0 == 20.0 && x.1 == "memo").unwrap();
         assert_eq!((shown.as_str(), more.as_str()), ("MT：外周", "（消されたコメント）\n↳ MT：了解\n（ここを直すのはアプリで）"));
+    }
+
+    /// 解決済みのものは、ほかにあればセルを譲る。シートで書き直したら、未解決に戻る
+    #[test]
+    fn open_notes_come_before_resolved_ones() {
+        let mut p = plan();
+        let a = p.add_comment(CommentTarget::Plan, "MT", "2層の後半から");
+        p.set_resolved(&a, true);
+        assert_eq!(cells(&p)[0].2, "2層の後半から", "1件だけなら、そのまま出す");
+        p.add_comment(CommentTarget::Plan, "D1", "南東でいい？");
+        let c = cells(&p).remove(0);
+        assert_eq!((c.2.as_str(), c.3.as_str()), ("南東でいい？", "（解決済み）MT：2層の後半から\n（ここを直すのはアプリで）"));
+        let place = || MemoPlace { event: None, name: String::new(), time: PREPULL_TIME, top: true };
+        let was = MemoSnap { id: a, text: "2層の後半から".into() };
+        let mut write = |now: &str| {
+            let edit = MemoEdit { was: Some(was.clone()), now: now.into(), member: None, place: place() };
+            apply_memo_edits(&mut p, vec![edit], &mut SheetEdits::default());
+            p.open_notes()
+        };
+        assert_eq!((write("2層の後半から"), write("3層から")), (1, 2));
     }
 
     #[test]

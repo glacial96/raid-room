@@ -67,7 +67,7 @@ pub const TABS: [(&str, &[&str]); 11] = [
         ],
     ),
     (PLACEMENTS, &["plan", "id", "member", "skill", "time", "target", "event"]),
-    (COMMENTS, &["plan", "id", "target_type", "target", "member", "time", "author", "body", "reply_to"]),
+    (COMMENTS, &["plan", "id", "target_type", "target", "member", "time", "author", "body", "reply_to", "resolved"]),
     (BARRIERS, &["plan", "skill", "amount"]),
     (SCHEDULE, &["id", "date", "start", "end", "memo"]),
     (ATTENDANCE, &["session", "member", "status", "note"]),
@@ -324,6 +324,7 @@ impl Canon {
                 author: g(&r, "author"),
                 body: g(&r, "body"),
                 reply_to: Some(g(&r, "reply_to")).filter(|s| !s.is_empty()),
+                resolved: b(&r, "resolved"),
             });
         }
         for r in mine(BARRIERS) {
@@ -458,6 +459,7 @@ impl Canon {
                     ("author", c.author.clone()),
                     ("body", c.body.clone()),
                     ("reply_to", c.reply_to.clone().unwrap_or_default()),
+                    ("resolved", flag(c.resolved)),
                 ])
             })
             .collect();
@@ -696,6 +698,8 @@ mod tests {
         p.add_reply(&c, "A", "了解");
         p.add_comment(CommentTarget::Time(12.3), "A", "時刻");
         p.add_comment(CommentTarget::Plan, "A", "全体");
+        let done = p.add_comment(CommentTarget::Plan, "A", "済んだこと");
+        p.set_resolved(&done, true);
         p.barriers.insert("pld_divine_veil".into(), 30_000);
         p.sort();
         p

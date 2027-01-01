@@ -101,7 +101,7 @@ impl PlannerView {
                 })),
             )
             .child({
-                let open = self.plan.comments.iter().filter(|c| c.target == CommentTarget::Plan && c.reply_to.is_none()).count();
+                let open = self.plan.open_notes();
                 div()
                     .relative()
                     .child(
@@ -119,7 +119,7 @@ impl PlannerView {
                                 .rounded_full()
                                 .bg(warn())
                                 .text_size(px(9.0))
-                                .text_color(on_bubble())
+                                .text_color(on_warn())
                                 .child(open.to_string()),
                         )
                     })

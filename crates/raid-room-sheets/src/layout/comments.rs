@@ -253,13 +253,13 @@ pub fn apply_comment_edits(plan: &mut Plan, grid: &Grid) -> Result<SheetEdits, S
         };
         let (body_changed, author) = (body != get(hidden, s_body), get(row, c_author));
         let author_changed = author != get(hidden, s_author);
+        if body_changed {
+            plan.edit_comment(&id, &body);
+        }
         let Some(cm) = plan.comments.iter_mut().find(|x| x.id == id) else { continue };
         let retargeted = target.is_some();
         if let Some(t) = target {
             cm.target = t;
-        }
-        if body_changed {
-            cm.body = body;
         }
         if author_changed {
             cm.author = author;
