@@ -208,7 +208,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
             None => cell("", &Fmt { bg: Some(role_pastel(c.role)), ..Default::default() }),
         };
         // 名前は、アイコンにマウスを乗せると出る
-        let how = if c.targeted() { "\nチェックの代わりに、対象のジョブを選んでください。" } else { "" };
+        let how = if c.targeted() { "\n対象のジョブを選びます" } else { "" };
         icon["note"] = json!(format!("{}{how}", c.skill_name));
         hdr[1].push(icon);
         let caption = Fmt { bg: Some(role_pastel(c.role)), size: Some(8), center: true, wrap: true, ..Default::default() };
