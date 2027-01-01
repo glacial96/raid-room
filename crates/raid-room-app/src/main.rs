@@ -41,6 +41,7 @@ icon_assets!(
         ChevronsLeft,
         ChevronsRight,
         Trash,
+        Ellipsis,
         Link,
         CornerDownLeft,
         ZoomIn,

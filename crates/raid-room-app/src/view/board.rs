@@ -5,6 +5,7 @@
 
 use raid_room_core::{BossEvent, Member, PullView, Survival};
 
+use super::jobs::named_head_width;
 use super::*;
 
 /// 表1枚の、計算した結果・並べ方・見ている位置
@@ -53,6 +54,16 @@ impl Board {
         }
     }
 
+    /// まとめて1行に出す攻撃のうち、HP の判定で知らせるもの（倒れる見込みか、余裕がない）。いちばん危ない1つ
+    pub(super) fn most_at_risk<'a>(&self, group: &[&'a BossEvent]) -> Option<(&'a BossEvent, &Survival)> {
+        let ratio = |s: &Survival| s.remaining as f64 / s.max_hp as f64;
+        group
+            .iter()
+            .filter_map(|e| Some((*e, self.hp.get(&e.id)?)))
+            .filter(|(_, s)| s.lethal() || s.risky())
+            .min_by(|a, b| ratio(a.1).total_cmp(&ratio(b.1)))
+    }
+
     /// 計算と並べ方をやり直す。`dragging`: 配置をドラッグ中（列が飛び回らないように、並べ方を保つ）。`log`: ログを映した表
     pub(super) fn refresh(&mut self, plan: &Plan, book: &SkillBook, ui: &UiSettings, dragging: bool, log: Option<&PullView>) {
         // 実際に使えたものなので、ログではリキャストを疑わない
@@ -65,12 +76,8 @@ impl Board {
             .iter()
             .filter_map(|e| raid_room_core::worst_of(plan, e, survival(plan, book, log, e)).map(|s| (e.id.clone(), s)))
             .collect();
-        // HP の判定を出さないときは、倒れる見込みの攻撃も「軽減が足りない攻撃」に数える
-        self.lethal = if ui.show_hp {
-            plan.events.iter().filter(|e| self.hp.get(&e.id).is_some_and(|s| s.lethal())).map(|e| e.id.clone()).collect()
-        } else {
-            Vec::new()
-        };
+        self.lethal = plan.events.iter().filter(|e| self.hp.get(&e.id).is_some_and(|s| s.lethal())).map(|e| e.id.clone()).collect();
+        // 倒れる見込みの攻撃は、ドクロで出すので「軽減が足りない攻撃」には数えない
         self.shortfalls =
             raid_room_core::shortfalls(plan, book).into_iter().filter(|e| !self.lethal.contains(&e.id)).map(|e| e.id.clone()).collect();
         let t_min = plan.events.iter().map(|e| e.time).fold(0.0f32, f32::min);
@@ -297,8 +304,26 @@ impl<'a> Table<'a> {
         if self.memo_text() { 132.0 } else { 18.0 }
     }
 
-    pub(super) fn column_width(&self, member_id: &str) -> f32 {
+    /// 中身（スキルとメモ）に要る列の幅
+    fn content_width(&self, member_id: &str) -> f32 {
         self.lane_count(member_id) as f32 * self.lane_w() + self.memo_w() + COL_PAD * 2.0
+    }
+
+    /// 列の幅。見出しに名前を出すときは、名前も入る幅
+    pub(super) fn column_width(&self, member_id: &str) -> f32 {
+        let content = self.content_width(member_id);
+        match self.plan.member(member_id).filter(|_| self.named_heads()) {
+            Some(m) => content.max(named_head_width(&m.name, self.is_me(m))),
+            None => content,
+        }
+    }
+
+    /// 列の見出しにジョブの名前も出すか。どの列もそろえる（1つでも入らなければ、すべてアイコンだけ）。
+    /// 狭い列は、画面の余りで足りるときだけ広げる（名前のために横スクロールを増やさない）
+    pub(super) fn named_heads(&self) -> bool {
+        let widths = self.visible_members().into_iter().map(|m| (self.content_width(&m.id), named_head_width(&m.name, self.is_me(m))));
+        let (fits, total) = widths.fold((true, 0.0), |(fits, sum), (has, needs)| (fits && needs <= has, sum + has.max(needs)));
+        fits || total <= self.viewport_members_width()
     }
 
     pub(super) fn members_width(&self) -> f32 {

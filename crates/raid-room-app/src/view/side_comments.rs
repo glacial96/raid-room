@@ -151,6 +151,12 @@ impl PlannerView {
         (!body.trim().is_empty() && !untouched).then(|| Draft { plan, target, mode: self.comments.mode.clone(), body, base })
     }
 
+    /// 軽減表 `id` に、書きかけのコメントがあるか（前に閉じたウィンドウが残したものも）
+    pub(super) fn has_draft(&self, id: &str, cx: &App) -> bool {
+        let kept = read_drafts(&self.storage).0;
+        self.draft_now(cx).iter().chain(&self.comments.drafts).chain(&kept).any(|d| d.plan == id)
+    }
+
     /// 入力欄の書きかけを取っておく
     fn stash_comment(&mut self, cx: &App) {
         let draft = self.draft_now(cx);

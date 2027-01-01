@@ -38,6 +38,8 @@ pub struct SheetEdits {
     pub deleted_rows: Vec<(&'static str, String)>,
     /// 一部の列だけが並べ替えられていたところ（元に戻して読んだ）。タブ（`IN_…`）ごと
     pub(crate) unsorted: HashMap<&'static str, Unsorted>,
+    /// 前の同期のあとに「日程」に書かれた、読めない出欠（練習日の ID, 列の見出し）。同期していないアプリの答えより優先する
+    pub(crate) new_unread: Vec<(String, String)>,
 }
 
 impl SheetEdits {
@@ -53,6 +55,7 @@ impl SheetEdits {
         self.adopted.extend(e.adopted);
         self.deleted_rows.extend(e.deleted_rows);
         self.unsorted.extend(e.unsorted);
+        self.new_unread.extend(e.new_unread);
     }
 }
 
@@ -227,7 +230,7 @@ pub fn apply_grid_edits(plan: &mut Plan, book: &SkillBook, grid: &Grid) -> Resul
     let restored = unsort(grid, &lines, &Columns { at: &at, free: &beside, written: &written, odd: &odd })?;
     let grid = match &restored {
         Some(x) => {
-            out.warnings.push(unsorted_notice(plan, grid, &lines, (&cols, &memo_cols), &x.unclear));
+            out.warnings.push(unsorted_notice(plan, book, &lines, (&cols, &memo_cols), &x.unclear));
             out.unsorted.insert(IN_MITIGATION, x.unsorted.clone());
             &x.grid
         }

@@ -332,10 +332,15 @@ impl PlannerView {
             let (id, name) = (self.room_id.clone(), self.room_title().to_string());
             self.room_name.bind(id, name, window, cx);
         }
-        if !self.plan_title.is_bound_to(&self.plan_id.clone()) {
+        // 「…」を開いている行が、同期などでなくなった（行と一緒に消えたメニューは、閉じたことを知らせない）
+        self.row_menu.take_if(|id| !self.plan_list.iter().any(|p| p.id == *id));
+        // 左の列の「…」を開いていれば、その軽減表の名前にする
+        let id = self.row_menu.clone().unwrap_or_else(|| self.plan_id.clone());
+        if !self.plan_title.is_bound_to(&id) {
             self.commit_plan_title(cx);
-            let (id, title) = (self.plan_id.clone(), self.plan.title.clone());
-            self.plan_title.bind(id, title, window, cx);
+            let open = id == self.plan_id;
+            let listed = self.plan_list.iter().find(|p| p.id == id && !open).map(|p| p.title.clone());
+            self.plan_title.bind(id, listed.unwrap_or_else(|| self.plan.title.clone()), window, cx);
         }
     }
 

@@ -62,9 +62,7 @@ pub(super) struct Fmt {
     pub(super) bold: bool,
     pub(super) size: Option<u32>,
     pub(super) center: bool,
-    pub(super) vertical_text: bool,
     pub(super) wrap: bool,
-    pub(super) valign_bottom: bool,
 }
 
 pub(super) fn cell(text: &str, f: &Fmt) -> Value {
@@ -75,19 +73,14 @@ pub(super) fn cell(text: &str, f: &Fmt) -> Value {
     if let Some(sz) = f.size {
         text_format["fontSize"] = json!(sz);
     }
-    let mut fmt = json!({ "textFormat": text_format, "verticalAlignment": if f.valign_bottom { "BOTTOM" } else { "MIDDLE" } });
+    let mut fmt = json!({ "textFormat": text_format, "verticalAlignment": "MIDDLE" });
     if let Some(bg) = f.bg {
         fmt["backgroundColor"] = rgb(bg);
     }
     if f.center {
         fmt["horizontalAlignment"] = json!("CENTER");
     }
-    if f.vertical_text {
-        fmt["textRotation"] = json!({ "vertical": true });
-    }
-    // 縦書きの見出しも折り返す。縦書きを描かない表示（公開リンクの htmlview など）でも、
-    // 細い列の中で名前が数文字ずつ折り返されて最後まで読めるようにするため。
-    fmt["wrapStrategy"] = json!(if f.wrap || f.vertical_text { "WRAP" } else { "CLIP" });
+    fmt["wrapStrategy"] = json!(if f.wrap { "WRAP" } else { "CLIP" });
     json!({ "userEnteredValue": { "stringValue": text }, "userEnteredFormat": fmt })
 }
 

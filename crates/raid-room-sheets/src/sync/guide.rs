@@ -14,14 +14,14 @@ pub(super) const ARRANGED_SINCE: u32 = 5;
 /// 軽減表の「ボスの攻撃」の見出し。見出しは3行ぶんの高さがあるので、空いているところに書き方を出す
 /// （列は隠し行の印で見つけるので、見出しの文は自由に変えてよい）
 const ATTACK_HEAD: &str = "ボスの攻撃";
-const ATTACK_GUIDE: &str = "スキルを使い始める行に\nチェックを入れます";
+const ATTACK_GUIDE: &str = "スキルを使い始める行にチェック";
 /// スキルのアイコンと名前を載せるので、スクウェア・エニックスの著作物利用条件が求める権利表記を付ける（1行で。文は変えない）。
 /// 共有する相手を限っていても要る
 const COPYRIGHT: &str = "© SQUARE ENIX";
 
 /// 軽減表の「ボスの攻撃」の見出しに書く文
 pub(super) fn attack_head() -> String {
-    format!("{ATTACK_HEAD}\n\n{ATTACK_GUIDE}\n\n{COPYRIGHT}")
+    format!("{ATTACK_HEAD}\n{ATTACK_GUIDE}\n{COPYRIGHT}")
 }
 
 /// [`attack_head`] の案内の部分を、小さく細い字にする

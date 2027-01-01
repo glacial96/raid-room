@@ -83,7 +83,6 @@ impl PlannerView {
             .child(sep())
             .child(self.mine_button(cx))
             .child(self.fit_all_button(cx))
-            .children(self.show_hp_button(cx))
             .child(
                 icon_btn(
                     "show-notes",
@@ -140,10 +139,7 @@ impl PlannerView {
         if self.shown_log().is_none() {
             return Vec::new();
         }
-        let mut out = vec![self.fit_all_button(cx).into_any_element()];
-        out.extend(self.show_hp_button(cx).map(IntoElement::into_any_element));
-        out.push(self.render_view_menu(cx).into_any_element());
-        out
+        vec![self.fit_all_button(cx).into_any_element(), self.render_view_menu(cx).into_any_element()]
     }
 
     /// 倒れる見込みの攻撃と、軽減が足りない攻撃の数。1件以上のときだけ出し、押すと次の攻撃へ（順に巡る）
@@ -190,19 +186,6 @@ impl PlannerView {
             this.ui.fit_all = !this.ui.fit_all;
             this.save_ui(cx);
         }))
-    }
-
-    /// HP の判定の表示の切り替え。ログのダメージと最大 HP が分かる攻撃があるときだけ出す
-    fn show_hp_button(&self, cx: &mut Context<Self>) -> Option<Button> {
-        let tip = match self.ui.show_hp {
-            true => "HP の判定（倒れる見込み）を隠す",
-            false => "HP の判定を出す（FF Logs のダメージと最大 HP から、攻撃のあとに残る HP と倒れる見込みを計算します）",
-        };
-        let button = icon_btn("show-hp", Ic::Heart, tip).selected(self.ui.show_hp).on_click(cx.listener(|this, _, _, cx| {
-            this.ui.show_hp = !this.ui.show_hp;
-            this.save_ui(cx);
-        }));
-        (!self.shown_board().hp.is_empty()).then_some(button)
     }
 
     /// 新しい版があるときだけ出す。押すとダウンロードのページを開く
