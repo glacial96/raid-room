@@ -108,7 +108,7 @@ impl PlannerView {
         let members = self.asked_members();
         let names = self.room.schedule.waiting_soon(&platform::today(), &members);
         let list: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
-        (!list.is_empty()).then(|| (list.len(), format!("1週間以内にまだ答えていない日がある人: {}", list.join("、"))))
+        (!list.is_empty()).then(|| (list.len(), format!("1週間以内に未回答: {}", list.join("、"))))
     }
 
     fn narrow_button(&self, cx: &mut Context<Self>) -> Button {
@@ -166,13 +166,15 @@ impl PlannerView {
             }
         });
         let schedule = row("mode-schedule", Ic::CalendarDays, self.mode == Mode::Schedule)
-            .child(div().flex_1().child("日程"))
-            .when_some(self.next_session(), |d, label| d.child(div().text_xs().text_color(text_dim()).child(label)))
+            .child(div().child("日程"))
             .when_some(self.waiting_soon(), |d, (n, tip)| {
                 let tip = SharedString::from(tip);
                 let badge = badge(n).id("schedule-waiting").test_support();
                 d.child(badge.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)))
             })
+            .child(div().flex_1())
+            // 人数は1週間ぶんなので、この日の人数に見えないように離す
+            .when_some(self.next_session(), |d, label| d.child(div().text_xs().text_color(text_dim()).child(label)))
             .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Schedule, window, cx)))
             .test_support();
         let n = self.room.members().len();

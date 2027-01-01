@@ -1,7 +1,7 @@
 //! 「日程」タブの中身を、書き込みの要求にする（docs/specs/schedule.md の 4）。通信はしない。
 
-use raid_room_core::Schedule;
 use raid_room_core::job::Role;
+use raid_room_core::{Attend, Schedule};
 use serde_json::{Value, json};
 
 use super::align::Tab;
@@ -13,11 +13,14 @@ use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START
 const UNANSWERED: &str = "未回答";
 
 /// 「参加」の式: ○ の人数。今日からの練習日で、まだ答えていない人がいれば「6（未回答 2）」。
-/// `date` は日付のセル、`all` は出欠の列、`asked` はそのうち部屋のメンバーの列
+/// `date` は日付のセル、`all` は出欠の列、`asked` はそのうち部屋のメンバーの列。
+/// 読めない書き込みは答えになっていないので、アプリと同じく、まだ答えていないほうに数える
 fn count_formula(date: &str, all: &str, asked: &str) -> String {
-    let (yes, blank) = (format!("COUNTIF({all},\"○*\")"), format!("COUNTBLANK({asked})"));
-    let waiting = format!("AND({date}>=TODAY(),{blank}>0)");
-    format!("=IF({date}=\"\",\"\",IF({waiting},{yes}&\"（{UNANSWERED} \"&{blank}&\"）\",{yes}))")
+    let count = |range: &str, a: Attend| format!("COUNTIF({range},\"{}*\")", a.mark());
+    let yes = count(all, Attend::Yes);
+    let answered = [Attend::Yes, Attend::Maybe, Attend::No].map(|a| count(asked, a)).join("-");
+    let left = format!("(COLUMNS({asked})-{answered})");
+    format!("=IF({date}=\"\",\"\",IF(AND({date}>=TODAY(),{left}>0),{yes}&\"（{UNANSWERED} \"&{left}&\"）\",{yes}))")
 }
 
 /// 「日程」タブの中身（docs/specs/schedule.md の 4）。`members` は出欠の列で、先頭の `asked` 人が部屋のメンバー（あとは助っ人）
@@ -41,7 +44,7 @@ pub(super) fn schedule_tab_requests(
     header[S_DATE]["note"] = json!(format!("出欠は自分の列で選びます{folded}"));
     header[S_MEMO]["note"] = json!("練習日は、空いている行に日付（例: 1/8）を書くと増えます。日付を消すと、その練習日も消えます。");
     header[S_START]["note"] = json!("21:00 のように書きます");
-    header[S_COUNT]["note"] = json!("○ の人数。これからの練習日は、まだ答えていない人の数も出ます");
+    header[S_COUNT]["note"] = json!("○ の人数");
     if let Some(first) = header.get_mut(SCHEDULE_HEADERS.len()) {
         first["note"] = json!(
             "○ 参加 / △ 未定・遅れる / × 不参加。\n印のあとに一言を書けます（例: △ 30分遅れ）。\n名前のない人（助っ人など）は、右の空いた列の1行目に名前を書いて答えてもらえます。"
@@ -62,13 +65,14 @@ pub(super) fn schedule_tab_requests(
             &format!("=IF(${date_col}{r}=\"\",\"\",CHOOSE(WEEKDAY(${date_col}{r}),\"日\",\"月\",\"火\",\"水\",\"木\",\"金\",\"土\"))"),
             json!({ "horizontalAlignment": "CENTER" }),
         );
+        // 未回答の数があってもなくても ○ の人数の位置がそろうように、左に寄せる
         out[S_COUNT] = formula(
             &count_formula(
                 &format!("${date_col}{r}"),
                 &format!("{first_member}{r}:{last}{r}"),
                 &format!("{first_member}{r}:{last_asked}{r}"),
             ),
-            json!({ "horizontalAlignment": "CENTER" }),
+            json!({ "horizontalAlignment": "LEFT" }),
         );
         if let Some(s) = schedule.sessions.get(i) {
             out[S_ID] = cell(&s.id, &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
@@ -139,7 +143,7 @@ pub(super) fn schedule_tab_requests(
     reqs.push(col_width(sheet, S_WEEKDAY, S_WEEKDAY + 1, 40));
     reqs.push(col_width(sheet, S_START, S_END + 1, 56));
     reqs.push(col_width(sheet, S_MEMO, S_MEMO + 1, 200));
-    reqs.push(col_width(sheet, S_COUNT, S_COUNT + 1, 96));
+    reqs.push(col_width(sheet, S_COUNT, S_COUNT + 1, 110));
     reqs.push(col_width(sheet, SCHEDULE_HEADERS.len(), ncols.max(SCHEDULE_HEADERS.len() + 1), 88));
     reqs.push(hide(sheet, "COLUMNS", S_ID, S_SNAP + 1));
     hide_rows(sheet, (1, end), &hidden, reqs);

@@ -334,10 +334,10 @@ fn the_sidebar_counts_people_who_have_not_answered_within_a_week(cx: &mut TestAp
     reply(cx, 0..1, "助っ人");
     assert_eq!(waiting(cx), Some(2));
     assert!(has(cx, window, "schedule-waiting"));
-    // 明日から6日分で、今日からの7日間が埋まる
-    reply(cx, 0..6, "MT");
+    // 明日から7日分で、1週間後までが埋まる
+    reply(cx, 0..7, "MT");
     assert_eq!(waiting(cx), Some(1));
-    reply(cx, 0..6, "ST");
+    reply(cx, 0..7, "ST");
     assert_eq!(waiting(cx), None);
     assert!(!has(cx, window, "schedule-waiting"));
     // 表の印は、先の日にも出る

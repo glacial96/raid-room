@@ -289,8 +289,9 @@ fn the_count_tells_how_many_members_have_not_answered() {
     let (first, member, guest) = (col(0), col(n - 1), col(n));
     let got = crate::layout::cell_str(&t.cells[1][S_COUNT]);
     let yes = format!("COUNTIF({first}2:{guest}2,\"○*\")");
-    let blank = format!("COUNTBLANK({first}2:{member}2)");
-    assert_eq!(got, format!("=IF($C2=\"\",\"\",IF(AND($C2>=TODAY(),{blank}>0),{yes}&\"（未回答 \"&{blank}&\"）\",{yes}))"));
+    let m = format!("{first}2:{member}2");
+    let left = format!("(COLUMNS({m})-COUNTIF({m},\"○*\")-COUNTIF({m},\"△*\")-COUNTIF({m},\"×*\"))");
+    assert_eq!(got, format!("=IF($C2=\"\",\"\",IF(AND($C2>=TODAY(),{left}>0),{yes}&\"（未回答 \"&{left}&\"）\",{yes}))"));
 }
 
 /// 前の版のシート（枠に人の名前があり、見出しは「名前 ジョブ」）から上がる。上がる前に前のシートで直したものも取り込み、

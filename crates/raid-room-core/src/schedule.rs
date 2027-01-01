@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// まだ答えていない人の数を出す日数（今日を含む）。どこまで先を埋めるかは人によって違うので、
-/// 左の列では、近い日だけを数える（作者の決定、docs/specs/rooms.md）
+/// 左の列で、まだ答えていない人を数える日数（今日から、ちょうど1週間後の同じ曜日まで）。どこまで先を埋めるかは人によって違うので、
+/// 近い日だけを数える（作者の決定、docs/specs/rooms.md）
 pub const SOON_DAYS: i64 = 7;
 
 /// 出欠の答え
@@ -279,10 +279,10 @@ impl Schedule {
             .min_by(|a, b| (a.date.as_str(), a.start.as_str()).cmp(&(b.date.as_str(), b.start.as_str())))
     }
 
-    /// 今日から [`SOON_DAYS`] 日間の練習日で、まだ答えていない日がある人（`members` の順。1人は1回）
+    /// 今日から [`SOON_DAYS`] 日後までの練習日で、まだ答えていない日がある人（`members` の順。1人は1回）
     pub fn waiting_soon<'a>(&self, today: &str, members: &'a [String]) -> Vec<&'a String> {
         let Some(end) = add_days(today, SOON_DAYS) else { return Vec::new() };
-        let soon: Vec<&Session> = self.sessions.iter().filter(|s| s.date.as_str() >= today && s.date < end).collect();
+        let soon: Vec<&Session> = self.sessions.iter().filter(|s| s.date.as_str() >= today && s.date <= end).collect();
         members.iter().filter(|m| soon.iter().any(|s| !s.replies.contains_key(*m))).collect()
     }
 
@@ -635,19 +635,19 @@ mod tests {
         assert_eq!(Attend::from_mark("◯"), Some(Attend::Yes));
     }
 
-    /// 左の列の人数は、今日からの7日間だけで数える。何日答えていなくても1人
+    /// 左の列の人数は、今日から7日後までで数える。何日答えていなくても1人
     #[test]
     fn people_who_have_not_answered_within_a_week() {
         let members = ["MT", "ST", "H1"].map(String::from);
         let mut s = Schedule::default();
         let past = s.add("2027-01-07", "21:00", "", "x");
-        let [today, last, far] = ["2027-01-08", "2027-01-14", "2027-01-15"].map(|d| s.add(d, "21:00", "", "x"));
+        let [today, last, far] = ["2027-01-08", "2027-01-15", "2027-01-16"].map(|d| s.add(d, "21:00", "", "x"));
         let waiting = |s: &Schedule| s.waiting_soon("2027-01-08", &members).into_iter().cloned().collect::<Vec<_>>().join(" ");
         assert_eq!(waiting(&s), "MT ST H1");
         s.set_reply(&today, "MT", Some(Attend::Yes));
-        assert_eq!(waiting(&s), "MT ST H1", "7日目にまだ答えていない");
+        assert_eq!(waiting(&s), "MT ST H1", "ちょうど1週間後に、まだ答えていない");
         s.set_reply(&last, "MT", Some(Attend::No));
-        assert_eq!(waiting(&s), "ST H1", "過ぎた日と8日目からは数えない");
+        assert_eq!(waiting(&s), "ST H1", "過ぎた日と、8日後からは数えない");
         for id in [&today, &last] {
             s.set_reply(id, "ST", Some(Attend::Maybe));
             s.set_reply(id, "H1", Some(Attend::Yes));
