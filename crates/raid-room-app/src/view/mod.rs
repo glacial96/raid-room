@@ -278,8 +278,10 @@ pub struct PlannerView {
     plan_title: bound::BoundInput,
     /// 左の列に出す一覧（プランを開く・同期するたびに読み直す）
     plan_list: Vec<raid_room_store::PlanEntry>,
-    /// 開いているプランの削除の確認を出している
-    confirm_delete: bool,
+    /// 削除の確認を出しているプラン
+    confirm_delete: Option<String>,
+    /// 左の列で「…」のメニューを開いているプラン
+    row_menu: Option<String>,
     url_input: Entity<InputState>,
     sheets: sheets::SheetPanel,
     /// ID の末尾に付ける、この起動だけの文字列（ほかの PC とぶつからないように。テストでは空）
@@ -456,7 +458,8 @@ impl PlannerView {
             window_title: String::new(),
             plan_title: bound::BoundInput::new(plan_title_input),
             plan_list: Vec::new(),
-            confirm_delete: false,
+            confirm_delete: None,
+            row_menu: None,
             url_input,
             sheets: sheets::SheetPanel::new(),
             id_salt: if offline { String::new() } else { platform::random_token(3) },

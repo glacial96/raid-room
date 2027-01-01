@@ -133,6 +133,15 @@ impl History {
         self.committed = Rc::new(to.1.clone());
     }
 
+    /// 開いていないプランを、このウィンドウで変えた。開いたときに、その前の操作と続けて戻せるようにする
+    pub(super) fn changed_closed(&mut self, id: &str, before: Plan, after: &Plan) {
+        if let Some(l) = self.others.get_mut(id).filter(|l| l.plan == saved_form(&before)) {
+            l.undo.push(Step { before: Rc::new(before), after: Rc::new(after.clone()), blocked: false });
+            l.redo.clear();
+            l.plan = saved_form(after);
+        }
+    }
+
     /// 消したプランの履歴を捨てる
     pub(super) fn forget(&mut self, id: &str) {
         self.others.remove(id);

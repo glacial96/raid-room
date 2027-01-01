@@ -446,7 +446,7 @@ fn moving_an_attack_moves_the_skills_placed_for_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn new_and_duplicated_plans_start_fresh(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
-    view.update(cx, |v, cx| v.duplicate_plan(cx));
+    view.update(cx, |v, cx| v.duplicate_plan(&v.plan_id.clone(), cx));
     let (title, n_events, undo) = view.read_with(cx, |v, _| (v.plan.title.clone(), v.plan.events.len(), v.history.can_undo()));
     assert_eq!(title, "テスト（コピー）");
     assert_eq!(n_events, 2);
@@ -2677,7 +2677,7 @@ fn duplicating_a_plan_takes_what_was_typed(cx: &mut TestAppContext) {
     frame(cx, window);
     cx.update_window(window.into(), |_, window, cx| {
         view.update(cx, |v, cx| v.event_name.input.update(cx, |s, cx| s.set_value("新しい名前", window, cx)));
-        view.update(cx, |v, cx| v.duplicate_plan(cx));
+        view.update(cx, |v, cx| v.duplicate_plan(&v.plan_id.clone(), cx));
     })
     .unwrap();
     view.read_with(cx, |v, _| {
@@ -2883,7 +2883,7 @@ fn leaving_a_plan_saves_the_edits_of_both_windows(cx: &mut TestAppContext) {
         let gone = v.plan_id.clone();
         v.plan.title = "ここ".into();
         v.changed(cx);
-        v.delete_plan(cx);
+        v.delete_plan(&v.plan_id.clone(), cx);
         assert!(v.plan_id == first && v.storage.load_plan(&gone).is_err());
     });
 }

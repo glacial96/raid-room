@@ -150,9 +150,12 @@ pub fn party_template(size: usize) -> Vec<SlotRole> {
     }
 }
 
+/// 新しい空のプランの名前
+const BLANK_TITLE: &str = "新しい軽減表";
+
 /// 新しい空のプラン（攻撃なし、`size` 人の枠。ジョブは未定でロールだけ）
 pub fn blank_plan(size: usize, game_version: &str) -> Plan {
-    let mut plan = Plan { title: "新しい軽減表".into(), game_version: game_version.into(), ..Default::default() };
+    let mut plan = Plan { title: BLANK_TITLE.into(), game_version: game_version.into(), ..Default::default() };
     for role in party_template(size) {
         plan.add_member(Some(role));
     }
@@ -344,6 +347,21 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// アプリが部屋に作る空のプラン（8人の [`blank_plan`]）のまま、名前も中身も変えていないか。
+    /// 黙って消してよいかを決めるので、迷うもの（パッチが `game_version` と違う、枠の数を変えたなど）は「変えた」とみなす
+    pub fn is_untouched(&self, game_version: &str) -> bool {
+        let roles: Vec<_> = self.members.iter().filter_map(|m| m.slot_role).collect();
+        self.title == BLANK_TITLE
+            && self.game_version == game_version
+            && self.phases.is_empty()
+            && self.events.is_empty()
+            && self.placements.is_empty()
+            && self.comments.is_empty()
+            && self.members.iter().all(|m| m.job.is_empty() && m.parked.is_empty())
+            && roles.len() == self.members.len()
+            && roles == party_template(8)
+    }
+
     pub fn new_id(&mut self, prefix: &str) -> String {
         loop {
             self.next_id += 1;
@@ -845,5 +863,27 @@ mod tests {
         let newer = json.replacen("\"format_version\": 1", &format!("\"format_version\": {}", FORMAT_VERSION + 1), 1);
         let err = Plan::from_json(&newer).unwrap_err().to_string();
         assert!(err.contains("新しい版のアプリ"), "{err}");
+    }
+
+    /// 1つでも変えたら、手つかずではない
+    #[test]
+    fn only_the_blank_plan_as_made_is_untouched() {
+        let blank = || blank_plan(8, "7.5");
+        assert!(blank().is_untouched("7.5"));
+        assert!(Plan::from_json(&blank().to_json()).unwrap().is_untouched("7.5"), "保存して読み直しても");
+        assert!(!blank().is_untouched("7.6"), "別のパッチ");
+        assert!(!blank_plan(4, "7.5").is_untouched("7.5"), "4人の枠は、人が作ったもの");
+        let changes: [fn(&mut Plan); 4] = [
+            |p| p.title = "1層".into(),
+            |p| p.members[0].job = "PLD".into(),
+            |p| p.members.swap(0, 2),
+            // 8人から4人に減らす
+            |p| p.members = [0, 2, 4, 5].map(|i| p.members[i].clone()).to_vec(),
+        ];
+        for change in changes {
+            let mut p = blank();
+            change(&mut p);
+            assert!(!p.is_untouched("7.5"), "{:?}", p.title);
+        }
     }
 }
