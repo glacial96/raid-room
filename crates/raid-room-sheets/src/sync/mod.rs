@@ -31,6 +31,7 @@ mod room;
 mod room_tests;
 #[cfg(test)]
 mod roster_tests;
+mod schedule_tab;
 mod tabs;
 #[cfg(test)]
 mod time_tests;
@@ -62,6 +63,7 @@ use leftover::{Names, tell_moved, typed_over, unread_columns};
 use paint::{Paint, Paints};
 use request::*;
 pub use room::{RoomPlan, RoomReport, RoomRequest, RoomStop, TakenPlan, sync_room};
+use schedule_tab::schedule_tab_requests;
 use tabs::*;
 
 /// 表示用のタブに付ける印（Sheets の開発者用メタデータ）の鍵。値は「プランID|種類|作り方の版|見た目の要約」
@@ -921,7 +923,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
             let mut tab = open_tab(existing, now(existing), title, &shape, &mut next_id, &mut reqs);
             lost.push((IN_SCHEDULE, tell_moved(IN_SCHEDULE, &shape, &tab, grid, &labels, &mut edits.notes)));
             edits.follow(IN_SCHEDULE, |r| tab.row_now(r), |c| tab.col_now(c));
-            schedule_tab_requests(&schedule, &day_cols, &mut tab, &edits.kept, req.today, &mut reqs);
+            schedule_tab_requests(&schedule, (&day_cols, roster.names().len()), &mut tab, &edits.kept, req.today, &mut reqs);
             tab
         };
         let id = tab.id;

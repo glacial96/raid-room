@@ -428,7 +428,7 @@ Apps Script での反映は凍結（2026-12-20。理由は末尾）。反映は�
 | `roster.rs`・`people.rs` | 「メンバー」タブの読み書きと、部屋の人の合わせ（5.12） |
 | `slots.rs` | 軽減表の見出しの読み方と、枠への当て方 |
 | `merge.rs` | 3者の合わせ（`merge3`）。項目ごと。ぶつかりは `Conflict`（鍵・説明・両方の値） |
-| `sync/`（流れ `mod.rs`、行と列の対応づけと差分の書き込み `align.rs`、人の色とメモ `paint.rs`、各タブの中身 `tabs.rs`、要求の部品 `request.rs`） | 同期の流れ（`sync`）。書くものを決める `plan_sync` は通信しない。同期中の印・`revision`・読めないタブの退避。人の色・コピー・並べ替えのテストは `people_tests.rs`、評価で見つかった消え方のテストは `lost_tests.rs`、部屋のメンバーと列のジョブのテストは `roster_tests.rs`、割り込みのテストは `race_tests.rs`（メモリの中のシート `fake.rs` で、書いている途中に人の書き込みを挟む） |
+| `sync/`（流れ `mod.rs`、行と列の対応づけと差分の書き込み `align.rs`、人の色とメモ `paint.rs`、各タブの中身 `tabs.rs`（「日程」は `schedule_tab.rs`）、要求の部品 `request.rs`） | 同期の流れ（`sync`）。書くものを決める `plan_sync` は通信しない。同期中の印・`revision`・読めないタブの退避。人の色・コピー・並べ替えのテストは `people_tests.rs`、評価で見つかった消え方のテストは `lost_tests.rs`、部屋のメンバーと列のジョブのテストは `roster_tests.rs`、割り込みのテストは `race_tests.rs`（メモリの中のシート `fake.rs` で、書いている途中に人の書き込みを挟む） |
 | `changes.rs` | 同期の前後を比べて、変わったものを並べる（5.13）。画面は `raid-room-app/src/view/sync_news.rs` |
 | `rebase.rs` | アプリの中での合わせ方: 同期を待つあいだの編集、ほかのウィンドウで直されたファイル |
 | `step.rs` | 1つの操作だけを、ほかの人の変更が入ったプランに当て直す（「元に戻す」「やり直し」。5.10） |

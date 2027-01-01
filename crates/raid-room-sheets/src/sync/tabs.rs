@@ -1,7 +1,7 @@
-//! 正本タブと、表示用のタブ（軽減表・日程・メンバー）の中身を、書き込みの要求にする。通信はしない。
+//! 正本タブと、表示用のタブ（軽減表・メンバー）の中身を、書き込みの要求にする。通信はしない。「日程」は `schedule_tab.rs`。
 
 use raid_room_core::job::{Role, all_jobs, job_name, job_named, role_of};
-use raid_room_core::{LEAD, Plan, Schedule, format_time};
+use raid_room_core::{LEAD, Plan, format_time};
 use serde_json::{Value, json};
 
 use super::align::Tab;
@@ -10,12 +10,11 @@ use super::request::*;
 use crate::canon::RawTab;
 use crate::layout::{
     ADD_KEY, ADD_LABEL, COL_DAMAGE, COL_ID, COL_MEMO, COL_MITIGATION, COL_NAME, COL_PHASE, COL_SNAP, COL_TAG, COL_TIME, COL_TIME_WAS,
-    COL_TYPE, COL_TYPE_ICON, Cell, FIXED_COLS, FIXED_KEYS, FREE_LABEL, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, IN_SCHEDULE, KEPT_ROW_LABEL,
-    KEY_ROW, Kept, PREPULL_LABEL, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_AUTOS, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
+    COL_TYPE, COL_TYPE_ICON, Cell, FIXED_COLS, FIXED_KEYS, FREE_LABEL, HEADER_ROWS, IN_MEMBERS, IN_MITIGATION, KEPT_ROW_LABEL, KEY_ROW,
+    Kept, PREPULL_LABEL, REACH_PARTY, REACH_SELF, REACH_TARGET, RowKind, SheetEdits, TAG_AUTOS, TAG_TANKBUSTER, TAGS, TYPE_MAGIC,
     TYPE_PHYSICAL, TYPES, Table, VISIBLE_HEADER_ROWS, damage_type_key, event_tag, free_label, member_label, memo_owner, note_key,
 };
 use crate::roster::{R_ID, R_JOB, R_NAME, R_SNAP, ROSTER_HEADERS, Roster};
-use crate::schedule_view::{S_COUNT, S_DATE, S_END, S_ID, S_MEMO, S_SNAP, S_START, S_WEEKDAY, SCHEDULE_HEADERS, reply_text, snapshot};
 use crate::slots::slot_choices;
 
 /// 手で行を足せるよう、空行を残しておく
@@ -591,7 +590,7 @@ fn put_row(rows: &mut Vec<Vec<Value>>, at: usize, row: Vec<Value>) {
 }
 
 /// 読み取れなかった値を、行（ID）の書かれていた欄に書き戻す（1行目が見出しのタブ）
-fn put_kept_cells(row: &mut [Value], kept: &[Kept], id: &str, headers: &[&str]) {
+pub(super) fn put_kept_cells(row: &mut [Value], kept: &[Kept], id: &str, headers: &[&str]) {
     for k in kept {
         if let Kept::Cell { row_id, key, value, reason, .. } = k
             && row_id == id
@@ -603,7 +602,7 @@ fn put_kept_cells(row: &mut [Value], kept: &[Kept], id: &str, headers: &[&str]) 
 }
 
 /// 読み取れなかった行（1行目が見出しのタブの、表の下。書く場所と中身）
-fn kept_lines(kept: &[Kept], tab: &Tab, name: &str, headers: &[&str]) -> Vec<(usize, Vec<Value>)> {
+pub(super) fn kept_lines(kept: &[Kept], tab: &Tab, name: &str, headers: &[&str]) -> Vec<(usize, Vec<Value>)> {
     kept.iter()
         .filter_map(|k| match k {
             Kept::Line { row: at, tab: t, cells, reason } if *t == name => {
@@ -676,113 +675,4 @@ pub(super) fn canon_tab_requests(existing: Option<&Value>, title: &str, tab: &Ra
     let rows: Vec<Vec<Value>> = grid.iter().map(|r| r.iter().map(|v| cell(v, &plain)).collect()).collect();
     reqs.push(write_rows(id, rows));
     reqs.push(protect(json!({ "sheetId": id }), "アプリのデータ（編集しないでください。直すのは表示用のタブで）"));
-}
-
-/// 「日程」タブの中身（docs/specs/schedule.md の 4）
-pub(super) fn schedule_tab_requests(
-    schedule: &Schedule,
-    members: &[String],
-    tab: &mut Tab,
-    kept: &[Kept],
-    today: &str,
-    reqs: &mut Vec<Value>,
-) {
-    // 古い練習日の行は隠す。読めない値を書いた行は、直してもらえるように出しておく
-    let unread = |id: &str| kept.iter().any(|k| matches!(k, Kept::Cell { row_id, .. } if row_id == id));
-    let old = schedule.sessions.iter().take(schedule.folded(today)).enumerate();
-    let hidden: Vec<usize> = old.filter(|(_, s)| !unread(&s.id)).map(|(i, _)| i + 1).collect();
-    let (sheet, end) = (tab.id, tab.end);
-    let head = Fmt { bg: Some(HEAD_BG), fg: Some(WHITE), bold: true, center: true, ..Default::default() };
-    let mut header: Vec<Value> = SCHEDULE_HEADERS.iter().map(|h| cell(h, &head)).chain(members.iter().map(|m| cell(m, &head))).collect();
-    let folded = if hidden.is_empty() { "" } else { "\n古い日は行番号の矢印で出せます" };
-    // シートを開いただけで出て、下の行にかぶるので、短くしておく
-    header[S_DATE]["note"] = json!(format!("出欠は自分の列で選びます{folded}"));
-    header[S_MEMO]["note"] = json!("練習日は、空いている行に日付（例: 1/8）を書くと増えます。日付を消すと、その練習日も消えます。");
-    header[S_START]["note"] = json!("21:00 のように書きます");
-    header[S_COUNT]["note"] = json!("○ の人数");
-    if let Some(first) = header.get_mut(SCHEDULE_HEADERS.len()) {
-        first["note"] = json!(
-            "○ 参加 / △ 未定・遅れる / × 不参加。\n印のあとに一言を書けます（例: △ 30分遅れ）。\n名前のない人（助っ人など）は、右の空いた列の1行目に名前を書いて答えてもらえます。"
-        );
-    }
-    let last = col_name(SCHEDULE_HEADERS.len() + members.len().max(1) - 1);
-    let first_member = col_name(SCHEDULE_HEADERS.len());
-    let date_col = col_name(S_DATE);
-    let mut rows = vec![header];
-    let headers: Vec<&str> = SCHEDULE_HEADERS.iter().copied().chain(members.iter().map(String::as_str)).collect();
-    let lines: std::collections::HashMap<usize, Vec<Value>> = kept_lines(kept, tab, IN_SCHEDULE, &headers).into_iter().collect();
-    for i in 0..end - 1 {
-        let r = i + 2;
-        let mut out: Vec<Value> = (0..SCHEDULE_HEADERS.len() + members.len()).map(|_| json!({})).collect();
-        out[S_WEEKDAY] = formula(
-            &format!("=IF(${date_col}{r}=\"\",\"\",CHOOSE(WEEKDAY(${date_col}{r}),\"日\",\"月\",\"火\",\"水\",\"木\",\"金\",\"土\"))"),
-            json!({ "horizontalAlignment": "CENTER" }),
-        );
-        out[S_COUNT] = formula(
-            &format!("=IF(${date_col}{r}=\"\",\"\",COUNTIF({first_member}{r}:{last}{r},\"○*\"))"),
-            json!({ "horizontalAlignment": "CENTER" }),
-        );
-        if let Some(s) = schedule.sessions.get(i) {
-            out[S_ID] = cell(&s.id, &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
-            out[S_SNAP] = cell(&snapshot(s), &Fmt { fg: Some(DIM_TEXT), ..Default::default() });
-            if let Some(serial) = raid_room_core::schedule::serial_from_date(&s.date) {
-                out[S_DATE] =
-                    number(serial, json!({ "numberFormat": { "type": "DATE", "pattern": "yyyy/m/d" }, "horizontalAlignment": "CENTER" }));
-            }
-            out[S_START] = cell(&s.start, &Fmt { center: true, ..Default::default() });
-            out[S_END] = cell(&s.end, &Fmt { center: true, ..Default::default() });
-            out[S_MEMO] = cell(&s.memo, &Fmt { wrap: true, ..Default::default() });
-            for (j, m) in members.iter().enumerate() {
-                out[SCHEDULE_HEADERS.len() + j] =
-                    cell(&s.replies.get(m).map(reply_text).unwrap_or_default(), &Fmt { center: true, ..Default::default() });
-            }
-            put_kept_cells(&mut out, kept, &s.id, &headers);
-        } else if let Some(line) = lines.get(&(i + 1)) {
-            for (c, v) in line.iter().enumerate().filter(|(_, v)| v.get("userEnteredValue").is_some()) {
-                out[c] = v.clone();
-            }
-        }
-        rows.push(out);
-    }
-    tab.write(rows, reqs);
-    let ncols = SCHEDULE_HEADERS.len() + members.len();
-    // 手で足す行の日付と時刻の書式（時刻は文字のまま。「21:00」が時刻の数にならないように）
-    reqs.push(json!({ "repeatCell": { "range": grid_range(sheet, 1 + schedule.sessions.len(), end, S_DATE, S_DATE + 1),
-        "cell": { "userEnteredFormat": { "numberFormat": { "type": "DATE", "pattern": "yyyy/m/d" }, "horizontalAlignment": "CENTER" } },
-        "fields": "userEnteredFormat(numberFormat,horizontalAlignment)" } }));
-    reqs.push(text_format(grid_range(sheet, 1, end, S_START, S_END + 1)));
-    // 出欠のプルダウン（書いた値も受け付ける: 「△ 30分遅れ」のように一言を足せる）
-    if !members.is_empty() {
-        let marks: Vec<Value> = ["○", "△", "×"].iter().map(|m| json!({ "userEnteredValue": m })).collect();
-        reqs.push(json!({ "setDataValidation": { "range": grid_range(sheet, 1, end, SCHEDULE_HEADERS.len(), ncols),
-            "rule": { "condition": { "type": "ONE_OF_LIST", "values": marks }, "strict": false, "showCustomUi": true } } }));
-        for (mark, color) in [("○", role_pastel(Some(Role::Healer))), ("△", RAIDWIDE_BG), ("×", role_pastel(Some(Role::Melee)))] {
-            reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
-                "ranges": [grid_range(sheet, 1, end, SCHEDULE_HEADERS.len(), ncols)],
-                "booleanRule": { "condition": { "type": "TEXT_STARTS_WITH", "values": [{ "userEnteredValue": mark }] },
-                    "format": { "backgroundColor": rgb(color) } } } } }));
-        }
-    }
-    // 次の練習日の行を目立たせ、過ぎた日は薄く
-    let d = format!("${date_col}2");
-    reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
-        "ranges": [grid_range(sheet, 1, end, S_DATE, S_COUNT + 1)],
-        "booleanRule": { "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue":
-            format!("=AND({d}<>\"\",{d}>=TODAY(),{d}=MINIFS(${date_col}$2:${date_col}${end},${date_col}$2:${date_col}${end},\">=\"&TODAY()))") }] },
-            "format": { "backgroundColor": rgb(role_pastel(Some(Role::Tank))), "textFormat": { "bold": true } } } } } }));
-    reqs.push(json!({ "addConditionalFormatRule": { "index": 0, "rule": {
-        "ranges": [grid_range(sheet, 1, end, 0, ncols)],
-        "booleanRule": { "condition": { "type": "CUSTOM_FORMULA", "values": [{ "userEnteredValue": format!("=AND({d}<>\"\",{d}<TODAY())") }] },
-            "format": { "textFormat": { "foregroundColor": rgb(DIM_TEXT) } } } } } }));
-    reqs.push(col_width(sheet, S_DATE, S_DATE + 1, 90));
-    reqs.push(col_width(sheet, S_WEEKDAY, S_WEEKDAY + 1, 40));
-    reqs.push(col_width(sheet, S_START, S_END + 1, 56));
-    reqs.push(col_width(sheet, S_MEMO, S_MEMO + 1, 200));
-    reqs.push(col_width(sheet, S_COUNT, S_COUNT + 1, 48));
-    reqs.push(col_width(sheet, SCHEDULE_HEADERS.len(), ncols.max(SCHEDULE_HEADERS.len() + 1), 88));
-    reqs.push(hide(sheet, "COLUMNS", S_ID, S_SNAP + 1));
-    hide_rows(sheet, (1, end), &hidden, reqs);
-    reqs.push(protect(grid_range(sheet, 0, end, S_ID, S_SNAP + 1), "練習日の ID と書き出したときの値（アプリが管理します）"));
-    reqs.push(protect(grid_range(sheet, 0, end, S_WEEKDAY, S_WEEKDAY + 1), "曜日（日付から計算します）"));
-    reqs.push(protect(grid_range(sheet, 0, end, S_COUNT, S_COUNT + 1), "参加の人数（計算します）"));
 }

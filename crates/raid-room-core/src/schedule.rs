@@ -7,6 +7,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// 左の列で、まだ答えていない人を数える日数（今日から、ちょうど1週間後の同じ曜日まで）。どこまで先を埋めるかは人によって違うので、
+/// 近い日だけを数える（作者の決定、docs/specs/rooms.md）
+pub const SOON_DAYS: i64 = 7;
+
 /// 出欠の答え
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -273,6 +277,13 @@ impl Schedule {
             .iter()
             .filter(|s| s.date.as_str() >= today)
             .min_by(|a, b| (a.date.as_str(), a.start.as_str()).cmp(&(b.date.as_str(), b.start.as_str())))
+    }
+
+    /// 今日から [`SOON_DAYS`] 日後までの練習日で、まだ答えていない日がある人（`members` の順。1人は1回）
+    pub fn waiting_soon<'a>(&self, today: &str, members: &'a [String]) -> Vec<&'a String> {
+        let Some(end) = add_days(today, SOON_DAYS) else { return Vec::new() };
+        let soon: Vec<&Session> = self.sessions.iter().filter(|s| s.date.as_str() >= today && s.date <= end).collect();
+        members.iter().filter(|m| soon.iter().any(|s| !s.replies.contains_key(*m))).collect()
     }
 
     /// 答えを変える（None で取り消す）。一言は答えを変えても残す
@@ -623,6 +634,28 @@ mod tests {
         assert_eq!(Attend::cycle(Some(Attend::No)), None);
         assert_eq!(Attend::from_mark("◯"), Some(Attend::Yes));
     }
+
+    /// 左の列の人数は、今日から7日後までで数える。何日答えていなくても1人
+    #[test]
+    fn people_who_have_not_answered_within_a_week() {
+        let members = ["MT", "ST", "H1"].map(String::from);
+        let mut s = Schedule::default();
+        let past = s.add("2027-01-07", "21:00", "", "x");
+        let [today, last, far] = ["2027-01-08", "2027-01-15", "2027-01-16"].map(|d| s.add(d, "21:00", "", "x"));
+        let waiting = |s: &Schedule| s.waiting_soon("2027-01-08", &members).into_iter().cloned().collect::<Vec<_>>().join(" ");
+        assert_eq!(waiting(&s), "MT ST H1");
+        s.set_reply(&today, "MT", Some(Attend::Yes));
+        assert_eq!(waiting(&s), "MT ST H1", "ちょうど1週間後に、まだ答えていない");
+        s.set_reply(&last, "MT", Some(Attend::No));
+        assert_eq!(waiting(&s), "ST H1", "過ぎた日と、8日後からは数えない");
+        for id in [&today, &last] {
+            s.set_reply(id, "ST", Some(Attend::Maybe));
+            s.set_reply(id, "H1", Some(Attend::Yes));
+        }
+        assert_eq!(waiting(&s), "");
+        assert!(s.get(&past).unwrap().replies.is_empty() && s.get(&far).unwrap().replies.is_empty());
+    }
+
     /// 名前の入れ替え・玉突きは取り違えず、行き先にほかの人の答えがあれば、どちらも変えない
     #[test]
     fn renaming_keeps_every_answer() {

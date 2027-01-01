@@ -44,12 +44,14 @@ pub(super) const KEPT_BG: u32 = 0xfde8c8;
 /// 軽減が足りない攻撃
 pub(super) const LOW_BG: u32 = 0xf8d0d0;
 pub(super) const LOW_TEXT: u32 = 0xb03030;
+/// まだ答えていない人の数（アプリのライトの注意の色と同じ）
+pub(super) const WAITING_TEXT: u32 = 0x8f6100;
 
 /// アプリが塗る色か。これ以外の色は、人が付けたものとして残す（[`super::paint`]）。
 /// 塗る色を変えても前の色はここに残す（前の版が塗った色が、人の色として残り続けないように）
 pub(super) fn is_app_color(c: u32) -> bool {
     let roles = [Some(Role::Tank), Some(Role::Healer), Some(Role::Melee), None];
-    [HEAD_BG, TB_BG, RAIDWIDE_BG, DIM_TEXT, KEPT_BG, LOW_BG, LOW_TEXT].contains(&c)
+    [HEAD_BG, TB_BG, RAIDWIDE_BG, DIM_TEXT, KEPT_BG, LOW_BG, LOW_TEXT, WAITING_TEXT].contains(&c)
         || roles.iter().any(|r| c == role_color(*r) || c == role_pastel(*r))
 }
 

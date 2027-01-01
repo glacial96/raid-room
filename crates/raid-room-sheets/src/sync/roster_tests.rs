@@ -273,6 +273,27 @@ fn a_member_who_left_has_no_column_in_the_schedule() {
     assert_quiet(&s, [&mut a, &mut b]);
 }
 
+/// 「参加」は、今日からの練習日なら、まだ答えていない人の数も出す。助っ人の空きは数えない
+#[test]
+fn the_count_tells_how_many_members_have_not_answered() {
+    let (s, mut a, _) = two_groups();
+    let day = a.schedule.sessions[0].id.clone();
+    a.schedule.set_reply(&day, "助っ人", Some(Attend::Yes));
+    a.ok(&s);
+    let mut book = s.book();
+    let t = book.tab("日程");
+    let head: Vec<String> = t.cells[0].iter().map(crate::layout::cell_str).collect();
+    let n = a.people.len();
+    assert_eq!(head[SCHEDULE_HEADERS.len() + n], "助っ人", "{head:?}");
+    let col = |i: usize| crate::sync::request::col_name(SCHEDULE_HEADERS.len() + i);
+    let (first, member, guest) = (col(0), col(n - 1), col(n));
+    let got = crate::layout::cell_str(&t.cells[1][S_COUNT]);
+    let yes = format!("COUNTIF({first}2:{guest}2,\"○*\")");
+    let m = format!("{first}2:{member}2");
+    let left = format!("(COLUMNS({m})-COUNTIF({m},\"○*\")-COUNTIF({m},\"△*\")-COUNTIF({m},\"×*\"))");
+    assert_eq!(got, format!("=IF($C2=\"\",\"\",IF(AND($C2>=TODAY(),{left}>0),{yes}&\"（未回答 \"&{left}&\"）\",{yes}))"));
+}
+
 /// 前の版のシート（枠に人の名前があり、見出しは「名前 ジョブ」）から上がる。上がる前に前のシートで直したものも取り込み、
 /// 部屋の人と出欠は残る。だれも入っていなかった枠の人は、残さない
 #[test]

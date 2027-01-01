@@ -67,6 +67,13 @@ impl PlannerView {
         out
     }
 
+    /// 出欠を答えてもらう人: 部屋のメンバー。助っ人は、答えていない日があっても「まだ答えていない人」に数えない。
+    /// メンバーを決めていない部屋では、答えに出てくる名前の全員
+    pub(super) fn asked_members(&self) -> Vec<String> {
+        let members: Vec<String> = self.room.members().iter().map(|p| p.name.clone()).collect();
+        if members.is_empty() { self.schedule_members() } else { members }
+    }
+
     /// 部屋のメンバーを `now` にして、保存する。名前が変わった人は、出欠と「自分」も変える
     fn put_people(&mut self, now: Vec<Person>) {
         let renames = people_renames(self.room.members(), &now);

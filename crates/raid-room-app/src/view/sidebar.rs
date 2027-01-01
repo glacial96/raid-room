@@ -98,10 +98,17 @@ impl PlannerView {
         if self.ui.narrow_room { self.render_narrow(cx).into_any_element() } else { self.render_wide(cx).into_any_element() }
     }
 
-    /// 次の練習日（日付, 答えていない人の数）
-    fn next_session(&self) -> Option<(String, usize)> {
-        let next = self.room.schedule.next(&platform::today())?;
-        Some((raid_room_core::schedule::day_label(&next.date), next.unanswered(&self.schedule_members()).len()))
+    /// 次の練習日の日付
+    fn next_session(&self) -> Option<String> {
+        self.room.schedule.next(&platform::today()).map(|s| raid_room_core::schedule::day_label(&s.date))
+    }
+
+    /// 1週間以内の練習日に、まだ答えていない日がある人の数と、その名前の説明
+    pub(super) fn waiting_soon(&self) -> Option<(usize, String)> {
+        let members = self.asked_members();
+        let names = self.room.schedule.waiting_soon(&platform::today(), &members);
+        let list: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+        (!list.is_empty()).then(|| (list.len(), format!("1週間以内に未回答: {}", list.join("、"))))
     }
 
     fn narrow_button(&self, cx: &mut Context<Self>) -> Button {
@@ -158,12 +165,16 @@ impl PlannerView {
                 )
             }
         });
-        let next = self.next_session();
         let schedule = row("mode-schedule", Ic::CalendarDays, self.mode == Mode::Schedule)
-            .child(div().flex_1().child("日程"))
-            .when_some(next, |d, (label, waiting)| {
-                d.child(div().text_xs().text_color(text_dim()).child(label)).when(waiting > 0, |d| d.child(badge(waiting)))
+            .child(div().child("日程"))
+            .when_some(self.waiting_soon(), |d, (n, tip)| {
+                let tip = SharedString::from(tip);
+                let badge = badge(n).id("schedule-waiting").test_support();
+                d.child(badge.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)))
             })
+            .child(div().flex_1())
+            // 人数は1週間ぶんなので、この日の人数に見えないように離す
+            .when_some(self.next_session(), |d, label| d.child(div().text_xs().text_color(text_dim()).child(label)))
             .on_click(cx.listener(|this, _, window, cx| this.set_mode(Mode::Schedule, window, cx)))
             .test_support();
         let n = self.room.members().len();
@@ -241,8 +252,8 @@ impl PlannerView {
                 .selected(self.mode == mode)
                 .on_click(cx.listener(move |this, _, window, cx| this.set_mode(mode, window, cx)))
         };
-        let waiting = self.next_session().map_or(0, |n| n.1);
-        let days = if waiting > 0 { format!("日程（{waiting}人が未回答）") } else { "日程".to_string() };
+        let waiting = self.waiting_soon();
+        let days = waiting.as_ref().map_or("日程".to_string(), |(n, _)| format!("日程（1週間以内に{n}人が未回答）"));
         div()
             .w(px(NARROW))
             .flex_none()
@@ -271,7 +282,7 @@ impl PlannerView {
                 div()
                     .relative()
                     .child(item("mode-schedule", Ic::CalendarDays, days, Mode::Schedule, cx))
-                    .when(waiting > 0, |d| d.child(dot(warn()))),
+                    .when(waiting.is_some(), |d| d.child(dot(warn()))),
             )
             .child(item("mode-members", Ic::Users, "メンバー".into(), Mode::Members, cx))
             .child(div().flex_1())
