@@ -33,8 +33,9 @@ fn main() {
         None => pulls.iter().max_by(|a, b| last(a).total_cmp(&last(b))).expect("戦闘があります").plan.clone(),
     };
     println!("{}: 予定 {}件", plan.title, plan.placements.len());
+    let book = SkillBook::bundled();
     for (i, p) in pulls.iter().enumerate() {
-        let r = compare_pull(&plan, p);
+        let r = compare_pull(&plan, p).without_extra_heal_spells(&book);
         let count = |f: fn(&DeviationKind) -> bool| r.deviations.iter().filter(|d| f(&d.kind)).count();
         println!(
             "{:>3}回目 {:>8} まで  未使用 {:>3} / 早い {:>3} / 遅い {:>3} / 予定外 {:>3} / 倒れていた {:>3}",
@@ -47,7 +48,6 @@ fn main() {
             count(|k| *k == DeviationKind::Down),
         );
     }
-    let book = SkillBook::bundled();
     println!("よくずれる軽減:");
     let summary = summarize_practice(&plan, &pulls);
     for h in summary.habits.iter().take(20) {

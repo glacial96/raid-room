@@ -559,6 +559,19 @@ duration = 10
 target = "party"
 kind = "heal"
 
+# 回復魔法は、よく使われる順に並べる（シートは、使っているものより右を畳むので）
+[[skill]]
+id = "whm_rapture"
+icon = 2643
+job = "WHM"
+name = "ハート・オブ・ラプチャー"
+recast = 0
+duration = 0
+gcd = true
+target = "party"
+kind = "heal"
+note = "ヒーリングリリーを1つ使う"
+
 [[skill]]
 id = "whm_medica3"
 icon = 2127
@@ -566,17 +579,6 @@ job = "WHM"
 name = "メディガ"
 recast = 0
 duration = 15
-gcd = true
-target = "party"
-kind = "heal"
-
-[[skill]]
-id = "whm_medica"
-icon = 408
-job = "WHM"
-name = "メディカ"
-recast = 0
-duration = 0
 gcd = true
 target = "party"
 kind = "heal"
@@ -594,16 +596,15 @@ kind = "heal"
 note = "対象とその周囲にいる人を回復する"
 
 [[skill]]
-id = "whm_rapture"
-icon = 2643
+id = "whm_regen"
+icon = 2628
 job = "WHM"
-name = "ハート・オブ・ラプチャー"
+name = "リジェネ"
 recast = 0
-duration = 0
+duration = 18
 gcd = true
-target = "party"
+target = "single"
 kind = "heal"
-note = "ヒーリングリリーを1つ使う"
 
 [[skill]]
 id = "whm_solace"
@@ -618,23 +619,23 @@ kind = "heal"
 note = "ヒーリングリリーを1つ使う"
 
 [[skill]]
+id = "whm_medica"
+icon = 408
+job = "WHM"
+name = "メディカ"
+recast = 0
+duration = 0
+gcd = true
+target = "party"
+kind = "heal"
+
+[[skill]]
 id = "whm_cure2"
 icon = 406
 job = "WHM"
 name = "ケアルラ"
 recast = 0
 duration = 0
-gcd = true
-target = "single"
-kind = "heal"
-
-[[skill]]
-id = "whm_regen"
-icon = 2628
-job = "WHM"
-name = "リジェネ"
-recast = 0
-duration = 18
 gcd = true
 target = "single"
 kind = "heal"
@@ -982,6 +983,18 @@ kind = "heal"
 note = "ニュートラルセクトの間は、バリアも張る"
 
 [[skill]]
+id = "ast_aspected_benefic"
+icon = 3127
+job = "AST"
+name = "アスペクト・ベネフィク"
+recast = 0
+duration = 15
+gcd = true
+target = "single"
+kind = "heal"
+note = "ニュートラルセクトの間は、バリアも張る"
+
+[[skill]]
 id = "ast_helios"
 icon = 3129
 job = "AST"
@@ -1002,18 +1015,6 @@ duration = 0
 gcd = true
 target = "single"
 kind = "heal"
-
-[[skill]]
-id = "ast_aspected_benefic"
-icon = 3127
-job = "AST"
-name = "アスペクト・ベネフィク"
-recast = 0
-duration = 15
-gcd = true
-target = "single"
-kind = "heal"
-note = "ニュートラルセクトの間は、バリアも張る"
 
 # ───────────── 賢者 ─────────────
 [[skill]]

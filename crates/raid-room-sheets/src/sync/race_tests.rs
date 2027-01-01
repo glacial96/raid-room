@@ -5,7 +5,7 @@ use raid_room_core::{Attend, DamageType, Member};
 use super::fake::{Book, FakeSheets, run};
 use super::people_tests::{YELLOW, bg, mine, row_of};
 use super::*;
-use crate::layout::{COL_MEMO, COL_TIME, note_key};
+use crate::layout::{COL_MEMO, COL_TIME, column_key, note_key};
 use crate::roster::R_NAME;
 use crate::schedule_view::{S_DATE, S_MEMO, S_START};
 
@@ -135,6 +135,45 @@ fn shown(s: &FakeSheets) -> Vec<(String, Grid)> {
         (t.title, t.cells.iter().take(n).map(row).collect())
     };
     s.book().tabs.into_iter().filter(|t| !t.hidden).map(tab).collect()
+}
+
+/// 使い始めたばかりの回復魔法の列に、同期が書いているあいだ（どの要求のあいだでも）に続けて入れたチェックは、消えない
+#[test]
+fn checks_in_a_newly_used_heal_spell_survive() {
+    for spell in ["whm_cure3", "whm_cure2"] {
+        for at in (0..).step_by(17) {
+            let (s, mut a, _) = start();
+            let h1 = a.plan.add_member(None);
+            a.plan.set_member_job(&raid_room_core::SkillBook::bundled(), &h1, "WHM");
+            a.plan.add_event("あとの攻撃", 200.0, DamageType::Magic);
+            a.sync(&s);
+            let key = column_key(&h1, spell);
+            let put = move |b: &mut Book, attack: &str, key: &str| {
+                let r = attack_row(b, attack);
+                let t = b.tab("1層");
+                let c = t.cells[KEY_ROW].iter().position(|v| v == key).unwrap();
+                // ケアルラは対象を選ぶ列
+                t.put(r, c, if key.ends_with("cure2") { json!("ナイト") } else { json!(true) });
+            };
+            s.edit(|b| put(b, "強攻撃", &key));
+            let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (n, k) = (count.clone(), key.clone());
+            s.during_batch(move |b| {
+                if n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == at {
+                    put(b, "あとの攻撃", &k);
+                }
+            });
+            a.sync(&s);
+            a.sync(&s);
+            let uses = a.plan.placements.iter().filter(|p| p.skill_id == spell).count();
+            if count.load(std::sync::atomic::Ordering::Relaxed) <= at {
+                assert!(at > 0);
+                break;
+            }
+            assert_eq!(uses, 2, "{spell} {at}");
+            assert_settled(&s, &mut a);
+        }
+    }
 }
 
 /// アプリが書いているあいだ（どの要求のあいだでも）に、ブラウザで3つのタブに書かれた。

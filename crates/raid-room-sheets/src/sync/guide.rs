@@ -67,8 +67,8 @@ fn has_skills(keys: &[String], memo: &str) -> bool {
 }
 
 impl Groups {
-    /// `grid` は今のタブの中身。`foldable` は、メモと一緒に畳むことのあるスキルの列の印か（回復魔法）
-    pub(super) fn of_notes(existing: Option<&Value>, grid: Option<&Grid>, foldable: impl Fn(&str) -> bool) -> Self {
+    /// `grid` は今のタブの中身。`folded` は、前に書いたときにメモと一緒に畳んだ列の印
+    pub(super) fn of_notes(existing: Option<&Value>, grid: Option<&Grid>, folded: &[&str]) -> Self {
         let keys: Vec<String> = grid.and_then(|g| g.get(KEY_ROW)).map(|r| r.iter().map(cell_str).collect()).unwrap_or_default();
         let index = |g: &Value, k: &str| g["range"][k].as_u64().unwrap_or(0) as usize;
         let all: Vec<&Value> = existing.and_then(|s| s["columnGroups"].as_array()).into_iter().flatten().collect();
@@ -76,7 +76,7 @@ impl Groups {
         // メモの列 `memo` と、同じ人の回復魔法のほかに、何も入っていないグループか
         let only_own = |(a, b): (usize, usize), memo: &String| {
             let id = memo_owner(memo).flatten();
-            let own = |k: &String| k.is_empty() || k == memo || (k.split_once('|').map(|k| k.0) == id && foldable(k));
+            let own = |k: &String| k.is_empty() || k == memo || (k.split_once('|').map(|k| k.0) == id && folded.contains(&k.as_str()));
             keys.iter().take(b).skip(a).all(own)
         };
         let mut now = HashMap::new();

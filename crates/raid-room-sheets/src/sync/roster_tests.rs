@@ -544,7 +544,8 @@ fn opened_memo_columns_stay_open() {
     assert!(s.book().tab("1組").groups.contains(&(3, 5, true)));
 }
 
-/// 使っていない回復魔法の列は、メモと一緒に畳む。シートで使い始めた列は畳んだところから出て、やめたら戻る。人が開いていれば開いたまま
+/// 使っていない回復魔法の列は、メモと一緒に畳む。シートで使い始めた列は見えるところに出て、やめたら戻る。
+/// 列の場所は変わらない（動くと、同時に書いた人のチェックが消える）。人が開いていれば開いたまま
 #[test]
 fn unused_heal_spells_fold_with_the_memo() {
     let (s, mut a, mut b) = two_groups();
@@ -558,6 +559,8 @@ fn unused_heal_spells_fold_with_the_memo() {
     };
     let col = |b: &mut Book, key: &str| b.tab("1組").cells[KEY_ROW].iter().position(|k| k == key).unwrap();
     let (medica, asylum) = ("m1|whm_medica3", "m1|whm_asylum");
+    let order = |s: &FakeSheets| s.book().tab("1組").cells[KEY_ROW].clone();
+    let at_first = order(&s);
     let (keys, shut) = folded(&s);
     assert!(shut && keys.iter().any(|k| k == medica) && !keys.iter().any(|k| k == asylum), "{keys:?}");
 
@@ -576,7 +579,9 @@ fn unused_heal_spells_fold_with_the_memo() {
     let uses = |p: &Pc| p.plans[0].1.placements.iter().filter(|p| p.skill_id == "whm_medica3").count();
     assert_eq!((uses(&a), uses(&b)), (1, 1));
     let (keys, shut) = folded(&s);
-    assert!(shut && keys.len() == n - 1 && !keys.iter().any(|k| k == medica), "使っている列は、畳んだところに残さない: {keys:?}");
+    // 左のハート・オブ・ラプチャーも一緒に出る
+    assert!(shut && keys.len() == n - 2 && !keys.iter().any(|k| k == medica), "使っている列は、畳んだところに残さない: {keys:?}");
+    assert_eq!(order(&s), at_first, "列は動かない");
     let mut book = s.book();
     let c = col(&mut book, medica);
     assert!(!book.tab("1組").hidden_cols.contains(&c));
@@ -598,7 +603,42 @@ fn unused_heal_spells_fold_with_the_memo() {
     assert_eq!((uses(&a), uses(&b)), (0, 0));
     let (keys, shut) = folded(&s);
     assert!(!shut && keys.len() == n, "{keys:?}");
+    assert_eq!(order(&s), at_first);
     assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 読めない文字が残っている回復魔法の列は、畳まない。人が使っている列までまとめたグループは、外さない
+#[test]
+fn kept_text_is_not_folded_and_own_groups_stay() {
+    let (s, mut a, mut b) = two_groups();
+    let col = |b: &mut Book, key: &str| b.tab("1組").cells[KEY_ROW].iter().position(|k| k == key).unwrap();
+    s.edit(|b| {
+        let r = b.tab("1組").cells.iter().position(|r| r.iter().any(|v| v == "全体攻撃")).unwrap();
+        let c = col(b, "m1|whm_cure3");
+        b.tab("1組").put(r, c, json!("あとで"));
+    });
+    a.ok(&s);
+    let mut book = s.book();
+    let c = col(&mut book, "m1|whm_cure3");
+    assert!(!book.tab("1組").hidden_cols.contains(&c));
+    assert!(book.tab("1組").cells.iter().any(|r| r.get(c).is_some_and(|v| v == "あとで")));
+    drop(book);
+
+    let id = "m1".to_string();
+    a.plan("p1").add_placement(&id, "whm_medica3", 21.0);
+    a.ok(&s);
+    let mut mine = (0, 0, true);
+    s.edit(|b| {
+        let (from, end) = (col(b, "m1|whm_medica3"), col(b, &note_key("m1")) + 1);
+        let t = b.tab("1組");
+        t.groups.retain(|g| g.1 != end);
+        mine = (from, end, true);
+        t.groups.push(mine);
+    });
+    a.plan("p1").add_event("足す攻撃", 90.0, DamageType::Magic);
+    a.ok(&s);
+    b.ok(&s);
+    assert!(s.book().tab("1組").groups.contains(&mine), "{:?}", s.book().tab("1組").groups);
 }
 
 /// 前の版の、メモだけのグループは、閉じたまま回復魔法の列も入る

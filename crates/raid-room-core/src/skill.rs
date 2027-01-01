@@ -387,7 +387,7 @@ mod tests {
     fn heal_spells_are_apart_from_abilities_and_barriers() {
         let book = SkillBook::bundled();
         let spells = |job: &str| book.for_job(job).into_iter().filter(|s| s.is_heal_spell()).map(|s| s.name.as_str()).collect::<Vec<_>>();
-        assert!(spells("WHM").starts_with(&["メディガ"]));
+        assert!(spells("WHM").starts_with(&["ハート・オブ・ラプチャー", "メディガ"]));
         for job in ["WHM", "SCH", "AST", "SGE"] {
             assert!(!spells(job).is_empty(), "{job}");
         }

@@ -82,7 +82,7 @@ const VIEW_META_KEY: &str = "raid-room-view";
 ///   「担当」「コメント」をやめ、軽減表のタブの名前を、軽減表の名前だけにした
 /// - 6: 軽減表の見出しをジョブだけにした。「メンバー」にサブのジョブの列を足した
 /// - 7: 軽減表の見出しから、縦書きのスキル名をなくした（アイコンのメモに出す）
-/// - 8: 回復魔法の列を足した。使っていないものは、メモの列と一緒に畳む
+/// - 8: 回復魔法の列を足し、使っていないものをメモの列と一緒に畳んだ
 const VIEW_VERSION: u32 = 8;
 /// 同期中の印の有効な長さ（秒）
 const LOCK_SECS: f64 = 30.0;
@@ -756,7 +756,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     }
 
     // 表示用のタブ
-    let table = build_table(&merged, book);
+    let mut table = build_table(&merged, book);
     let no_grid = Grid::new();
     let view = |s: Option<&Value>| s.map(sheet_id_of).and_then(|id| f.raw.get(&id).or(f.views.get(&id))).unwrap_or(&no_grid);
     let labels = Names::new(before.as_ref(), &f.canon, book, &renames);
@@ -846,8 +846,17 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         typed,
         label: &|r| labels.row(&ids[r]),
     };
-    let heal_spell = |key: &str| key.split_once('|').and_then(|k| book.get(k.1)).is_some_and(|s| s.is_heal_spell());
-    let groups = Groups::of_notes(existing, now(existing).map(|n| n.0), heal_spell);
+    for k in &edits.kept {
+        match k {
+            Kept::Cell { tab, key, .. } if *tab == IN_MITIGATION => table.unfold(key),
+            Kept::Row { cells, .. } => cells.iter().for_each(|(key, _)| table.unfold(key)),
+            _ => {}
+        }
+    }
+    // 前に書いたときに畳んだ列。人が、使っている列まで入れてまとめたグループは、人のものとして触らない
+    let was = before.as_ref().map(|p| build_table(p, book));
+    let folded: Vec<&str> = was.iter().flat_map(|t| t.folded_keys()).collect();
+    let groups = Groups::of_notes(existing, now(existing).map(|n| n.0), &folded);
     groups.close(&mut reqs);
     let mut tab = open_tab(existing, now(existing), &title, &shape, &mut next_id, &mut reqs);
     lost.push((IN_MITIGATION, tell_moved(IN_MITIGATION, &shape, &tab, grid, &labels, &mut edits.notes)));
