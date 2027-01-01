@@ -345,7 +345,7 @@ impl PlannerView {
             ))
             .child(option(
                 "heal-spells",
-                "回復魔法も入れる",
+                "回復魔法も取り込む",
                 "メディガなど、リキャストのない回復魔法も、使った時刻に置きます（1戦で数十件）",
                 self.ui.import_heal_spells,
                 cx,
