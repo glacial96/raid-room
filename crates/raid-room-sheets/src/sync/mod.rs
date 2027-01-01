@@ -77,7 +77,7 @@ const VIEW_META_KEY: &str = "raid-room-view";
 /// - 5: 「メンバー」を部屋に1つにし、軽減表の見出しで参加者を選ぶようにした。コメントを軽減表のメモの列に移した。
 ///   「担当」「コメント」をやめ、軽減表のタブの名前を、軽減表の名前だけにした
 /// - 6: 軽減表の見出しをジョブだけにした。「メンバー」にサブのジョブの列を足した
-const VIEW_VERSION: u32 = 6;
+const VIEW_VERSION: u32 = 7;
 /// 同期中の印の有効な長さ（秒）
 const LOCK_SECS: f64 = 30.0;
 /// 書いたあとの確かめで読めなかったとき、読み直すまでに待つ秒数（API の回数の上限は1分ごと）
@@ -753,7 +753,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     let table = build_table(&merged, book);
     let no_grid = Grid::new();
     let view = |s: Option<&Value>| s.map(sheet_id_of).and_then(|id| f.raw.get(&id).or(f.views.get(&id))).unwrap_or(&no_grid);
-    let labels = Names::new(before.as_ref(), &f.canon, view(find_view(&f.info, &plan_id, ViewKind::Mitigation)), &renames);
+    let labels = Names::new(before.as_ref(), &f.canon, book, &renames);
     let (row_label, col_label) = (|id: &str| labels.row(id), |key: &str| labels.col(key));
     let to = |tab, rows, cols| Written { tab, rows, cols, row_label: &row_label, col_label: &col_label };
     let keys = table.keys();
@@ -1364,6 +1364,27 @@ mod tests {
         assert_eq!(last[COL_TIME]["userEnteredValue"]["stringValue"], "あとで");
         assert_eq!(last[table.skill_col(0)]["userEnteredValue"]["boolValue"], true);
         assert!(last[COL_PHASE]["note"].as_str().unwrap().contains("時間"));
+    }
+
+    /// 見出しはアイコンだけ。名前はアイコンのメモに出す。同じアイコン・アイコンのないスキルだけは、下に字を書く
+    #[test]
+    fn skill_heads_are_icons_with_the_name_on_hover() {
+        let mut p = local();
+        p.members[0].job = "DRK".into();
+        let plain = "[[skill]]\nid = \"odd\"\njob = \"DRK\"\nname = \"アイコンなし\"\nrecast = 60\nduration = 10\ntarget = \"self\"\nkind = \"mit\"";
+        let drk = [("drk_dark_mind", ""), ("tank_lb1", "LB1"), ("tank_lb2", "LB2"), ("drk_lb3", "LB3")];
+        for (book, want) in [(SkillBook::bundled(), &drk[..]), (SkillBook::from_toml(plain).unwrap(), &[("odd", "アイコンなし")])] {
+            let table = build_table(&p, &book);
+            let mut reqs = Vec::new();
+            main_tab_requests(&p, &mut blank_tab(1, table.rows.len(), &[0]), &table, &SheetEdits::default(), &mut reqs);
+            let rows = reqs[0]["updateCells"]["rows"].as_array().unwrap();
+            for (id, caption) in want {
+                let i = table.columns.iter().position(|c| c.skill_id == *id && c.member_id == p.members[0].id).unwrap();
+                let (c, name) = (table.skill_col(i), &table.columns[i].skill_name);
+                assert_eq!(rows[2]["values"][c]["userEnteredValue"]["stringValue"], *caption, "{id}");
+                assert!(rows[1]["values"][c]["note"].as_str().unwrap().contains(name.as_str()), "{id}");
+            }
+        }
     }
 
     #[test]
