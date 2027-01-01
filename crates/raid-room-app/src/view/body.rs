@@ -134,8 +134,9 @@ impl Table<'_> {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.drop_drag(cx)))
     }
 
-    /// 軽減率の欄（全体攻撃は全体軽減、タンク強攻撃はタンクごと）
-    pub(super) fn render_coverage_pill(&self, ev: &BossEvent, tank_only: bool, y: f32) -> impl IntoElement {
+    /// 軽減率の欄（全体攻撃は全体軽減、タンク強攻撃はタンクごと）。
+    /// 軽減率は行の代表 `ev` のもの。HP の判定は、行にまとまった攻撃 `group` のうち、いちばん危ないもの
+    pub(super) fn render_coverage_pill(&self, ev: &BossEvent, group: &[&BossEvent], tank_only: bool, y: f32) -> impl IntoElement {
         let pct = |v: f32| format!("{:.0}%", v * 100.0);
         let mut pill = div()
             .id(ElementId::Name(format!("cov-{}", ev.id).into()))
@@ -189,9 +190,13 @@ impl Table<'_> {
             (cov.for_type(ev.damage_type), !cov.barriers.is_empty())
         };
         let crowded = tip.len() > 1;
+        let risk = self.board.most_at_risk(group);
         if barrier {
             tip.push("バリアあり".into());
-            pill = pill.child(Icon::new(Ic::ShieldPlus).size(px(11.0)).text_color(accent()));
+            // タンクの値が2つ並ぶ欄には両方の印が入りきらないので、HP の判定の印を優先する
+            if !(tank_only && risk.is_some()) {
+                pill = pill.child(Icon::new(Ic::ShieldPlus).size(px(11.0)).text_color(accent()));
+            }
         }
         // 予定の軽減率は、画面の数字（%）で見て、実際より高いときだけ添える
         if let Some(p) = self.log.and_then(|l| l.planned.get(&ev.id)).map(|p| p.coverage).filter(|p| *p > value && pct(*p) != pct(value)) {
@@ -203,8 +208,11 @@ impl Table<'_> {
         }
         // HP の判定: 倒れる見込みならドクロ、余裕がなければハート（どちらでもなければ何も足さない）
         let mut bg = coverage_color(value);
-        if let Some(s) = self.board.hp.get(&ev.id).filter(|s| s.lethal() || s.risky()) {
-            let name = self.plan.member(&s.member_id).map(|m| m.name.clone()).unwrap_or_default();
+        if let Some((e, s)) = risk {
+            let mut name = self.plan.member(&s.member_id).map(|m| m.name.clone()).unwrap_or_default();
+            if e.id != ev.id {
+                name = format!("{} {} {name}", raid_room_core::format_time(e.time), e.name);
+            }
             let color = if s.lethal() { danger() } else { warn() };
             tip.push(super::side_event::hp_summary(&name, s));
             pill = pill.child(Icon::new(if s.lethal() { Ic::Skull } else { Ic::Heart }).size(px(11.0)).text_color(color));

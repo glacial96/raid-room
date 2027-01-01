@@ -1077,6 +1077,27 @@ fn hp_check_is_always_shown(cx: &mut TestAppContext) {
     assert!(has(cx, window, ElementId::Name("hp-m2".into())), "攻撃のパネルに HP バー");
 }
 
+/// 1行にまとまった攻撃は、代表でないほうが倒れる見込みでも、行の印になる
+#[gpui_kit::test]
+fn a_merged_row_marks_its_most_dangerous_attack(cx: &mut TestAppContext) {
+    let mut p = small_plan();
+    p.members[0].max_hp = Some(200_000);
+    p.members[1].max_hp = Some(100_000);
+    p.events[0].max_damage = Some(10_000);
+    let mut second = p.events[0].clone();
+    second.id = "e-second".into();
+    second.time += 0.5;
+    second.max_damage = Some(150_000);
+    p.events.push(second);
+    let (_window, view) = open(cx, p);
+    view.read_with(cx, |v, _| {
+        let group: Vec<_> = v.plan.events.iter().filter(|e| e.id == "e1" || e.id == "e-second").collect();
+        let (e, s) = v.board.most_at_risk(&group).expect("危ない攻撃");
+        assert!(e.id == "e-second" && s.lethal());
+        assert!(v.board.most_at_risk(&group[..1]).is_none(), "余裕のある攻撃だけなら印はない");
+    });
+}
+
 /// HP の分からないプラン（手で作ったもの）では、HP の判定を出さず、「軽減が足りない攻撃」に数える
 #[gpui_kit::test]
 fn hp_check_is_absent_without_log_data(cx: &mut TestAppContext) {
