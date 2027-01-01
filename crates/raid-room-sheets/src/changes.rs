@@ -517,7 +517,10 @@ impl Diff<'_> {
                 let (from, to) = (place(self.before, c), place(self.after, now));
                 out.push(row(MOVED).values(from, to));
             }
-            out.extend(self.rest(json(c), json(now), &["body", "author", "target"], &row("")));
+            if c.resolved != now.resolved {
+                out.push(row(if now.resolved { "解決済み" } else { "未解決に戻した" }));
+            }
+            out.extend(self.rest(json(c), json(now), &["body", "author", "target", "resolved"], &row("")));
         }
         let there = |c: &&Comment| self.before.comments.iter().all(|x| x.id != c.id || x.is_removed());
         for c in self.after.comments.iter().filter(|c| !c.is_removed()).filter(there) {

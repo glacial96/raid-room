@@ -49,6 +49,7 @@ icon_assets!(
         Columns3,
         Layers,
         RotateCcw,
+        CircleCheck,
         CircleDot,
         CircleDashed,
         MousePointerClick,

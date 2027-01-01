@@ -102,6 +102,7 @@ pub(crate) fn field_label(field: &str) -> &str {
         "memo" => "メモ",
         "title" => "タイトル",
         "reply_to" => "返信先",
+        "resolved" => "解決済み",
         "max_hp" => "最大 HP",
         "member_id" => "メンバー",
         "skill_id" => "スキル",
@@ -409,6 +410,7 @@ pub fn merge3(
     drop_orphans(&mut plan, base, (as_placed, local), remote, book, &mut cx.notes);
     keep_authors(&mut plan, local, remote);
     plan.fix_replies();
+    plan.reopen_unseen([local, remote]);
     plan.sort();
     tell_moved_takers(&plan, local, &mut cx.notes);
     (plan, cx.conflicts, cx.notes)
@@ -777,6 +779,41 @@ mod tests {
 
     fn m(b: &Plan, l: &Plan, r: &Plan) -> (Plan, Vec<Conflict>, MergeNotes) {
         merge3(b, l, r, &SkillBook::bundled(), &HashMap::new())
+    }
+
+    /// 解決済みは、みんなで1つ。解決済みにした人が見ていない返信・直しがあれば、どちらの PC で合わせても未解決に戻す
+    #[test]
+    fn resolving_a_comment_does_not_hide_what_others_wrote_meanwhile() {
+        let b = base();
+        let id = b.comments[0].id.clone();
+        let with = |p: &Plan, f: &dyn Fn(&mut Plan)| {
+            let mut p = p.clone();
+            p.id_salt = "x".into();
+            f(&mut p);
+            p
+        };
+        let done = with(&b, &|p| p.set_resolved(&id, true));
+        let replied = with(&b, &|p| drop(p.add_reply(&id, "H1", "南では？")));
+        let edited = with(&b, &|p| assert!(p.edit_comment(&id, "散開は南")));
+        let both = with(&replied, &|p| p.set_resolved(&id, true));
+        let open = |base: &Plan, l: &Plan, r: &Plan| {
+            let (p, conflicts, _) = m(base, l, r);
+            assert!(conflicts.is_empty());
+            p.open_notes()
+        };
+        for (base, one, other, want) in [
+            (&b, &done, &b, 0),
+            (&b, &done, &done, 0),
+            (&b, &done, &replied, 1),
+            (&b, &done, &edited, 1),
+            // 返信を見たうえで解決済みにした
+            (&b, &done, &both, 0),
+            (&done, &both, &done, 0),
+            // 解決済みのものを、片方が戻した
+            (&done, &b, &done, 1),
+        ] {
+            assert_eq!((open(base, one, other), open(base, other, one)), (want, want));
+        }
     }
 
     /// 相手が枠を消した: 手元のスキルとメモは、前に同期したものも含めて、なくなったことをメモの中身つきで知らせる

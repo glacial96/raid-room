@@ -270,6 +270,22 @@ mod tests {
         apply_step(&SkillLibrary::bundled(), after, before, now, &Theirs::new(after, now)).unwrap()
     }
 
+    /// 解決済みにする・戻すをやり直しても、そのあとにほかの人が付けた返信は、未解決のまま見える
+    #[test]
+    fn undoing_around_a_resolved_note_keeps_new_replies_open() {
+        let (mut open, _) = plan();
+        let c = open.add_comment(raid_room_core::CommentTarget::Plan, "MT", "散開");
+        let mut done = open.clone();
+        done.set_resolved(&c, true);
+        for (after, before) in [(&done, &open), (&open, &done)] {
+            let mut now = others(after);
+            now.add_reply(&c, "H1", "南では？");
+            let (p, _) = undo(after, before, &now);
+            assert_eq!((p.open_notes(), p.comments.len()), (1, 2));
+        }
+        assert_eq!(undo(&open, &done, &open).0.open_notes(), 0);
+    }
+
     /// 足した攻撃に、ほかの人がスキルを結び付けていたら、戻しても消さない
     #[test]
     fn an_added_attack_that_others_linked_to_stays() {

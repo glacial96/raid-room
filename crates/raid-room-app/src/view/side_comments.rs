@@ -74,6 +74,8 @@ pub(super) struct CommentBox {
     /// 入力がどれのものか（プランの ID と対象）。選び直したら入れ替える
     owner: (String, CommentTarget),
     drafts: Vec<Draft>,
+    /// 解決済みのコメントを開いて見せているか
+    show_resolved: bool,
     /// 起動したときに読んだ書きかけ（ほかのウィンドウが足したものと見分ける）
     loaded: Vec<Draft>,
     _sub: Subscription,
@@ -97,6 +99,7 @@ impl CommentBox {
             touched: false,
             owner: (String::new(), CommentTarget::Plan),
             drafts: loaded.clone(),
+            show_resolved: false,
             loaded,
             _sub: sub,
         }
@@ -239,6 +242,7 @@ impl PlannerView {
         if self.comments.owner != now {
             self.stash_comment(cx);
             self.comments.owner = now;
+            self.comments.show_resolved = false;
             self.resume_comment(window, cx);
         }
         self.follow_edited_comment(window, cx);
@@ -300,11 +304,8 @@ impl PlannerView {
             }
             // 手を付けていなければ何も変えない（欄は改行を捨てている）。空にして確定したら、書き直しをやめる（消すのはごみ箱のボタンで）
             CommentMode::Edit(id) => {
-                if self.comments.touched
-                    && !body.is_empty()
-                    && let Some(c) = self.plan.comments.iter_mut().find(|c| &c.id == id)
-                {
-                    c.body = body;
+                if self.comments.touched && !body.is_empty() {
+                    self.plan.edit_comment(id, &body);
                 }
             }
         }
@@ -317,66 +318,100 @@ impl PlannerView {
         self.changed(cx);
     }
 
-    pub(super) fn render_comments(&self, target: CommentTarget, cx: &mut Context<Self>) -> impl IntoElement {
-        let threads: Vec<(raid_room_core::Comment, bool)> =
-            self.plan.comment_threads(&target).into_iter().map(|(c, r)| (c.clone(), r)).collect();
-        let mode = self.effective_comment_mode();
-        let mut list = div().flex().flex_col().gap_1();
-        for (c, is_reply) in threads {
-            // 書き直している・返信しているコメントを枠で示す
-            let active = mode == CommentMode::Edit(c.id.clone()) || mode == CommentMode::Reply(c.id.clone());
-            let btn = |kind: &str, icon: Ic, tip: &'static str| {
-                Button::new(ElementId::Name(format!("{kind}-{}", c.id).into())).xsmall().ghost().icon(icon).tooltip(tip)
-            };
-            let (removed, has_replies) = (c.is_removed(), self.plan.replies_to(&c.id).next().is_some());
-            let (edit_id, del_id, reply_id) = (c.id.clone(), c.id.clone(), c.id.clone());
-            list = list.child(
-                // 返信は、字下げと左の線で返信先の下に付ける
-                div().when(is_reply, |d| d.ml_4().border_l_2().border_color(line())).child(
+    fn resolve_comment(&mut self, id: &str, resolved: bool, cx: &mut Context<Self>) {
+        self.plan.set_resolved(id, resolved);
+        self.changed(cx);
+    }
+
+    /// コメントか返信の1件。`done` は、解決済みのまとまりの中
+    fn render_comment(&self, c: &raid_room_core::Comment, is_reply: bool, done: bool, mode: &CommentMode, cx: &mut Context<Self>) -> Div {
+        // 書き直している・返信しているコメントを枠で示す
+        let active = *mode == CommentMode::Edit(c.id.clone()) || *mode == CommentMode::Reply(c.id.clone());
+        let btn = |kind: &str, icon: Ic, tip: &'static str| {
+            Button::new(ElementId::Name(format!("{kind}-{}", c.id).into())).xsmall().ghost().icon(icon).tooltip(tip)
+        };
+        let (removed, has_replies) = (c.is_removed(), self.plan.replies_to(&c.id).next().is_some());
+        let (edit_id, del_id, reply_id, done_id) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
+        // 返信は、字下げと左の線で返信先の下に付ける
+        div().when(is_reply, |d| d.ml_4().border_l_2().border_color(line())).child(
+            div()
+                .id(ElementId::Name(format!("comment-{}", c.id).into()))
+                .group("comment")
+                .flex()
+                .gap_1()
+                .p_2()
+                .rounded_md()
+                .bg(surface())
+                // 枠はいつも付けておく。選んだときに中の文字が動かないように
+                .border_1()
+                .border_color(if active { accent() } else { surface() })
+                .child(
                     div()
-                        .id(ElementId::Name(format!("comment-{}", c.id).into()))
-                        .group("comment")
+                        .flex_1()
+                        .min_w_0()
                         .flex()
-                        .gap_1()
-                        .p_2()
-                        .rounded_md()
-                        .bg(surface())
-                        // 枠はいつも付けておく。選んだときに中の文字が動かないように
-                        .border_1()
-                        .border_color(if active { accent() } else { surface() })
+                        .flex_col()
+                        .gap_0p5()
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .child(div().when(removed, |d| d.text_color(text_faint())).child(c.body.clone()))
-                                .when(!removed, |d| d.child(div().text_xs().text_color(text_faint()).child(c.author.clone()))),
+                                .when(removed, |d| d.text_color(text_faint()))
+                                .when(!removed && done, |d| d.text_color(text_dim()))
+                                .child(c.body.clone()),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_start()
-                                .when(!is_reply, |d| {
-                                    d.child(btn("reply", Ic::Reply, "返信").on_click(cx.listener(move |this, _, window, cx| {
-                                        this.start_comment(CommentMode::Reply(reply_id.clone()), window, cx)
-                                    })))
-                                })
-                                .when(!removed, |d| {
-                                    d.child(btn("edit", Ic::Pencil, "書き直す").on_click(cx.listener(move |this, _, window, cx| {
-                                        this.start_comment(CommentMode::Edit(edit_id.clone()), window, cx)
-                                    })))
-                                    .child(
-                                        btn("del", Ic::Trash, if has_replies { "削除（返信は残ります）" } else { "削除" })
-                                            .on_click(cx.listener(move |this, _, _, cx| this.delete_comment(&del_id, cx))),
-                                    )
+                        .when(!removed, |d| d.child(div().text_xs().text_color(text_faint()).child(c.author.clone()))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_start()
+                        .when(!is_reply && c.target == CommentTarget::Plan, |d| {
+                            let (kind, icon, tip) = if done {
+                                ("reopen", Ic::RotateCcw, "未解決に戻す")
+                            } else {
+                                ("resolve", Ic::CircleCheck, "解決済みにする")
+                            };
+                            d.child(
+                                btn(kind, icon, tip).on_click(cx.listener(move |this, _, _, cx| this.resolve_comment(&done_id, !done, cx))),
+                            )
+                        })
+                        .when(!is_reply, |d| {
+                            d.child(btn("reply", Ic::Reply, "返信").on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    this.start_comment(CommentMode::Reply(reply_id.clone()), window, cx)
                                 }),
-                        ),
+                            ))
+                        })
+                        .when(!removed, |d| {
+                            d.child(btn("edit", Ic::Pencil, "書き直す").on_click(
+                                cx.listener(move |this, _, window, cx| this.start_comment(CommentMode::Edit(edit_id.clone()), window, cx)),
+                            ))
+                            .child(
+                                btn("del", Ic::Trash, if has_replies { "削除（返信は残ります）" } else { "削除" })
+                                    .on_click(cx.listener(move |this, _, _, cx| this.delete_comment(&del_id, cx))),
+                            )
+                        }),
                 ),
-            );
+        )
+    }
+
+    pub(super) fn render_comments(&self, target: CommentTarget, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = self.effective_comment_mode();
+        // 解決済みにできるのは、プラン全体へのコメントだけ
+        let mut threads = [(Vec::new(), 0), (Vec::new(), 0)];
+        let (mut done, mut writing) = (false, false);
+        for (c, is_reply) in self.plan.comment_threads(&target) {
+            if !is_reply {
+                done = target == CommentTarget::Plan && c.resolved;
+                threads[usize::from(done)].1 += 1;
+            }
+            // 返信・書き直しの相手は、畳まない
+            writing |= done && (mode == CommentMode::Edit(c.id.clone()) || mode == CommentMode::Reply(c.id.clone()));
+            threads[usize::from(done)].0.push(self.render_comment(c, is_reply, done, &mode, cx));
         }
+        let [(list, _), (resolved, resolved_n)] = threads;
+        let list = div().flex().flex_col().gap_1().children(list);
+        let show_resolved = self.comments.show_resolved || writing;
         let under = self.edited_under(cx);
         let asking = under.is_some();
         // 返信・書き直しのときは、何をしているかを入力欄の上に出す（×でやめる）
@@ -441,5 +476,20 @@ impl PlannerView {
                             .on_click(cx.listener(|this, _, window, cx| this.submit_comment(window, cx))),
                     ),
             )
+            .when(resolved_n > 0, |d| {
+                let fold = Button::new("resolved-comments")
+                    .xsmall()
+                    .ghost()
+                    .icon(if show_resolved { Ic::ChevronDown } else { Ic::ChevronRight })
+                    .label(format!("解決済み {resolved_n}"))
+                    .text_color(text_dim())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.comments.show_resolved = !this.comments.show_resolved;
+                        cx.notify();
+                    }));
+                // 横に広げず、左に寄せる
+                d.child(div().flex().child(fold))
+            })
+            .when(resolved_n > 0 && show_resolved, |d| d.child(div().flex().flex_col().gap_1().children(resolved)))
     }
 }
