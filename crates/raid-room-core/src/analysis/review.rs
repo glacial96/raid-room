@@ -41,6 +41,15 @@ pub struct Review {
     pub until: Option<f32>,
 }
 
+impl Review {
+    /// 予定にない回復魔法の使用を除く。HP を見て必要なだけ唱えるもので、予定と違っても直すところではない
+    pub fn without_extra_heal_spells(mut self, book: &SkillBook) -> Self {
+        let heal = |id: &str| book.get(id).is_some_and(|s| s.is_heal_spell());
+        self.deviations.retain(|d| d.kind != DeviationKind::Extra || !heal(&d.skill_id));
+        self
+    }
+}
+
 /// 倒れていた間（ログの時刻、秒）
 #[derive(Debug, Clone, PartialEq)]
 pub struct Down {

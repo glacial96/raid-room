@@ -552,6 +552,86 @@ duration = 10
 target = "party"
 kind = "heal"
 
+[[skill]]
+id = "whm_medica3"
+icon = 2127
+job = "WHM"
+name = "メディガ"
+recast = 0
+duration = 15
+gcd = true
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "whm_medica"
+icon = 408
+job = "WHM"
+name = "メディカ"
+recast = 0
+duration = 0
+gcd = true
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "whm_cure3"
+icon = 407
+job = "WHM"
+name = "ケアルガ"
+recast = 0
+duration = 0
+gcd = true
+target = "party"
+kind = "heal"
+note = "対象とその周囲にいる人を回復する"
+
+[[skill]]
+id = "whm_rapture"
+icon = 2643
+job = "WHM"
+name = "ハート・オブ・ラプチャー"
+recast = 0
+duration = 0
+gcd = true
+target = "party"
+kind = "heal"
+note = "ヒーリングリリーを1つ使う"
+
+[[skill]]
+id = "whm_solace"
+icon = 2640
+job = "WHM"
+name = "ハート・オブ・ソラス"
+recast = 0
+duration = 0
+gcd = true
+target = "single"
+kind = "heal"
+note = "ヒーリングリリーを1つ使う"
+
+[[skill]]
+id = "whm_cure2"
+icon = 406
+job = "WHM"
+name = "ケアルラ"
+recast = 0
+duration = 0
+gcd = true
+target = "single"
+kind = "heal"
+
+[[skill]]
+id = "whm_regen"
+icon = 2628
+job = "WHM"
+name = "リジェネ"
+recast = 0
+duration = 18
+gcd = true
+target = "single"
+kind = "heal"
+
 # ───────────── 学者 ─────────────
 [[skill]]
 id = "sch_sacred_soil"
@@ -728,6 +808,30 @@ target = "party"
 kind = "barrier"
 note = "セラフィズム中のみ"
 
+[[skill]]
+id = "sch_manifestation"
+icon = 2882
+job = "SCH"
+name = "マニフェステーション"
+recast = 0
+duration = 30
+gcd = true
+target = "single"
+kind = "barrier"
+after = { skill = "sch_seraphism", within = 20 }
+note = "セラフィズム中のみ"
+
+[[skill]]
+id = "sch_physick"
+icon = 518
+job = "SCH"
+name = "フィジク"
+recast = 0
+duration = 0
+gcd = true
+target = "single"
+kind = "heal"
+
 # ───────────── 占星術師 ─────────────
 [[skill]]
 id = "ast_neutral_sect"
@@ -857,6 +961,52 @@ duration = 30
 charges = 2
 target = "single"
 kind = "barrier"
+
+[[skill]]
+id = "ast_helios_conjunction"
+icon = 3567
+job = "AST"
+name = "コンジャンクション・ヘリオス"
+recast = 0
+duration = 15
+gcd = true
+target = "party"
+kind = "heal"
+note = "ニュートラルセクトの間は、バリアも張る"
+
+[[skill]]
+id = "ast_helios"
+icon = 3129
+job = "AST"
+name = "ヘリオス"
+recast = 0
+duration = 0
+gcd = true
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "ast_benefic2"
+icon = 3128
+job = "AST"
+name = "ベネフィラ"
+recast = 0
+duration = 0
+gcd = true
+target = "single"
+kind = "heal"
+
+[[skill]]
+id = "ast_aspected_benefic"
+icon = 3127
+job = "AST"
+name = "アスペクト・ベネフィク"
+recast = 0
+duration = 15
+gcd = true
+target = "single"
+kind = "heal"
+note = "ニュートラルセクトの間は、バリアも張る"
 
 # ───────────── 賢者 ─────────────
 [[skill]]
@@ -1035,6 +1185,28 @@ name = "ペプシス"
 recast = 30
 duration = 0
 target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sge_prognosis"
+icon = 3654
+job = "SGE"
+name = "プログノシス"
+recast = 0
+duration = 0
+gcd = true
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "sge_diagnosis"
+icon = 3652
+job = "SGE"
+name = "ディアグノシス"
+recast = 0
+duration = 0
+gcd = true
+target = "single"
 kind = "heal"
 
 # ───────────── モンク ─────────────

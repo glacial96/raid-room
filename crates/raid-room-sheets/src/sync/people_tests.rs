@@ -90,8 +90,8 @@ fn colors_and_notes_people_added_are_kept() {
         assert_eq!(counts, [4, 1, 1], "{:?}", b.tabs.iter().map(|t| &t.title).collect::<Vec<_>>());
         let rules = &b.tab("1層").rules;
         assert_eq!(rules.iter().filter(|r| r["booleanRule"]["format"]["backgroundColor"] == rgb(YELLOW)).count(), 1);
-        // 人のもの、足りない攻撃、同じ種類の列が並ぶところ（9つ）ごとの濃い色と薄い色
-        assert_eq!(rules.len(), 1 + 1 + 2 * 9, "アプリの条件付き書式は増えない");
+        // 人のもの、足りない攻撃、同じ種類の列が並ぶところ（10）ごとの濃い色と薄い色
+        assert_eq!(rules.len(), 1 + 1 + 2 * 10, "アプリの条件付き書式は増えない");
         // もう一度、別のところを変える
         a.plan.add_event("また足す攻撃", 1.0, DamageType::Magic);
     }

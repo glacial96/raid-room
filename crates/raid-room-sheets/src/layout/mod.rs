@@ -105,6 +105,8 @@ pub const REACH_TARGET: u8 = 2;
 
 #[derive(Debug, Clone)]
 pub struct SkillColumn {
+    /// 使っていない回復魔法。メモの列と一緒に畳む
+    pub folded: bool,
     pub member_id: String,
     pub skill_id: String,
     /// 列キー（非表示の3行目に書く）
@@ -235,6 +237,11 @@ impl Table {
         fixed.chain(self.notes.iter().flat_map(|m| -> Vec<String> { own(m) })).chain([ADD_KEY.to_string()]).collect()
     }
 
+    /// メモと一緒に畳むスキルの列の印（使っていない回復魔法）
+    pub fn folded_keys(&self) -> Vec<&str> {
+        self.columns.iter().filter(|c| c.folded).map(|c| c.key.as_str()).collect()
+    }
+
     /// `i` 番目のスキルの列の、シートでの位置
     pub fn skill_col(&self, i: usize) -> usize {
         let before = self.columns.get(i).and_then(|c| self.notes.iter().position(|m| *m == c.member_id)).unwrap_or(self.notes.len());
@@ -354,8 +361,13 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
     let mut columns = Vec::new();
     for m in &plan.members {
         let label = member_label(plan, &m.id);
-        for s in book.for_member(m) {
+        // 使っていない回復魔法は、メモの列のすぐ左に集めて、メモと一緒に畳む（`Groups`）。使い始めたら、畳まないところに出す
+        let used = |s: &Skill| plan.placements.iter().any(|p| p.member_id == m.id && p.skill_id == s.id);
+        let mut skills: Vec<(&Skill, bool)> = book.for_member(m).into_iter().map(|s| (s, s.is_heal_spell() && !used(s))).collect();
+        skills.sort_by_key(|(s, folded)| (*folded, s.is_heal_spell()));
+        for (s, folded) in skills {
             columns.push(SkillColumn {
+                folded,
                 member_id: m.id.clone(),
                 skill_id: s.id.clone(),
                 key: column_key(&m.id, &s.id),

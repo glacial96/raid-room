@@ -145,6 +145,26 @@ fn replaced_attacks_line_up_with_the_same_log() {
     assert_eq!(r.deviations.len(), 1, "「終わり」に使っていたものだけが未使用");
 }
 
+/// 回復魔法は、予定に置いたものだけを照合する。予定より多く唱えた分は、ずれに数えない
+#[test]
+fn only_planned_heal_spells_are_compared() {
+    let book = SkillBook::bundled();
+    let plan_at = |uses: &[(&str, f32)]| {
+        let mut p = plan_with("WHM");
+        p.add_event("全体攻撃", 20.0, DamageType::Magic);
+        p.add_event("全体攻撃2", 90.0, DamageType::Magic);
+        for (id, t) in uses {
+            p.add_placement("m1", id, *t);
+        }
+        p
+    };
+    let plan = plan_at(&[("whm_medica3", 21.0), ("whm_cure3", 60.0)]);
+    let log = plan_at(&[("whm_medica3", 21.5), ("whm_medica3", 40.0), ("whm_rapture", 24.0), ("whm_asylum", 50.0)]);
+    let r = compare_with_log(&plan, &log).without_extra_heal_spells(&book);
+    let got: Vec<_> = r.deviations.iter().map(|d| (d.skill_id.as_str(), d.kind.clone())).collect();
+    assert_eq!(got, [("whm_asylum", DeviationKind::Extra), ("whm_cure3", DeviationKind::Missing)]);
+}
+
 /// 同じ回数だけ続く攻撃は、全部が少し早くても、1つずつずれて結ばない（ずれて結ぶと、最後の攻撃とコメントが消える）
 #[test]
 fn repeated_attacks_are_matched_in_order() {

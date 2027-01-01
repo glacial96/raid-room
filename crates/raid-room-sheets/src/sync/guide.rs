@@ -43,11 +43,11 @@ fn text_runs(sheet: i64, row: usize, col: usize, runs: Vec<Value>) -> Value {
         "fields": "textFormatRuns" } })
 }
 
-/// 1人のメモの列のグループ（1人に1つ。「＋」で開く）。閉じているか・外したかは人のものなので、同期しても変えない。初めは閉じておく。
+/// 1人のメモの列と、そのすぐ左の使っていない回復魔法の列のグループ（1人に1つ。「＋」で開く）。閉じているか・外したかは人のものなので、同期しても変えない。初めは閉じておく。
 /// スキルのない人（空き枠）の列は、見出しが見えなくなるので、まとめない
 pub(super) struct Groups {
     sheet: i64,
-    /// 今あるメモの列の印 → その列だけのグループ（人がほかの列とまとめた・外したなら None）
+    /// 今あるメモの列の印 → その人のメモと回復魔法だけのグループ（人がほかの列とまとめた・外したなら None）
     now: HashMap<String, Option<OwnGroup>>,
     /// 人が作ったグループがあるか
     others: bool,
@@ -67,16 +67,21 @@ fn has_skills(keys: &[String], memo: &str) -> bool {
 }
 
 impl Groups {
-    /// `grid` は今のタブの中身
-    pub(super) fn of_notes(existing: Option<&Value>, grid: Option<&Grid>) -> Self {
+    /// `grid` は今のタブの中身。`foldable` は、メモと一緒に畳むことのあるスキルの列の印か（回復魔法）
+    pub(super) fn of_notes(existing: Option<&Value>, grid: Option<&Grid>, foldable: impl Fn(&str) -> bool) -> Self {
         let keys: Vec<String> = grid.and_then(|g| g.get(KEY_ROW)).map(|r| r.iter().map(cell_str).collect()).unwrap_or_default();
         let index = |g: &Value, k: &str| g["range"][k].as_u64().unwrap_or(0) as usize;
         let all: Vec<&Value> = existing.and_then(|s| s["columnGroups"].as_array()).into_iter().flatten().collect();
         let range = |g: &Value| (index(g, "startIndex"), index(g, "endIndex"));
-        let keyed = |(a, b): (usize, usize)| keys.iter().take(b).skip(a).filter(|k| !k.is_empty()).count();
+        // メモの列 `memo` と、同じ人の回復魔法のほかに、何も入っていないグループか
+        let only_own = |(a, b): (usize, usize), memo: &String| {
+            let id = memo_owner(memo).flatten();
+            let own = |k: &String| k.is_empty() || k == memo || (k.split_once('|').map(|k| k.0) == id && foldable(k));
+            keys.iter().take(b).skip(a).all(own)
+        };
         let mut now = HashMap::new();
         for (c, key) in keys.iter().enumerate().filter(|(_, k)| memo_owner(k).flatten().is_some() && has_skills(&keys, k)) {
-            let own = all.iter().find(|g| (range(g).0..range(g).1).contains(&c) && keyed(range(g)) == 1);
+            let own = all.iter().find(|g| (range(g).0..range(g).1).contains(&c) && only_own(range(g), key));
             let depth = |g: &&&Value| g["depth"].as_u64().unwrap_or(1) as usize;
             let group = own.map(|g| OwnGroup { range: range(g), depth: depth(&g), collapsed: g["collapsed"] == true });
             now.insert(key.clone(), group);
@@ -97,8 +102,8 @@ impl Groups {
         }
     }
 
-    /// 列をそろえたあとに、グループを付け、閉じていたなら閉じる。`keys` は書いた列の印
-    pub(super) fn open(&self, sheet: i64, keys: &[String], reqs: &mut Vec<Value>) {
+    /// 列をそろえたあとに、グループを付け、閉じていたなら閉じる。`keys` は書いた列の印、`folded` はそのうちメモと一緒に畳むもの
+    pub(super) fn open(&self, sheet: i64, keys: &[String], folded: &[&str], reqs: &mut Vec<Value>) {
         for (c, key) in keys.iter().enumerate().filter(|(_, k)| memo_owner(k).flatten().is_some() && has_skills(keys, k)) {
             let (depth, collapsed) = match self.now.get(key) {
                 Some(Some(g)) => (g.depth, g.collapsed),
@@ -107,13 +112,14 @@ impl Groups {
                 None if self.others => continue,
                 None => (1, true),
             };
-            let range = Self::range(sheet, (c, c + 1));
+            let from = c - keys[..c].iter().rev().take_while(|k| folded.contains(&k.as_str())).count();
+            let range = Self::range(sheet, (from, c + 1));
             reqs.push(json!({ "addDimensionGroup": { "range": range } }));
             if collapsed {
                 reqs.push(json!({ "updateDimensionGroup": {
                     "dimensionGroup": { "range": range, "depth": depth, "collapsed": true }, "fields": "collapsed" } }));
                 // 列の幅を決めたときに、出してしまっているので
-                reqs.push(hide(sheet, "COLUMNS", c, c + 1));
+                reqs.push(hide(sheet, "COLUMNS", from, c + 1));
             }
         }
     }

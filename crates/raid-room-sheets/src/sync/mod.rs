@@ -844,7 +844,8 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         typed,
         label: &|r| labels.row(&ids[r]),
     };
-    let groups = Groups::of_notes(existing, now(existing).map(|n| n.0));
+    let heal_spell = |key: &str| key.split_once('|').and_then(|k| book.get(k.1)).is_some_and(|s| s.is_heal_spell());
+    let groups = Groups::of_notes(existing, now(existing).map(|n| n.0), heal_spell);
     groups.close(&mut reqs);
     let mut tab = open_tab(existing, now(existing), &title, &shape, &mut next_id, &mut reqs);
     lost.push((IN_MITIGATION, tell_moved(IN_MITIGATION, &shape, &tab, grid, &labels, &mut edits.notes)));
@@ -854,7 +855,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
     let (id, end) = (tab.id, tab.end);
     let look = finish_view(existing, tab, title, start, &mut reqs, &mut taken, &mut tabs);
     if reqs.len() > start {
-        groups.open(id, &table.keys(), &mut reqs);
+        groups.open(id, &table.keys(), &table.folded_keys(), &mut reqs);
         reqs.push(fit_rows(id, HEADER_ROWS, end));
     }
     view_mark_requests(existing, id, &plan_id, ViewKind::Mitigation, &look, &mut reqs);

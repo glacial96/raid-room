@@ -12,6 +12,9 @@ use crate::api::RawFight;
 pub struct Options {
     /// 被弾のない敵の詠唱（ギミック名）も取り込む
     pub include_casts: bool,
+    /// リキャストのない回復魔法の使用も取り込む。照合と、ログを映す画面ではいつも入れる
+    /// （入れないと、予定に置いた回復魔法が「使わなかった」になる）
+    pub heal_spells: bool,
 }
 
 #[derive(Debug, Default)]
@@ -307,6 +310,9 @@ pub fn to_plan(raw: &RawFight, book: &SkillBook, opts: &Options) -> Report {
         let Some((name, _)) = e["abilityGameID"].as_i64().and_then(|a| abilities.get(&a)) else { continue };
         let job = &plan.members.iter().find(|m| &m.id == member_id).expect("member").job;
         let Some(skill) = book.for_job(job).into_iter().find(|s| &s.name == name) else { continue };
+        if skill.is_heal_spell() && !opts.heal_spells {
+            continue;
+        }
         let ts = e["timestamp"].as_f64().unwrap_or(0.0);
         let t = rel(ts);
         // 1回の使用で複数のイベントが出るもの（プネウマ等）、もう一度押して発動するもの（ホロスコープ等）、
@@ -523,7 +529,7 @@ mod tests {
     #[test]
     fn converts_fight() {
         let book = SkillBook::bundled();
-        let r = to_plan(&raw(), &book, &Options { include_casts: true });
+        let r = to_plan(&raw(), &book, &Options { include_casts: true, ..Default::default() });
         let p = &r.plan;
         assert_eq!(
             p.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
@@ -560,6 +566,21 @@ mod tests {
         assert_eq!(p.barriers.get("sge_panhaima"), Some(&12_000), "吸収した量から（使い切らなかった小さい値に引っぱられない）");
     }
 
+    /// 回復魔法は、頼まれたときだけ入れる。続けて唱えた分は、1回ずつ別の使用にする
+    #[test]
+    fn heal_spells_only_when_asked() {
+        let mut r = raw();
+        r.abilities.push(json!({"gameID": 20, "name": "フィジク", "type": "1"}));
+        for t in [12_000, 14_500, 17_000] {
+            r.player_casts.push(json!({"timestamp": t, "type": "cast", "sourceID": 3, "targetID": 1, "abilityGameID": 20}));
+        }
+        let uses = |heal_spells: bool| {
+            let r = to_plan(&r, &SkillBook::bundled(), &Options { heal_spells, ..Default::default() });
+            (r.matched_casts, r.plan.placements.iter().filter(|p| p.skill_id == "sch_physick" && p.target.is_some()).count())
+        };
+        assert_eq!((uses(false), uses(true)), ((2, 0), (5, 3)));
+    }
+
     /// 続いているオートアタックは1件に。8秒あいたら分ける
     #[test]
     fn auto_attacks_become_runs() {
@@ -576,7 +597,7 @@ mod tests {
             hit(34_900, 2, 99, 90_000),
             hit(43_000, 1, 99, 50_000),
         ]);
-        let p = to_plan(&r, &SkillBook::bundled(), &Options { include_casts: true }).plan;
+        let p = to_plan(&r, &SkillBook::bundled(), &Options { include_casts: true, ..Default::default() }).plan;
         let runs: Vec<_> = p.events.iter().filter(|e| e.is_autos()).collect();
         assert_eq!(runs.iter().map(|e| e.label()).collect::<Vec<_>>(), ["オートアタック（〜0:34、5回）", "オートアタック（1回）"]);
         let e = runs[0];

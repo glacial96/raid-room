@@ -503,12 +503,12 @@ fn memos_of_a_copied_row_are_kept() {
 fn shut(s: &FakeSheets, tab: &str) -> Vec<String> {
     let mut b = s.book();
     let t = b.tab(tab);
-    let key = |c: &usize| t.cells[KEY_ROW][*c].as_str().unwrap().trim_start_matches("memo:").to_string();
+    // グループの右端がメモの列。その左は、使っていない回復魔法
+    let key = |c: usize| t.cells[KEY_ROW][c].as_str().unwrap().trim_start_matches("memo:").to_string();
     for (a, b, collapsed) in &t.groups {
-        assert_eq!(b - a, 1);
-        assert_eq!(t.hidden_cols.contains(a), *collapsed, "{a}");
+        assert!((*a..*b).all(|c| t.hidden_cols.contains(&c) == *collapsed), "{a}");
     }
-    let mut v: Vec<String> = t.groups.iter().filter(|g| g.2).map(|g| key(&g.0)).collect();
+    let mut v: Vec<String> = t.groups.iter().filter(|g| g.2).map(|g| key(g.1 - 1)).collect();
     v.sort();
     v
 }
@@ -522,9 +522,10 @@ fn opened_memo_columns_stay_open() {
         let c = |b: &mut Book, m: &str| b.tab("1組").cells[KEY_ROW].iter().position(|k| *k == note_key(m)).unwrap();
         let (open, free) = (c(b, "m1"), c(b, "m2"));
         let t = b.tab("1組");
-        t.groups.iter_mut().filter(|g| g.0 == open).for_each(|g| g.2 = false);
-        t.groups.retain(|g| g.0 != free);
-        t.hidden_cols.retain(|c| ![open, free].contains(c));
+        t.groups.iter_mut().filter(|g| g.1 == open + 1).for_each(|g| g.2 = false);
+        let shown: Vec<usize> = t.groups.iter().filter(|g| [open + 1, free + 1].contains(&g.1)).flat_map(|g| g.0..g.1).collect();
+        t.groups.retain(|g| g.1 != free + 1);
+        t.hidden_cols.retain(|c| !shown.contains(c));
     });
     pick(&s, "1組", "m0", "戦士"); // スキルの数が変わり、列が動く
     a.plan("p1").add_event("足す攻撃", 90.0, DamageType::Magic);
@@ -541,6 +542,84 @@ fn opened_memo_columns_stay_open() {
     b.ok(&s);
     assert_eq!(names(b.plan("p1")), ["戦士", "白魔道士", "忍者", "吟遊詩人", "竜騎士"]);
     assert!(s.book().tab("1組").groups.contains(&(3, 5, true)));
+}
+
+/// 使っていない回復魔法の列は、メモと一緒に畳む。シートで使い始めた列は畳んだところから出て、やめたら戻る。人が開いていれば開いたまま
+#[test]
+fn unused_heal_spells_fold_with_the_memo() {
+    let (s, mut a, mut b) = two_groups();
+    // 「1組」の、白魔道士（m1）の畳んだ列と、メディガの列の場所
+    let folded = |s: &FakeSheets| {
+        let mut b = s.book();
+        let t = b.tab("1組");
+        let g = *t.groups.iter().find(|g| t.cells[KEY_ROW][g.1 - 1] == note_key("m1")).unwrap();
+        let keys: Vec<String> = (g.0..g.1).map(|c| t.cells[KEY_ROW][c].as_str().unwrap().to_string()).collect();
+        (keys, g.2)
+    };
+    let col = |b: &mut Book, key: &str| b.tab("1組").cells[KEY_ROW].iter().position(|k| k == key).unwrap();
+    let (medica, asylum) = ("m1|whm_medica3", "m1|whm_asylum");
+    let (keys, shut) = folded(&s);
+    assert!(shut && keys.iter().any(|k| k == medica) && !keys.iter().any(|k| k == asylum), "{keys:?}");
+
+    // 開いて、チェックを入れる
+    let n = keys.len();
+    let tick = |s: &FakeSheets, on: bool| {
+        s.edit(|b| {
+            let r = b.tab("1組").cells.iter().position(|r| r.iter().any(|v| v == "全体攻撃")).unwrap();
+            let c = col(b, medica);
+            b.tab("1組").put(r, c, json!(on));
+        })
+    };
+    tick(&s, true);
+    a.ok(&s);
+    b.ok(&s);
+    let uses = |p: &Pc| p.plans[0].1.placements.iter().filter(|p| p.skill_id == "whm_medica3").count();
+    assert_eq!((uses(&a), uses(&b)), (1, 1));
+    let (keys, shut) = folded(&s);
+    assert!(shut && keys.len() == n - 1 && !keys.iter().any(|k| k == medica), "使っている列は、畳んだところに残さない: {keys:?}");
+    let mut book = s.book();
+    let c = col(&mut book, medica);
+    assert!(!book.tab("1組").hidden_cols.contains(&c));
+    drop(book);
+    assert_quiet(&s, [&mut a, &mut b]);
+
+    // 人が開いておけば、列が戻っても開いたまま
+    s.edit(|b| {
+        let end = col(b, &note_key("m1")) + 1;
+        let t = b.tab("1組");
+        let g = t.groups.iter_mut().find(|g| g.1 == end).unwrap();
+        g.2 = false;
+        let g = *g;
+        t.hidden_cols.retain(|c| !(g.0..g.1).contains(c));
+    });
+    tick(&s, false);
+    a.ok(&s);
+    b.ok(&s);
+    assert_eq!((uses(&a), uses(&b)), (0, 0));
+    let (keys, shut) = folded(&s);
+    assert!(!shut && keys.len() == n, "{keys:?}");
+    assert_quiet(&s, [&mut a, &mut b]);
+}
+
+/// 前の版の、メモだけのグループは、閉じたまま回復魔法の列も入る
+#[test]
+fn old_memo_groups_take_in_the_heal_spells() {
+    let (s, mut a, _) = two_groups();
+    s.edit(|b| {
+        let t = b.tab("1組");
+        // 前の版には、回復魔法の列がない
+        let g = *t.groups.iter().find(|g| t.cells[KEY_ROW][g.1 - 1] == note_key("m1")).unwrap();
+        for c in g.0..g.1 - 1 {
+            t.cells[KEY_ROW][c] = json!("");
+        }
+        t.groups.iter_mut().filter(|x| x.1 == g.1).for_each(|x| x.0 = g.1 - 1);
+    });
+    a.plan("p1").add_event("足す攻撃", 90.0, DamageType::Magic);
+    a.ok(&s);
+    let mut b = s.book();
+    let t = b.tab("1組");
+    let g = *t.groups.iter().find(|g| t.cells[KEY_ROW][g.1 - 1] == note_key("m1")).unwrap();
+    assert!(g.2 && g.1 - g.0 > 1 && (g.0..g.1).all(|c| t.hidden_cols.contains(&c)));
 }
 
 /// メモの列に書いたものは、その行・その人へのコメントになる。改行もそのまま。直す・消すこともでき、残りと返信は消えない

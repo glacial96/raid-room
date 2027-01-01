@@ -88,9 +88,12 @@ impl PlannerView {
     pub(super) fn start_import(&mut self, mode: ImportMode, window: &mut Window, cx: &mut Context<Self>) {
         let Some((url, auth)) = self.begin_log(window, cx) else { return };
         let book = self.skills.clone();
-        // 照合では、プランに入れるかどうかの設定によらず、詠唱も時刻を合わせる手がかりにする
-        let include_casts = self.ui.import_casts || mode == ImportMode::Compare;
-        let opts = raid_room_fflogs::Options { include_casts };
+        // 照合では、プランに入れるかどうかの設定によらず、詠唱は時刻を合わせる手がかりに、回復魔法は予定に置いたものと比べるのに使う
+        let compare = mode == ImportMode::Compare;
+        let opts = raid_room_fflogs::Options {
+            include_casts: self.ui.import_casts || compare,
+            heal_spells: self.ui.import_heal_spells || compare,
+        };
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -339,6 +342,14 @@ impl PlannerView {
                 self.ui.import_casts,
                 cx,
                 |this, v| this.ui.import_casts = v,
+            ))
+            .child(option(
+                "heal-spells",
+                "回復魔法も入れる",
+                "メディガなど、リキャストのない回復魔法も、使った時刻に置きます（1戦で数十件）",
+                self.ui.import_heal_spells,
+                cx,
+                |this, v| this.ui.import_heal_spells = v,
             ))
             .child({
                 // 反映のしかた（概念なので文字で。説明はツールチップ）

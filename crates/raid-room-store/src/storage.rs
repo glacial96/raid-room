@@ -345,6 +345,8 @@ pub struct UiSettings {
     /// スキルをアイコンのみで表示
     pub icon_only: bool,
     pub mit_only: bool,
+    /// リキャストのない回復魔法を出さない（`mit_only` なら、回復はどれも出さない）
+    pub no_heal_spells: bool,
     /// 圧縮表示（列をスキル専用にせず、その時々で使うスキルだけ詰めて並べる）
     pub compact: bool,
     /// 最後に開いていたプランの ID
@@ -369,6 +371,8 @@ pub struct UiSettings {
     pub my_seat: std::collections::BTreeMap<String, String>,
     /// ログの取り込みで、被弾のない詠唱（ギミックの名前）も攻撃の行にする
     pub import_casts: bool,
+    /// ログの取り込みで、リキャストのない回復魔法も置く
+    pub import_heal_spells: bool,
 }
 
 impl Default for UiSettings {
@@ -377,6 +381,7 @@ impl Default for UiSettings {
             dark: true,
             icon_only: true,
             mit_only: false,
+            no_heal_spells: false,
             compact: false,
             current_plan: String::new(),
             current_room: String::new(),
@@ -389,6 +394,7 @@ impl Default for UiSettings {
             me: Default::default(),
             my_seat: Default::default(),
             import_casts: true,
+            import_heal_spells: false,
         }
     }
 }
