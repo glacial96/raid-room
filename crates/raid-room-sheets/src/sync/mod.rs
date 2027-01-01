@@ -55,7 +55,9 @@ use crate::layout::{
 };
 use crate::merge::{Choice, Conflict, merge_schedule, merge3};
 use crate::roster::{R_ID, R_SNAP, ROSTER_HEADERS, Roster};
-use crate::schedule_view::{ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns};
+use crate::schedule_view::{
+    ROOM, S_COUNT, S_ID, S_SNAP, S_WEEKDAY, SCHEDULE_HEADERS, apply_schedule_edits, columns, settle_unread_replies,
+};
 use crate::slots::apply_heads;
 use align::{Shape, Tab, open_tab};
 use guide::{ARRANGED_SINCE, Groups, arrange_tabs, place_new_tabs, sort_plan_tabs};
@@ -761,6 +763,7 @@ fn plan_sync(f: &Fetched, skills: &SkillLibrary, req: &SyncRequest<'_>) -> Resul
         vec![(IN_MITIGATION, rescue_cells(&mut edits, &to(IN_MITIGATION, table.rows.iter().map(|r| r.id.as_str()).collect(), &keys)))];
     // 読めない出欠のある人の列は、その人が部屋から外れても、直されるまで残す
     labels.rename_columns(&mut edits.kept);
+    settle_unread_replies(&mut edits, &schedule);
     let mut day_cols = columns(&schedule, &roster.names());
     // 前に書いたメンバーの列（名前を変えた・枠を消したなど、もういらなければ消す）
     let names: Vec<String> = f.canon.read_people().into_iter().map(|p| p.name).chain(f.canon.member_names()).collect();

@@ -1,7 +1,7 @@
 //! 行や列がなくなるとき、アプリが書く欄に書かれたときに、人の書いたものが知らせなしに消えないことを確かめる
 //! （docs/specs/sheet-sync.md の 5.6・5.8）。
 
-use raid_room_core::DamageType;
+use raid_room_core::{Attend, DamageType, Reply};
 
 use super::fake::{Book, FakeSheets};
 use super::people_tests::{mine, row_of};
@@ -446,4 +446,71 @@ fn header_notes_and_typed_formulas_are_told() {
     assert!(all.contains("見出しのメモ"), "{all}");
     assert_eq!(count(&s, "1層", "書かれていた「=100000*1.2」"), 1, "{all}");
     assert_eq!(told(&a.sync(&s)), "");
+}
+
+/// シートで答えを読めない字に書き換えたら、前の答えは残さない（全員そろう日に見えるため）。
+/// 書いた字は残り、あとからアプリで答えれば、その答えになる
+#[test]
+fn an_answer_overwritten_with_unreadable_text_is_gone() {
+    // 部屋のメンバーと、答えにだけ出てくる助っ人
+    for who in ["ST", "助っ人"] {
+        let (s, mut a, mut b) = start();
+        let id = a.schedule.sessions[0].id.clone();
+        let answer = |x: &mut super::race_tests::App, r: Attend| {
+            x.schedule.get_mut(&id).unwrap().replies.insert(who.into(), Reply { status: r, note: String::new() });
+        };
+        let of = |x: &super::race_tests::App| x.schedule.get(&id).unwrap().replies.get(who).map(|r| r.status);
+        answer(&mut a, Attend::Yes);
+        a.sync(&s);
+        b.sync(&s);
+        s.edit(|x| {
+            let c = col(x, "日程", 0, who);
+            x.tab("日程").put(1, c, json!("むり"));
+        });
+        for _ in 0..3 {
+            for app in [&mut a, &mut b] {
+                let all = told(&app.sync(&s));
+                assert_eq!(of(app), None, "{who}");
+                assert!(all.contains("むり") && all.contains("まだ答えていない"), "{who} {all}");
+                let mut x = s.book();
+                let c = col(&mut x, "日程", 0, who);
+                assert_eq!(x.tab("日程").cells[1][c], "むり", "{who}");
+            }
+        }
+        // アプリで答えると、次の同期でも消えない
+        answer(&mut b, Attend::No);
+        let all = told(&b.sync(&s));
+        assert!(all.contains("むり") && all.contains("「×」にしました"), "{who} {all}");
+        for app in [&mut a, &mut b] {
+            let all = told(&app.sync(&s));
+            assert_eq!((of(app), all.as_str()), (Some(Attend::No), ""), "{who}");
+        }
+        assert_eq!(count(&s, "日程", "むり"), 0);
+        let mut x = s.book();
+        let c = col(&mut x, "日程", 0, who);
+        assert_eq!(x.tab("日程").cells[1][c], "×");
+        assert_eq!(count(&s, "日程", "出欠が読めない"), 0, "理由のメモも消える");
+    }
+}
+
+/// 同期の前に、アプリでも答えを変えていたら、アプリの答えにして、シートに書かれた字を知らせる
+#[test]
+fn an_app_answer_wins_over_unreadable_text() {
+    let (s, mut a, _) = start();
+    let id = a.schedule.sessions[0].id.clone();
+    let set = |x: &mut super::race_tests::App, status| {
+        x.schedule.get_mut(&id).unwrap().replies.insert("ST".into(), Reply { status, note: String::new() });
+    };
+    set(&mut a, Attend::Yes);
+    a.sync(&s);
+    s.edit(|x| {
+        let c = col(x, "日程", 0, "ST");
+        x.tab("日程").put(1, c, json!("むり"));
+    });
+    set(&mut a, Attend::Maybe);
+    assert!(told(&a.sync(&s)).contains("「むり」が読めないので、アプリで答えた「△」にしました"));
+    for _ in 0..2 {
+        assert_eq!(told(&a.sync(&s)), "");
+        assert_eq!(a.schedule.get(&id).unwrap().replies["ST"].status, Attend::Maybe);
+    }
 }

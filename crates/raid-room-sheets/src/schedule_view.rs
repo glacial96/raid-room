@@ -151,6 +151,31 @@ fn unsort_schedule(
     Ok(Some((x, notice)))
 }
 
+const UNREAD_REPLY: &str = "出欠が読めないので、まだ答えていないことにしています。○・△・× のどれかで始めてください（例: △ 30分遅れ）";
+
+/// 読めない出欠を、アプリの変更と合わせたあとの日程に照らして、残すか決めて知らせる。
+/// 答えがあるところ（アプリで答えた）は、その答えをシートに書く。読めない書き込みを残すと、次の同期でその答えを消してしまう
+pub(crate) fn settle_unread_replies(edits: &mut SheetEdits, schedule: &Schedule) {
+    let SheetEdits { kept, warnings, .. } = edits;
+    kept.retain(|k| {
+        let Kept::Cell { tab: IN_SCHEDULE, row, row_id, key: name, value, .. } = k else { return true };
+        if SCHEDULE_HEADERS.contains(&name.as_str()) {
+            return true;
+        }
+        let answer = schedule.get(row_id).and_then(|s| s.replies.get(name));
+        let result = match answer {
+            Some(r) => format!("アプリで答えた「{}」にしました", reply_text(r)),
+            None => "まだ答えていないことにしました（○・△・× のどれかで始めてください）".into(),
+        };
+        let text = format!("{name} の出欠「{value}」が読めないので、{result}");
+        warnings.push(match row {
+            Some(r) => Notice::row(IN_SCHEDULE, *r, text),
+            None => Notice::tab(IN_SCHEDULE, text),
+        });
+        answer.is_none()
+    });
+}
+
 /// 「日程」タブの人の編集を、正本の日程に当てる（docs/specs/schedule.md）。
 ///
 /// - ID のある行: 隠し列（書き出したときの値）と比べて、直したところだけ当てる。日付を消したら、その練習日を消す
@@ -361,18 +386,9 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                     }
                 }
                 None => {
-                    out.warnings.push(Notice::row(
-                        IN_SCHEDULE,
-                        ri,
-                        format!("{name} の出欠「{now}」が読めないので変えませんでした（○・△・× のどれかで始めてください）"),
-                    ));
-                    out.kept.push(keep_cell(
-                        ri,
-                        &id,
-                        name,
-                        now,
-                        "出欠が読めないので、取り込んでいません。○・△・× のどれかで始めてください（例: △ 30分遅れ）",
-                    ));
+                    // 前の答えは書き換えられて、もうない。残すと、来られない人がいても全員そろう日に見える
+                    changed |= s.replies.remove(name).is_some();
+                    out.kept.push(keep_cell(ri, &id, name, now, UNREAD_REPLY));
                 }
             }
         }
@@ -430,20 +446,7 @@ pub fn apply_schedule_edits(schedule: &mut Schedule, grid: &Grid, id_salt: &str,
                         s.replies.insert(name.clone(), r);
                     }
                     Some(None) => {}
-                    None => {
-                        out.warnings.push(Notice::row(
-                            IN_SCHEDULE,
-                            ri,
-                            format!("{date} の練習日は、{name} の出欠「{answer}」が読めませんでした（○・△・× のどれかで始めてください）"),
-                        ));
-                        out.kept.push(keep_cell(
-                            ri,
-                            &id,
-                            name,
-                            answer,
-                            "出欠が読めないので、取り込んでいません。○・△・× のどれかで始めてください（例: △ 30分遅れ）",
-                        ));
-                    }
+                    None => out.kept.push(keep_cell(ri, &id, name, answer, UNREAD_REPLY)),
                 }
             }
         }
@@ -563,12 +566,13 @@ mod tests {
             assert_eq!((e.warnings.len(), e.notes.len()), (0, notes * 2), "{e:?}");
             assert!(t.sessions.len() == 2 && t.sessions.iter().all(|x| x.date == "2027-01-15"), "{t:?}");
         }
-        // 日付を消すと練習日が消える。読めない出欠は変えずに知らせる
+        // 読めない出欠に書き換えられた答えは、残さない。日付を消すと練習日が消える
         let mut g = grid(&s, &members);
-        g[1][SCHEDULE_HEADERS.len() + 1] = json!("たぶん");
+        g[1][SCHEDULE_HEADERS.len()] = json!("たぶん");
         let mut t = s.clone();
         let e = apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
-        assert_eq!(e.warnings.len(), 1);
+        assert_eq!((e.changed, e.kept.len()), (1, 1));
+        assert!(!t.sessions[0].replies.contains_key("MT"));
         g[1][S_DATE] = json!("");
         let e = apply_schedule_edits(&mut t, &g, "x", "2026-12-24").unwrap();
         assert_eq!(e.removed, 1);
