@@ -113,7 +113,7 @@ impl PlannerView {
             ReviewResult::One(_) => ReviewResult::One(
                 log.pulls
                     .first()
-                    .map(|p| raid_room_core::compare_pull(&self.plan, p).without_extra_heal_spells(&self.book))
+                    .map(|p| raid_room_core::compare_pull(&self.plan, p).without_extra_heals(&self.plan, &self.book))
                     .unwrap_or_default(),
             ),
         };

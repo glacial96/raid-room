@@ -35,7 +35,7 @@ fn main() {
     println!("{}: 予定 {}件", plan.title, plan.placements.len());
     let book = SkillBook::bundled();
     for (i, p) in pulls.iter().enumerate() {
-        let r = compare_pull(&plan, p).without_extra_heal_spells(&book);
+        let r = compare_pull(&plan, p).without_extra_heals(&plan, &book);
         let count = |f: fn(&DeviationKind) -> bool| r.deviations.iter().filter(|d| f(&d.kind)).count();
         println!(
             "{:>3}回目 {:>8} まで  未使用 {:>3} / 早い {:>3} / 遅い {:>3} / 予定外 {:>3} / 倒れていた {:>3}",

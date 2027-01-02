@@ -126,7 +126,7 @@ fn what_was_on_a_deleted_attack_says_where_it_was() {
         }
         let all = told(&a.sync(&s));
         assert!(all.contains("消えた行から移しました"), "{in_app} {all}");
-        assert!(all.contains("F12・AM12: "), "1つにまとめる: {all}");
+        assert!(all.contains("F12・AN12: "), "1つにまとめる: {all}");
         for t in [90.0, 5.0] {
             let mut b = s.book();
             for text in ["要確認", "ここは無敵"] {
