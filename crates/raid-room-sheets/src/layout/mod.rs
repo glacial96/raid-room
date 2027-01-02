@@ -10,7 +10,7 @@
 //!
 //! 通信には依存しないので、ここだけでテストできる。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use raid_room_core::job::Role;
 pub use raid_room_core::parse_time;
@@ -125,6 +125,8 @@ pub struct SkillColumn {
     pub reach: u8,
     /// 自分には使えないスキル（`Skill::others_only`）
     pub others_only: bool,
+    /// 軽減率に入るスキルのうち、先に使うスキルが要るもの（`Skill::after`）: 先のスキルの列キーと、使える秒数（`After::reach`）
+    pub after: Option<(String, f32)>,
 }
 
 impl SkillColumn {
@@ -367,6 +369,94 @@ fn counted(skill: &Skill) -> bool {
     skill.kind == Kind::Invuln || (skill.kind == Kind::Mit && skill.physical.max(skill.magic) > 0.0)
 }
 
+/// チェックの入るセル（行ID, 列キー）→ 配置
+type Taken<'a> = HashMap<(String, String), &'a raid_room_core::plan::Placement>;
+/// 行と、置いたスキルの入るセル（配置 ID → 行ID, 列キー）
+type Placed<'a> = (Vec<Row>, Taken<'a>, HashMap<String, (String, String)>);
+
+/// 行を作り、置いたスキルを行に入れる。`exact` の配置は、攻撃の行に寄せず、その時刻だけの行に
+fn place_rows<'a>(
+    plan: &'a Plan,
+    book: &SkillBook,
+    events: &[&BossEvent],
+    strong: &[f32],
+    col_index: &HashMap<&str, usize>,
+    exact: &HashSet<&str>,
+) -> Placed<'a> {
+    // 行: 攻撃はすべて
+    let mut rows: BTreeMap<(i64, String), Row> = BTreeMap::new();
+    let key_of = |t: f32, id: &str| ((t * 10.0).round() as i64, id.to_string());
+    for e in &plan.events {
+        rows.insert(key_of(e.time, &e.id), Row { id: e.id.clone(), time: e.time, kind: RowKind::Event(e.id.clone()) });
+    }
+    // チェックの入るセル（行ID, 列キー）→ 配置。チェックボックスなので1つのセルに1回だけ。
+    // 同じセルに2回目が来たら（チャージのあるスキルなど）、時刻だけの行に書く
+    let mut taken: Taken = HashMap::new();
+    let mut placement_cell = HashMap::new();
+    let mut placements: Vec<_> = plan.placements.iter().collect();
+    // 結び付けたものを先に（同じ行に来たほかのスキルに、自分の攻撃の行を取られないように）
+    placements.sort_by(|a, b| a.event.is_none().cmp(&b.event.is_none()).then(a.time.total_cmp(&b.time)));
+    for p in placements {
+        let key = column_key(&p.member_id, &p.skill_id);
+        if !col_index.contains_key(key.as_str()) {
+            continue;
+        }
+        let Some(skill) = book.get(&p.skill_id) else { continue };
+        let on_event = cast_row(events, strong, p, skill)
+            .filter(|_| !exact.contains(p.id.as_str()))
+            .map(|e| e.id.clone())
+            .filter(|id| !taken.contains_key(&(id.clone(), key.clone())));
+        let row_id = match on_event {
+            Some(id) => id,
+            None => {
+                let id = free_row_id(p.time);
+                rows.entry(key_of(p.time, &id)).or_insert_with(|| Row { id: id.clone(), time: p.time, kind: RowKind::Free });
+                id
+            }
+        };
+        taken.insert((row_id.clone(), key.clone()), p);
+        placement_cell.insert(p.id.clone(), (row_id, key));
+    }
+    // 攻撃のない時刻へのコメントの行
+    for t in plan.comments.iter().filter_map(|c| memo::memo_time(plan, c)) {
+        let id = free_row_id(t);
+        rows.entry(key_of(t, &id)).or_insert_with(|| Row { id, time: t, kind: RowKind::Free });
+    }
+    // 戦闘前の行（流行の形のカウントダウンの行）。戦闘前に使ったものがなければ、空の行を1つ出す
+    if !rows.values().any(|r| r.time < 0.0) {
+        let id = free_row_id(PREPULL_TIME);
+        rows.insert(key_of(PREPULL_TIME, &id), Row { id, time: PREPULL_TIME, kind: RowKind::Free });
+    }
+    (rows.into_values().collect(), taken, placement_cell)
+}
+
+/// 先に使うスキルが要るもの（サンサインなど）で、行の時刻で見ると、使えるかがアプリと変わる使用と、その相手
+fn moved_by_rows<'a>(plan: &'a Plan, book: &SkillBook, columns: &[SkillColumn], (rows, _, cells): &Placed) -> HashSet<&'a str> {
+    // 式で数える時刻（`used_before` と同じ）
+    let time_of: HashMap<&str, f32> = rows
+        .iter()
+        .map(|r| (r.id.as_str(), if plan.event(&r.id).is_some_and(|e| !e.is_autos()) { r.time - LEAD } else { r.time }))
+        .collect();
+    let shown = |p: &raid_room_core::plan::Placement| cells.get(&p.id).and_then(|(row, _)| time_of.get(row.as_str())).copied();
+    let mut out = HashSet::new();
+    for c in columns.iter().filter(|c| c.after.is_some()) {
+        let Some(after) = book.get(&c.skill_id).and_then(|s| s.after.as_ref()) else { continue };
+        let uses =
+            |skill: &str| plan.placements.iter().filter(move |p| p.member_id == c.member_id && p.skill_id == *skill).collect::<Vec<_>>();
+        let firsts = uses(&after.skill);
+        for p in uses(&c.skill_id) {
+            let app = |f: &&&raid_room_core::plan::Placement| after.allows(f.time, p.time);
+            let sheet = |f: &&&raid_room_core::plan::Placement| shown(f).zip(shown(p)).is_some_and(|(f, t)| after.allows(f, t));
+            let (app, sheet): (Vec<_>, Vec<_>) = (firsts.iter().filter(app).collect(), firsts.iter().filter(sheet).collect());
+            if app.is_empty() != sheet.is_empty() {
+                out.insert(p.id.as_str());
+                out.extend(app.into_iter().chain(sheet).map(|f| f.id.as_str()));
+            }
+        }
+    }
+    out
+}
+
 /// プランから表を作る。行は攻撃すべてと、攻撃に結びつかない使用の時刻。
 pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
     let mut columns = Vec::new();
@@ -409,6 +499,7 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
                     _ => REACH_SELF,
                 },
                 others_only: s.others_only,
+                after: s.after.as_ref().filter(|_| counted(s)).map(|a| (column_key(&m.id, &a.skill), a.reach())),
             });
         }
     }
@@ -418,49 +509,17 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
     events.sort_by(|a, b| a.time.total_cmp(&b.time));
     let strong: Vec<f32> = events.iter().filter(|e| e.raidwide || e.tankbuster).map(|e| e.time).collect();
 
-    // 行: 攻撃はすべて
-    let mut rows: BTreeMap<(i64, String), Row> = BTreeMap::new();
-    let key_of = |t: f32, id: &str| ((t * 10.0).round() as i64, id.to_string());
-    for e in &plan.events {
-        rows.insert(key_of(e.time, &e.id), Row { id: e.id.clone(), time: e.time, kind: RowKind::Event(e.id.clone()) });
-    }
-    // チェックの入るセル（行ID, 列キー）→ 配置。チェックボックスなので1つのセルに1回だけ。
-    // 同じセルに2回目が来たら（チャージのあるスキルなど）、時刻だけの行に書く
-    let mut taken: HashMap<(String, String), &raid_room_core::plan::Placement> = HashMap::new();
-    let mut placement_cell = HashMap::new();
-    let mut placements: Vec<_> = plan.placements.iter().collect();
-    // 結び付けたものを先に（同じ行に来たほかのスキルに、自分の攻撃の行を取られないように）
-    placements.sort_by(|a, b| a.event.is_none().cmp(&b.event.is_none()).then(a.time.total_cmp(&b.time)));
-    for p in placements {
-        let key = column_key(&p.member_id, &p.skill_id);
-        if !col_index.contains_key(key.as_str()) {
-            continue;
+    // シートの式は、行の時刻で「先に使うスキル」があるかを見る（`SkillColumn::after`）。行に寄せたために、アプリと答えが変わる使用は、
+    // その時刻だけの行に書く（時刻がそのままなので、答えが同じになる）
+    let mut exact = HashSet::new();
+    let (rows, taken, placement_cell) = loop {
+        let placed = place_rows(plan, book, &events, &strong, &col_index, &exact);
+        let moved = moved_by_rows(plan, book, &columns, &placed);
+        if moved.is_subset(&exact) {
+            break placed;
         }
-        let Some(skill) = book.get(&p.skill_id) else { continue };
-        let on_event =
-            cast_row(&events, &strong, p, skill).map(|e| e.id.clone()).filter(|id| !taken.contains_key(&(id.clone(), key.clone())));
-        let row_id = match on_event {
-            Some(id) => id,
-            None => {
-                let id = free_row_id(p.time);
-                rows.entry(key_of(p.time, &id)).or_insert_with(|| Row { id: id.clone(), time: p.time, kind: RowKind::Free });
-                id
-            }
-        };
-        taken.insert((row_id.clone(), key.clone()), p);
-        placement_cell.insert(p.id.clone(), (row_id, key));
-    }
-    // 攻撃のない時刻へのコメントの行
-    for t in plan.comments.iter().filter_map(|c| memo::memo_time(plan, c)) {
-        let id = free_row_id(t);
-        rows.entry(key_of(t, &id)).or_insert_with(|| Row { id, time: t, kind: RowKind::Free });
-    }
-    // 戦闘前の行（流行の形のカウントダウンの行）。戦闘前に使ったものがなければ、空の行を1つ出す
-    if !rows.values().any(|r| r.time < 0.0) {
-        let id = free_row_id(PREPULL_TIME);
-        rows.insert(key_of(PREPULL_TIME, &id), Row { id, time: PREPULL_TIME, kind: RowKind::Free });
-    }
-    let rows: Vec<Row> = rows.into_values().collect();
+        exact.extend(moved);
+    };
     let name_of = |id: &str| plan.member(id).map(|m| m.name.clone()).unwrap_or_default();
     // 効く人が決まらなければ、使う人自身の名前（空のセルを書くと、次の同期で「人が消した」と読んでしまう）。軽減率の式では数えない
     let target_of =
@@ -681,6 +740,34 @@ mod tests {
         assert_eq!(t.columns.iter().find(|c| c.member_id == tank).unwrap().member_label, "タンク");
         assert!(!t.columns.iter().any(|c| c.member_id == open));
         unchanged(&p);
+    }
+
+    /// 先に使うスキルが要るもの（サンサイン）は、行の時刻で見ても、使えるかがアプリと同じになる行に書く
+    #[test]
+    fn skills_that_need_another_first_keep_their_order_in_the_rows() {
+        let book = SkillBook::bundled();
+        let mut p = plan();
+        p.members.push(Member::with_job("m3", "H2", "AST"));
+        let sect = p.add_placement("m3", "ast_neutral_sect", 12.0);
+        let sun = p.add_placement("m3", "ast_sun_sign", 18.9);
+        let t = build_table(&p, &book);
+        assert_eq!((t.placement_cell[&sect].0.as_str(), t.placement_cell[&sun].0.as_str()), ("e1", "e1"), "同じ行でも、順は保てる");
+        unchanged(&p);
+        // ニュートラルセクトは次の攻撃（50秒）に結び付けてあり、行に寄せるとサンサインよりあとに見える
+        p.placement_mut(&sect).unwrap().event = Some("e2".into());
+        let t = build_table(&p, &book);
+        assert_eq!(t.placement_cell[&sect].0, "t:12");
+        assert_eq!(t.placement_cell[&sun].0, "t:18.9");
+        unchanged(&p);
+        // 使えないものも、行に寄せたために使えるように見えない
+        p.placement_mut(&sect).unwrap().time = 19.5;
+        p.placement_mut(&sect).unwrap().event = Some("e1".into());
+        let t = build_table(&p, &book);
+        assert_eq!((t.placement_cell[&sect].0.as_str(), t.placement_cell[&sun].0.as_str()), ("t:19.5", "t:18.9"));
+        unchanged(&p);
+        let c = &t.columns[col(&t, "m3|ast_sun_sign")];
+        assert!(c.after.as_ref().is_some_and(|(first, secs)| first == "m3|ast_neutral_sect" && *secs >= 30.0));
+        assert!(t.columns[col(&t, "m2|whm_divine_caress")].after.is_none(), "軽減率に入らないものは、式で見ない");
     }
 
     /// 同じセルに2回目が来たら、時刻だけの行に書く（チェックボックスは1回しか表せない）

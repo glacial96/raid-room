@@ -1,16 +1,32 @@
-//! リキャストの判定: 間に合わない配置と、その時刻に使えるか。
+//! 使えるかの判定: リキャストが間に合わない・先に使うスキルがない配置と、その時刻に使えるか。
 
 use super::*;
 
 /// リキャストの判定で許すずれ（秒）。ログの時刻の精度で 59.9 秒間隔などになるため
 const RECAST_TOLERANCE: f32 = 0.3;
 
-/// リキャストが間に合っていない配置。
+/// 置いた時刻には使えない配置。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conflict {
     pub placement_id: String,
-    /// 使用可能になる時刻
-    pub available_at: f32,
+    pub why: Unusable,
+}
+
+/// 使えない理由
+#[derive(Debug, Clone, PartialEq)]
+pub enum Unusable {
+    /// リキャストが間に合わない（使えるようになる時刻）
+    Recasting(f32),
+    /// 先に使うスキルがない（`Skill::after`）。軽減・バリアにも数えない
+    NeedsFirst(After),
+}
+
+/// 別のスキルのあとだけ使えるスキル（`Skill::after`）が、その時刻には使えないとき、先に使うスキル。使えるなら None
+pub fn missing_first<'a>(plan: &Plan, member_id: &str, skill: &'a Skill, time: f32) -> Option<&'a After> {
+    skill
+        .after
+        .as_ref()
+        .filter(|a| !plan.placements.iter().any(|p| p.member_id == member_id && p.skill_id == a.skill && a.allows(p.time, time)))
 }
 
 /// 1つのリキャストグループに対する使用記録を時系列で評価する。
@@ -70,15 +86,20 @@ fn group_params(book: &SkillBook, group: &str) -> (f32, u32) {
     (recast, charges)
 }
 
-/// プラン全体のリキャスト違反を列挙。
+/// 置いた時刻には使えない配置を列挙。1つの配置に理由が2つあれば、リキャストのほう
 pub fn conflicts(plan: &Plan, book: &SkillBook) -> Vec<Conflict> {
     let mut out = Vec::new();
     for ((_, group), uses) in group_uses(plan, book) {
         let (recast, charges) = group_params(book, group);
         let times: Vec<f32> = uses.iter().map(|u| u.0).collect();
         for (i, at) in simulate(&times, recast, charges) {
-            out.push(Conflict { placement_id: uses[i].1.to_string(), available_at: at });
+            out.push(Conflict { placement_id: uses[i].1.to_string(), why: Unusable::Recasting(at) });
         }
+    }
+    let recasting: HashSet<String> = out.iter().map(|c| c.placement_id.clone()).collect();
+    for p in plan.placements.iter().filter(|p| !recasting.contains(&p.id)) {
+        let Some(first) = book.get(&p.skill_id).and_then(|s| missing_first(plan, &p.member_id, s, p.time)) else { continue };
+        out.push(Conflict { placement_id: p.id.clone(), why: Unusable::NeedsFirst(first.clone()) });
     }
     out.sort_by(|a, b| a.placement_id.cmp(&b.placement_id));
     out

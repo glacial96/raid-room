@@ -481,7 +481,7 @@ fn simple_recast() {
     let bad = p.add_placement("m1", "reprisal", 50.0);
     p.add_placement("m1", "reprisal", 75.0); // 10+60=70 以降なのでOK…ではなく、50が不成立扱いなので 70 以降でOK
     let c = conflicts(&p, &book);
-    assert_eq!(c, vec![Conflict { placement_id: bad, available_at: 70.0 }]);
+    assert_eq!(c, vec![Conflict { placement_id: bad, why: Unusable::Recasting(70.0) }]);
 }
 
 #[test]
@@ -503,7 +503,7 @@ fn charges() {
     let bad = p.add_placement("m1", "drk_oblation", 30.0);
     p.add_placement("m1", "drk_oblation", 60.0); // 1チャージ戻る
     let c = conflicts(&p, &book);
-    assert_eq!(c, vec![Conflict { placement_id: bad, available_at: 60.0 }]);
+    assert_eq!(c, vec![Conflict { placement_id: bad, why: Unusable::Recasting(60.0) }]);
 }
 
 #[test]
@@ -514,7 +514,7 @@ fn shared_group() {
     p.add_placement("m1", "war_bloodwhetting", 0.0);
     let bad = p.add_placement("m1", "war_nascent_flash", 10.0);
     let c = conflicts(&p, &book);
-    assert_eq!(c, vec![Conflict { placement_id: bad, available_at: 25.0 }]);
+    assert_eq!(c, vec![Conflict { placement_id: bad, why: Unusable::Recasting(25.0) }]);
 }
 
 #[test]
@@ -536,7 +536,7 @@ fn coverage_stacks_multiplicatively_and_dedupes() {
     p.add_placement("m2", "reprisal", 0.0); // 重複は無効
     p.add_placement("m1", "gnb_heart_of_light", 0.0);
     let c = coverage_at(&p, &book, 5.0);
-    assert!((c.physical - 0.10).abs() < 1e-4);
+    assert!((c.physical - (1.0 - 0.9 * 0.95)).abs() < 1e-4);
     assert!((c.magic - (1.0 - 0.9 * 0.9)).abs() < 1e-4);
     assert_eq!(c.mitigations.len(), 2);
     // 効果時間外
@@ -946,4 +946,64 @@ fn replacing_events_keeps_or_maps_who_takes_a_buster() {
     let mut p = buster_plan(None);
     replace_events(&mut p, &book, log);
     assert!(p.events[0].takers.is_empty());
+}
+
+/// 先に使うスキルがないもの（サンサインなど）は知らせて、軽減率・バリア・HP の判定に数えない
+#[test]
+fn skills_without_the_one_they_need_are_told_and_not_counted() {
+    let book = SkillBook::bundled();
+    let mut p = Plan::default();
+    for (id, job) in [("m1", "AST"), ("m2", "AST"), ("m3", "SCH"), ("m4", "WHM")] {
+        p.members.push(Member::with_job(id, id, job));
+    }
+    p.events = vec![attack("a", 60.0, true, None)];
+    let sun = p.add_placement("m1", "ast_sun_sign", 59.0);
+    let magic = |p: &Plan| coverage_at(p, &book, 60.0).magic;
+    let needs = |p: &Plan| -> Vec<String> {
+        conflicts(p, &book).into_iter().filter(|c| matches!(c.why, Unusable::NeedsFirst(_))).map(|c| c.placement_id).collect()
+    };
+    assert_eq!((magic(&p), member_coverage_at(&p, &book, "m3", 60.0).magic), (0.0, 0.0));
+    assert_eq!(needs(&p), [sun.as_str()]);
+    assert_eq!(shortfalls(&p, &book).len(), 1);
+    // ほかの人のもの・30秒より前・あとに使ったものでは使えない
+    p.add_placement("m2", "ast_neutral_sect", 50.0);
+    let sect = p.add_placement("m1", "ast_neutral_sect", 27.0);
+    assert_eq!(needs(&p), [sun.as_str()]);
+    p.placement_mut(&sect).unwrap().time = 59.5;
+    assert_eq!(needs(&p), [sun.as_str()]);
+    for time in [29.0, 59.0] {
+        p.placement_mut(&sect).unwrap().time = time;
+        assert!(needs(&p).is_empty() && (magic(&p) - 0.1).abs() < 1e-4, "{time}");
+    }
+    // バリアも同じ。先のスキルがある人の分は数える
+    for (member, skill, first) in
+        [("m3", "sch_consolation", "sch_seraph"), ("m3", "sch_accession", "sch_seraphism"), ("m4", "whm_divine_caress", "whm_temperance")]
+    {
+        let id = p.add_placement(member, skill, 58.0);
+        assert!(!coverage_at(&p, &book, 60.0).barriers.contains(&skill.to_string()), "{skill}");
+        assert_eq!(needs(&p), [id], "{skill}");
+        p.add_placement(member, first, 50.0);
+        assert!(coverage_at(&p, &book, 60.0).barriers.contains(&skill.to_string()) && needs(&p).is_empty(), "{skill}");
+    }
+}
+
+/// ゲームの説明文（パッチ7.5）にある軽減・最大 HP の上昇が、定義から抜けていない
+#[test]
+fn mitigation_in_the_game_text_is_counted() {
+    let book = SkillBook::bundled();
+    for (job, id, physical, magic) in [
+        ("WHM", "whm_plenary", 0.10, 0.10),
+        ("DRK", "drk_missionary", 0.05, 0.10),
+        ("GNB", "gnb_heart_of_light", 0.05, 0.10),
+        ("MNK", "mnk_riddle_of_earth", 0.20, 0.20),
+    ] {
+        let mut p = plan_with(job);
+        p.add_placement("m1", id, 0.0);
+        let c = member_coverage_at(&p, &book, "m1", 5.0);
+        assert!((c.physical - physical).abs() < 1e-4 && (c.magic - magic).abs() < 1e-4, "{id}");
+        assert_eq!(coverage_at(&p, &book, 5.0).magic > 0.0, job != "MNK", "{id}: 全体に効くか");
+    }
+    for (id, pct) in [("gnb_great_nebula", 20.0), ("sch_protraction", 10.0), ("war_thrill", 20.0)] {
+        assert_eq!(book.get(id).unwrap().max_hp_pct, Some(pct), "{id}");
+    }
 }

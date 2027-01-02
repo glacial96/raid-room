@@ -3,15 +3,15 @@
 //! 編集する軽減表も、ログを映した読むだけの表（「振り返り」「ログから軽減を見る」）も、同じ `Table` が描く。
 //! 表に足した表示は、どちらにも出る。編集できるかは `Table::editable` だけで決める。
 
-use raid_room_core::{BossEvent, Member, PullView, Survival};
+use raid_room_core::{BossEvent, Member, PullView, Survival, Unusable};
 
 use super::jobs::named_head_width;
 use super::*;
 
 /// 表1枚の、計算した結果・並べ方・見ている位置
 pub(super) struct Board {
-    /// リキャストが間に合わない配置と、使えるようになる時刻
-    pub(super) conflicts: HashMap<String, f32>,
+    /// 置いた時刻には使えない配置と、その理由
+    pub(super) conflicts: HashMap<String, Unusable>,
     /// 軽減が足りない攻撃（時刻順の ID。死ぬ見込みの攻撃は除く）
     pub(super) shortfalls: Vec<String>,
     /// 死ぬ見込みの攻撃（時刻順の ID）
@@ -66,10 +66,10 @@ impl Board {
 
     /// 計算と並べ方をやり直す。`dragging`: 配置をドラッグ中（列が飛び回らないように、並べ方を保つ）。`log`: ログを映した表
     pub(super) fn refresh(&mut self, plan: &Plan, book: &SkillBook, ui: &UiSettings, dragging: bool, log: Option<&PullView>) {
-        // 実際に使えたものなので、ログではリキャストを疑わない
+        // 実際に使えたものなので、ログでは疑わない
         self.conflicts = match log {
             Some(_) => HashMap::new(),
-            None => conflicts(plan, book).into_iter().map(|c| (c.placement_id, c.available_at)).collect(),
+            None => conflicts(plan, book).into_iter().map(|c| (c.placement_id, c.why)).collect(),
         };
         self.hp = plan
             .events
@@ -249,6 +249,17 @@ impl<'a> Table<'a> {
 
     pub(super) fn survival(&self, ev: &BossEvent) -> Vec<Survival> {
         survival(self.plan, self.book, self.log, ev)
+    }
+
+    /// 置いた時刻に使えない理由の文
+    pub(super) fn unusable_text(&self, why: &Unusable) -> String {
+        match why {
+            Unusable::Recasting(at) => format!("リキャストが間に合いません（{} から使えます）", format_time(*at)),
+            Unusable::NeedsFirst(first) => {
+                let name = self.book.get(&first.skill).map_or("先のスキル", |s| &s.name);
+                format!("先に「{name}」が要ります（使ってから{:.0}秒の間だけ使えます）。軽減やバリアに数えていません", first.within)
+            }
+        }
     }
 
     pub(super) fn is_me(&self, m: &Member) -> bool {

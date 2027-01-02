@@ -127,6 +127,28 @@ fn conflict_badge_jumps_to_the_first_conflict(cx: &mut TestAppContext) {
     assert_eq!(sel, Selection::Placement(late));
 }
 
+/// 先に使うスキルがないもの（サンサイン）も、同じ警告で知らせる。先のスキルを置くと消える
+#[gpui_kit::test]
+fn a_skill_without_the_one_it_needs_is_told(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members.push(raid_room_core::Member::with_job("m9", "H2", "AST"));
+    let sun = plan.add_placement("m9", "ast_sun_sign", 40.0);
+    let (window, view) = open(cx, plan);
+    frame(cx, window);
+    click(cx, window, "conflicts");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.selection, Selection::Placement(sun.clone()));
+        let text = v.table().unusable_text(&v.board.conflicts[&sun]);
+        assert!(text.contains("「ニュートラルセクト」") && text.contains("30秒"), "{text}");
+    });
+    view.update(cx, |v, cx| {
+        v.plan.add_placement("m9", "ast_neutral_sect", 35.0);
+        v.changed(cx);
+    });
+    frame(cx, window);
+    assert!(!has(cx, window, "conflicts"));
+}
+
 #[gpui_kit::test]
 fn picking_a_skill_places_it(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());

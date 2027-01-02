@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// 配置したスキルの効果が、その時刻に続いているか。先に使うスキルがなくて使えないもの（サンサインなど）は、効かない
+fn in_effect(plan: &Plan, p: &Placement, s: &Skill, time: f32) -> bool {
+    p.time <= time + EPS && time < p.time + s.duration + APPLY_DELAY && missing_first(plan, &p.member_id, s, p.time).is_none()
+}
+
 /// ある時刻に有効な、パーティ全体に効く軽減。
 #[derive(Debug, Clone, Default)]
 pub struct Coverage {
@@ -35,7 +40,7 @@ pub fn coverage_at(plan: &Plan, book: &SkillBook, time: f32) -> Coverage {
         .placements
         .iter()
         .filter_map(|p| book.get(&p.skill_id).map(|s| (p, s)))
-        .filter(|(p, s)| s.target.is_party_wide() && p.time <= time + EPS && time < p.time + s.duration + APPLY_DELAY)
+        .filter(|(p, s)| s.target.is_party_wide() && in_effect(plan, p, s, time))
         .collect();
     active.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
     for (_, s) in active {
@@ -89,7 +94,7 @@ pub(super) fn active_on_member<'a>(plan: &Plan, book: &'a SkillBook, member_id: 
         .placements
         .iter()
         .filter_map(|p| book.get(&p.skill_id).map(|s| (p, s)))
-        .filter(|(p, s)| p.time <= time + EPS && time < p.time + s.duration + APPLY_DELAY)
+        .filter(|(p, s)| in_effect(plan, p, s, time))
         .filter(|(p, s)| match s.target {
             Target::Party | Target::Enemy => true,
             Target::SelfOnly => p.member_id == member_id,
@@ -179,13 +184,6 @@ pub struct Candidate {
     pub time: f32,
 }
 
-/// 別のスキルのあとだけ使えるスキル（`Skill::after`）が、その時刻に使えるか
-fn unlocked(plan: &Plan, member_id: &str, skill: &crate::skill::Skill, time: f32) -> bool {
-    skill.after.as_ref().is_none_or(|a| {
-        plan.placements.iter().any(|p| p.member_id == member_id && p.skill_id == a.skill && p.time <= time && time <= p.time + a.within)
-    })
-}
-
 /// 攻撃の種類に効く軽減率（%）。種類が分からなければ、物理と魔法の低い方
 pub fn mit_value(s: &crate::skill::Skill, t: DamageType) -> f32 {
     match t {
@@ -226,7 +224,7 @@ pub fn candidates(plan: &Plan, book: &SkillBook, ev: &BossEvent) -> Vec<Candidat
             if !fits
                 || s.limit_break
                 || (own && s.others_only)
-                || !unlocked(plan, &m.id, s, time)
+                || missing_first(plan, &m.id, s, time).is_some()
                 || s.duration <= ev.time - time
                 || active.mitigations.contains(&s.id)
                 || active.barriers.contains(&s.id)

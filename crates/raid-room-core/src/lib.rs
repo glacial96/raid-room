@@ -14,10 +14,11 @@ pub mod skill;
 
 pub use analysis::{
     Availability, Candidate, Conflict, Coverage, Deviation, DeviationKind, Down, HP_MARGIN, Habit, LOW_COVERAGE, ON_TIME_SEC,
-    PlacementCount, PlannedAttack, PracticeDay, PracticeSummary, Pull, PullView, Replaced, Retime, Review, Slip, Survival, attack_for,
-    availability, candidates, comparable, compare_pull, compare_with_log, conflicts, coverage_at, event_coverage, fixed_since, is_low,
-    lethal_events, match_members, member_coverage_at, member_max_hp, mit_value, previous_practice, pull_view, record_practice,
-    replace_events, same_attack, same_boss, shortfalls, suggest_times, summarize_practice, survival, worst_of, worst_survival,
+    PlacementCount, PlannedAttack, PracticeDay, PracticeSummary, Pull, PullView, Replaced, Retime, Review, Slip, Survival, Unusable,
+    attack_for, availability, candidates, comparable, compare_pull, compare_with_log, conflicts, coverage_at, event_coverage, fixed_since,
+    is_low, lethal_events, match_members, member_coverage_at, member_max_hp, missing_first, mit_value, previous_practice, pull_view,
+    record_practice, replace_events, same_attack, same_boss, shortfalls, suggest_times, summarize_practice, survival, worst_of,
+    worst_survival,
 };
 pub use autos::{AUTO_ATTACK, Autos, AutosLabel, parse_label};
 pub use link::{LEAD, shifted};
