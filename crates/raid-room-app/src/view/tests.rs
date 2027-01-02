@@ -161,7 +161,7 @@ fn placement_detail_moves_and_deletes(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.plan.placement(&id).is_none()));
 }
 
-/// スキルの「一緒に動く攻撃」: なしにする・選ぶ。攻撃を動かすと、結び付けたものだけが動く
+/// スキルの「タイミングを合わせる攻撃」: なしにする・選ぶ。攻撃を動かすと、結び付けたものだけが動く
 #[gpui_kit::test]
 fn a_skill_can_be_linked_and_unlinked(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());
@@ -175,7 +175,9 @@ fn a_skill_can_be_linked_and_unlinked(cx: &mut TestAppContext) {
     assert_eq!(link(cx, &view), None, "T強の2秒前");
     click(cx, window, "link-btn");
     frame(cx, window);
+    assert_eq!(view.read_with(cx, |v, _| v.link_menu.clone()), Some(id.clone()), "開いているあいだは説明を出さない");
     click(cx, window, "link-1");
+    assert_eq!(view.read_with(cx, |v, _| v.link_menu.clone()), None);
     assert_eq!(link(cx, &view).as_deref(), Some("e2"));
     view.update(cx, |v, cx| v.move_by(&Selection::Event("e2".into()), 5.0, cx));
     assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&id).unwrap().time), 63.0);

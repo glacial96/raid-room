@@ -242,6 +242,8 @@ pub struct PlannerView {
     selection: Selection,
     drag: Option<Drag>,
     nudge: Option<Nudge>,
+    /// 「タイミングを合わせる攻撃」の一覧を開いているスキル（開いているあいだは、説明を重ねない）
+    link_menu: Option<String>,
     /// テーマ・表示モード（保存される）
     ui: UiSettings,
     /// 横スクロールバーをドラッグ中なら、つまみの左端からつかんだ位置までの幅
@@ -441,6 +443,7 @@ impl PlannerView {
             selection: Selection::None,
             drag: None,
             nudge: None,
+            link_menu: None,
             ui,
             hbar_drag: None,
             side_drag: None,
