@@ -42,10 +42,15 @@ pub struct Review {
 }
 
 impl Review {
-    /// 予定にない回復魔法の使用を除く。HP を見て必要なだけ唱えるもので、予定と違っても直すところではない
-    pub fn without_extra_heal_spells(mut self, book: &SkillBook) -> Self {
-        let heal = |id: &str| book.get(id).is_some_and(|s| s.is_heal_spell());
-        self.deviations.retain(|d| d.kind != DeviationKind::Extra || !heal(&d.skill_id));
+    /// 予定にない回復の使用のうち、HP を見て必要なだけ使うものを除く。予定と違っても直すところではない。
+    /// 回復魔法はいつも、回復とバフのアビリティは、その人の予定（`plan`）に1回も置いていないものだけ
+    /// （置いてあるものは、予定の分を先に使ってしまったことがあるので残す）
+    pub fn without_extra_heals(mut self, plan: &Plan, book: &SkillBook) -> Self {
+        let planned = |d: &Deviation| plan.placements.iter().any(|p| p.member_id == d.member_id && p.skill_id == d.skill_id);
+        let as_needed = |d: &Deviation| {
+            book.get(&d.skill_id).is_some_and(|s| s.is_heal_spell() || (matches!(s.kind, Kind::Heal | Kind::Buff) && !planned(d)))
+        };
+        self.deviations.retain(|d| d.kind != DeviationKind::Extra || !as_needed(d));
         self
     }
 }

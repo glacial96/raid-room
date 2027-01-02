@@ -340,6 +340,16 @@ duration = 30
 target = "party"
 kind = "barrier"
 
+[[skill]]
+id = "war_equilibrium"
+icon = 2560
+job = "WAR"
+name = "エクリブリウム"
+recast = 60
+duration = 15
+target = "self"
+kind = "heal"
+
 # ───────────── 暗黒騎士 ─────────────
 [[skill]]
 id = "drk_vigil"
@@ -560,6 +570,37 @@ name = "インドゥルゲンティア"
 recast = 60
 duration = 10
 target = "party"
+kind = "heal"
+
+[[skill]]
+id = "whm_assize"
+icon = 2634
+job = "WHM"
+name = "アサイズ"
+recast = 40
+duration = 0
+target = "party"
+kind = "heal"
+
+[[skill]]
+id = "whm_tetragrammaton"
+icon = 2633
+job = "WHM"
+name = "テトラグラマトン"
+recast = 60
+duration = 0
+charges = 2
+target = "single"
+kind = "heal"
+
+[[skill]]
+id = "whm_benediction"
+icon = 2627
+job = "WHM"
+name = "ベネディクション"
+recast = 180
+duration = 0
+target = "single"
 kind = "heal"
 
 # 回復魔法は、よく使われる順に並べる（シートは、使っているものより右を畳むので）
@@ -807,6 +848,51 @@ target = "single"
 kind = "heal"
 
 [[skill]]
+id = "sch_lustrate"
+icon = 2805
+job = "SCH"
+name = "生命活性法"
+recast = 1
+duration = 0
+target = "single"
+kind = "heal"
+note = "エーテルフローを1つ使う"
+
+[[skill]]
+id = "sch_aetherpact"
+icon = 2816
+job = "SCH"
+name = "エーテルパクト"
+recast = 3
+duration = 0
+target = "single"
+kind = "heal"
+note = "もう一度押すか、フェイエーテルがなくなるまで、回復が続く"
+
+[[skill]]
+id = "sch_fey_blessing"
+icon = 2854
+job = "SCH"
+name = "フェイブレッシング"
+recast = 60
+duration = 0
+target = "party"
+kind = "heal"
+note = "フェアリーがいるときだけ（転化・セラフィム召喚中は使えない）"
+
+[[skill]]
+id = "sch_emergency_tactics"
+icon = 2809
+job = "SCH"
+name = "応急戦術"
+recast = 15
+duration = 15
+recast_min = 1
+target = "self"
+kind = "buff"
+note = "次の鼓舞激励の策・意気軒昂の策のバリアを、回復に変える。セラフィズム中はリキャストが1秒になるので、リキャストの判定はしない"
+
+[[skill]]
 id = "sch_accession"
 after = { skill = "sch_seraphism", within = 20 }
 icon = 2883
@@ -972,6 +1058,66 @@ duration = 30
 charges = 2
 target = "single"
 kind = "barrier"
+
+[[skill]]
+id = "ast_crown_lady"
+icon = 3146
+job = "AST"
+name = "クラウンレディ"
+recast = 120
+duration = 0
+recast_min = 60
+target = "party"
+kind = "heal"
+note = "カード（アンブラルドローで引く）。同じカードは基本120秒ごと。次のドローの直前まで持っておけるので、最短は60秒"
+
+[[skill]]
+id = "ast_essential_dignity"
+icon = 3141
+job = "AST"
+name = "ディグニティ"
+recast = 40
+duration = 0
+charges = 3
+target = "single"
+kind = "heal"
+note = "対象の残りHPが少ないほど、多く回復する"
+
+[[skill]]
+id = "ast_ewer"
+icon = 3114
+job = "AST"
+name = "サリャクの水瓶"
+recast = 120
+duration = 15
+recast_min = 60
+target = "single"
+kind = "heal"
+note = "カード（アンブラルドローで引く）。同じカードは基本120秒ごと。次のドローの直前まで持っておけるので、最短は60秒"
+
+[[skill]]
+id = "ast_arrow"
+icon = 3112
+job = "AST"
+name = "オシュオンの矢"
+recast = 120
+duration = 15
+recast_min = 60
+target = "single"
+kind = "buff"
+note = "カード（アストラルドローで引く）。受ける回復が10%増える。同じカードは基本120秒ごと。次のドローの直前まで持っておけるので、最短は60秒"
+
+[[skill]]
+id = "ast_synastry"
+icon = 3139
+job = "AST"
+name = "シナストリー"
+recast = 120
+duration = 20
+others_only = true
+target = "single"
+kind = "heal"
+note = "単体の回復魔法を使うと、選んだ相手も40%回復する"
 
 [[skill]]
 id = "ast_helios_conjunction"
@@ -1231,6 +1377,18 @@ duration = 15
 target = "party"
 kind = "buff"
 
+[[skill]]
+id = "mnk_earths_reply"
+icon = 2549
+job = "MNK"
+name = "金剛周天"
+recast = 120
+duration = 0
+recast_min = 90
+target = "party"
+kind = "heal"
+note = "金剛の極意（リキャスト120秒）のあと、30秒の間に1回使える"
+
 # ───────────── 竜騎士 ─────────────
 # 固有の軽減なし（牽制のみ）
 
@@ -1377,6 +1535,18 @@ duration = 30
 charges = 2
 target = "self"
 kind = "barrier"
+
+[[skill]]
+id = "smn_lux_solaris"
+icon = 2787
+job = "SMN"
+name = "ルクス・ソラリス"
+recast = 120
+duration = 0
+recast_min = 90
+target = "party"
+kind = "heal"
+note = "サモン・ソルバハムート（120秒ごと）のあと、30秒の間に1回使える"
 
 # ───────────── 赤魔道士 ─────────────
 [[skill]]

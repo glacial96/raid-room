@@ -900,7 +900,7 @@ fn heal_spells_can_be_hidden(cx: &mut TestAppContext) {
     let mut plan = small_plan();
     plan.members[0] = Member::with_job("m1", "H1", "WHM");
     plan.placements.clear();
-    for (id, t) in [("whm_medica3", 20.0), ("whm_asylum", 15.0), ("whm_temperance", 10.0)] {
+    for (id, t) in [("whm_medica3", 20.0), ("whm_tetragrammaton", 18.0), ("whm_asylum", 15.0), ("whm_temperance", 10.0)] {
         plan.add_placement("m1", id, t);
     }
     let (_, view) = open(cx, plan);
@@ -911,8 +911,8 @@ fn heal_spells_can_be_hidden(cx: &mut TestAppContext) {
             v.board.lanes["m1"].clone()
         })
     };
-    assert_eq!(shown(cx, false, false), ["whm_temperance", "whm_asylum", "whm_medica3"]);
-    assert_eq!(shown(cx, true, false), ["whm_temperance", "whm_asylum"]);
+    assert_eq!(shown(cx, false, false), ["whm_temperance", "whm_asylum", "whm_tetragrammaton", "whm_medica3"]);
+    assert_eq!(shown(cx, true, false), ["whm_temperance", "whm_asylum", "whm_tetragrammaton"]);
     assert_eq!(shown(cx, true, true), ["whm_temperance"]);
 }
 

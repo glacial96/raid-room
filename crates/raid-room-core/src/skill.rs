@@ -399,6 +399,27 @@ mod tests {
         assert!(book.all().iter().filter(|s| s.is_heal_spell()).all(|s| s.recast == 0.0));
     }
 
+    /// ヒールワークを組むのに要る、回復のアビリティがそろっている。回復魔法とは分けて扱い、リキャストも判定する
+    #[test]
+    fn heal_abilities_can_be_placed() {
+        let book = SkillBook::bundled();
+        for (job, name) in [
+            ("WHM", "テトラグラマトン"),
+            ("WHM", "ベネディクション"),
+            ("WHM", "アサイズ"),
+            ("SCH", "生命活性法"),
+            ("SCH", "フェイブレッシング"),
+            ("AST", "ディグニティ"),
+            ("AST", "クラウンレディ"),
+            ("SGE", "ドルオコレ"),
+            ("WAR", "エクリブリウム"),
+        ] {
+            let skills = book.for_job(job);
+            let s = skills.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{name}"));
+            assert!(s.kind == Kind::Heal && !s.is_heal_spell() && s.recast > 0.0, "{name}");
+        }
+    }
+
     #[test]
     fn bundled_parses() {
         let lib = SkillLibrary::bundled();
