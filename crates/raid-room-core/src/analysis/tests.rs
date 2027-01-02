@@ -528,6 +528,21 @@ fn coverage_stacks_multiplicatively_and_dedupes() {
     assert_eq!(c2.mitigations.len(), 0);
 }
 
+/// ブルワークは、ブロックの分の 20% を本人だけに、物理にも魔法にも数える
+#[test]
+fn bulwark_counts_as_twenty_percent() {
+    let book = SkillBook::bundled();
+    let mut p = plan_with("PLD");
+    p.add_placement("m1", "pld_bulwark", 0.0);
+    let c = member_coverage_at(&p, &book, "m1", 5.0);
+    assert!((c.physical - 0.2).abs() < 1e-4 && (c.magic - 0.2).abs() < 1e-4);
+    assert_eq!(member_coverage_at(&p, &book, "m2", 5.0).physical, 0.0, "本人だけ");
+    assert_eq!(coverage_at(&p, &book, 5.0).physical, 0.0, "全体の軽減には入らない");
+    p.add_placement("m1", "pld_sheltron", 4.0);
+    let c = member_coverage_at(&p, &book, "m1", 5.0);
+    assert!((c.physical - (1.0 - 0.8 * 0.85)).abs() < 1e-4, "ほかの軽減とは掛け合わせる");
+}
+
 #[test]
 fn member_coverage_includes_self_and_targeted() {
     let book = SkillBook::bundled();
