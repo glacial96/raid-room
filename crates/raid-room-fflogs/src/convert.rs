@@ -1,6 +1,6 @@
 //! FF Logs の生データ → 軽減プラン。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use raid_room_core::job::{Role, job_from_fflogs, role_of};
 use raid_room_core::{AUTO_ATTACK, Autos, BossEvent, DamageType, Member, Phase, Placement, Plan, SkillBook};
@@ -459,16 +459,22 @@ const PREPULL: f32 = -5.0;
 
 /// 始まってすぐに、先に別のスキルが要るもの（テンペラグラッサなど）を使っていれば、先のスキルは戦闘前に使っている。
 /// ログに出ないので足す（足さないと、本当に使えたものを、使えないものとして扱ってしまう）
+///
+/// 1回の使用で何度も使えるもの（コンソレイションの2チャージなど）があるので、先のスキルは1人1回だけ足し、いちばん遅い使用に合わせる
 fn add_prepull(plan: &mut Plan, book: &SkillBook) {
-    for p in plan.placements.clone() {
+    // （メンバー, 先のスキル）→ 足す時刻
+    let mut firsts: BTreeMap<(String, String), f32> = BTreeMap::new();
+    for p in &plan.placements {
         let Some(skill) = book.get(&p.skill_id) else { continue };
         let Some(first) = raid_room_core::missing_first(plan, &p.member_id, skill, p.time) else { continue };
         if p.time - first.reach() >= 0.0 {
             continue;
         }
         let time = round1(f64::from((p.time - first.within).clamp(PREPULL, -0.1)));
+        firsts.entry((p.member_id.clone(), first.skill.clone())).and_modify(|t| *t = t.max(time)).or_insert(time);
+    }
+    for ((member_id, skill_id), time) in firsts {
         let id = plan.new_id("p");
-        let (member_id, skill_id) = (p.member_id, first.skill.clone());
         plan.placements.push(Placement { id, member_id, skill_id, time, target: None, event: None });
     }
 }
@@ -482,15 +488,22 @@ mod tests {
     #[test]
     fn a_skill_used_before_the_pull_is_added_when_another_needs_it() {
         let book = SkillBook::bundled();
-        let seraphs = |at: f64| -> Vec<f32> {
+        let seraphs = |at: &[f64]| -> Vec<f32> {
             let mut r = raw();
-            r.player_casts[1]["timestamp"] = json!(at);
+            let cast = r.player_casts.remove(1);
+            r.player_casts.extend(at.iter().map(|t| {
+                let mut c = cast.clone();
+                c["timestamp"] = json!(t);
+                c
+            }));
             let p = to_plan(&r, &book, &Options::default()).plan;
+            assert!(at[0] > 29_000.0 || raid_room_core::conflicts(&p, &book).is_empty(), "{at:?}");
             p.placements.iter().filter(|p| p.skill_id == "sch_seraph").map(|p| p.time).collect()
         };
-        assert_eq!(seraphs(9_500.0), [PREPULL]);
-        assert_eq!(seraphs(20_000.0), [-2.0]);
-        assert!(seraphs(30_000.0).is_empty(), "戦闘が始まってからのものなら、記録にあるはず");
+        assert_eq!(seraphs(&[9_500.0]), [PREPULL]);
+        assert_eq!(seraphs(&[20_000.0]), [-2.0]);
+        assert_eq!(seraphs(&[3_000.0, 20_000.0]), [-2.0], "2回とも、戦闘前の1回のもの");
+        assert!(seraphs(&[30_000.0]).is_empty(), "戦闘が始まってからのものなら、記録にあるはず");
     }
 
     fn raw() -> RawFight {
