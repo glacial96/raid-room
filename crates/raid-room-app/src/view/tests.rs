@@ -175,7 +175,9 @@ fn a_skill_can_be_linked_and_unlinked(cx: &mut TestAppContext) {
     assert_eq!(link(cx, &view), None, "T強の2秒前");
     click(cx, window, "link-btn");
     frame(cx, window);
+    assert_eq!(view.read_with(cx, |v, _| v.link_menu.clone()), Some(id.clone()), "開いているあいだは説明を出さない");
     click(cx, window, "link-1");
+    assert_eq!(view.read_with(cx, |v, _| v.link_menu.clone()), None);
     assert_eq!(link(cx, &view).as_deref(), Some("e2"));
     view.update(cx, |v, cx| v.move_by(&Selection::Event("e2".into()), 5.0, cx));
     assert_eq!(view.read_with(cx, |v, _| v.plan.placement(&id).unwrap().time), 63.0);

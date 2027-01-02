@@ -151,6 +151,8 @@ impl PlannerView {
         let near = self.plan.linkable(&self.book, p).into_iter().map(|e| (Some(e.id.clone()), name(e)));
         let choices: Vec<(Option<String>, String)> = std::iter::once((None, NONE.to_string())).chain(near).collect();
         let (view, pid) = (cx.entity(), p.id.clone());
+        let (changed, changed_id) = (view.clone(), p.id.clone());
+        let open = self.link_menu.as_ref() == Some(&p.id);
         let alone = choices.len() == 1;
         let menu = Popover::new("link-menu")
             .anchor(Anchor::TopRight)
@@ -168,6 +170,12 @@ impl PlannerView {
                         .when(!alone, |d| d.child(Icon::new(Ic::ChevronDown).flex_none().size(px(12.0)).text_color(text_dim()))),
                 ),
             )
+            .on_open_change(move |open, _, cx| {
+                changed.update(cx, |this, cx| {
+                    this.link_menu = open.then(|| changed_id.clone());
+                    cx.notify();
+                })
+            })
             .content(move |_, _, cx| {
                 let menu = Menu { view: view.clone(), popover: cx.entity() };
                 let mut list = div().id("link-list").flex().flex_col().gap_0p5().min_w(px(180.0)).max_h(px(320.0)).overflow_y_scroll();
@@ -205,7 +213,7 @@ impl PlannerView {
             .gap_1()
             .child(div().text_xs().text_color(text_dim()).child("タイミングを合わせる攻撃"))
             .child(menu)
-            .tooltip(|window, cx| Tooltip::new("この攻撃の時刻を変えると、スキルも同じだけ動きます").build(window, cx))
+            .when(!open, |d| d.tooltip(|window, cx| Tooltip::new("この攻撃の時刻を変えると、スキルも同じだけ動きます").build(window, cx)))
     }
 
     pub(super) fn render_placement_detail(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {
