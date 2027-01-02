@@ -245,7 +245,7 @@ pub struct Placement {
     pub member_id: String,
     pub skill_id: String,
     pub time: f32,
-    /// 単体スキルの対象メンバー（未設定なら使用者自身とみなす）
+    /// 単体スキルの対象メンバー。だれに効くかは、ここをじかに見ずに `Plan::aimed_at` で決める
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// 一緒に動く攻撃（`link.rs`）。None は「なし」で、正しい状態の1つ。
@@ -400,6 +400,19 @@ impl Plan {
 
     pub fn placement(&self, id: &str) -> Option<&Placement> {
         self.placements.iter().find(|p| p.id == id)
+    }
+
+    /// 単体スキルが効く人。選んでいなければ使う人自身。
+    /// 自分には使えないスキル（`Skill::others_only`）は、選んでいなければ相方のタンク。相方が1人に決まらなければ None（だれにも効かない）
+    pub fn aimed_at<'a>(&'a self, p: &'a Placement, skill: &crate::skill::Skill) -> Option<&'a str> {
+        let chosen = p.target.as_deref().filter(|t| self.member(t).is_some());
+        if !skill.others_only {
+            return Some(chosen.unwrap_or(&p.member_id));
+        }
+        chosen.filter(|t| *t != p.member_id).or_else(|| {
+            let mut tanks = self.members.iter().filter(|m| m.is_tank() && m.id != p.member_id);
+            tanks.next().filter(|_| tanks.next().is_none()).map(|m| m.id.as_str())
+        })
     }
 
     pub fn placement_mut(&mut self, id: &str) -> Option<&mut Placement> {

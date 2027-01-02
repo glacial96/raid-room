@@ -263,7 +263,7 @@ impl PlannerView {
                 .child(self.link_row(p, cx))
                 // 単体スキルの対象
                 .when(skill.target == raid_room_core::Target::Single, |d| {
-                    let current = p.target.clone().unwrap_or_else(|| p.member_id.clone());
+                    let current = self.plan.aimed_at(p, skill).map(str::to_string);
                     let mut row = div().flex().flex_wrap().items_center().gap_1().child(
                         div()
                             .id("tgt-label")
@@ -271,10 +271,11 @@ impl PlannerView {
                             .child(Icon::new(Ic::Target).size(px(14.0)).text_color(text_dim()))
                             .tooltip(|window, cx| Tooltip::new("対象").build(window, cx)),
                     );
-                    for m in &self.plan.members {
+                    // 自分に使えないスキルでは、使う人を選べない
+                    for m in self.plan.members.iter().filter(|m| !skill.others_only || m.id != p.member_id) {
                         let mid = m.id.clone();
                         let pid = id.to_string();
-                        let is_cur = m.id == current;
+                        let is_cur = current.as_deref() == Some(m.id.as_str());
                         row = row.child(
                             Button::new(ElementId::Name(format!("tgt-{}", m.id).into()))
                                 .xsmall()

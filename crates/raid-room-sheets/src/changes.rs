@@ -440,9 +440,14 @@ impl Diff<'_> {
                 push(row("スキル", now).values(self.skill(&p.skill_id), self.skill(&now.skill_id)).detail(place(self.after, now)));
             }
             if p.target != now.target {
-                let aim = |t: &Option<String>| t.as_deref().map_or("自分".to_string(), |t| self.name(t));
+                // 自分に使えないスキルは、選んでいなければ相方のタンクに効く
+                let aim = |plan: &Plan, p: &Placement| match (&p.target, self.book.get(&p.skill_id)) {
+                    (Some(t), _) => self.name(t),
+                    (None, Some(s)) if s.others_only => plan.aimed_at(p, s).map_or("なし".to_string(), |t| self.name(t)),
+                    _ => "自分".to_string(),
+                };
                 let aimed = [&p.target, &now.target].into_iter().flatten().flat_map(|t| self.names(t));
-                push(row("対象", now).values(aim(&p.target), aim(&now.target)).detail(place(self.after, now)).who(aimed));
+                push(row("対象", now).values(aim(self.before, p), aim(self.after, now)).detail(place(self.after, now)).who(aimed));
             }
             for c in self.rest(json(p), json(now), &["time", "event", "member_id", "skill_id", "target"], &row("", now)) {
                 push(c);

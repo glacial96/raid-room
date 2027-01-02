@@ -1197,6 +1197,8 @@ mod tests {
         let (f, note) = row(&p);
         assert!(f.contains(",MIN(") && !f.contains("m1") && f.contains("m2"), "{f}");
         assert!(note.starts_with("受ける人: 戦士"), "{note}");
+        let skip = |key: &str| f.contains(&format!("(INDEX(c,1)<>\\\"{key}\\\")"));
+        assert!(skip("m2|war_nascent_flash") && !skip("m1|pld_intervention"), "自分に使えないスキルは、本人の名前でも数えない: {f}");
         p.events[0].takers.clear();
         p.events[0].hits = Some(2);
         let (f, note) = row(&p);

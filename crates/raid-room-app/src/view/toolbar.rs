@@ -310,7 +310,7 @@ impl PlannerView {
                     .child(row(Ic::Keyboard, "↑↓ 1秒、Shift+↑↓ 5秒、Delete 削除"))
                     .child(row(
                         Ic::Swords,
-                        "ボスの攻撃をクリック → その時点の軽減、名前や種類の編集（動かすと前後1秒のスキルも一緒に動く）",
+                        "ボスの攻撃をクリック → その時点の軽減、名前や種類の編集（動かすと、タイミングを合わせたスキルも動く）",
                     ))
                     .child(row(Ic::Plus, "攻撃の列の空きをダブルクリック → 攻撃を追加"))
                     .child(row(Ic::ZoomIn, "Ctrl+ホイール 拡大・縮小"))

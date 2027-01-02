@@ -123,6 +123,8 @@ pub struct SkillColumn {
     pub magic: f32,
     /// 効く相手（`REACH_*`）
     pub reach: u8,
+    /// 自分には使えないスキル（`Skill::others_only`）
+    pub others_only: bool,
 }
 
 impl SkillColumn {
@@ -406,6 +408,7 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
                     t if t.is_party_wide() => REACH_PARTY,
                     _ => REACH_SELF,
                 },
+                others_only: s.others_only,
             });
         }
     }
@@ -459,9 +462,9 @@ pub fn build_table(plan: &Plan, book: &SkillBook) -> Table {
     }
     let rows: Vec<Row> = rows.into_values().collect();
     let name_of = |id: &str| plan.member(id).map(|m| m.name.clone()).unwrap_or_default();
-    // 対象がいない枠なら、使う人自身（空のセルを書くと、次の同期で「人が消した」と読んでしまう）
+    // 効く人が決まらなければ、使う人自身の名前（空のセルを書くと、次の同期で「人が消した」と読んでしまう）。軽減率の式では数えない
     let target_of =
-        |p: &raid_room_core::plan::Placement| p.target.clone().filter(|t| plan.member(t).is_some()).unwrap_or_else(|| p.member_id.clone());
+        |p: &raid_room_core::plan::Placement| book.get(&p.skill_id).and_then(|s| plan.aimed_at(p, s)).unwrap_or(&p.member_id).to_string();
     let cells = rows
         .iter()
         .map(|row| {
@@ -1001,6 +1004,29 @@ mod tests {
         grid[HEADER_ROWS + 1][FIXED_COLS + c] = json!("だれか");
         let e = apply_grid_edits(&mut p.clone(), &book, &grid).unwrap();
         assert_eq!((e.warnings.len(), e.removed, e.kept.len()), (1, 0, 1));
+    }
+
+    /// 自分に使えないスキルは、対象を選んでいなければ相方の名前で書く。触らなければ変わらず、選び直せる
+    #[test]
+    fn skills_for_others_are_written_with_the_partner() {
+        let mut p = plan();
+        let book = SkillBook::bundled();
+        let st = p.add_member(None);
+        p.set_member_job(&book, &st, "WAR");
+        let id = p.add_placement("m1", "pld_intervention", 19.0);
+        let t = build_table(&p, &book);
+        let c = col(&t, "m1|pld_intervention");
+        assert_eq!(t.cells[1][c], Cell::Target("戦士".into()));
+        unchanged(&p);
+        let mut grid = to_grid(&t);
+        grid[HEADER_ROWS + 1][FIXED_COLS + c] = json!("白魔道士");
+        apply_grid_edits(&mut p, &book, &grid).unwrap();
+        assert_eq!(p.placement(&id).unwrap().target.as_deref(), Some("m2"));
+        // 相方のタンクがいなければ、セルは空にしない（消したと読まないように）
+        p.placement_mut(&id).unwrap().target = None;
+        p.set_member_job(&book, &st, "SCH");
+        assert_eq!(build_table(&p, &book).cells[1][c], Cell::Target("ナイト".into()));
+        unchanged(&p);
     }
 
     /// 攻撃の名前・時刻・区分を直す、名前を消すと消える、行を足すと増える

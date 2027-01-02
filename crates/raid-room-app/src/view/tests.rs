@@ -195,6 +195,31 @@ fn a_skill_can_be_linked_and_unlinked(cx: &mut TestAppContext) {
     assert_eq!(link(cx, &view).as_deref(), Some("e2"));
 }
 
+/// 自分に使えないスキル: 対象に使う人は出ない。置いただけで相方のタンクに効き、選び直せる
+#[gpui_kit::test]
+fn a_skill_for_others_is_aimed_at_the_partner(cx: &mut TestAppContext) {
+    let mut plan = small_plan();
+    plan.members = vec![Member::with_job("m1", "MT", "PLD"), Member::with_job("m2", "ST", "WAR"), Member::with_job("m3", "H1", "WHM")];
+    plan.placements.clear();
+    let id = plan.add_placement("m1", "pld_intervention", 30.0);
+    let (window, view) = open(cx, plan);
+    view.update(cx, |v, cx| {
+        v.selection = Selection::Placement(id.clone());
+        cx.notify();
+    });
+    let aimed = |cx: &mut TestAppContext| {
+        view.read_with(cx, |v, _| {
+            let p = v.plan.placement(&id).unwrap();
+            v.plan.aimed_at(p, v.book.get(&p.skill_id).unwrap()).map(str::to_string)
+        })
+    };
+    assert_eq!(aimed(cx).as_deref(), Some("m2"));
+    frame(cx, window);
+    assert!(has(cx, window, "tgt-m2") && !has(cx, window, "tgt-m1"), "使う人は選べない");
+    click(cx, window, "tgt-m3");
+    assert_eq!(aimed(cx).as_deref(), Some("m3"));
+}
+
 /// ドラッグの途中で別の攻撃を通っても、結び付きは離したところで決まる
 #[gpui_kit::test]
 fn a_dragged_skill_is_linked_where_it_is_dropped(cx: &mut TestAppContext) {

@@ -93,7 +93,7 @@ pub(super) fn active_on_member<'a>(plan: &Plan, book: &'a SkillBook, member_id: 
         .filter(|(p, s)| match s.target {
             Target::Party | Target::Enemy => true,
             Target::SelfOnly => p.member_id == member_id,
-            Target::Single => p.target.as_deref().unwrap_or(&p.member_id) == member_id,
+            Target::Single => plan.aimed_at(p, s) == Some(member_id),
         })
         .collect();
     active.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));

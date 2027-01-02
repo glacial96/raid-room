@@ -734,6 +734,33 @@ fn exactly_fifteen_percent_is_enough() {
     assert!(shortfalls(&p, &book).is_empty());
 }
 
+/// 自分に使えないスキルは、対象を選んでいなくても（自分になっていても）、自分の軽減に数えない
+#[test]
+fn skills_for_others_never_count_for_the_user() {
+    let book = SkillBook::bundled();
+    for (job, skill) in [("PLD", "pld_intervention"), ("WAR", "war_nascent_flash")] {
+        let members = vec![Member::with_job("m1", "MT", job), Member::with_job("m2", "ST", "DRK"), Member::with_job("m3", "H1", "WHM")];
+        let mut p = Plan { members, ..Default::default() };
+        let id = p.add_placement("m1", skill, 10.0);
+        let on = |p: &Plan| -> Vec<bool> {
+            ["m1", "m2", "m3"].iter().map(|m| member_coverage_at(p, &book, m, 12.0).for_type(DamageType::Magic) > 0.0).collect()
+        };
+        assert_eq!(on(&p), [false, true, false], "{skill}: 選んでいなければ相方のタンク");
+        p.placement_mut(&id).unwrap().target = Some("m1".into());
+        assert_eq!(on(&p), [false, true, false], "{skill}: 前の版で自分になっていたもの");
+        p.placement_mut(&id).unwrap().target = Some("m3".into());
+        assert_eq!(on(&p), [false, false, true], "{skill}: 選んだ人");
+        p.placement_mut(&id).unwrap().target = None;
+        p.members[1] = Member::with_job("m2", "H2", "SCH");
+        assert_eq!(on(&p), [false; 3], "{skill}: 相方のタンクがいなければ、選ぶまで数えない");
+    }
+    // 自分にも使えるものは、これまでどおり自分
+    let members = vec![Member::with_job("m1", "MT", "GNB"), Member::with_job("m2", "ST", "DRK")];
+    let mut p = Plan { members, ..Default::default() };
+    p.add_placement("m1", "gnb_corundum", 10.0);
+    assert!(member_coverage_at(&p, &book, "m1", 12.0).for_type(DamageType::Magic) > 0.0);
+}
+
 #[test]
 fn candidates_respect_skills_that_need_another_skill_first() {
     let book = SkillBook::bundled();
