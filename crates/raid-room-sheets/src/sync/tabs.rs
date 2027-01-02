@@ -52,17 +52,29 @@ fn used_before(cells: impl Fn(usize) -> String) -> String {
 
 /// 軽減率の式（その行の攻撃に、効果中の軽減を掛け合わせる。先頭の `=` は付けない）。
 /// `tank`（メンバーID, 名前）があれば、そのタンク自身のスキルと、そのタンクを対象にした単体のスキルも数える（T強の行）。
+/// そのタンクの列のうち `others_only`（列キー。自分には使えないスキル）は、本人の名前が入っていても数えない。
 /// アプリと同じく、同じスキルは何人が使っても1回分（リプライザル2つなど）。
 /// 表の行（`end` まで）を全部見て時間で選ぶので、人が行を並べ替えても値は変わらない。
 /// 列ごとの計算は、いちばん長い効果でも届く行（`near`。自分の行は必ず入る）だけにする（行の多い表で、直すたびに長く待たせないため）
-pub(super) fn mitigation_formula(r: usize, end: usize, first: &str, last: &str, tank: Option<(&str, &str)>) -> String {
+pub(super) fn mitigation_formula(
+    r: usize,
+    end: usize,
+    first: &str,
+    last: &str,
+    tank: Option<(&str, &str)>,
+    others_only: &[String],
+) -> String {
     let d0 = HEADER_ROWS + 1;
     // 列ごとの「効いている」: 全体に効く列はチェック、本人だけの列は本人のチェック、対象を選ぶ列は対象の名前
     let hit = match tank {
-        Some((id, name)) => format!(
-            "((reach={REACH_PARTY})*(ck=TRUE)+(reach={REACH_SELF})*(INDEX(c,6)=\"{id}\")*(ck=TRUE)+(reach={REACH_TARGET})*(ck=\"{}\"))",
-            name.replace('"', "\"\"")
-        ),
+        Some((id, name)) => {
+            let own = others_only.iter().filter(|k| k.split('|').next() == Some(id));
+            let not_own: String = own.map(|k| format!("*(INDEX(c,1)<>\"{k}\")")).collect();
+            format!(
+                "((reach={REACH_PARTY})*(ck=TRUE)+(reach={REACH_SELF})*(INDEX(c,6)=\"{id}\")*(ck=TRUE)+(reach={REACH_TARGET})*(ck=\"{}\"){not_own})",
+                name.replace('"', "\"\"")
+            )
+        }
         None => format!("((reach={REACH_PARTY})*(ck=TRUE))"),
     };
     // 列ごとの効いている軽減率（効いていなければ 0）と、列のスキル（列キーの「|」のあと）
@@ -241,6 +253,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
     rows.extend(hidden);
 
     let (first, last) = (col_name(FIXED_COLS), col_name(add - 1));
+    let others_only: Vec<String> = t.columns.iter().filter(|c| c.others_only).map(|c| c.key.clone()).collect();
     let tanks: Vec<(&str, &str)> = plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.as_str(), m.name.as_str())).collect();
     let center = json!({ "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE" });
     let mut phase_starts = Vec::new();
@@ -311,7 +324,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
                         icon_fmt.clone(),
                     );
                     // 区分を選び直しても計算し直せるよう、T強だけの行かどうかは区分の欄で分ける
-                    let party = mitigation_formula(r, end, &first, &last, None);
+                    let party = mitigation_formula(r, end, &first, &last, None, &[]);
                     let f = if tanks.is_empty() {
                         format!("={party}")
                     } else {
@@ -320,7 +333,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
                         let each: Vec<String> = tanks
                             .iter()
                             .filter(|(id, _)| known.as_ref().is_none_or(|k| k.iter().any(|m| m.id == *id)))
-                            .map(|tk| mitigation_formula(r, end, &first, &last, Some(*tk)))
+                            .map(|tk| mitigation_formula(r, end, &first, &last, Some(*tk), &others_only))
                             .collect();
                         let pick = if known.is_some() { "MIN" } else { "MAX" };
                         format!("=IF(${}{r}=\"{TAG_TANKBUSTER}\",{pick}({}),{party})", col_name(COL_TAG), each.join(","))
