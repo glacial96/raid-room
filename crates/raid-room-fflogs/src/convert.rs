@@ -566,6 +566,19 @@ mod tests {
         assert_eq!(p.barriers.get("sge_panhaima"), Some(&12_000), "吸収した量から（使い切らなかった小さい値に引っぱられない）");
     }
 
+    /// DoT のダメージは攻撃にしない（ブロックの軽減は DoT に効かないので、入れると軽減率が違ってしまう）
+    #[test]
+    fn dot_ticks_are_not_attacks() {
+        let mut r = raw();
+        let before = to_plan(&r, &SkillBook::bundled(), &Options::default()).plan.events.len();
+        r.abilities.push(json!({"gameID": 21, "name": "継続ダメージ", "type": "64"}));
+        for t in [50_000, 53_000] {
+            r.damage_taken.push(json!({"timestamp": t, "type": "damage", "sourceID": 99, "targetID": 1, "abilityGameID": 21, "tick": true, "unmitigatedAmount": 200_000}));
+        }
+        let p = to_plan(&r, &SkillBook::bundled(), &Options::default()).plan;
+        assert_eq!((p.events.len(), p.events.iter().any(|e| e.name == "継続ダメージ")), (before, false));
+    }
+
     /// 回復魔法は、頼まれたときだけ入れる。続けて唱えた分は、1回ずつ別の使用にする
     #[test]
     fn heal_spells_only_when_asked() {
