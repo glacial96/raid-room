@@ -200,7 +200,10 @@ recast = 90
 duration = 10
 target = "self"
 kind = "mit"
-note = "ブロック発動率100%"
+# ブロックの軽減率はレベルと装備で少し変わる。レイドに行くレベルではほぼ 20%（docs/specs/hp-check.md）
+physical = 20
+magic = 20
+note = "ブロック発動率100%。DoT には効かない"
 
 [[skill]]
 id = "pld_sheltron"
