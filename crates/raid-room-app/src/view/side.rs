@@ -142,16 +142,17 @@ impl PlannerView {
             .when_some(refused, |d, text| d.child(div().text_xs().text_color(danger()).child(text)))
     }
 
-    /// 一緒に動く攻撃（なし、または選ぶ）。選べるのは、効果の届く攻撃
+    /// タイミングを合わせる攻撃（なし、または選ぶ）。選べるのは、効果の届く攻撃
     fn link_row(&self, p: &raid_room_core::Placement, cx: &mut Context<Self>) -> impl IntoElement {
+        const NONE: &str = "なし（時刻を固定）";
         let name = |e: &BossEvent| format!("{} {}", format_time(e.time), e.name);
         let now = p.event.clone();
-        let label = now.as_deref().and_then(|id| self.plan.event(id)).map_or("なし".to_string(), name);
+        let label = now.as_deref().and_then(|id| self.plan.event(id)).map_or(NONE.to_string(), name);
         let near = self.plan.linkable(&self.book, p).into_iter().map(|e| (Some(e.id.clone()), name(e)));
-        let choices: Vec<(Option<String>, String)> = std::iter::once((None, "なし".to_string())).chain(near).collect();
+        let choices: Vec<(Option<String>, String)> = std::iter::once((None, NONE.to_string())).chain(near).collect();
         let (view, pid) = (cx.entity(), p.id.clone());
         let alone = choices.len() == 1;
-        Popover::new("link-menu")
+        let menu = Popover::new("link-menu")
             .anchor(Anchor::TopRight)
             .trigger(
                 Button::new("link-btn").xsmall().ghost().w_full().bg(surface()).disabled(alone).child(
@@ -163,7 +164,6 @@ impl PlannerView {
                         .items_center()
                         .gap_2()
                         .text_xs()
-                        .child(div().flex_none().text_color(text_dim()).child("一緒に動く攻撃"))
                         .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label))
                         .when(!alone, |d| d.child(Icon::new(Ic::ChevronDown).flex_none().size(px(12.0)).text_color(text_dim()))),
                 ),
@@ -196,7 +196,16 @@ impl PlannerView {
                     );
                 }
                 list
-            })
+            });
+        // 攻撃の名前が切れないように、見出しは上の行に置く
+        div()
+            .id("link-row")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_xs().text_color(text_dim()).child("タイミングを合わせる攻撃"))
+            .child(menu)
+            .tooltip(|window, cx| Tooltip::new("この攻撃の時刻を変えると、スキルも同じだけ動きます").build(window, cx))
     }
 
     pub(super) fn render_placement_detail(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement> {

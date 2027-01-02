@@ -161,7 +161,7 @@ fn placement_detail_moves_and_deletes(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |v, _| v.plan.placement(&id).is_none()));
 }
 
-/// スキルの「一緒に動く攻撃」: なしにする・選ぶ。攻撃を動かすと、結び付けたものだけが動く
+/// スキルの「タイミングを合わせる攻撃」: なしにする・選ぶ。攻撃を動かすと、結び付けたものだけが動く
 #[gpui_kit::test]
 fn a_skill_can_be_linked_and_unlinked(cx: &mut TestAppContext) {
     let (window, view) = open(cx, small_plan());

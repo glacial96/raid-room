@@ -106,7 +106,7 @@ pub(crate) fn field_label(field: &str) -> &str {
         "max_hp" => "最大 HP",
         "member_id" => "メンバー",
         "skill_id" => "スキル",
-        "event" => "一緒に動く攻撃",
+        "event" => "タイミングを合わせる攻撃",
         "game_version" => "パッチ",
         "date" => "日付",
         "end" => "終了",
