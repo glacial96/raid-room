@@ -963,14 +963,14 @@ fn skills_without_the_one_they_need_are_told_and_not_counted() {
         conflicts(p, &book).into_iter().filter(|c| matches!(c.why, Unusable::NeedsFirst(_))).map(|c| c.placement_id).collect()
     };
     assert_eq!((magic(&p), member_coverage_at(&p, &book, "m3", 60.0).magic), (0.0, 0.0));
-    assert_eq!(needs(&p), [sun.clone()]);
+    assert_eq!(needs(&p), [sun.as_str()]);
     assert_eq!(shortfalls(&p, &book).len(), 1);
     // ほかの人のもの・30秒より前・あとに使ったものでは使えない
     p.add_placement("m2", "ast_neutral_sect", 50.0);
     let sect = p.add_placement("m1", "ast_neutral_sect", 27.0);
-    assert_eq!(needs(&p), [sun.clone()]);
+    assert_eq!(needs(&p), [sun.as_str()]);
     p.placement_mut(&sect).unwrap().time = 59.5;
-    assert_eq!(needs(&p), [sun.clone()]);
+    assert_eq!(needs(&p), [sun.as_str()]);
     for time in [29.0, 59.0] {
         p.placement_mut(&sect).unwrap().time = time;
         assert!(needs(&p).is_empty() && (magic(&p) - 0.1).abs() < 1e-4, "{time}");
