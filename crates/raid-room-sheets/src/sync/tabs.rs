@@ -50,9 +50,17 @@ fn used_before(cells: impl Fn(usize) -> String) -> String {
     format!("({tags}<>\"{TAG_AUTOS}\")*({names}<>\"\")*({names}<>\"{FREE_LABEL}\")*({names}<>\"{PREPULL_LABEL}\")*{LEAD}")
 }
 
+/// 先に使うスキルが要る列（サンサインなど）: 列キー、先のスキルの列の名前、使える秒数
+pub(super) struct Needs {
+    pub(super) key: String,
+    pub(super) first: String,
+    pub(super) within: f32,
+}
+
 /// 軽減率の式（その行の攻撃に、効果中の軽減を掛け合わせる。先頭の `=` は付けない）。
 /// `tank`（メンバーID, 名前）があれば、そのタンク自身のスキルと、そのタンクを対象にした単体のスキルも数える（T強の行）。
 /// そのタンクの列のうち `others_only`（列キー。自分には使えないスキル）は、本人の名前が入っていても数えない。
+/// `needs` の列は、先のスキルがなければ数えない。
 /// アプリと同じく、同じスキルは何人が使っても1回分（リプライザル2つなど）。
 /// 表の行（`end` まで）を全部見て時間で選ぶので、人が行を並べ替えても値は変わらない。
 /// 列ごとの計算は、いちばん長い効果でも届く行（`near`。自分の行は必ず入る）だけにする（行の多い表で、直すたびに長く待たせないため）
@@ -63,6 +71,7 @@ pub(super) fn mitigation_formula(
     last: &str,
     tank: Option<(&str, &str)>,
     others_only: &[String],
+    needs: &[Needs],
 ) -> String {
     let d0 = HEADER_ROWS + 1;
     // 列ごとの「効いている」: 全体に効く列はチェック、本人だけの列は本人のチェック、対象を選ぶ列は対象の名前
@@ -77,13 +86,27 @@ pub(super) fn mitigation_formula(
         }
         None => format!("((reach={REACH_PARTY})*(ck=TRUE))"),
     };
+    // 先に使うスキルが要る列は、使った行ごとに、その前の決まった秒数の間に先のスキルのチェックがあるか
+    let all_early = used_before(|c| format!("${0}${d0}:${0}${end}", col_name(c)));
+    let ready: String = needs
+        .iter()
+        .map(|n| {
+            format!(
+                "*IF(INDEX(c,1)=\"{key}\",MAP(times,early,ck,LAMBDA(t,e,x,IF(x=TRUE,N(SUMPRODUCT((${first}${d0}:${first}${end}=TRUE)\
+                 *(all-{all_early}/1440<=t-(e-0.05)/1440)*(all-{all_early}/1440>=t-(e+{within:.2})/1440))>0),0))),1)",
+                key = n.key,
+                first = n.first,
+                within = n.within,
+            )
+        })
+        .collect();
     // 列ごとの効いている軽減率（効いていなければ 0）と、列のスキル（列キーの「|」のあと）
     format!(
         "LET(all,ARRAYFORMULA({times}),cur,{cur},near,ARRAYFORMULA({near}>0),times,FILTER(all,near),early,FILTER(ARRAYFORMULA({early}),near),\
          v,BYCOL(VSTACK({first}$4:{last}${HEADER_ROWS},FILTER({first}${d0}:{last}${end},near)),LAMBDA(c,LET(dur,INDEX(c,2),\
          rate,IF(${ty}{r}=\"{TYPE_MAGIC}\",INDEX(c,4),IF(${ty}{r}=\"{TYPE_PHYSICAL}\",INDEX(c,3),MIN(INDEX(c,3),INDEX(c,4))))/100,\
          reach,INDEX(c,5),ck,CHOOSEROWS(c,SEQUENCE(ROWS(c)-6,1,7)),\
-         act,SUMPRODUCT({hit}*{active})>0,\
+         act,SUMPRODUCT({hit}*{active}{ready})>0,\
          IF(act,rate,0)))),\
          k,BYCOL({first}$4:{last}$4,LAMBDA(c,REGEXEXTRACT(c,\"[^|]*$\"))),\
          IFERROR(1-PRODUCT(MAP(UNIQUE(TOCOL(FILTER(k,v>0))),LAMBDA(s,1-MAX(FILTER(v,k=s))))),0))",
@@ -91,7 +114,7 @@ pub(super) fn mitigation_formula(
         times = shown_time(|c| format!("${c}${d0}:${c}${end}"), "-1"),
         cur = shown_time(|c| format!("${c}{r}"), "-1"),
         near = in_effect("all", "cur", &format!("MAX({first}$5:{last}$5)")),
-        early = used_before(|c| format!("${0}${d0}:${0}${end}", col_name(c))),
+        early = all_early,
         active = in_effect("times", "cur", "dur-early"),
     )
 }
@@ -254,6 +277,14 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
 
     let (first, last) = (col_name(FIXED_COLS), col_name(add - 1));
     let others_only: Vec<String> = t.columns.iter().filter(|c| c.others_only).map(|c| c.key.clone()).collect();
+    let needs: Vec<Needs> = t
+        .columns
+        .iter()
+        .filter_map(|c| {
+            let (first, within) = c.after.as_ref()?;
+            Some(Needs { key: c.key.clone(), first: col_name(col_of(first)?), within: *within })
+        })
+        .collect();
     let tanks: Vec<(&str, &str)> = plan.members.iter().filter(|m| m.is_tank()).map(|m| (m.id.as_str(), m.name.as_str())).collect();
     let center = json!({ "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE" });
     let mut phase_starts = Vec::new();
@@ -324,7 +355,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
                         icon_fmt.clone(),
                     );
                     // 区分を選び直しても計算し直せるよう、T強だけの行かどうかは区分の欄で分ける
-                    let party = mitigation_formula(r, end, &first, &last, None, &[]);
+                    let party = mitigation_formula(r, end, &first, &last, None, &[], &needs);
                     let f = if tanks.is_empty() {
                         format!("={party}")
                     } else {
@@ -333,7 +364,7 @@ pub(super) fn main_tab_requests(plan: &Plan, tab: &mut Tab, t: &Table, edits: &S
                         let each: Vec<String> = tanks
                             .iter()
                             .filter(|(id, _)| known.as_ref().is_none_or(|k| k.iter().any(|m| m.id == *id)))
-                            .map(|tk| mitigation_formula(r, end, &first, &last, Some(*tk), &others_only))
+                            .map(|tk| mitigation_formula(r, end, &first, &last, Some(*tk), &others_only, &needs))
                             .collect();
                         let pick = if known.is_some() { "MIN" } else { "MAX" };
                         format!("=IF(${}{r}=\"{TAG_TANKBUSTER}\",{pick}({}),{party})", col_name(COL_TAG), each.join(","))

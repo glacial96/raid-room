@@ -85,7 +85,8 @@ const VIEW_META_KEY: &str = "raid-room-view";
 /// - 6: 軽減表の見出しをジョブだけにした。「メンバー」にサブのジョブの列を足した
 /// - 7: 軽減表の見出しから、縦書きのスキル名をなくした（アイコンのメモに出す）
 /// - 8: 回復魔法の列を足し、使っていないものをメモの列と一緒に畳んだ
-const VIEW_VERSION: u32 = 8;
+/// - 9: スキルの軽減率の抜けを直し、軽減率の式で、先に使うスキルがないもの（サンサインなど）を数えないようにした
+const VIEW_VERSION: u32 = 9;
 /// 同期中の印の有効な長さ（秒）
 const LOCK_SECS: f64 = 30.0;
 /// 書いたあとの確かめで読めなかったとき、読み直すまでに待つ秒数（API の回数の上限は1分ごと）
@@ -1204,6 +1205,24 @@ mod tests {
         let (f, note) = row(&p);
         assert!(f.contains(",MIN(") && f.contains("m1") && f.contains("m2"), "2人が受けたログ: {f}");
         assert!(note.starts_with("受ける人: ナイト・戦士"), "{note}");
+    }
+
+    /// 先に使うスキルが要るもの（サンサイン）は、軽減の式でも、先のスキルのチェックがなければ数えない
+    #[test]
+    fn the_formula_checks_the_skill_needed_first() {
+        let write = |p: &Plan| {
+            let c = HashMap::new();
+            let f = fetched(json!({ "sheets": [] }), Canon::default());
+            let Planned::Write(w) = plan_sync(&f, &SkillLibrary::bundled(), &req(p, None, PlanChoice::Unknown("pa".into()), &c)).unwrap()
+            else {
+                panic!()
+            };
+            json!(w.requests).to_string()
+        };
+        let mut p = local();
+        assert!(!write(&p).contains("LAMBDA(t,e,x"), "要るスキルがない編成では、式を長くしない");
+        p.members.push(Member::with_job("m9", "H2", "AST"));
+        assert!(write(&p).contains("IF(INDEX(c,1)=\\\"m9|ast_sun_sign\\\",MAP("));
     }
 
     #[test]

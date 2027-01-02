@@ -96,7 +96,8 @@ pub struct Skill {
     /// リミットブレイク（パーティで共有のゲージを使う。リキャストの判定と「この攻撃に使える軽減」から外す）
     #[serde(default)]
     pub limit_break: bool,
-    /// 別のスキルを使ったあとだけ使えるスキル（例: コンソレイションはサモン・セラフィムの22秒の間だけ）。「この攻撃に使える軽減」に出す条件
+    /// 別のスキルを使ったあとだけ使えるスキル（例: コンソレイションはサモン・セラフィムの22秒の間だけ）。
+    /// 先のスキルがなければ使えない（`analysis::missing_first`）
     #[serde(default)]
     pub after: Option<After>,
     /// 自分には使えない単体スキル（例: インターベンション）
@@ -124,6 +125,22 @@ pub struct Skill {
 pub struct After {
     pub skill: String,
     pub within: f32,
+}
+
+impl After {
+    /// 使える秒数より少しあとまで許す分（秒）。詠唱のあるもの（アクセッション）は、唱え始めが間に合えばよく、
+    /// 公開ログ22本で、20秒の効果に21.5秒後の使用があった
+    const SLACK: f32 = 1.6;
+
+    /// `first` に先のスキルを使ったとき、`time` に使えるか
+    pub fn allows(&self, first: f32, time: f32) -> bool {
+        first <= time + 0.05 && time <= first + self.reach()
+    }
+
+    /// 先のスキルから何秒後まで使えるか（ゆるめた分を含む）
+    pub fn reach(&self) -> f32 {
+        self.within + Self::SLACK
+    }
 }
 
 fn one() -> u32 {

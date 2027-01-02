@@ -161,7 +161,7 @@ impl PlannerView {
             body = body.child(line(
                 Ic::TriangleAlert,
                 warn(),
-                format!("リキャストが間に合わなくなる使用: {}件（変えたあと、概要に出ます）", c.new_conflicts),
+                format!("置いた時刻に使えなくなるスキル: {}件（変えたあと、概要に出ます）", c.new_conflicts),
             ));
         }
         let to_s = to.to_string();

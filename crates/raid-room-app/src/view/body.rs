@@ -1,6 +1,7 @@
 //! 本体（時間軸、ボスの攻撃、メンバーの列、メモ）
 
 use super::*;
+use raid_room_core::Unusable;
 
 impl Table<'_> {
     // ─── 描画: 本体 ───
@@ -310,7 +311,7 @@ impl Table<'_> {
             let lane = if self.compact() { self.board.packed.get(&p.id).copied().unwrap_or(0) } else { skill_lane };
             let lx = COL_PAD + lane as f32 * lane_w + 1.0;
             let y = self.y_of(p.time);
-            let conflict = self.board.conflicts.get(&p.id).copied();
+            let conflict = self.board.conflicts.get(&p.id);
             let slip = self.slip_of(&p.id);
             let is_sel = selected.as_deref() == Some(p.id.as_str());
             // 名前つき表示では、チップと帯を列の幅いっぱいにする（列の空白を埋め、時間の帯を読みやすく）
@@ -415,6 +416,9 @@ impl Table<'_> {
         chip = chip
             .tooltip({
                 let mut tip = format!("{}　{}\n{}", skill.name, format_time(p.time), skill_summary(skill));
+                if let Some(why) = conflict {
+                    tip.push_str(&format!("\n{}", self.unusable_text(why)));
+                }
                 if let Some(s) = slip {
                     tip.push_str(&format!("\n{}", super::log_marks::slip_text(&s.kind)));
                 }
@@ -433,9 +437,28 @@ impl Table<'_> {
                 }),
             );
         col = col.child(chip);
-        // チップの下の短い文字（リキャストの残り、予定より早い・遅い）
+        // チップの下の短い文字（リキャストの残り、先に使うスキル、予定より早い・遅い）
         let below = match (conflict, slip) {
-            (Some(at), _) => Some((format!("{}{:.0}秒", if icon_only { "" } else { "あと" }, at - p.time), danger())),
+            (Some(Unusable::Recasting(at)), _) => Some((format!("{}{:.0}秒", if icon_only { "" } else { "あと" }, at - p.time), danger())),
+            (Some(Unusable::NeedsFirst(first)), _) => {
+                col = col.children(self.book.get(&first.skill).map(|s| {
+                    div()
+                        .absolute()
+                        .left(px(lx))
+                        .top(px(y + chip_h + 2.0))
+                        .flex()
+                        .items_center()
+                        .px(px(2.0))
+                        .rounded_sm()
+                        .bg(danger())
+                        .text_size(px(10.0))
+                        .text_color(on_bubble())
+                        .whitespace_nowrap()
+                        .when(!icon_only, |d| d.gap_0p5().child("先に"))
+                        .child(self.app.icon(s, 12.0))
+                }));
+                None
+            }
             (None, Some(s)) => super::log_marks::slip_label(&s.kind, icon_only).map(|text| (text, warn())),
             (None, None) => None,
         };
@@ -569,7 +592,7 @@ struct ChipLook<'a> {
     icon_only: bool,
     is_sel: bool,
     /// リキャストが間に合わないとき、使えるようになる時刻
-    conflict: Option<f32>,
+    conflict: Option<&'a Unusable>,
     /// 予定とのずれ（ログを映した表だけ）
     slip: Option<&'a raid_room_core::Slip>,
 }

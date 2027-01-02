@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::job::Role;
-use crate::plan::{BossEvent, DamageType, Member, Plan};
-use crate::skill::{Kind, SkillBook, Target};
+use crate::plan::{BossEvent, DamageType, Member, Placement, Plan};
+use crate::skill::{After, Kind, Skill, SkillBook, Target};
 
 mod coverage;
 mod pull;

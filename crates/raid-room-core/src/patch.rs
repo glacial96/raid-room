@@ -27,7 +27,7 @@ pub struct PatchChange {
     pub targets_cleared: usize,
     /// 捨てた配置へのコメントで、メンバーと時刻へのコメントに付け直した数
     pub comments_moved: usize,
-    /// 変えたあとに、リキャストが間に合わない使用の数（変える前より増えた分）
+    /// 変えたあとに、置いた時刻には使えなくなる使用（リキャスト・先に使うスキル）の数（変える前より増えた分）
     pub new_conflicts: usize,
 }
 

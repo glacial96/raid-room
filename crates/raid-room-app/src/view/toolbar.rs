@@ -63,7 +63,7 @@ impl PlannerView {
                         .danger()
                         .icon(Ic::TriangleAlert)
                         .label(n_conf.to_string())
-                        .tooltip(format!("リキャストが間に合わないスキル {n_conf}件（押すと移動）"))
+                        .tooltip(format!("置いた時刻に使えないスキル {n_conf}件（押すと移動）"))
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_first_conflict(cx))),
                 )
             })
@@ -243,7 +243,7 @@ impl PlannerView {
         cx.notify();
     }
 
-    /// 最初（時刻がいちばん早い）のリキャスト競合を選んで、そこまでスクロールする。
+    /// 最初（時刻がいちばん早い）の使えない配置を選んで、そこまでスクロールする。
     fn jump_to_first_conflict(&mut self, cx: &mut Context<Self>) {
         let first = self
             .board

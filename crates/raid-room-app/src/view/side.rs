@@ -4,6 +4,7 @@
 
 use super::sidebar::Menu;
 use super::*;
+use raid_room_core::Unusable;
 
 impl PlannerView {
     // ─── 描画: サイドパネル ───
@@ -220,7 +221,7 @@ impl PlannerView {
         let p = self.plan.placement(id)?;
         let skill = self.book.get(&p.skill_id)?;
         let member = self.plan.member(&p.member_id)?;
-        let conflict = self.board.conflicts.get(id).copied();
+        let conflict = self.board.conflicts.get(id);
         Some(
             div()
                 .flex()
@@ -293,7 +294,7 @@ impl PlannerView {
                     }
                     d.child(row)
                 })
-                .when_some(conflict, |d, at| {
+                .when_some(conflict, |d, why| {
                     d.child(
                         div()
                             .flex()
@@ -304,7 +305,7 @@ impl PlannerView {
                             .bg(danger().opacity(0.14))
                             .text_xs()
                             .child(Icon::new(Ic::TriangleAlert).size(px(14.0)).text_color(danger()))
-                            .child(format!("リキャストが間に合いません（{} から使えます）", format_time(at))),
+                            .child(div().flex_1().min_w_0().child(self.table().unusable_text(why))),
                     )
                 }),
         )
@@ -312,10 +313,10 @@ impl PlannerView {
 
     pub(super) fn render_overview(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut confs: Vec<_> =
-            self.board.conflicts.iter().filter_map(|(id, at)| self.plan.placement(id).map(|p| (p.clone(), *at))).collect();
+            self.board.conflicts.iter().filter_map(|(id, why)| self.plan.placement(id).map(|p| (p.clone(), why.clone()))).collect();
         confs.sort_by(|a, b| a.0.time.total_cmp(&b.0.time));
         let mut list = div().flex().flex_col().gap_1();
-        for (p, at) in confs {
+        for (p, why) in confs {
             let Some(member) = self.plan.member(&p.member_id) else { continue };
             let Some(skill) = self.book.get(&p.skill_id) else { continue };
             let pid = p.id.clone();
@@ -338,7 +339,18 @@ impl PlannerView {
                     .child(self.seat_icon(member, 18.0))
                     .child(self.icon(skill, 18.0))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(skill.name.clone()))
-                    .child(stat(Ic::Hourglass, format!("{:.0}", at - t), danger()))
+                    .child(match &why {
+                        Unusable::Recasting(at) => stat(Ic::Hourglass, format!("{:.0}", at - t), danger()).into_any_element(),
+                        // 先に使うスキル
+                        Unusable::NeedsFirst(first) => div()
+                            .flex()
+                            .items_center()
+                            .gap_0p5()
+                            .text_color(danger())
+                            .child("先に")
+                            .children(self.book.get(&first.skill).map(|s| self.icon(s, 18.0)))
+                            .into_any_element(),
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selection = Selection::Placement(pid.clone());
                         this.board.scroll_to_time(t);

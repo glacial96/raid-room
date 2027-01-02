@@ -1,6 +1,6 @@
-//! プランJSONのリキャスト競合を一覧表示する（スキル定義の検証用）。
+//! プランJSONの、置いた時刻には使えないもの（リキャスト・先に使うスキル）を一覧表示する（スキル定義の検証用）。
 //! 使い方: cargo run -p raid-room-core --example check_plan -- plan.json
-use raid_room_core::{Plan, SkillBook, conflicts, format_time};
+use raid_room_core::{Plan, SkillBook, Unusable, conflicts, format_time};
 
 fn main() {
     let path = std::env::args().nth(1).expect("plan.json を指定してください");
@@ -12,6 +12,10 @@ fn main() {
         let p = plan.placement(&c.placement_id).unwrap();
         let m = plan.member(&p.member_id).unwrap();
         let s = book.get(&p.skill_id).unwrap();
+        if let Unusable::NeedsFirst(first) = &c.why {
+            println!("{:>7} {} {:<14} 先に {} が要る（{}秒）", format_time(p.time), m.job, s.name, first.skill, first.within);
+            continue;
+        }
         let prev = plan
             .placements
             .iter()

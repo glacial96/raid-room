@@ -28,7 +28,8 @@
 #   limit_break: リミットブレイクなら true（リキャストの判定と「この攻撃に使える軽減」から外す）
 #   barrier_names: バリアを張る別の名前（続けて押す技など）。FF Logs でバリアの量を測るときの照合用
 #   barrier_pct: バリアの量の目安（対象の最大HPに対する%）。FF Logs から取り込んだプランでは、ログで実際に張られた量を優先する
-#   after     : 別のスキルを使ったあとだけ使えるもの。{ skill = "そのスキルの ID", within = 使える秒数 }。「この攻撃に使える軽減」に出す条件
+#   after     : 別のスキルを使ったあとだけ使えるもの。{ skill = "そのスキルの ID", within = 使える秒数 }。
+#               先のスキルが置いていなければ、「この攻撃に使える軽減」に出さず、置いてあれば知らせて、軽減・バリアに数えない
 #   others_only: 自分には使えない単体スキルなら true（インターベンションなど）
 #   note      : 補足（条件付きの効果など）
 #
@@ -419,11 +420,13 @@ recast = 90
 duration = 15
 target = "party"
 kind = "mit"
+physical = 5
 magic = 10
 
 # ───────────── ガンブレイカー ─────────────
 [[skill]]
 id = "gnb_great_nebula"
+max_hp_pct = 20
 icon = 3435
 job = "GNB"
 name = "グレートネビュラ"
@@ -478,6 +481,7 @@ recast = 90
 duration = 15
 target = "party"
 kind = "mit"
+physical = 5
 magic = 10
 
 [[skill]]
@@ -570,7 +574,10 @@ name = "インドゥルゲンティア"
 recast = 60
 duration = 10
 target = "party"
-kind = "heal"
+kind = "mit"
+physical = 10
+magic = 10
+note = "効果中にメディカ・ケアルガ・メディガ・ハート・オブ・ラプチャーを使うと、追加で回復する"
 
 [[skill]]
 id = "whm_assize"
@@ -797,6 +804,7 @@ kind = "heal"
 
 [[skill]]
 id = "sch_protraction"
+max_hp_pct = 10
 icon = 2877
 job = "SCH"
 name = "生命回生法"
@@ -1378,7 +1386,20 @@ target = "party"
 kind = "buff"
 
 [[skill]]
+id = "mnk_riddle_of_earth"
+icon = 2537
+job = "MNK"
+name = "金剛の極意"
+recast = 120
+duration = 10
+target = "self"
+kind = "mit"
+physical = 20
+magic = 20
+
+[[skill]]
 id = "mnk_earths_reply"
+after = { skill = "mnk_riddle_of_earth", within = 30 }
 icon = 2549
 job = "MNK"
 name = "金剛周天"
