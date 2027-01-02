@@ -257,7 +257,7 @@ impl PlannerView {
                             .text_xs()
                             .text_color(text_dim())
                             .child(Icon::new(Ic::Info).size(px(12.0)).mt_0p5())
-                            .child(div().flex_1().child(n)),
+                            .child(div().flex_1().min_w_0().child(n)),
                     )
                 })
                 .child(self.time_row(p.time, cx))
